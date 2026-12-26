@@ -352,6 +352,7 @@ register_demos! {
     ("theme_swap",           "theme swap",           "Components",  theme_swap, source = demo_sources::THEME_SWAP),
     ("widgets",              "widgets",              "Components",  widgets, source = demo_sources::WIDGETS, builder = app_builder),
     ("widgets_compact",      "widgets compact",      "Components",  widgets_compact, source = demo_sources::WIDGETS_COMPACT),
+    ("workbench",            "workbench components", "Components",  workbench),
     ("builder_form",         "builder API (no DSL)", "Components",  builder_form),
 }
 

@@ -156,6 +156,15 @@ impl TextEditing {
         active
     }
 
+    #[inline]
+    pub(crate) fn is_display_empty(&self) -> bool {
+        if self.preedit.active {
+            self.preedit.display.is_empty()
+        } else {
+            self.is_empty()
+        }
+    }
+
     pub(crate) fn read_display<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         if self.preedit.active {
             read(core::str::from_utf8(&self.preedit.display).expect("validated preedit is UTF-8"))

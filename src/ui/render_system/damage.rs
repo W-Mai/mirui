@@ -403,9 +403,9 @@ fn seed_prev_rect_walk(
     let style = world.get::<Style>(entity);
     let child_clip = if is_scroll || style.is_some_and(|style| style.clip_children) {
         *has_transforms_or_clips = true;
-        let bw = style.map_or(Fixed::ZERO, Style::border_inset);
-        let area = transformed_clip_bounds(shifted_rect.inset_uniform(bw), tf, tf_3d)
-            .unwrap_or(Rect::ZERO);
+        let viewport_rect =
+            ui::widgets::scrollbar::scroll_viewport_rect(world, entity, shifted_rect, style);
+        let area = transformed_clip_bounds(viewport_rect, tf, tf_3d).unwrap_or(Rect::ZERO);
         Some(scroll_clip.map_or(area, |clip| area.intersect(&clip).unwrap_or(Rect::ZERO)))
     } else {
         scroll_clip
@@ -845,9 +845,9 @@ fn collect_dirty_walk(
         let clips_children =
             current_scroll.is_some() || style.is_some_and(|style| style.clip_children);
         let child_scroll_clip = if clips_children {
-            let bw = style.map_or(Fixed::ZERO, Style::border_inset);
-            let area = transformed_clip_bounds(shifted_rect.inset_uniform(bw), tf, tf_3d)
-                .unwrap_or(Rect::ZERO);
+            let viewport_rect =
+                ui::widgets::scrollbar::scroll_viewport_rect(world, entity, shifted_rect, style);
+            let area = transformed_clip_bounds(viewport_rect, tf, tf_3d).unwrap_or(Rect::ZERO);
             Some(scroll_clip.map_or(area, |clip| area.intersect(&clip).unwrap_or(Rect::ZERO)))
         } else {
             scroll_clip
@@ -898,6 +898,23 @@ fn collect_dirty_walk(
             ..sop
         };
         push_scroll_strips(&final_shift, plan);
+        let style = world.get::<Style>(entity);
+        for gutter in
+            ui::widgets::scrollbar::gutter_damage_rects(world, entity, shifted_rect, style)
+                .into_iter()
+                .flatten()
+        {
+            let clipped =
+                scroll_clip.map_or(gutter, |c| gutter.intersect(&c).unwrap_or(Rect::ZERO));
+            if clipped.w > Fixed::ZERO && clipped.h > Fixed::ZERO {
+                let final_gutter = Rect {
+                    x: clipped.x + carrier.x,
+                    y: clipped.y + carrier.y,
+                    ..clipped
+                };
+                plan.rects.push(final_gutter);
+            }
+        }
         plan.shifts.push(sop);
     }
 }
@@ -1081,7 +1098,14 @@ pub(super) fn needs_geometry_preparation(world: &World) -> bool {
     let text_output = world
         .resource::<Outputs<TextGeometry>>()
         .is_some_and(Outputs::has_requests);
-    let text_editing = world.has_any_by_id(core::any::TypeId::of::<ui::widgets::TextEditing>());
+    let text_editing = world
+        .storage::<ui::widgets::TextEditing>()
+        .is_some_and(|storage| {
+            storage
+                .entities()
+                .iter()
+                .any(|&entity| !ui::branch::is_hidden_in_tree(world, entity))
+        });
     let text_path = world.resource::<Outputs<TextGeometry>>().is_some()
         && world.has_any_by_id(core::any::TypeId::of::<crate::text::TextPath>());
     let layout_output = world
@@ -1371,8 +1395,10 @@ fn collect_active_dirty_regions(
             ui::view::ViewRegistry::invalidate_queries(world);
             snapshot.publish_scroll_bounds(world);
         }
-        snapshot.paths.release();
         snapshot.layout_participants.retire_inactive(world);
+        if !snapshot.layout_participants.has_geometry() {
+            snapshot.paths.release();
+        }
         None
     };
 

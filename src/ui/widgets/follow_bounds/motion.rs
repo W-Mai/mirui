@@ -79,23 +79,32 @@ pub(super) fn follow_bounds_motion(world: &mut World) -> Result<(), crate::ecs::
         {
             return;
         }
-        let motion = world.get_mut::<FollowMotion>(entity).unwrap();
-        if motion.axes.iter().all(Motion::is_done) {
+        if world
+            .get::<FollowMotion>(entity)
+            .is_none_or(|motion| motion.axes.iter().all(Motion::is_done))
+        {
             return;
         }
+        let motion = world.get_mut::<FollowMotion>(entity).unwrap();
         for axis in &mut motion.axes {
             axis.tick(dt);
         }
         let rect = motion.rect();
-        let Some(geometry) = world
-            .get_mut::<FollowState>(entity)
-            .and_then(|state| state.geometry.as_mut())
+        let Some(prev_rect) = world
+            .get::<FollowState>(entity)
+            .and_then(|state| state.geometry.as_ref())
+            .map(|geometry| geometry.rect)
         else {
             return;
         };
-        if geometry.rect != rect {
-            let resized = geometry.rect.w != rect.w || geometry.rect.h != rect.h;
-            geometry.rect = rect;
+        if prev_rect != rect {
+            let resized = prev_rect.w != rect.w || prev_rect.h != rect.h;
+            if let Some(geometry) = world
+                .get_mut::<FollowState>(entity)
+                .and_then(|state| state.geometry.as_mut())
+            {
+                geometry.rect = rect;
+            }
             if resized {
                 world.mark_subtree_dirty(entity);
             } else {

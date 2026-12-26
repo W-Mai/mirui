@@ -337,6 +337,8 @@ struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
     leaf_intrinsic: Option<(LeafIntrinsicFn, bool)>,
     layout_style: Option<LayoutStyleFn>,
+    font_metric_layout: bool,
+    component_layout_invalidation: bool,
     source: Option<fn() -> TypeId>,
     setup: Option<fn(&mut World)>,
     // Built-ins precede explicit additions for equal paint priorities.
@@ -393,6 +395,8 @@ impl View {
                 layout_update: None,
                 leaf_intrinsic: None,
                 layout_style: None,
+                font_metric_layout: false,
+                component_layout_invalidation: false,
                 source: None,
                 setup: None,
                 order: usize::MAX,
@@ -552,6 +556,19 @@ impl<Systems> View<Systems> {
 
     pub(crate) const fn with_layout_style(mut self, apply: LayoutStyleFn) -> Self {
         self.definition.layout_style = Some(apply);
+        self
+    }
+
+    pub(crate) const fn with_font_metric_layout(mut self) -> Self {
+        self.definition.font_metric_layout = true;
+        self
+    }
+
+    /// Promote direct insert/mutate/remove of the view's own `component_filter`
+    /// to a layout invalidation + geometry revision bump while keeping its
+    /// local query dependencies at the view's declared invalidation level.
+    pub(crate) const fn with_component_layout_invalidation(mut self) -> Self {
+        self.definition.component_layout_invalidation = true;
         self
     }
     pub(crate) fn has_input_hooks(&self) -> bool {

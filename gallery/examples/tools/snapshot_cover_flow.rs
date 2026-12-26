@@ -107,6 +107,7 @@ fn cover_flow_panel(scroll_x_raw: i32) {
             ScrollConfig {
                 direction: ScrollAxis::Horizontal,
                 elastic: true,
+                keyboard: true,
                 content_width: Fixed::from_int(
                     WINDOW_W + (CARD_W + CARD_GAP) * (CARD_COUNT - 1),
                 ),

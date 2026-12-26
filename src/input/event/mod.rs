@@ -552,6 +552,15 @@ fn handle_pointer_down(
     }
 
     let pointer_down_target = root.and_then(|root| hit_test(world, root, x, y, lw, lh));
+    if let Some(handle_outside) = world
+        .resource::<crate::ui::widgets::popover::PopoverRuntime>()
+        .map(|rt| rt.0.handle_outside_pointer_down)
+        && handle_outside(world, pointer_down_target, crate::types::Point::new(x, y))
+    {
+        update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+        runtime::observe_pointer(world, event, lw, lh);
+        return;
+    }
     if pointer_down_target.is_some_and(|target| {
         entity_or_ancestor_disabled(world, target) || !crate::ui::retained::enabled(world, target)
     }) {
@@ -639,6 +648,8 @@ fn handle_pointer_move(
         }
     } else if runtime::has_raw_pointer_listener::<PointerMove>(world) {
         let target = root.and_then(|root| hit_test(world, root, x, y, lw, lh));
+        crate::ui::widgets::scrollbar::clear_stale_hover(world, target);
+        crate::ui::widgets::split_pane::clear_stale_hover(world, target);
         let payload = PointerMove {
             kind,
             id,
@@ -877,6 +888,10 @@ fn dispatch_prepared_input(
             handle_pointer_cancel(world, root, event, kind, id, x, y, now_ms, lw, lh)
         }
         InputEvent::PointerEnter { .. } | InputEvent::PointerLeave { .. } => {
+            if matches!(event, InputEvent::PointerLeave { .. }) {
+                crate::ui::widgets::scrollbar::clear_stale_hover(world, None);
+                crate::ui::widgets::split_pane::clear_stale_hover(world, None);
+            }
             update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
             runtime::observe_pointer(world, event, lw, lh);
         }

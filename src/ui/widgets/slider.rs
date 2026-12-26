@@ -243,8 +243,15 @@ fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui
     });
 }
 
-fn slider_value(slider: &Slider, rect: Rect, x: Fixed) -> ValueChanged {
-    let ratio = (x - rect.x).max(Fixed::ZERO) / rect.w;
+fn slider_value(slider: &Slider, rect: Rect, x: Fixed, cell_native: bool) -> ValueChanged {
+    // On cell-native TUI sliders (`line_height <= 1`), integer columns `0..w-1` span the
+    // full `[0.0, 1.0]` range so clicking or dragging the rightmost cell reaches `max`.
+    let denom = if cell_native && rect.w > Fixed::ONE {
+        rect.w - Fixed::ONE
+    } else {
+        rect.w
+    };
+    let ratio = (x - rect.x).max(Fixed::ZERO) / denom;
     let new = slider.value_from_ratio(ratio);
     ValueChanged {
         new,
@@ -257,6 +264,9 @@ fn slider_tap(
     node: entity!(),
     input: event!(Tap),
     sliders: query!(Slider, ComputedRect, optional crate::ui::Style),
+    parents: query!(crate::ui::Parent),
+    styles: query!(crate::ui::Style),
+    fonts: res!(optional crate::render::font::FontManager),
     commands: commands!(),
 ) -> bool {
     let Some((slider, rect, style)) = sliders.get(node) else {
@@ -268,7 +278,13 @@ fn slider_tap(
     if pad.w <= Fixed::ZERO {
         return false;
     }
-    let changed = slider_value(slider, pad, input.x);
+    let cell_native = super::cell_helpers::resolve_inherited_event_line_height(
+        node,
+        &|e| parents.get(e).map(|p| p.0),
+        &|e| styles.get(e),
+        fonts.as_deref(),
+    ) <= Fixed::ONE;
+    let changed = slider_value(slider, pad, input.x, cell_native);
     // An interaction takes ownership even at an already clamped endpoint.
     commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
     if changed.old != changed.new {
@@ -282,6 +298,9 @@ fn slider_drag(
     node: entity!(),
     input: event!(DragMove),
     sliders: query!(Slider, ComputedRect, optional crate::ui::Style),
+    parents: query!(crate::ui::Parent),
+    styles: query!(crate::ui::Style),
+    fonts: res!(optional crate::render::font::FontManager),
     commands: commands!(),
 ) -> bool {
     let Some((slider, rect, style)) = sliders.get(node) else {
@@ -293,7 +312,13 @@ fn slider_drag(
     if pad.w <= Fixed::ZERO {
         return false;
     }
-    let changed = slider_value(slider, pad, input.x);
+    let cell_native = super::cell_helpers::resolve_inherited_event_line_height(
+        node,
+        &|e| parents.get(e).map(|p| p.0),
+        &|e| styles.get(e),
+        fonts.as_deref(),
+    ) <= Fixed::ONE;
+    let changed = slider_value(slider, pad, input.x, cell_native);
     // An interaction takes ownership even at an already clamped endpoint.
     commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
     if changed.old != changed.new {

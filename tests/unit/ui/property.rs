@@ -79,6 +79,8 @@ fn every_bindable_schema_property_has_a_native_property() {
         IconColor,
         IconPath,
         ImageCompositeMode,
+        TextSpans,
+        ScrollbarVisibility,
     ];
     // `ui!` writes these fields directly because their widgets are generic over the route.
     let typed_field = ["Page", "PageTransition"];

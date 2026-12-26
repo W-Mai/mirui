@@ -247,8 +247,10 @@ pub fn set_page<R: Clone + PartialEq + 'static>(
     entity: Entity,
     page: Option<R>,
 ) {
-    if let Some(view) = world.get_mut::<PageView<R>>(entity)
-        && view.page != page
+    if world
+        .get::<PageView<R>>(entity)
+        .is_some_and(|view| view.page != page)
+        && let Some(view) = world.get_mut::<PageView<R>>(entity)
     {
         view.page = page;
         world.invalidate(entity);
@@ -263,8 +265,10 @@ pub fn set_page_transition<R: Clone + PartialEq + 'static>(
     entity: Entity,
     transition: PageTransition,
 ) {
-    if let Some(view) = world.get_mut::<PageView<R>>(entity)
-        && view.transition != transition
+    if world
+        .get::<PageView<R>>(entity)
+        .is_some_and(|view| view.transition != transition)
+        && let Some(view) = world.get_mut::<PageView<R>>(entity)
     {
         view.transition = transition;
         world.invalidate(entity);

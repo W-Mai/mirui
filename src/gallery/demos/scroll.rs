@@ -47,6 +47,7 @@ pub fn build_widgets() {
                 ScrollConfig {
                     direction: ScrollAxis::Vertical,
                     elastic: true,
+                    keyboard: true,
                     content_height: Fixed::from_int(470),
                     content_width: Fixed::ZERO,
                     transition: None,

@@ -113,6 +113,44 @@ pub(crate) fn input_content_rect_for_line(
     }
 }
 
+/// Compute the number of visible text rows for a [`TextInput`](crate::ui::widgets::TextInput)
+/// within its resolved `rect`, honoring auto-grow (`lines..=max_rows`).
+pub(crate) fn visible_rows(
+    ti: &crate::ui::widgets::TextInput,
+    rect: Rect,
+    style: &crate::ui::Style,
+    line_height: Fixed,
+) -> u8 {
+    if !ti.is_auto_grow() {
+        return ti.effective_min_lines();
+    }
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    let least = least_inset(line_height);
+    let pad_t = style
+        .layout
+        .padding
+        .top
+        .resolve_em(line_height)
+        .resolve(rect.h)
+        .unwrap_or(least)
+        .max(Fixed::ZERO);
+    let pad_b = style
+        .layout
+        .padding
+        .bottom
+        .resolve_em(line_height)
+        .resolve(rect.h)
+        .unwrap_or(least)
+        .max(Fixed::ZERO);
+    let inner_h = (rect.h - bw2 - pad_t - pad_b).max(Fixed::ZERO);
+    let fit = if line_height > Fixed::ZERO {
+        (inner_h / line_height).floor().to_int().max(1) as u8
+    } else {
+        1
+    };
+    fit.clamp(ti.effective_min_lines(), ti.effective_max_lines())
+}
+
 /// What an input is laid out in.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Field {
@@ -121,6 +159,8 @@ pub(crate) struct Field {
     pub line_height: Fixed,
     /// How many rows show at once; one is a field, more is a text area.
     pub rows: u8,
+    /// True for explicit multiline and auto-grow inputs (which wrap & scroll vertically).
+    pub multiline: bool,
 }
 
 /// The rectangle an input lays its text out in, for a widget drawn in `rect`.
@@ -177,7 +217,7 @@ pub(super) fn apply_input_intrinsic(
         return;
     };
     let ppem = font.ppem_for(typography.font_size);
-    let rows = i32::from(input.lines.max(1));
+    let rows = i32::from(input.effective_min_lines());
     let line_height = font.metrics(ppem).line_height;
     let line = line_height * rows;
     let auto_pad = auto_height_padding(line_height);
@@ -229,6 +269,21 @@ pub(super) fn layout_editor(
     })
 }
 
+pub(crate) fn ensure_editor_layout(world: &mut World, entity: Entity) {
+    let Some(rect) = world.get::<crate::ui::ComputedRect>(entity).map(|r| r.0) else {
+        return;
+    };
+    let handle = {
+        let Some(editing) = editor(world, entity) else {
+            return;
+        };
+        layout_editor(editing, world, entity, rect).ok().flatten()
+    };
+    if let Some(handle) = handle {
+        world.insert(entity, TextEditingLayoutHandle(handle));
+    }
+}
+
 fn with_layout_request<R>(
     input: &TextEditing,
     world: &World,
@@ -266,9 +321,9 @@ fn with_layout_request<R>(
         return Ok(None);
     };
     let metrics = fonts.metrics();
-    let rows = world
-        .get::<crate::ui::widgets::TextInput>(entity)
-        .map_or(1, |input| input.lines.max(1));
+    let text_input = world.get::<crate::ui::widgets::TextInput>(entity);
+    let multiline = text_input.is_some_and(crate::ui::widgets::TextInput::is_multiline);
+    let rows = text_input.map_or(1, |ti| visible_rows(ti, rect, style, metrics.line_height));
     let field = Field {
         content: input_content_rect_for_line(
             rect,
@@ -277,7 +332,7 @@ fn with_layout_request<R>(
             metrics.line_height,
             metrics.line_height * i32::from(rows),
             style.layout.padding,
-            if rows > 1 {
+            if multiline {
                 LineAlign::Top
             } else {
                 LineAlign::Middle
@@ -285,6 +340,7 @@ fn with_layout_request<R>(
         ),
         line_height: metrics.line_height,
         rows,
+        multiline,
     };
     input.read_display(|text| {
         let content = if text.is_empty() {
@@ -294,8 +350,8 @@ fn with_layout_request<R>(
         } else {
             text
         };
-        // A field keeps to one line and scrolls sideways; a text area wraps.
-        let paragraph = if rows > 1 {
+        // A field keeps to one line and scrolls sideways; a text area (or auto-grow input) wraps.
+        let paragraph = if multiline {
             crate::ui::widgets::ParagraphStyle::default().with_tab_size(input.tab_size())
         } else {
             crate::ui::widgets::ParagraphStyle {
@@ -361,8 +417,8 @@ pub(crate) fn viewport(layout: &TextLayout<'_>, editing: &TextEditing, field: &F
             None => (Some(Fixed::ZERO), 0),
         },
     };
-    if field.rows > 1 {
-        let hidden = (line + 1).saturating_sub(usize::from(field.rows));
+    if field.rows > 1 || field.multiline {
+        let hidden = (line + 1).saturating_sub(usize::from(field.rows.max(1)));
         return Viewport {
             caret,
             line,

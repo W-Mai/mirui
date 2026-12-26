@@ -27,10 +27,22 @@ impl KeyboardDelivery {
     }
 
     pub(super) fn deliver(self, world: &mut World) -> Result<(), ListenerError> {
-        if runtime::keyboard(world, self.origin, &self.key)? == BubbleControl::Allow
-            && let Some(shortcut) = self.shortcut
-        {
-            shortcut.apply(world);
+        if runtime::keyboard(world, self.origin, &self.key)? == BubbleControl::Allow {
+            if self.key.pressed
+                && (matches!(
+                    self.key.physical,
+                    Some(crate::input::event::input::PhysicalKey::Escape)
+                ) || self.key.code == crate::input::event::input::KEY_ESCAPE)
+                && let Some(handle_escape) = world
+                    .resource::<super::widgets::popover::PopoverRuntime>()
+                    .map(|rt| rt.0.handle_escape)
+                && handle_escape(world)
+            {
+                return Ok(());
+            }
+            if let Some(shortcut) = self.shortcut {
+                shortcut.apply(world);
+            }
         }
         Ok(())
     }

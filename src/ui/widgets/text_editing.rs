@@ -272,6 +272,18 @@ impl TextEditing {
     }
 }
 
+impl TextEditing {
+    /// Return the live caret rectangle of an editor entity in logical viewport coordinates.
+    ///
+    /// Returns `None` if the entity is not an editor, has no shaped layout yet, or has no active caret.
+    pub fn caret_rect(
+        world: &crate::ecs::World,
+        entity: crate::ecs::Entity,
+    ) -> Option<crate::types::Rect> {
+        geometry::caret_rect(world, entity)
+    }
+}
+
 #[crate::view(
     component = TextEditing,
     name = "TextEditing",

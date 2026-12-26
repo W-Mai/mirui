@@ -44,8 +44,12 @@ impl LayoutParticipant for Participant {
         false
     }
     fn invalidate(&mut self) {}
-    fn reconcile(&mut self, _: &mut World, _: &mut PreparedLayout<'_>) -> PropertyChange {
-        PropertyChange::Unchanged
+    fn reconcile(
+        &mut self,
+        _: &mut World,
+        _: &mut PreparedLayout<'_>,
+    ) -> Result<PropertyChange, crate::ui::render_system::TextLayoutFailure> {
+        Ok(PropertyChange::Unchanged)
     }
     fn as_any(&self) -> &dyn core::any::Any {
         self

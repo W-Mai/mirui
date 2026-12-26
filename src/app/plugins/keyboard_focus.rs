@@ -103,13 +103,20 @@ fn keyboard_focus_fallback(world: &mut World, key: &Key, (): ()) -> BubbleContro
         };
     }
 
-    // Optional Escape blur.
+    // Optional Escape blur — defer to open dismissible popovers first so Escape
+    // dismisses the topmost popover before blurring keyboard focus.
     if config.escape_blur
         && !mods.control
         && !mods.alt
         && !mods.meta
         && (key.code == KEY_ESCAPE || key.physical == Some(PhysicalKey::Escape))
     {
+        if world
+            .resource::<crate::ui::widgets::popover::PopoverRuntime>()
+            .is_some_and(|rt| (rt.0.has_escape_dismissible)(world))
+        {
+            return BubbleControl::Allow;
+        }
         let had_focus = world
             .resource::<FocusState>()
             .and_then(|state| state.focused)

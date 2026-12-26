@@ -40,8 +40,10 @@ pub fn set_stack_path<R: Clone + 'static>(
     entity: Entity,
     path: Option<super::path::NavigationPathHandle<R>>,
 ) {
-    if let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
-        && !same_path::<R>(stack.path.as_ref(), path.as_ref())
+    if world
+        .get::<NavigationStack<R>>(entity)
+        .is_some_and(|stack| !same_path::<R>(stack.path.as_ref(), path.as_ref()))
+        && let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
     {
         stack.path = path;
         world.invalidate(entity);
@@ -56,8 +58,10 @@ pub fn set_stack_transition<R: Clone + 'static>(
     entity: Entity,
     transition: PageTransition,
 ) {
-    if let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
-        && stack.transition != transition
+    if world
+        .get::<NavigationStack<R>>(entity)
+        .is_some_and(|stack| stack.transition != transition)
+        && let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
     {
         stack.transition = transition;
         world.invalidate(entity);

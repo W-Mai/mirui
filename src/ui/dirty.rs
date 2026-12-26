@@ -337,11 +337,13 @@ impl World {
                 && (self.has::<crate::input::event::scroll::ScrollOffset>(node)
                     || style.is_some_and(|style| style.clip_children))
             {
-                let bw = style.map_or(Fixed::ZERO, super::Style::border_inset);
                 let clip = super::geometry::widget_render_geometry(self, node).and_then(
                     |(anc_rect, anc_affine, anc_projective)| {
+                        let viewport_rect = super::widgets::scrollbar::scroll_viewport_rect(
+                            self, node, anc_rect, style,
+                        );
                         super::geometry::transformed_clip_bounds(
-                            anc_rect.inset_uniform(bw),
+                            viewport_rect,
                             anc_affine,
                             anc_projective,
                         )

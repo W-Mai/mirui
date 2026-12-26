@@ -88,6 +88,7 @@ fixture! {
                     ScrollConfig {
                         direction: ScrollAxis::Both,
                         elastic: false,
+                        keyboard: true,
                         content_height: Fixed::ONE,
                         content_width: Fixed::ONE,
                         transition: Some(SNAPPY),
@@ -350,7 +351,9 @@ mod extension_fixture {
                         },
                         ExtTag,
                     ]
-                    View (id: "implicit") [ExtTag]
+                    View (id: "implicit") [
+                        ExtTag,
+                    ]
                     View (id: "plain")
                 }
             }
@@ -411,7 +414,11 @@ mod forward_fixture {
 
         #[compose]
         fn badge(source: Entity) -> Entity {
-            ui! { View (id: "badge") [ MirrorOf::new(source) ] }
+            ui! {
+                View (id: "badge") [
+                    MirrorOf::new(source),
+                ]
+            }
         }
 
         #[compose(export)]
@@ -423,7 +430,9 @@ mod forward_fixture {
                         DropShadow::new(id(card)).with_opacity(opacity as u8),
                     ]
                     Column (id: "group") {
-                        View (id: "inner") [ DropGlow::new(id("late")) ]
+                        View (id: "inner") [
+                            DropGlow::new(id("late")),
+                        ]
                         View (id: "late")
                     }
                     View (id: "card")

@@ -771,7 +771,12 @@ mod catalog {
             Switch,
             TabContent,
             LazyList,
+            Table,
+            TreeNavigation,
+            ListSelection,
             FollowBounds,
+            Popover,
+            SplitPane,
             crate::input::event::scroll::ScrollOffset,
             MirrorOf,
             TemporalMix,
@@ -779,7 +784,12 @@ mod catalog {
             DropShadow,
             DropGlow,
             Icon,
-            Canvas
+            Canvas,
+            Scrollbar,
+            Divider,
+            Spinner,
+            TreeGuides,
+            HelpBar
         );
         let mut actual = names(&app.world);
         let full = ViewRegistry::with_builtins();
@@ -787,7 +797,7 @@ mod catalog {
         expected.sort();
         actual.sort();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 24);
+        assert_eq!(actual.len(), 34);
     }
 }
 

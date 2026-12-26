@@ -86,6 +86,9 @@ fn count_potential_targets(world: &World, entity: Entity) -> usize {
         return 0;
     }
     let mut count = usize::from(hit_flags(world, entity) != 0);
+    count = count.saturating_add(crate::ui::widgets::scrollbar::potential_extra_targets(
+        world, entity,
+    ));
     if let Some(children) = world.get::<crate::ui::Children>(entity) {
         for &child in &children.0 {
             count = count.saturating_add(count_potential_targets(world, child));
@@ -319,13 +322,11 @@ fn collect_geometry(
     let style = world.get::<crate::ui::Style>(entity);
     let child_scroll = offset.map_or(scroll, |offset| (scroll.0 + offset.x, scroll.1 + offset.y));
     let child_clip = if offset.is_some() || style.is_some_and(|style| style.clip_children) {
-        let bw = style.map_or(Fixed::ZERO, crate::ui::Style::border_inset);
-        let bounds = crate::ui::geometry::transformed_clip_bounds(
-            rect.inset_uniform(bw),
-            effective_2d,
-            effective_3d,
-        )
-        .unwrap_or(Rect::ZERO);
+        let viewport_rect =
+            crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
+        let bounds =
+            crate::ui::geometry::transformed_clip_bounds(viewport_rect, effective_2d, effective_3d)
+                .unwrap_or(Rect::ZERO);
         intersect_clip(scroll_clip, bounds)
     } else {
         scroll_clip
@@ -345,6 +346,46 @@ fn collect_geometry(
             writer,
             subtree_end,
         );
+    }
+
+    // Pinned table headers and overlay scrollbars paint after children; record their
+    // interactive rects after children so clicking a sticky header or floating thumb
+    // beats scrolled child rows.
+    if flags & HIT_INTERACTIVE != 0 {
+        let mut record_overlay_rect = |overlay: Rect| {
+            let shape = if effective_3d.is_identity() {
+                if effective_2d.is_identity() {
+                    Some(HitShape::Rect(overlay))
+                } else {
+                    effective_2d
+                        .inverse()
+                        .map(|inverse| HitShape::TransformedRect {
+                            rect: overlay,
+                            inverse,
+                        })
+                }
+            } else {
+                effective_3d.apply_rect(overlay).map(HitShape::Quad)
+            };
+            if let Some(shape) = shape {
+                writer.record(HitGeometry {
+                    entity,
+                    shape,
+                    scroll_clip,
+                    flags: HIT_INTERACTIVE,
+                });
+            }
+        };
+        if let Some(header) = crate::ui::widgets::table::header_hit_rect(world, entity, rect, style)
+        {
+            record_overlay_rect(header);
+        }
+        for track in crate::ui::widgets::scrollbar::overlay_hit_rects(world, entity, rect, style)
+            .into_iter()
+            .flatten()
+        {
+            record_overlay_rect(track);
+        }
     }
 }
 

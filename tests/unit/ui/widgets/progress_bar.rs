@@ -95,4 +95,84 @@ fn bare_builder_does_not_require_notification_storage() {
     );
     assert_eq!(world.get::<ProgressBar>(entity).unwrap().value, Fixed::ONE);
     assert_eq!(crate::ui::delivery::flush(&mut world).unwrap(), 0);
+
+    // Dragging further past clamped max (`1.0`) must not mark VisualDirty again.
+    world.remove::<VisualDirty>(entity);
+    assert!(
+        crate::input::event::view_input::invoke_gesture(
+            view(),
+            &mut world,
+            entity,
+            &GestureEvent::DragMove {
+                x: 180.into(),
+                y: Fixed::ZERO,
+                dx: 30.into(),
+                dy: Fixed::ZERO,
+                target: entity,
+            }
+        )
+        .unwrap()
+    );
+    assert!(
+        !world.has::<VisualDirty>(entity),
+        "clamped no-op ProgressBar drag must not spuriously invalidate visual state"
+    );
+}
+
+#[test]
+fn resolve_registered_honors_loaders_and_font_size_native_stops_inheritance() {
+    use crate::core::cache::MaxSize;
+    use crate::core::resource::{LoadError, ResourceManager};
+    use crate::render::font::{Font, FontManager, FontToken};
+    use crate::ui::{FontSize, Parent, Style};
+
+    let mut fallback = (*crate::render::font::default_font_manager().fallback_value()).clone();
+    fallback.size = 8;
+    let mut loaded = fallback.clone();
+    loaded.size = 24;
+    let fonts: FontManager = ResourceManager::new(MaxSize::Count(8), fallback);
+    let loaded_clone = loaded.clone();
+    fonts.add_loader(move |token: &str| -> Result<Font, LoadError> {
+        if token == FontToken::Default.cache_key() {
+            Ok(loaded_clone.clone())
+        } else {
+            Err(LoadError::NotMine)
+        }
+    });
+    let resolved = fonts
+        .resolve_registered(FontToken::Default.cache_key())
+        .expect("resolve_registered must resolve tokens served by add_loader");
+    assert_eq!(resolved.size, 24);
+
+    // Parent has FontSize::Pixels(16), child sets FontSize::Native -> child must resolve
+    // native font metrics (24px), NOT inherit ancestor's 16px!
+    let mut world = World::new();
+    let parent = world.spawn_empty();
+    let child = world.spawn_empty();
+    world.insert(
+        parent,
+        Style {
+            font_size: FontSize::Pixels(16),
+            ..Style::default()
+        },
+    );
+    world.insert(
+        child,
+        Style {
+            font_size: FontSize::Native,
+            ..Style::default()
+        },
+    );
+    world.insert(child, Parent(parent));
+    let lh = super::super::cell_helpers::resolve_inherited_event_line_height(
+        child,
+        &|e| world.get::<Parent>(e).map(|p| p.0),
+        &|e| world.get::<Style>(e),
+        Some(&fonts),
+    );
+    assert_eq!(
+        lh,
+        loaded.metrics(24).line_height.max(Fixed::ONE),
+        "FontSize::Native must stop FontSize::Pixels inheritance"
+    );
 }

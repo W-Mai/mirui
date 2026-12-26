@@ -687,8 +687,9 @@ impl TexturePlan {
             let style = world.get::<Style>(entity);
             let clips = scroll.is_some() || style.is_some_and(|s| s.clip_children);
             let child_clip = if clips {
-                let bw = style.map_or(Fixed::ZERO, Style::border_inset);
-                let area = transformed_clip_bounds(rect.inset_uniform(bw), affine, projective)
+                let viewport_rect =
+                    crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
+                let area = transformed_clip_bounds(viewport_rect, affine, projective)
                     .unwrap_or(Rect::ZERO);
                 Some(geometry_clip(area, clip)?.unwrap_or(Rect::ZERO))
             } else {

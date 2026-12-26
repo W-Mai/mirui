@@ -140,7 +140,7 @@ fn mirui_events_carry_routes_and_unique_names() {
         .expect("ListItem model");
     assert!(!list_item.adoptable());
     let methods: Vec<&str> = list_item.methods.iter().map(|m| m.name).collect();
-    assert_eq!(methods, vec!["index", "id"]);
+    assert_eq!(methods, vec!["index", "id", "is_active", "is_selected"]);
 }
 #[test]
 fn navigation_path_and_stack_are_described_and_run_through_thunks() {

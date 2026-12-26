@@ -1032,8 +1032,9 @@ fn enter_node_content(
     let clips_children =
         !node.is_leaf() && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
     let child_clip = if clips_children {
-        let bw = style.map_or(Fixed::ZERO, Style::border_inset);
-        child_clip_bounds(&shifted_rect.inset_uniform(bw), tf, tf_3d, clip)
+        let viewport_rect =
+            ui::widgets::scrollbar::scroll_viewport_rect(world, entity, shifted_rect, style);
+        child_clip_bounds(&viewport_rect, tf, tf_3d, clip)
     } else {
         *clip
     };
@@ -1853,9 +1854,9 @@ pub(super) fn draw_output_subtree(
                 (offset_x + scroll.x, offset_y + scroll.y)
             });
             let child_clip = if scroll.is_some() || style.is_some_and(|s| s.clip_children) {
-                let bw = style.map_or(Fixed::ZERO, Style::border_inset);
-                clip.intersect(&entity_rect.inset_uniform(bw))
-                    .unwrap_or(Rect::ZERO)
+                let viewport_rect =
+                    ui::widgets::scrollbar::scroll_viewport_rect(world, entity, entity_rect, style);
+                clip.intersect(&viewport_rect).unwrap_or(Rect::ZERO)
             } else {
                 clip
             };

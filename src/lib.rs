@@ -443,7 +443,16 @@ pub mod prelude {
     pub use crate::ui::theme::{
         ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource, ThemedColor,
     };
-    pub use crate::ui::widgets::{HelpBar, HelpHint};
+    pub use crate::ui::widgets::{
+        AnchorTarget, ColumnWidth, CreateRow, DismissPolicy, DismissReason, Divider,
+        DividerOrientation, HelpBar, HelpHint, ListActivated, ListActiveChanged, ListKey,
+        ListSelection, ListSelectionChanged, ListSelectionSelectors, PickerFilter, Placement,
+        Popover, PopoverDismissed, PopoverSelectors, Scrollbar, ScrollbarAxes, ScrollbarAxis,
+        ScrollbarPlacement, ScrollbarVisibility, SelectionMode, SortChanged, Spinner,
+        SplitDirection, SplitPane, SplitRatioChanged, Table, TableColumn, TableSort, ToastQueue,
+        ToastTone, TreeCollapseRequested, TreeExpandRequested, TreeGuides, TreeNavigation,
+        TreeNavigationSelectors, TreeNodeId, TreeProjection, TreeRow, TreeSource,
+    };
     pub use crate::ui::{
         ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Outline, Prop,
         RespectSafeArea, SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,

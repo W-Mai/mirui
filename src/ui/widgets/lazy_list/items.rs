@@ -101,7 +101,7 @@ impl<T: Collection> CollectionSource for T {
 }
 
 #[derive(Debug)]
-pub(super) enum SourceError {
+pub(crate) enum SourceError {
     Owner(ModelOwnerError),
     IndexRange,
 }
@@ -153,7 +153,7 @@ impl PartialEq for ListItems {
 impl Eq for ListItems {}
 
 impl ListItems {
-    pub(super) fn index(&self, id: ModelItemId) -> Option<u32> {
+    pub(crate) fn index(&self, id: ModelItemId) -> Option<u32> {
         match &self.0 {
             Source::Count(_) => None,
             Source::Collection(source) => u32::try_from(source.item_index(id)?).ok(),
@@ -170,7 +170,7 @@ impl ListItems {
         self.len() == 0
     }
 
-    pub(super) fn count(&self, world: &World) -> Result<u32, SourceError> {
+    pub(crate) fn count(&self, world: &World) -> Result<u32, SourceError> {
         if let Source::Collection(source) = &self.0 {
             source
                 .owner()
@@ -180,14 +180,14 @@ impl ListItems {
         u32::try_from(self.len()).map_err(|_| SourceError::IndexRange)
     }
 
-    pub(super) fn id(&self, index: u32) -> Option<ModelItemId> {
+    pub(crate) fn id(&self, index: u32) -> Option<ModelItemId> {
         match &self.0 {
             Source::Count(_) => None,
             Source::Collection(source) => source.item_id(index as usize),
         }
     }
 
-    pub(super) fn same_source(&self, other: &Self) -> bool {
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Source::Count(_), Source::Count(_)) => true,
             (Source::Collection(left), Source::Collection(right)) => left.same(&**right),
@@ -195,7 +195,7 @@ impl ListItems {
         }
     }
 
-    pub(super) fn subscribe(&self, world: &World, entity: Entity) -> Option<ModelSubscription> {
+    pub(crate) fn subscribe(&self, world: &World, entity: Entity) -> Option<ModelSubscription> {
         match &self.0 {
             Source::Count(_) => None,
             Source::Collection(source) => source.subscribe(world, entity),

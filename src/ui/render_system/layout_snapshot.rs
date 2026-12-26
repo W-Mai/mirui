@@ -583,13 +583,9 @@ fn refresh_layout_values(
         && !world.has::<crate::ui::widgets::StaticGlyphRun>(entity)
         && (matches!(changes.reuse_inputs, TextInputReuse::UnchangedInputs)
             || (!world.has::<ui::widgets::TextInput>(entity)
-                && !world.resource::<ViewRegistry>().is_some_and(|registry| {
-                    registry.has_font_metric_intrinsics()
-                        && registry.leaf_intrinsic_iter().any(|hook| {
-                            hook.depends_on_font_metrics
-                                && world.has_type_ref(entity, &hook.component)
-                        })
-                })))
+                && !world
+                    .resource::<ViewRegistry>()
+                    .is_some_and(|registry| registry.is_font_metric_entity(world, entity))))
     {
         return Ok(());
     }
@@ -802,9 +798,12 @@ fn has_local_resize_disqualifier(world: &World, entity: Entity) -> bool {
     world.has::<ui::HitTarget>(entity)
         || world.has::<ScrollOffset>(entity)
         || world.has::<ScrollConfig>(entity)
+        || ui::widgets::scrollbar::potential_extra_targets(world, entity) != 0
         || world.has::<crate::input::event::drag_drop::Draggable>(entity)
         || world.has::<crate::input::event::drag_drop::DropTarget>(entity)
         || world.has::<ui::widgets::FollowBounds>(entity)
+        || world.has::<ui::widgets::Popover>(entity)
+        || world.has::<ui::widgets::SplitPane>(entity)
         || world.has::<ui::widgets::transform::WidgetTransform>(entity)
         || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
         || world.has::<ui::OffscreenRender>(entity)
@@ -978,6 +977,7 @@ pub(super) fn try_update_local_leaf_geometry(
                         let parent_entity = parent.0;
                         if world.has::<ScrollOffset>(parent_entity)
                             || world.has::<ScrollConfig>(parent_entity)
+                            || world.has::<ui::widgets::SplitPane>(parent_entity)
                         {
                             return None;
                         }
@@ -1014,7 +1014,9 @@ pub(super) fn try_update_local_leaf_geometry(
             let Some(parent_entity) = world.get::<Parent>(entity).map(|p| p.0) else {
                 return Ok(false);
             };
-            if world.has::<ScrollOffset>(parent_entity) || world.has::<ScrollConfig>(parent_entity)
+            if world.has::<ScrollOffset>(parent_entity)
+                || world.has::<ScrollConfig>(parent_entity)
+                || world.has::<ui::widgets::SplitPane>(parent_entity)
             {
                 return Ok(false);
             }
@@ -1608,6 +1610,7 @@ pub(super) fn compute_layout_snapshot(
     }
     snapshot.logical_w = logical_w;
     snapshot.logical_h = logical_h;
+    snapshot.scroll_config_revision = LayoutSnapshot::scroll_revisions(world);
     snapshot.maintenance_revisions = LayoutSnapshot::maintenance_revisions(world);
     snapshot.font_inputs = font_inputs;
     snapshot.text_inputs = text_inputs;
@@ -1661,24 +1664,33 @@ pub(super) fn reconcile_layout_snapshot(
     reuse_visual_layout: bool,
 ) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
     let mut update_budget = layout_update_budget(world);
-    let mut prepared_revision = None;
+    let mut prepared_revision: Option<(u64, u64, [u64; 7])> = None;
 
     for pass in 0..=MAX_LAYOUT_BINDING_UPDATES {
         let layout_unchanged = if pass == 0 {
             reuse_visual_layout && !crate::input::event::hit_test::geometry_changes(world).0
         } else {
-            prepared_revision.is_some()
+            !world.has_pending_component_changes()
                 && prepared_revision
-                    == world.tracked_component_revision::<crate::ui::dirty::Dirty>()
+                    == Some((
+                        world.component_revision::<crate::ui::dirty::Dirty>(),
+                        world.revision_group(crate::ecs::world::RevisionGroup::Geometry),
+                        LayoutSnapshot::maintenance_revisions(world),
+                    ))
         };
-        let reuse = layout_unchanged
-            && !ui::branch::is_authored_hidden(world, root)
-            && world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
+        let reuse = if layout_unchanged && !ui::branch::is_authored_hidden(world, root) {
+            let font_inputs = FontInputs::capture(world);
+            let text_inputs = TextInputRevisions::capture(world);
+            world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
                 snapshot.matches(root, logical_w, logical_h)
                     && !snapshot.bindings_pending
                     && snapshot.scroll_config_current(world)
-                    && snapshot.font_inputs.pixel_aspect == display_pixel_aspect(world)
-            });
+                    && snapshot.font_inputs.matches(&font_inputs)
+                    && snapshot.text_inputs == text_inputs
+            })
+        } else {
+            false
+        };
         let snapshot = if reuse {
             world.take_resource_box::<LayoutSnapshot>()
         } else {
@@ -1696,8 +1708,7 @@ pub(super) fn reconcile_layout_snapshot(
 
         write_computed_rects(&snapshot.layout_tree, world);
         snapshot.prepare_geometry_plan(world);
-        prepared_revision = world.tracked_component_revision::<crate::ui::dirty::Dirty>();
-        let participated = snapshot.layout_participants.reconcile(
+        let participated = match snapshot.layout_participants.reconcile(
             world,
             &mut ui::prepared_layout::PreparedLayout {
                 tree: &mut snapshot.layout_tree,
@@ -1705,16 +1716,34 @@ pub(super) fn reconcile_layout_snapshot(
                 paths: &snapshot.paths,
                 viewport: Rect::new(0, 0, logical_w, logical_h),
             },
-        );
-        if participated == ui::property::PropertyChange::Layout {
-            prepared_revision = None;
-        }
+        ) {
+            Ok(change) => change,
+            Err(failure) => {
+                world.put_resource_box(snapshot);
+                return Err(failure);
+            }
+        };
         // A size callback can mount a subtree with its own layout bindings.
         // Recount only at the old limit. The cap applies to the whole frame.
         if pass == update_budget && pass < MAX_LAYOUT_BINDING_UPDATES {
             update_budget = layout_update_budget(world);
         }
         let invoke = pass < update_budget;
+        let pre_callback_revision = if invoke
+            && participated != ui::property::PropertyChange::Layout
+            && world.resource::<ViewRegistry>().is_some()
+        {
+            if !world.geometry_watches_registered() {
+                world.watch_component_revision::<crate::ui::dirty::Dirty>();
+            }
+            Some((
+                world.component_revision::<crate::ui::dirty::Dirty>(),
+                world.revision_group(crate::ecs::world::RevisionGroup::Geometry),
+                LayoutSnapshot::maintenance_revisions(world),
+            ))
+        } else {
+            None
+        };
         let sizes =
             match crate::input::event::runtime::capture_sizes(world, &snapshot.entities, invoke) {
                 Ok(sizes) => sizes,
@@ -1724,11 +1753,13 @@ pub(super) fn reconcile_layout_snapshot(
                 }
             };
         world.put_resource_box(snapshot);
-        let mut changed =
-            participated.changed() | ui::layout_binding::apply_layout_bindings(world, invoke);
-        if invoke {
-            changed |= ui::view::ViewRegistry::update_layout(world);
-        }
+        let bindings_changed = ui::layout_binding::apply_layout_bindings(world, invoke);
+        let views_changed = if invoke {
+            ui::view::ViewRegistry::update_layout(world)
+        } else {
+            false
+        };
+        let mut changed = participated.changed() | bindings_changed | views_changed;
         if let Some(sizes) = sizes {
             changed |= sizes.changed;
             if invoke {
@@ -1745,7 +1776,13 @@ pub(super) fn reconcile_layout_snapshot(
             }
             return Ok(snapshot);
         }
+        prepared_revision = if !bindings_changed && !views_changed {
+            pre_callback_revision
+        } else {
+            None
+        };
         ui::flush_bindings(world);
+        ui::view::ViewRegistry::invalidate_queries(world);
     }
     Ok(None)
 }

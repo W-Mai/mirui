@@ -29,7 +29,11 @@ pub(crate) trait LayoutParticipant: 'static {
     fn has_geometry(&self) -> bool;
     fn needs_geometry(&self, entity: Entity) -> bool;
     fn invalidate(&mut self);
-    fn reconcile(&mut self, world: &mut World, layout: &mut PreparedLayout<'_>) -> PropertyChange;
+    fn reconcile(
+        &mut self,
+        world: &mut World,
+        layout: &mut PreparedLayout<'_>,
+    ) -> Result<PropertyChange, crate::ui::render_system::TextLayoutFailure>;
     #[cfg(test)]
     fn as_any(&self) -> &dyn core::any::Any;
 }
@@ -159,12 +163,12 @@ impl LayoutParticipants {
         &mut self,
         world: &mut World,
         layout: &mut PreparedLayout<'_>,
-    ) -> PropertyChange {
-        self.entries
-            .iter_mut()
-            .fold(PropertyChange::Unchanged, |change, entry| {
-                change.merge(entry.state.reconcile(world, layout))
-            })
+    ) -> Result<PropertyChange, crate::ui::render_system::TextLayoutFailure> {
+        let mut change = PropertyChange::Unchanged;
+        for entry in &mut self.entries {
+            change = change.merge(entry.state.reconcile(world, layout)?);
+        }
+        Ok(change)
     }
     #[cfg(test)]
     pub(crate) fn state<P: LayoutParticipant>(&self) -> Option<&P> {

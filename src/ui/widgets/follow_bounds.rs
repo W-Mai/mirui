@@ -254,15 +254,19 @@ impl LayoutParticipant for FollowPlan {
     fn invalidate(&mut self) {
         FollowPlan::invalidate(self);
     }
-    fn reconcile(&mut self, world: &mut World, layout: &mut PreparedLayout<'_>) -> PropertyChange {
-        reconcile(
+    fn reconcile(
+        &mut self,
+        world: &mut World,
+        layout: &mut PreparedLayout<'_>,
+    ) -> Result<PropertyChange, crate::ui::render_system::TextLayoutFailure> {
+        Ok(reconcile(
             world,
             layout.tree,
             layout.entities,
             layout.paths,
             self,
             layout.viewport,
-        )
+        ))
     }
     #[cfg(test)]
     fn as_any(&self) -> &dyn core::any::Any {

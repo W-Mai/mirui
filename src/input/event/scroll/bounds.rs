@@ -47,13 +47,10 @@ pub struct ScrollBounds {
 impl crate::ecs::Component for ScrollBounds {}
 
 pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBounds> {
-    let bw = world
-        .get::<crate::ui::Style>(entity)
-        .map_or(Fixed::ZERO, crate::ui::Style::border_inset);
-    let viewport = world
-        .get::<crate::ui::ComputedRect>(entity)?
-        .0
-        .inset_uniform(bw);
+    let style = world.get::<crate::ui::Style>(entity);
+    let rect = world.get::<crate::ui::ComputedRect>(entity)?.0;
+    let mut viewport =
+        crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
     let mut content_width = viewport.w;
     let mut content_height = viewport.h;
     if let Some(children) = world.get::<crate::ui::Children>(entity) {
@@ -81,6 +78,13 @@ pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBound
             content_height = extent;
             content_width = viewport.w;
         }
+    }
+    if let Some((body_h, table_w, table_h)) =
+        crate::ui::widgets::table::scroll_metrics(world, entity, viewport)
+    {
+        viewport.h = body_h;
+        content_width = table_w;
+        content_height = table_h;
     }
     Some(ScrollBounds {
         viewport_width: viewport.w,

@@ -11,8 +11,6 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("ColorFlash", "Gallery color flash animation."),
     ("ComputedRect", "Resolved layout geometry."),
     ("Diamond", "Gallery diamond demo widget."),
-    ("Draggable", "Native drag-and-drop source component."),
-    ("DropTarget", "Native drag-and-drop destination component."),
     (
         "EntityPresence",
         "Runtime presence transition configuration.",
@@ -37,9 +35,16 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("PanelTarget", "Gallery panel animation target."),
     ("Parent", "ECS widget topology."),
     ("RenderShowcase", "Gallery render showcase widget."),
+    (
+        "ResolvedColumns",
+        "Resolved column widths managed by Table.",
+    ),
     ("ScrollBounds", "Resolved scroll geometry."),
+    (
+        "ScrollbarState",
+        "Runtime hover and drag state managed by Scrollbar.",
+    ),
     ("Shapes", "Gallery vector shapes widget."),
-    ("Spinner", "Gallery spinner animation."),
     ("SpringBall", "Gallery spring animation state."),
     ("StaticGlyphRun", "Native pre-shaped glyph data."),
     ("StrokeStyles", "Gallery stroke rules demo widget."),
@@ -65,10 +70,6 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("CopySelection", "Host clipboard copy request."),
     ("CutSelection", "Host clipboard cut request."),
     ("DragCancelled", "ProgressBar-specific drag notification."),
-    ("DragEnter", "Native drag-and-drop enter notification."),
-    ("DragLeave", "Native drag-and-drop leave notification."),
-    ("DragOver", "Native drag-and-drop hover notification."),
-    ("Dropped", "Native drag-and-drop completion notification."),
     ("HostFocusChanged", "Host window focus notification."),
     (
         "HostInteraction",
@@ -210,6 +211,10 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
     ),
     (
         "TextInputLines",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
+        "TextInputMaxRows",
         "A TextInput style field applied when a dynamic module builds the widget.",
     ),
     (

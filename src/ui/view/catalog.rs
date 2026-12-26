@@ -24,7 +24,12 @@ macro_rules! catalog {
         $visit!(switch::view_declaration().using(switch::view));
         $visit!(tab_pages::view_declaration(), TabBar);
         $visit!(lazy_list::view_declaration().using(lazy_list::view));
+        $visit!(table::view_declaration().using(table::view));
+        $visit!(tree_view::nav_view_declaration());
+        $visit!(list_selection::view_declaration());
         $visit!(follow_bounds::view_declaration().using(follow_bounds::view));
+        $visit!(popover::view_declaration().using(popover::view));
+        $visit!(split_pane::view_declaration().using(split_pane::view));
         $visit!(scroll::view_declaration().using(scroll::view));
         $visit!(mirror::view_declaration().using(mirror::view));
         $visit!(temporal_mix::view_declaration().using(temporal_mix::view));
@@ -33,6 +38,10 @@ macro_rules! catalog {
         $visit!(drop_shadow::glow_view_declaration().using(drop_shadow::glow_view));
         $visit!(icon::view_declaration().using(icon::view));
         $visit!(canvas::view_declaration());
+        $visit!(scrollbar::view_declaration().using(scrollbar::view));
+        $visit!(divider::view_declaration().using(divider::view));
+        $visit!(spinner::view_declaration().using(spinner::view));
+        $visit!(tree_view::guides_view_declaration().using(tree_view::view));
         $visit!(help_bar::view_declaration().using(help_bar::view));
     };
 }

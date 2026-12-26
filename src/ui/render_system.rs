@@ -74,6 +74,7 @@ pub use paint::{render, render_region};
 
 #[cfg(test)]
 pub(crate) use text_layout::apply_text_intrinsic;
+pub(crate) use text_layout::layout_text_subtree_snapshot;
 pub(super) use text_layout::{TEXT_LAYOUT, TextLayoutOps};
 pub use text_layout::{TextLayoutFailure, TextLayoutFailureKind, TextLayoutStage};
 #[cfg(test)]

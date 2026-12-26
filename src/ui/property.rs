@@ -381,6 +381,7 @@ pub mod prop {
     pub struct IconColor;
     pub struct IconPath;
     pub struct ImageCompositeMode;
+    pub struct ScrollbarVisibility;
 
     macro_rules! component_field_property {
         ($name:ident, $comp:ident, $field:ident, $ty:ty) => {
@@ -428,6 +429,25 @@ pub mod prop {
         composite,
         crate::render::command::CompositeMode
     );
+
+    impl Property for ScrollbarVisibility {
+        type Value = crate::ui::widgets::ScrollbarVisibility;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            use crate::ui::widgets::Scrollbar;
+            if world
+                .get::<Scrollbar>(entity)
+                .is_none_or(|bar| bar.visibility == value)
+            {
+                return PropertyChange::Unchanged;
+            }
+            let Some(bar) = world.get_mut::<Scrollbar>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            bar.visibility = value;
+            PropertyChange::Layout
+        }
+    }
 
     // Use the component's generated field for every entry point, including
     // typed commands and VM calls through the built-in property markers.
@@ -1853,11 +1873,12 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Visual)
     }
 
-    /// Writes one `TextInput` style field.
-    fn set_text_input<T: PartialEq>(
+    /// Writes one `TextInput` field with the given invalidation policy.
+    fn set_text_input_with<T: PartialEq>(
         world: &mut World,
         entity: Entity,
         value: T,
+        change: PropertyChange,
         field: fn(&mut crate::ui::widgets::TextInput) -> &mut T,
     ) -> PropertyChange {
         let Some(input) = world.get_mut::<crate::ui::widgets::TextInput>(entity) else {
@@ -1868,8 +1889,18 @@ pub mod schema_dispatch {
             return PropertyChange::Unchanged;
         }
         *slot = value;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        PropertyChange::Visual
+        super::invalidate_for_change(world, entity, change);
+        change
+    }
+
+    /// Writes one `TextInput` visual field.
+    fn set_text_input<T: PartialEq>(
+        world: &mut World,
+        entity: Entity,
+        value: T,
+        field: fn(&mut crate::ui::widgets::TextInput) -> &mut T,
+    ) -> PropertyChange {
+        set_text_input_with(world, entity, value, PropertyChange::Visual, field)
     }
 
     fn apply_text_input_lines(
@@ -1886,9 +1917,33 @@ pub mod schema_dispatch {
         let lines = crate::ui::widgets::TextInput::new()
             .with_lines(narrow_u8(raw))
             .lines;
-        Ok(set_text_input(world, entity, lines, |input| {
-            &mut input.lines
-        }))
+        Ok(set_text_input_with(
+            world,
+            entity,
+            lines,
+            PropertyChange::Layout,
+            |input| &mut input.lines,
+        ))
+    }
+
+    fn apply_text_input_max_rows(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TextInputMaxRows,
+            });
+        };
+        let max_rows = narrow_u8(raw);
+        Ok(set_text_input_with(
+            world,
+            entity,
+            max_rows,
+            PropertyChange::Layout,
+            |input| &mut input.max_rows,
+        ))
     }
 
     macro_rules! text_input_color_fn {
@@ -2055,6 +2110,26 @@ pub mod schema_dispatch {
         ))
     }
 
+    fn apply_scrollbar_visibility(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let mismatch = PropDispatchError::TypeMismatch {
+            prop: PropId::ScrollbarVisibility,
+        };
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(mismatch);
+        };
+        let vis = match raw {
+            0 => crate::ui::widgets::ScrollbarVisibility::Auto,
+            1 => crate::ui::widgets::ScrollbarVisibility::Always,
+            2 => crate::ui::widgets::ScrollbarVisibility::Hidden,
+            _ => return Err(mismatch),
+        };
+        Ok(apply_typed::<prop::ScrollbarVisibility>(world, entity, vis))
+    }
+
     fn apply_text_spans(
         _world: &mut World,
         _entity: Entity,
@@ -2131,6 +2206,7 @@ pub mod schema_dispatch {
         apply_icon_path,
         apply_image_composite_mode,
         apply_text_input_lines,
+        apply_text_input_max_rows,
         apply_text_input_placeholder_color,
         apply_text_input_cursor_color,
         apply_text_input_focus_border_color,
@@ -2138,6 +2214,7 @@ pub mod schema_dispatch {
         apply_progress_fill_color,
         apply_outline_color,
         apply_outline_width,
+        apply_scrollbar_visibility,
         apply_text_spans,
     ];
 

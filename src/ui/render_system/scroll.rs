@@ -31,13 +31,21 @@ impl PaintedScroll {
         parent: Option<Entity>,
     ) -> Option<Self> {
         let offset = *world.get::<ScrollOffset>(entity)?;
+        let style = world.get::<Style>(entity);
+        let content_area =
+            crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
         Some(Self {
             offset,
-            area: clip.map_or(rect, |clip| rect.intersect(&clip).unwrap_or(Rect::ZERO)),
+            area: clip.map_or(content_area, |clip| {
+                content_area.intersect(&clip).unwrap_or(Rect::ZERO)
+            }),
             parent,
             reusable: affine.is_identity()
                 && projective.is_identity()
-                && world.get::<Style>(entity).is_none_or(|style| {
+                && !crate::ui::widgets::scrollbar::has_nontransferable_after_children(
+                    world, entity,
+                )
+                && style.is_none_or(|style| {
                     style.border_radius == Fixed::ZERO
                         && style.border_inset() == Fixed::ZERO
                         && crate::ui::style_view::entity_overlay_width(world, entity, style)

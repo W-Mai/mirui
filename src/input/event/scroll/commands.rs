@@ -454,7 +454,11 @@ impl LayoutParticipant for ScrollPreparation {
         false
     }
     fn invalidate(&mut self) {}
-    fn reconcile(&mut self, world: &mut World, _: &mut PreparedLayout<'_>) -> PropertyChange {
+    fn reconcile(
+        &mut self,
+        world: &mut World,
+        _: &mut PreparedLayout<'_>,
+    ) -> Result<PropertyChange, crate::ui::render_system::TextLayoutFailure> {
         let mut change = PropertyChange::Unchanged;
         // Resolve inner viewports before their ancestors without retaining another work queue.
         loop {
@@ -488,7 +492,7 @@ impl LayoutParticipant for ScrollPreparation {
                 .unwrap();
             change = change.merge(execute(world, container, request));
         }
-        change.merge(animation::reconcile(world))
+        Ok(change.merge(animation::reconcile(world)))
     }
     #[cfg(test)]
     fn as_any(&self) -> &dyn core::any::Any {

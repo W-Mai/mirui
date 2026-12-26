@@ -10,12 +10,12 @@ use crate::types::{Dimension, Fixed};
 use crate::ui::dirty::Dirty;
 use crate::ui::{ComputedRect, Hidden, Style};
 
-mod geometry;
+pub(crate) mod geometry;
 pub(crate) mod item;
 pub(crate) mod items;
 use geometry::ItemGeometry;
-pub use item::ListItem;
-use item::{CellItem, ItemHandle};
+pub(crate) use item::CellItem;
+pub use item::{ItemHandle, ListItem};
 pub use items::ListItems;
 
 /// A virtual list whose cells are created on demand and retained across scrolling.
@@ -77,9 +77,9 @@ impl Event for CreateCell {
 }
 
 #[derive(Clone, Copy)]
-struct Slot {
-    entity: Entity,
-    index: Option<u32>,
+pub(crate) struct Slot {
+    pub(crate) entity: Entity,
+    pub(crate) index: Option<u32>,
 }
 struct ListBinding {
     items: ListItems,
@@ -90,6 +90,8 @@ struct ListBinding {
 pub(crate) struct ScrollItem {
     items: ListItems,
     provider: Option<ConstructionProvider<CreateCell>>,
+    table_provider: Option<ConstructionProvider<super::table::CreateRow>>,
+    is_table: bool,
     key: ScrollKey,
 }
 
@@ -100,6 +102,23 @@ enum ScrollKey {
 
 impl ScrollItem {
     pub(crate) fn from_index(world: &World, list: Entity, index: u32) -> Option<Self> {
+        if let Some(table) = world.get::<super::table::Table>(list) {
+            if index >= table.items.count(world).ok()? {
+                return None;
+            }
+            return Some(Self {
+                items: table.items.clone(),
+                provider: None,
+                table_provider: world
+                    .get::<ConstructionProvider<super::table::CreateRow>>(list)
+                    .cloned(),
+                is_table: true,
+                key: table
+                    .items
+                    .id(index)
+                    .map_or(ScrollKey::Index(index), ScrollKey::Item),
+            });
+        }
         let items = &world.get::<LazyList>(list)?.items;
         if index >= items.count(world).ok()? {
             return None;
@@ -107,6 +126,8 @@ impl ScrollItem {
         Some(Self {
             items: items.clone(),
             provider: world.get::<ConstructionProvider<CreateCell>>(list).cloned(),
+            table_provider: None,
+            is_table: false,
             key: items
                 .id(index)
                 .map_or(ScrollKey::Index(index), ScrollKey::Item),
@@ -118,6 +139,11 @@ impl ScrollItem {
         list: Entity,
         id: crate::core::model::ModelItemId,
     ) -> Option<Self> {
+        if let Some(table) = world.get::<super::table::Table>(list) {
+            table.items.count(world).ok()?;
+            let index = table.items.index(id)?;
+            return Self::from_index(world, list, index);
+        }
         let items = &world.get::<LazyList>(list)?.items;
         items.count(world).ok()?;
         let index = items.index(id)?;
@@ -125,6 +151,40 @@ impl ScrollItem {
     }
 
     pub(crate) fn rect(&self, world: &World, entity: Entity) -> Option<crate::types::Rect> {
+        if self.is_table {
+            let table = world.get::<super::table::Table>(entity)?;
+            if !self.items.same_source(&table.items)
+                || !super::table::same_row_provider(
+                    self.table_provider.as_ref(),
+                    world.get::<ConstructionProvider<super::table::CreateRow>>(entity),
+                )
+            {
+                return None;
+            }
+            let count = table.items.count(world).ok()?;
+            let index = match self.key {
+                ScrollKey::Item(id) => table.items.index(id)?,
+                ScrollKey::Index(index) if index < count => index,
+                ScrollKey::Index(_) => return None,
+            };
+            let style = world.get::<Style>(entity);
+            let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+            let lh = style.map_or(Fixed::from_int(16), |s| {
+                crate::ui::render_system::resolve_inherited_line_height(world, entity, s)
+            });
+            let row_h = table.resolved_row_height(lh);
+            let geometry = ItemGeometry::new(count, row_h)?;
+            let rect = world.get::<ComputedRect>(entity)?.0;
+            let viewport =
+                crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
+            let offset = *world.get::<ScrollOffset>(entity)?;
+            return Some(crate::types::Rect::new(
+                bw - offset.x,
+                bw + geometry.position(index) - offset.y,
+                viewport.w,
+                row_h,
+            ));
+        }
         let list = world.get::<LazyList>(entity)?;
         if !binding_matches(
             world,
@@ -142,10 +202,11 @@ impl ScrollItem {
             ScrollKey::Index(_) => return None,
         };
         let geometry = ItemGeometry::new(count, list.item_extent)?;
-        let bw = world
-            .get::<Style>(entity)
-            .map_or(Fixed::ZERO, Style::border_inset);
-        let viewport = world.get::<ComputedRect>(entity)?.0.inset_uniform(bw);
+        let style = world.get::<Style>(entity);
+        let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+        let rect = world.get::<ComputedRect>(entity)?.0;
+        let viewport =
+            crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
         let offset = *world.get::<ScrollOffset>(entity)?;
         Some(if horizontal(world, entity) {
             crate::types::Rect::new(
@@ -165,8 +226,8 @@ impl ScrollItem {
     }
 }
 #[derive(Default)]
-struct CellPool {
-    slots: Vec<Slot>,
+pub(crate) struct CellPool {
+    pub(crate) slots: Vec<Slot>,
     binding: Option<ListBinding>,
 }
 impl crate::ecs::Component for CellPool {}
@@ -348,21 +409,20 @@ fn update_list(
     let geometry = ItemGeometry::new(count, extent)
         .unwrap_or_else(|| ItemGeometry::new(0, Fixed::ONE).expect("empty geometry"));
     let is_horizontal = config.horizontal;
-    let bw = world
-        .get::<Style>(entity)
-        .map_or(Fixed::ZERO, Style::border_inset);
-    let viewport = world
+    let style = world.get::<Style>(entity);
+    let viewport_rect = world
         .get::<ComputedRect>(entity)
-        .map_or(Fixed::ZERO, |rect| {
-            let pad = rect.0.inset_uniform(bw);
-            if pad.w <= Fixed::ZERO || pad.h <= Fixed::ZERO {
-                Fixed::ZERO
-            } else if is_horizontal {
-                pad.w
-            } else {
-                pad.h
-            }
+        .map_or(crate::types::Rect::ZERO, |rect| {
+            crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect.0, style)
         });
+    let (sb_r, sb_b) = crate::ui::widgets::scrollbar::gutter_insets_for(world, entity, style);
+    let viewport = if viewport_rect.w <= Fixed::ZERO || viewport_rect.h <= Fixed::ZERO {
+        Fixed::ZERO
+    } else if is_horizontal {
+        viewport_rect.w
+    } else {
+        viewport_rect.h
+    };
     let offset = world
         .get::<ScrollOffset>(entity)
         .map_or(
@@ -414,7 +474,8 @@ fn update_list(
             break;
         };
         let id = config.items.id(index);
-        let item = CellItem::new(world, entity, index, id);
+        let (active, selected) = super::list_selection::slot_flags(world, entity, index, id);
+        let item = CellItem::new(world, entity, index, id, active, selected);
         let request = CreateCell {
             item: item.handle.clone(),
         };
@@ -490,7 +551,11 @@ fn update_list(
             changed = true;
         }
         let Some(index) = planned.next else {
-            if let Some(gate) = world.get_mut::<crate::ui::retained::RetainedEffects>(cell) {
+            if world
+                .get::<crate::ui::retained::RetainedEffects>(cell)
+                .is_some_and(|gate| gate.active)
+                && let Some(gate) = world.get_mut::<crate::ui::retained::RetainedEffects>(cell)
+            {
                 gate.active = false;
             }
             if !world.has::<Hidden>(cell) {
@@ -503,52 +568,65 @@ fn update_list(
             world.remove::<Hidden>(cell);
             changed = true;
         }
-        if let Some(gate) = world.get_mut::<crate::ui::retained::RetainedEffects>(cell) {
-            let was_active = gate.active;
+        if world
+            .get::<crate::ui::retained::RetainedEffects>(cell)
+            .is_some_and(|gate| !gate.active)
+            && let Some(gate) = world.get_mut::<crate::ui::retained::RetainedEffects>(cell)
+        {
             gate.active = true;
-            if !was_active {
-                crate::ui::retained::wake(world, cell);
+            crate::ui::retained::wake(world, cell);
+        }
+        if let Some(item) = world.get::<CellItem>(cell).map(|item| item.handle.clone()) {
+            let (active, selected) = super::list_selection::slot_flags(world, entity, index, id);
+            if rebound {
+                item.rebind(index, id);
+            }
+            if item.is_active() != active || item.is_selected() != selected {
+                item.set_selection(active, selected);
             }
         }
-        if rebound && let Some(item) = world.get::<CellItem>(cell).map(|item| item.handle.clone()) {
-            item.rebind(index, id);
-        }
         let position = geometry.position(index);
-        if let Some(style) = world.get_mut::<Style>(cell) {
-            use crate::ui::layout::Position;
-            let (x, y, width, height) = if is_horizontal {
-                (
-                    position,
-                    Fixed::ZERO,
-                    Dimension::Px(extent),
-                    Dimension::percent(100),
-                )
+        let (x, y, width, height) = if is_horizontal {
+            let cross_h = if sb_b > Fixed::ZERO {
+                Dimension::Px(viewport_rect.h)
             } else {
-                (
-                    Fixed::ZERO,
-                    position,
-                    Dimension::percent(100),
-                    Dimension::Px(extent),
-                )
+                Dimension::percent(100)
             };
-            let layout = &mut style.layout;
-            if layout.position != Position::Absolute
+            (position, Fixed::ZERO, Dimension::Px(extent), cross_h)
+        } else {
+            let cross_w = if sb_r > Fixed::ZERO {
+                Dimension::Px(viewport_rect.w)
+            } else {
+                Dimension::percent(100)
+            };
+            (Fixed::ZERO, position, cross_w, Dimension::Px(extent))
+        };
+        if world.get::<Style>(cell).is_some_and(|style| {
+            use crate::ui::layout::Position;
+            let layout = &style.layout;
+            layout.position != Position::Absolute
                 || layout.left != Dimension::Px(x)
                 || layout.top != Dimension::Px(y)
                 || layout.width != width
                 || layout.height != height
-            {
-                layout.position = Position::Absolute;
-                layout.left = Dimension::Px(x);
-                layout.top = Dimension::Px(y);
-                layout.width = width;
-                layout.height = height;
-                world.insert(cell, Dirty);
-                changed = true;
-            }
+        }) && let Some(style) = world.get_mut::<Style>(cell)
+        {
+            use crate::ui::layout::Position;
+            let layout = &mut style.layout;
+            layout.position = Position::Absolute;
+            layout.left = Dimension::Px(x);
+            layout.top = Dimension::Px(y);
+            layout.width = width;
+            layout.height = height;
+            world.insert(cell, Dirty);
+            changed = true;
         }
     }
-    if let Some(list) = world.get_mut::<LazyList>(entity) {
+    if world
+        .get::<LazyList>(entity)
+        .is_some_and(|list| list.visible_start != first)
+        && let Some(list) = world.get_mut::<LazyList>(entity)
+    {
         list.visible_start = first;
     }
     changed

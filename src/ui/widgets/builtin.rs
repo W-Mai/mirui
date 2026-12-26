@@ -163,9 +163,44 @@ pub fn spawn_canvas(world: &mut World, parent: Entity) -> Entity {
     })
 }
 
+/// Spawns a `Divider` under `parent`.
+pub fn spawn_divider(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::Divider, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Divider::default());
+    })
+}
+
+/// Spawns a `Spinner` under `parent`.
+pub fn spawn_spinner(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::Spinner, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Spinner::default());
+    })
+}
+
+/// Spawns a `SplitPane` under `parent`.
+pub fn spawn_split_pane(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::SplitPane, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::SplitPane::default());
+    })
+}
+
+/// Spawns a `Table` under `parent`.
+pub fn spawn_table(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::Table, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Table::default());
+    })
+}
+
 /// Spawns a `HelpBar` under `parent`.
 pub fn spawn_help_bar(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::HelpBar, |world, e| {
-        crate::ui::view::attach_component(world, e, crate::ui::widgets::HelpBar::new());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::HelpBar::default());
+    })
+}
+
+/// Spawns a `TreeGuides` under `parent`.
+pub fn spawn_tree_guides(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::TreeGuides, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::TreeGuides::default());
     })
 }

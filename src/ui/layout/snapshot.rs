@@ -847,6 +847,7 @@ pub(crate) struct LayoutStyleReader<'w> {
     follow_bounds: Option<(&'w SparseSet<FollowBounds>, &'w SparseSet<FollowState>)>,
     safe_area: Option<(&'w SparseSet<RespectSafeArea>, SafeAreaInsets)>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
+    scrollbar: Option<&'w crate::ui::widgets::scrollbar::ScrollbarDriver>,
 }
 
 impl<'w> LayoutStyleReader<'w> {
@@ -873,12 +874,16 @@ impl<'w> LayoutStyleReader<'w> {
             .map_or(&[][..], |registry| {
                 registry.active_layout_style_hooks(world)
             });
+        let scrollbar = world
+            .resource::<crate::ui::widgets::scrollbar::ScrollbarRuntime>()
+            .map(|rt| rt.0);
         Self {
             world,
             styles,
             follow_bounds,
             safe_area,
             view_overrides,
+            scrollbar,
         }
     }
 
@@ -915,11 +920,17 @@ impl<'w> LayoutStyleReader<'w> {
 
     #[inline]
     pub(crate) fn insets(&self, entity: Entity) -> LayoutInsets {
-        let border = self
-            .styles
-            .and_then(|s| s.get(entity))
-            .map_or(Fixed::ZERO, Style::border_inset);
-        LayoutInsets::border(border)
+        let style = self.styles.and_then(|s| s.get(entity));
+        let border = style.map_or(Fixed::ZERO, Style::border_inset);
+        let (scrollbar_right, scrollbar_bottom) = match self.scrollbar {
+            Some(driver) => (driver.gutter_insets_for)(self.world, entity, style),
+            None => (Fixed::ZERO, Fixed::ZERO),
+        };
+        LayoutInsets {
+            border,
+            scrollbar_right,
+            scrollbar_bottom,
+        }
     }
 
     #[cold]

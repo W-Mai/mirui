@@ -193,6 +193,32 @@ enchant_table! {
     Dirty => (false, false, &[]),
     FocusScope => (false, false, &[arg("trap", Bool), optional("initial", Entity)]),
     InitialFocus => (false, false, &[]),
+    Draggable => (false, false, &[arg("group", U32), arg("payload", U64)]),
+    DropTarget => (false, false, &[optional("group", U32)]),
+    Scrollbar => (
+        false,
+        false,
+        &[
+            arg("axes", Enum),
+            arg("placement", Enum),
+            arg("visibility", Enum),
+            arg("thickness", Fixed),
+            arg("min_thumb", Fixed),
+        ]
+    ),
+    ListSelection => (false, false, &[arg("mode", Enum), arg("wrap", Bool)]),
+    Popover => (
+        false,
+        false,
+        &[
+            arg("placement", Enum),
+            arg("offset", Fixed),
+            arg("flip", Bool),
+            arg("clamp", Bool),
+            arg("dismiss", Enum),
+        ]
+    ),
+    TreeNavigation => (false, false, &[]),
 }
 
 pub const fn enchant_by_id(id: u16) -> Option<&'static EnchantDesc> {

@@ -22,6 +22,10 @@ pub struct TextInput {
     /// sideways and sends `Submitted` on Return; more is a text area, which
     /// wraps, takes a line break on Return and scrolls up and down.
     pub lines: u8,
+    /// Optional upper bound for auto-growing inputs (`0` = fixed at `lines`).
+    /// When `max_rows > lines`, the input wraps and grows from `lines` up to
+    /// `max_rows` before scrolling vertically.
+    pub max_rows: u8,
 }
 
 #[mirui::native]
@@ -32,12 +36,47 @@ impl TextInput {
             cursor_color: ThemedColor::Token(ColorToken::OnSurface),
             focus_border_color: ThemedColor::Token(ColorToken::Primary),
             lines: 1,
+            max_rows: 0,
         }
     }
 
     pub fn with_lines(mut self, lines: u8) -> Self {
         self.lines = lines.max(1);
         self
+    }
+
+    pub fn with_max_rows(mut self, max_rows: u8) -> Self {
+        self.max_rows = max_rows;
+        self
+    }
+
+    /// Configure an auto-growing multiline input spanning `min_lines..=max_lines`.
+    pub fn with_auto_grow(mut self, min_lines: u8, max_lines: u8) -> Self {
+        let min_l = min_lines.max(1);
+        self.lines = min_l;
+        self.max_rows = max_lines.max(min_l);
+        self
+    }
+
+    pub const fn effective_min_lines(&self) -> u8 {
+        if self.lines < 1 { 1 } else { self.lines }
+    }
+
+    pub const fn effective_max_lines(&self) -> u8 {
+        let min_l = self.effective_min_lines();
+        if self.max_rows > min_l {
+            self.max_rows
+        } else {
+            min_l
+        }
+    }
+
+    pub const fn is_auto_grow(&self) -> bool {
+        self.effective_max_lines() > self.effective_min_lines()
+    }
+
+    pub const fn is_multiline(&self) -> bool {
+        self.effective_max_lines() > 1
     }
 
     pub fn with_placeholder_color(mut self, color: impl Into<ThemedColor>) -> Self {
@@ -157,6 +196,18 @@ impl<P, B, S> TextInputBuilder<P, B, S> {
 
     pub fn lines(mut self, lines: u8) -> Self {
         self.text_input.lines = lines.max(1);
+        self
+    }
+
+    pub fn max_rows(mut self, max_rows: u8) -> Self {
+        self.text_input.max_rows = max_rows;
+        self
+    }
+
+    pub fn auto_grow(mut self, min_lines: u8, max_lines: u8) -> Self {
+        let min_l = min_lines.max(1);
+        self.text_input.lines = min_l;
+        self.text_input.max_rows = max_lines.max(min_l);
         self
     }
 
@@ -293,7 +344,9 @@ fn text_input_render(
     let cursor_color = ti.cursor_color.resolve_in(&theme, state);
     let focus_border_color = ti.focus_border_color.resolve_in(&theme, state);
 
-    let rows = ti.lines.max(1);
+    let rows =
+        super::text_editing::geometry::visible_rows(ti, rect, paint.style(), metrics.line_height);
+    let multiline = ti.is_multiline();
     let field = Field {
         content: input_content_rect_for_line(
             rect,
@@ -302,7 +355,7 @@ fn text_input_render(
             metrics.line_height,
             metrics.line_height * i32::from(rows),
             paint.style().layout.padding,
-            if rows > 1 {
+            if multiline {
                 LineAlign::Top
             } else {
                 LineAlign::Middle
@@ -310,13 +363,14 @@ fn text_input_render(
         ),
         line_height: metrics.line_height,
         rows,
+        multiline,
     };
     let content_rect = field.content;
     let content_bounds = paint.transform().apply_rect_bbox(content_rect);
     let Some(content_clip) = paint.clip().intersect(&content_bounds) else {
         return;
     };
-    let display_empty = editing.read_display(str::is_empty);
+    let display_empty = editing.is_display_empty();
     let color = if display_empty {
         placeholder_color
     } else {
@@ -412,6 +466,7 @@ fn text_input_render(
             let caret_h = metrics.line_height.min(content_rect.h);
             let caret_x = content_rect.x + caret - scroll;
             let caret_y = content_rect.y + metrics.line_height * view.line as i32 - view.scroll_y;
+            let cell_native = metrics.line_height <= Fixed::ONE;
             let (area, opa) = match caret_cfg.shape {
                 crate::ui::text_input::CursorShape::Bar => (
                     Rect {
@@ -420,7 +475,7 @@ fn text_input_render(
                         w: Fixed::ONE,
                         h: caret_h,
                     },
-                    255,
+                    if cell_native { 96 } else { 255 },
                 ),
                 crate::ui::text_input::CursorShape::Block => (
                     Rect {
@@ -438,7 +493,7 @@ fn text_input_render(
                         w: fonts.space_advance().max(Fixed::ONE),
                         h: Fixed::ONE,
                     },
-                    255,
+                    if cell_native { 96 } else { 255 },
                 ),
                 crate::ui::text_input::CursorShape::Hidden => unreachable!(),
             };

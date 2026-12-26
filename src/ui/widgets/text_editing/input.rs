@@ -422,7 +422,7 @@ pub(super) fn key(
         None => (None, None),
     };
     // A text area has lines: Return breaks one, and the arrows and Home and End follow them.
-    let multiline = input.is_some_and(|input| input.lines > 1);
+    let multiline = input.is_some_and(TextInput::is_multiline);
     let insert_tab = editor.is_some_and(|editor| editor.tab_key() == TabKey::Insert);
     let vertical = match event.physical {
         Some(PhysicalKey::ArrowUp) if multiline => Some(Motion::Up),
@@ -559,7 +559,7 @@ fn prepare_edit<'a>(
     };
     let multiline = world
         .get::<TextInput>(node)
-        .is_some_and(|input| input.lines > 1);
+        .is_some_and(TextInput::is_multiline);
     let plan = edit.plan(input, multiline)?;
     let selection_changed = input.selection != plan.selection;
     let selection_revision = input

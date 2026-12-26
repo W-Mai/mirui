@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x3525_5506_88fb_0d3c
+        0x297a_0f88_7fe4_d092
     );
 }
 
@@ -168,7 +168,12 @@ fn vm_registers_each_builtin() {
             EventId::Toggled => &["SwitchToggled", "CheckboxToggled"],
             EventId::Submitted => &["TextEditingSubmitted"],
             EventId::TextChanged => &["TextEditingChanged"],
-            EventId::SelectionChanged => &["TabBarSelectionChanged"],
+            EventId::SelectionChanged => &["TabBarSelectionChanged", "ListSelectionChanged"],
+            EventId::ActiveChanged => &["ListActiveChanged"],
+            EventId::Activated => &["ListActivated"],
+            EventId::SortChanged => &["TableSortChanged"],
+            EventId::Dismissed => &["PopoverDismissed"],
+            EventId::RatioChanged => &["SplitPaneRatioChanged"],
             EventId::DragStarted => &["SliderDragStarted"],
             EventId::DragEnded => &["SliderDragEnded"],
             // Generic `PageView<Route>` / `NavigationStack<Route>` page factory is
@@ -426,4 +431,80 @@ fn outline_authoring_works_in_dynamic_modules() {
             width: Fixed::from_int(3),
         })
     );
+}
+
+#[test]
+fn cross_backend_widgets_compile_and_mount_in_dynamic_modules() {
+    use mirui::app::App;
+    use mirui::ui::widgets::{
+        Divider, HelpBar, Scrollbar, ScrollbarVisibility, Spinner, SplitPane, Table, TextInput,
+        TreeGuides,
+    };
+    use mirvm::{MirvmAppExt, VmRuntime};
+
+    let source = r#"
+        use mirui::core::reactive::Signal;
+        use mirui::ui::widgets::{Scrollbar, ScrollbarVisibility};
+        #[compose(export)]
+        pub fn workbench() {
+            let always = Signal::new(true);
+            ui! {
+                Column (width: 120, height: 120) {
+                    Spinner ()
+                    Divider ()
+                    SplitPane (width: 100, height: 40) {
+                        View ()
+                        View ()
+                    }
+                    Table (width: 100, height: 30)
+                    TreeGuides ()
+                    TextInput (width: 80, lines: 1, max_rows: 4)
+                    Scroll (
+                        width: 80,
+                        height: 20,
+                        scrollbar_visibility: ${
+                            if always.get() {
+                                ScrollbarVisibility::Always
+                            } else {
+                                ScrollbarVisibility::Hidden
+                            }
+                        },
+                    ) [Scrollbar::default()] {
+                        View (width: 40, height: 40)
+                    }
+                    HelpBar ()
+                }
+            }
+        }
+    "#;
+
+    let output = mircc::Compiler::new().compile_str(source).unwrap();
+    let module = mirvm::Module::from_mrvm(output.mrvm_bytes).unwrap();
+    let mut app = App::headless(160, 160);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, id, "workbench", &[]).unwrap();
+    app.render().unwrap();
+
+    let column = app.world.get::<mirui::ui::Children>(root).unwrap().0[0];
+    let kids = app
+        .world
+        .get::<mirui::ui::Children>(column)
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(kids.len(), 8);
+    assert!(app.world.has::<Spinner>(kids[0]));
+    assert!(app.world.has::<Divider>(kids[1]));
+    assert!(app.world.has::<SplitPane>(kids[2]));
+    assert!(app.world.has::<Table>(kids[3]));
+    assert!(app.world.has::<TreeGuides>(kids[4]));
+    let input = app.world.get::<TextInput>(kids[5]).unwrap();
+    assert_eq!(input.lines, 1);
+    assert_eq!(input.max_rows, 4);
+    assert_eq!(
+        app.world.get::<Scrollbar>(kids[6]).unwrap().visibility,
+        ScrollbarVisibility::Always
+    );
+    assert!(app.world.has::<HelpBar>(kids[7]));
 }

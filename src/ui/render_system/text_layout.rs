@@ -751,6 +751,48 @@ fn prepare_path_text_placements(
     Ok(())
 }
 
+pub(crate) fn layout_text_subtree_snapshot(
+    tree: &mut SnapshotTree,
+    root_idx: u32,
+    world: &mut World,
+) -> Result<bool, TextLayoutFailure> {
+    if (root_idx as usize) >= tree.nodes.len() {
+        return Ok(false);
+    }
+    const INLINE: usize = 16;
+    let mut inline = [0u32; INLINE];
+    let mut inline_len = 1usize;
+    inline[0] = root_idx;
+    let mut overflow: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    let mut intrinsic_changed = false;
+    while let Some(idx) = if let Some(v) = overflow.pop() {
+        Some(v)
+    } else if inline_len > 0 {
+        inline_len -= 1;
+        Some(inline[inline_len])
+    } else {
+        None
+    } {
+        let Some(node) = tree.get(idx) else {
+            continue;
+        };
+        let entity = node.entity;
+        let first_child = node.first_child;
+        let child_count = u32::from(node.child_count);
+        intrinsic_changed |=
+            layout_text_node(tree.node_mut(idx), world, entity, TextInputReuse::Disabled)?;
+        for child_idx in (first_child..first_child + child_count).rev() {
+            if overflow.is_empty() && inline_len < INLINE {
+                inline[inline_len] = child_idx;
+                inline_len += 1;
+            } else {
+                overflow.push(child_idx);
+            }
+        }
+    }
+    Ok(intrinsic_changed)
+}
+
 pub(super) fn layout_text_tree(
     tree: &mut SnapshotTree,
     world: &mut World,
@@ -803,6 +845,44 @@ pub(super) fn layout_text_node(
         }
     }
     prepare_input_layout(world, entity, node.rect)?;
+    if let Some(ti) = world.get::<ui::widgets::TextInput>(entity)
+        && ti.is_auto_grow()
+        && let Some(style) = world.get::<Style>(entity)
+        && LayoutStyleReader::new(world)
+            .style_from(entity, &style.layout)
+            .height
+            == crate::types::Dimension::Auto
+        && let Some(handle) = world
+            .get::<ui::widgets::text_editing::geometry::TextEditingLayoutHandle>(entity)
+            .map(|h| h.0)
+        && let Some(outputs) = world.resource::<Outputs<TextGeometry>>()
+        && let Some(layout) = outputs.storage().layouts.get(handle)
+    {
+        let actual_lines = layout.lines().len().max(1).min(usize::from(u8::MAX)) as u8;
+        let desired_rows = actual_lines.clamp(ti.effective_min_lines(), ti.effective_max_lines());
+        let typography = ui::Typography::inherited(world, entity, style);
+        if let Some(font) =
+            crate::render::font::resolve_or_default(world, typography.font_stack.primary())
+        {
+            let ppem = font.ppem_for(typography.font_size);
+            let line_height = font.metrics(ppem).line_height;
+            let auto_pad = ui::widgets::text_editing::geometry::auto_height_padding(line_height);
+            let pad = |side: crate::types::Dimension| match side {
+                crate::types::Dimension::Px(value) => value.max(Fixed::ZERO),
+                crate::types::Dimension::Em(em) => (em * line_height).max(Fixed::ZERO),
+                _ => auto_pad,
+            };
+            let bw2 = style.border_inset() * Fixed::from_int(2);
+            let desired_h = line_height * i32::from(desired_rows)
+                + pad(style.layout.padding.top)
+                + pad(style.layout.padding.bottom)
+                + bw2;
+            if node.intrinsic_height() != Some(desired_h) {
+                node.set_intrinsic_height(desired_h);
+                intrinsic_changed = true;
+            }
+        }
+    }
     Ok(intrinsic_changed)
 }
 

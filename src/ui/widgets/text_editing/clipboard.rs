@@ -103,7 +103,9 @@ pub(super) fn paste(
         return Err(ClipboardError::Unavailable);
     }
     let text = paste_text(event)?;
-    let multiline = inputs.get(node).is_some_and(|input| input.lines > 1);
+    let multiline = inputs
+        .get(node)
+        .is_some_and(crate::ui::widgets::TextInput::is_multiline);
     super::input::validate_replacement(editor, text, multiline).map_err(|error| match error {
         super::TextEditError::Capacity { .. } | super::TextEditError::ReserveFailed { .. } => {
             ClipboardError::Capacity

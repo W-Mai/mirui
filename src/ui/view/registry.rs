@@ -24,6 +24,7 @@ pub struct ViewRegistry {
     after_children_paint_order: Vec<usize>,
     leaf_intrinsics: Vec<LeafIntrinsicHook>,
     layout_style_overrides: Vec<LayoutStyleHook>,
+    font_metric_components: Vec<ComponentKey>,
     has_font_metric_intrinsics: bool,
     /// Moves each time a paint hook is added or removed, so a cache keyed
     /// by paint position can tell the order changed though its length did
@@ -220,14 +221,28 @@ impl ViewRegistry {
         });
     }
 
+    fn is_derived_layout_handle(key: ComponentKey) -> bool {
+        key == ComponentKey::of::<crate::text::TextLayoutHandle>()
+            || key
+                == ComponentKey::of::<
+                    crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle,
+                >()
+    }
+
     fn invalidate_pending_queries(&self, world: &mut World) {
         world.drain_query_dependency_changes(|world, changed, cause| {
+            let visual_only = cause == crate::ecs::world::QueryDependencyCause::Component
+                && Self::is_derived_layout_handle(changed);
             for view in &self.views {
                 if (cause == crate::ecs::world::QueryDependencyCause::Source
                     || view.definition.query_scope.get() != QueryScope::Local)
                     && view.definition.query_dependencies.contains(changed)
                 {
-                    Self::invalidate_instances(world, view);
+                    if visual_only {
+                        Self::invalidate_instances_visual(world, view);
+                    } else {
+                        Self::invalidate_instances(world, view);
+                    }
                 }
             }
         });
@@ -238,6 +253,14 @@ impl ViewRegistry {
             world.for_each_stable_type(type_id, |world, entity| match view.invalidation() {
                 ViewInvalidation::Visual => world.invalidate_visual(entity),
                 ViewInvalidation::Layout => world.invalidate(entity),
+            });
+        }
+    }
+
+    fn invalidate_instances_visual(world: &mut World, view: &View) {
+        if let Some(type_id) = view.component_filter() {
+            world.for_each_stable_type(type_id, |world, entity| {
+                world.invalidate_visual(entity);
             });
         }
     }
@@ -287,14 +310,26 @@ impl ViewRegistry {
                         .component_filter_ref()
                         .is_some_and(|kind| world.has_type_ref(change.entity, kind))
                 {
-                    match view.invalidation() {
+                    let invalidation = if Self::is_derived_layout_handle(change.key) {
+                        ViewInvalidation::Visual
+                    } else {
+                        view.invalidation()
+                    };
+                    match invalidation {
                         ViewInvalidation::Visual => world.invalidate_visual(change.entity),
                         ViewInvalidation::Layout => world.invalidate(change.entity),
                     }
                 }
                 continue;
             }
-            let invalidation = Self::invalidation_for_change(view, change);
+            let invalidation = if view.definition.component_layout_invalidation {
+                if !ui::branch::is_hidden_in_tree(world, change.entity) {
+                    world.bump_revision_group(crate::ecs::world::RevisionGroup::Geometry);
+                }
+                ViewInvalidation::Layout
+            } else {
+                Self::invalidation_for_change(view, change)
+            };
             if let Some(relations) = relations.as_deref_mut() {
                 if world.is_alive(change.entity) && world.has_type(change.entity, change.key) {
                     for (slot, dependency) in view.definition.output_dependencies.iter().enumerate()
@@ -452,6 +487,13 @@ impl ViewRegistry {
             self.layout_style_overrides
                 .push(LayoutStyleHook { component, apply });
         }
+        if view.definition.font_metric_layout {
+            let component = view
+                .component_filter()
+                .expect("View with font_metric_layout requires a component filter");
+            self.font_metric_components.push(component);
+            self.has_font_metric_intrinsics = true;
+        }
         if view.measurement().is_some() || !view.definition.output_dependencies.is_empty() {
             self.has_output_views = true;
         }
@@ -525,6 +567,7 @@ impl ViewRegistry {
                         && definition.layout_update.is_none()
                         && definition.leaf_intrinsic.is_none()
                         && definition.layout_style.is_none()
+                        && !definition.font_metric_layout
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
                         && definition.output_dependencies.is_empty(),
@@ -550,9 +593,6 @@ impl ViewRegistry {
                         *at -= 1;
                     }
                 }
-                if registry.paint_order.len() != painted {
-                    registry.paint_revision = registry.paint_revision.wrapping_add(1);
-                }
                 let after_painted = registry.after_children_paint_order.len();
                 registry.after_children_paint_order.retain(|&at| at != index);
                 for at in &mut registry.after_children_paint_order {
@@ -560,7 +600,9 @@ impl ViewRegistry {
                         *at -= 1;
                     }
                 }
-                if registry.after_children_paint_order.len() != after_painted {
+                if registry.paint_order.len() != painted
+                    || registry.after_children_paint_order.len() != after_painted
+                {
                     registry.paint_revision = registry.paint_revision.wrapping_add(1);
                 }
                 Self::invalidate_instances(world, &view);
@@ -686,11 +728,6 @@ impl ViewRegistry {
         !self.leaf_intrinsics.is_empty()
     }
 
-    #[inline]
-    pub(crate) fn has_font_metric_intrinsics(&self) -> bool {
-        self.has_font_metric_intrinsics
-    }
-
     pub(crate) fn has_leaf_intrinsic_for(&self, world: &World, entity: Entity) -> bool {
         self.leaf_intrinsics
             .iter()
@@ -699,9 +736,22 @@ impl ViewRegistry {
 
     pub(crate) fn has_font_metric_leaf_in(&self, world: &World) -> bool {
         self.has_font_metric_intrinsics
-            && self.leaf_intrinsics.iter().any(|hook| {
+            && (self.leaf_intrinsics.iter().any(|hook| {
                 hook.depends_on_font_metrics && world.has_any_by_key_ref(&hook.component)
-            })
+            }) || self
+                .font_metric_components
+                .iter()
+                .any(|component| world.has_any_by_key_ref(component)))
+    }
+
+    pub(crate) fn is_font_metric_entity(&self, world: &World, entity: Entity) -> bool {
+        self.has_font_metric_intrinsics
+            && (self.leaf_intrinsics.iter().any(|hook| {
+                hook.depends_on_font_metrics && world.has_type_ref(entity, &hook.component)
+            }) || self
+                .font_metric_components
+                .iter()
+                .any(|component| world.has_type_ref(entity, component)))
     }
 
     #[inline]

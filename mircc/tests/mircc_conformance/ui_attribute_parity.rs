@@ -304,6 +304,7 @@ fn every_component_style_field_reaches_its_component() {
         for field in widget.component_style_fields {
             let (value, read): (&str, fn(&TextInput) -> String) = match (widget.name, *field) {
                 ("TextInput", "lines") => ("7", |input| input.lines.to_string()),
+                ("TextInput", "max_rows") => ("5", |input| input.max_rows.to_string()),
                 ("TextInput", "placeholder_color") => ("Color::rgb(1, 2, 3)", |input| {
                     format!("{:?}", input.placeholder_color)
                 }),

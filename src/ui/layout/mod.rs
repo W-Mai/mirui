@@ -11,10 +11,10 @@ pub(crate) use node::LayoutFlags;
 pub use node::{
     AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutNode, LayoutStyle, Padding, Position,
 };
-pub(crate) use snapshot::{
-    LayoutInsets, LayoutStyleReader, ParkedArena, ParkedRoot, SnapshotNode, SnapshotTree,
-    StyleLookup, hash_layout_style_with_insets,
-};
 #[cfg(any(test, kani))]
-pub(crate) use snapshot::{ResolvedStyle, hash_layout_style};
+pub(crate) use snapshot::hash_layout_style;
+pub(crate) use snapshot::{
+    LayoutInsets, LayoutStyleReader, ParkedArena, ParkedRoot, ResolvedStyle, SnapshotNode,
+    SnapshotTree, StyleLookup, hash_layout_style_with_insets,
+};
 pub(crate) use snapshot_flex::{compute_snapshot_layout, compute_snapshot_subtree};

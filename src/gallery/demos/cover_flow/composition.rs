@@ -40,6 +40,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             ScrollConfig {
                 direction: ScrollAxis::Horizontal,
                 elastic: true,
+                keyboard: true,
                 content_width: Fixed::from_int(content_width),
                 content_height: Fixed::ZERO,
                 transition: None,

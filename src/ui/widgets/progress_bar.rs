@@ -137,10 +137,19 @@ fn progress_bar_render(pb: component!(), theme: res!(crate::ui::Theme), paint: p
     }
 }
 
-fn set_progress(bar: &mut ProgressBar, rect: Rect, x: Fixed) -> Option<ValueChanged> {
-    let new = ((x - rect.x) / rect.w).clamp(Fixed::ZERO, Fixed::ONE);
+fn compute_progress(
+    bar: &ProgressBar,
+    rect: Rect,
+    x: Fixed,
+    cell_native: bool,
+) -> Option<ValueChanged> {
+    let denom = if cell_native && rect.w > Fixed::ONE {
+        rect.w - Fixed::ONE
+    } else {
+        rect.w
+    };
+    let new = ((x - rect.x) / denom).clamp(Fixed::ZERO, Fixed::ONE);
     let old = bar.value;
-    bar.value = new;
     (old != new).then_some(ValueChanged { old, new })
 }
 
@@ -149,6 +158,9 @@ fn progress_tap(
     node: entity!(),
     input: event!(Tap),
     bars: query!(mut ProgressBar, ComputedRect, optional crate::ui::Style),
+    parents: query!(crate::ui::Parent),
+    styles: query!(crate::ui::Style),
+    fonts: res!(optional crate::render::font::FontManager),
     commands: commands!(),
 ) -> bool {
     let Some((mut bar, rect, style)) = bars.get(node) else {
@@ -160,7 +172,14 @@ fn progress_tap(
     if pad.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(&mut bar, pad, input.x) {
+    let cell_native = super::cell_helpers::resolve_inherited_event_line_height(
+        node,
+        &|e| parents.get(e).map(|p| p.0),
+        &|e| styles.get(e),
+        fonts.as_deref(),
+    ) <= Fixed::ONE;
+    if let Some(change) = compute_progress(&bar, pad, input.x, cell_native) {
+        bar.value = change.new;
         commands.emit(node, change);
     }
     true
@@ -171,6 +190,9 @@ fn progress_drag(
     node: entity!(),
     input: event!(DragMove),
     bars: query!(mut ProgressBar, ComputedRect, optional crate::ui::Style),
+    parents: query!(crate::ui::Parent),
+    styles: query!(crate::ui::Style),
+    fonts: res!(optional crate::render::font::FontManager),
     commands: commands!(),
 ) -> bool {
     let Some((mut bar, rect, style)) = bars.get(node) else {
@@ -182,7 +204,14 @@ fn progress_drag(
     if pad.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(&mut bar, pad, input.x) {
+    let cell_native = super::cell_helpers::resolve_inherited_event_line_height(
+        node,
+        &|e| parents.get(e).map(|p| p.0),
+        &|e| styles.get(e),
+        fonts.as_deref(),
+    ) <= Fixed::ONE;
+    if let Some(change) = compute_progress(&bar, pad, input.x, cell_native) {
+        bar.value = change.new;
         commands.emit(node, change);
     }
     true

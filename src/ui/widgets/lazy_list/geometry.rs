@@ -4,13 +4,13 @@ use crate::types::Fixed;
 use crate::types::fixed::storage;
 
 #[derive(Clone, Copy)]
-pub(super) struct ItemGeometry {
+pub(crate) struct ItemGeometry {
     count: u32,
     extent: i64,
 }
 
 impl ItemGeometry {
-    pub(super) fn new(count: u32, extent: Fixed) -> Option<Self> {
+    pub(crate) fn new(count: u32, extent: Fixed) -> Option<Self> {
         let extent = i64::from(storage::to_i32(extent));
         if extent <= 0 || extent * i64::from(count) > i64::from(storage::to_i32(Fixed::MAX)) {
             return None;
@@ -18,7 +18,7 @@ impl ItemGeometry {
         Some(Self { count, extent })
     }
 
-    pub(super) fn visible(self, offset: Fixed, viewport: Fixed) -> Range<u32> {
+    pub(crate) fn visible(self, offset: Fixed, viewport: Fixed) -> Range<u32> {
         let offset = i64::from(storage::to_i32(offset));
         let viewport = i64::from(storage::to_i32(viewport));
         let content = self.extent * i64::from(self.count);
@@ -31,7 +31,7 @@ impl ItemGeometry {
         first..((end + self.extent - 1) / self.extent) as u32
     }
 
-    pub(super) fn retained(self, visible: Range<u32>, capacity: u32) -> Range<u32> {
+    pub(crate) fn retained(self, visible: Range<u32>, capacity: u32) -> Range<u32> {
         if visible.is_empty() {
             return visible;
         }
@@ -43,7 +43,7 @@ impl ItemGeometry {
         visible.start - before..visible.start + visible_count.min(capacity) + after
     }
 
-    pub(super) fn capacity(self, viewport: Fixed) -> u32 {
+    pub(crate) fn capacity(self, viewport: Fixed) -> u32 {
         let viewport = i64::from(storage::to_i32(viewport));
         if viewport <= 0 {
             return 0;
@@ -51,7 +51,7 @@ impl ItemGeometry {
         (((viewport + self.extent - 1) / self.extent + 5) as u32).min(self.count)
     }
 
-    pub(super) fn position(self, index: u32) -> Fixed {
+    pub(crate) fn position(self, index: u32) -> Fixed {
         debug_assert!(index <= self.count);
         Fixed::from_ratio(
             (self.extent * i64::from(index)) as i32,

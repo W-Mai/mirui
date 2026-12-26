@@ -13,7 +13,9 @@ pub(crate) struct CachedBranchVisibility {
 
 #[doc(hidden)]
 pub fn is_effectively_hidden(world: &World, entity: Entity) -> bool {
-    is_authored_hidden(world, entity) || super::widgets::follow_bounds::hidden(world, entity)
+    is_authored_hidden(world, entity)
+        || super::widgets::follow_bounds::hidden(world, entity)
+        || super::widgets::popover::hidden(world, entity)
 }
 
 pub(crate) fn is_authored_hidden(world: &World, entity: Entity) -> bool {
@@ -23,6 +25,33 @@ pub(crate) fn is_authored_hidden(world: &World, entity: Entity) -> bool {
             .is_some_and(|branch| !branch.selected)
 }
 
+/// Whether `entity` or any of its ancestors is authored hidden (`Hidden` or an
+/// unselected reactive branch), ignoring dynamic layout-participant hiding such
+/// as unresolved `FollowBounds` / `Popover` states.
+pub(crate) fn is_authored_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
+    let hidden = world.storage::<Hidden>().filter(|s| !s.is_empty());
+    let branch = world
+        .storage::<CachedBranchVisibility>()
+        .filter(|s| !s.is_empty());
+    if hidden.is_none() && branch.is_none() {
+        return false;
+    }
+    let parents = world.storage::<Parent>();
+    loop {
+        if hidden.is_some_and(|s| s.contains(entity))
+            || branch
+                .and_then(|s| s.get(entity))
+                .is_some_and(|b| !b.selected)
+        {
+            return true;
+        }
+        let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {
+            return false;
+        };
+        entity = parent.0;
+    }
+}
+
 /// Hoisted sparse-set handles for O(1)-per-hop visibility checks without
 /// repeated `World::storage` hash lookups inside tree/ancestor walks.
 pub(crate) struct VisibilityLookup<'a> {
@@ -30,6 +59,8 @@ pub(crate) struct VisibilityLookup<'a> {
     branch: Option<&'a crate::ecs::SparseSet<CachedBranchVisibility>>,
     follow_bounds: Option<&'a crate::ecs::SparseSet<super::widgets::FollowBounds>>,
     follow_state: Option<&'a crate::ecs::SparseSet<super::widgets::follow_bounds::FollowState>>,
+    popover: Option<&'a crate::ecs::SparseSet<super::widgets::Popover>>,
+    popover_state: Option<&'a crate::ecs::SparseSet<super::widgets::popover::PopoverState>>,
 }
 
 impl<'a> VisibilityLookup<'a> {
@@ -49,11 +80,23 @@ impl<'a> VisibilityLookup<'a> {
         } else {
             None
         };
+        let popover = world
+            .storage::<super::widgets::Popover>()
+            .filter(|s| !s.is_empty());
+        let popover_state = if popover.is_some() {
+            world
+                .storage::<super::widgets::popover::PopoverState>()
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
         Self {
             hidden,
             branch,
             follow_bounds,
             follow_state,
+            popover,
+            popover_state,
         }
     }
 
@@ -77,6 +120,14 @@ impl<'a> VisibilityLookup<'a> {
         {
             return true;
         }
+        if self.popover.is_some_and(|s| s.contains(entity))
+            && self
+                .popover_state
+                .and_then(|s| s.get(entity))
+                .is_some_and(super::widgets::popover::PopoverState::is_hidden)
+        {
+            return true;
+        }
         false
     }
 }
@@ -85,7 +136,11 @@ impl<'a> VisibilityLookup<'a> {
 /// drawn or hit.
 pub fn is_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
     let vis = VisibilityLookup::new(world);
-    if vis.hidden.is_none() && vis.branch.is_none() && vis.follow_bounds.is_none() {
+    if vis.hidden.is_none()
+        && vis.branch.is_none()
+        && vis.follow_bounds.is_none()
+        && vis.popover.is_none()
+    {
         return false;
     }
     let parents = world.storage::<Parent>();

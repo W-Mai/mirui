@@ -9,6 +9,10 @@ pub struct ListItem {
     index: u32,
     #[export(skip)]
     id: Option<ModelItemId>,
+    #[export(skip)]
+    active: bool,
+    #[export(skip)]
+    selected: bool,
 }
 
 #[crate::model]
@@ -23,16 +27,34 @@ impl ListItem {
         self.id
     }
 
+    /// Whether this cell is the active keyboard/cursor item in an attached [`super::super::ListSelection`].
+    #[observe]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether this cell is selected in an attached [`super::super::ListSelection`].
+    #[observe]
+    pub fn is_selected(&self) -> bool {
+        self.selected
+    }
+
     #[native(skip)]
     pub(crate) fn rebind(&mut self, index: u32, id: Option<ModelItemId>) {
         self.index = index;
         self.id = id;
     }
+
+    #[native(skip)]
+    pub(crate) fn set_selection(&mut self, active: bool, selected: bool) {
+        self.active = active;
+        self.selected = selected;
+    }
 }
 
-pub(super) type ItemHandle = <ListItem as BindType>::Shared;
+pub type ItemHandle = <ListItem as BindType>::Shared;
 
-pub(super) struct CellItem {
+pub(crate) struct CellItem {
     pub list: crate::ecs::Entity,
     pub handle: ItemHandle,
     _registration: RegisteredModel<ListItem>,
@@ -46,8 +68,18 @@ impl CellItem {
         list: crate::ecs::Entity,
         index: u32,
         id: Option<ModelItemId>,
+        active: bool,
+        selected: bool,
     ) -> Self {
-        let (registration, handle) = crate::core::model::register(world, ListItem { index, id });
+        let (registration, handle) = crate::core::model::register(
+            world,
+            ListItem {
+                index,
+                id,
+                active,
+                selected,
+            },
+        );
         Self {
             list,
             handle,

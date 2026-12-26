@@ -120,6 +120,7 @@ const TEXT_INPUT_STYLE_FIELDS: &[&str] = &[
     "cursor_color",
     "focus_border_color",
     "lines",
+    "max_rows",
 ];
 
 macro_rules! widget_table {
@@ -295,7 +296,42 @@ widget_table! {
         component_style_fields: &[],
         scroll_container: false,
     },
+    Divider => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    Spinner => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    SplitPane => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    Table => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
     HelpBar => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    TreeGuides => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_style: DefaultStyle::Plain,

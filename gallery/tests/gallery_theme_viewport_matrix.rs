@@ -276,6 +276,7 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     responsive!(theme_swap);
     responsive!(widgets);
     compact!(widgets_compact);
+    responsive!(workbench);
     responsive!(builder_form);
 
     assert_eq!(covered, DEMOS.iter().map(|demo| demo.slug).collect());

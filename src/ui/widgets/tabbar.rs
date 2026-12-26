@@ -2,7 +2,8 @@ use crate::anim::Tween;
 use crate::ecs::{Entity, World};
 use crate::input::event::gesture::Tap;
 use crate::render::command::DrawCommand;
-use crate::types::{Fixed, Rect};
+use crate::render::font::FontManager;
+use crate::types::{Fixed, Point, Rect};
 use crate::ui::ComputedRect;
 use crate::ui::theme::{ColorToken, ThemedColor};
 
@@ -97,7 +98,7 @@ pub struct TabBarBuilder<P = (), B = (), S = ()> {
 impl<P, B, S> TabBarBuilder<P, B, S> {
     /// Initially selected tab, clamped to the tab count.
     pub fn selected(mut self, index: u8) -> Self {
-        self.tab_bar.selected = index;
+        self.tab_bar.selected = TabBar::clamp_index(index, self.tab_bar.count);
         self
     }
 
@@ -136,7 +137,12 @@ impl<
     priority = 60,
     input = (tabbar_tap::callback(), tabbar_key::callback())
 )]
-fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
+fn tab_bar_render(
+    tb: component!(),
+    theme: res!(crate::ui::Theme),
+    fonts: res!(optional FontManager),
+    paint: paint!(),
+) {
     if tb.count == 0 {
         return;
     }
@@ -147,12 +153,111 @@ fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!
     }
     let indicator_color = tb.indicator_color.resolve_in(&theme, state);
     let tab_w = rect.w / Fixed::from_int(tb.count as i32);
+    let indicator_x = rect.x + tb.indicator_offset * tab_w;
+
+    let rendered_tui =
+        super::cell_helpers::with_paint_font(fonts.as_deref(), paint, |paint, font, lh| {
+            if lh > Fixed::ONE {
+                return false;
+            }
+            let Some(clip) = paint.clip().intersect(&rect) else {
+                return true;
+            };
+            if rect.h >= Fixed::from_int(2) {
+                if let Some(font) = font {
+                    if font.map_char('─').is_some() && font.map_char('━').is_some() {
+                        // Cell-native multi-row TabBar: subtle elevated pill behind the active tab
+                        // label on the upper row(s) + crisp hairline track (`─`) and sliding heavy
+                        // bar (`━`) on the bottom row instead of a chunky 1-row solid color block.
+                        let label_h = rect.h - Fixed::ONE;
+                        let pill_rect = Rect {
+                            x: indicator_x,
+                            y: rect.y,
+                            w: tab_w,
+                            h: label_h,
+                        };
+                        paint.draw_clipped(
+                            &DrawCommand::Fill {
+                                area: pill_rect,
+                                transform: paint.transform(),
+                                quad: paint.quad_for(pill_rect),
+                                color: indicator_color,
+                                radius: Fixed::ZERO,
+                                opa: 32,
+                            },
+                            clip,
+                        );
+
+                        let track_y = (rect.y + label_h).round();
+                        let track_start_col = rect.x.round().to_int();
+                        let track_end_col = (rect.x + rect.w).round().to_int();
+                        let total_cols = (track_end_col - track_start_col).max(0) as usize;
+                        let ind_start_col = indicator_x
+                            .round()
+                            .to_int()
+                            .clamp(track_start_col, track_end_col);
+                        let ind_end_col = (indicator_x + tab_w)
+                            .round()
+                            .to_int()
+                            .clamp(ind_start_col, track_end_col);
+                        let ind_cols = (ind_end_col - ind_start_col) as usize;
+
+                        let track_color = theme.resolve_in(ColorToken::Outline, state);
+                        super::cell_helpers::draw_cell_glyph_strip(
+                            paint,
+                            font,
+                            Point::new(Fixed::from_int(track_start_col), track_y),
+                            true,
+                            total_cols,
+                            '─',
+                            track_color,
+                            Some(clip),
+                        );
+                        super::cell_helpers::draw_cell_glyph_strip(
+                            paint,
+                            font,
+                            Point::new(Fixed::from_int(ind_start_col), track_y),
+                            true,
+                            ind_cols,
+                            '━',
+                            indicator_color,
+                            Some(clip),
+                        );
+                        return true;
+                    }
+                }
+                false
+            } else {
+                // 1-row cell-native TabBar: translucent active pill so tab text stays readable.
+                let pill_rect = Rect {
+                    x: indicator_x,
+                    y: rect.y,
+                    w: tab_w,
+                    h: rect.h.min(Fixed::ONE),
+                };
+                paint.draw_clipped(
+                    &DrawCommand::Fill {
+                        area: pill_rect,
+                        transform: paint.transform(),
+                        quad: paint.quad_for(pill_rect),
+                        color: indicator_color,
+                        radius: Fixed::ZERO,
+                        opa: 64,
+                    },
+                    clip,
+                );
+                true
+            }
+        });
+    if rendered_tui {
+        return;
+    }
+
     let indicator_h = if rect.h >= Fixed::from_int(4) {
         tb.indicator_height.min(rect.h)
     } else {
         Fixed::ONE.min(rect.h)
     };
-    let indicator_x = rect.x + tb.indicator_offset * tab_w;
     let indicator_y = rect.y + rect.h - indicator_h;
     let indicator_rect = Rect {
         x: indicator_x,
@@ -178,22 +283,28 @@ fn tabbar_tap(
     node: entity!(),
     input: event!(Tap),
     tabs: query!(TabBar, ComputedRect, optional crate::ui::Style),
+    parents: query!(crate::ui::Parent),
+    scrolls: query!(crate::input::event::scroll::ScrollOffset),
     commands: commands!(),
 ) -> bool {
     let Some((tab, rect, style)) = tabs.get(node) else {
         return false;
     };
-    let pad = rect
-        .0
-        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
-    if pad.w <= Fixed::ZERO || tab.count == 0 {
+    let bw = style.map_or(Fixed::ZERO, crate::ui::Style::border_inset);
+    let pad_w = (rect.0.w - bw * Fixed::from_int(2)).max(Fixed::ZERO);
+    if pad_w <= Fixed::ZERO || tab.count == 0 {
         return false;
     }
-    let tab_w = pad.w / Fixed::from_int(tab.count as i32);
+    let tab_w = pad_w / Fixed::from_int(tab.count as i32);
     if tab_w == Fixed::ZERO {
         return false;
     }
-    let idx = ((input.x - pad.x).max(Fixed::ZERO) / tab_w)
+    let parent_of = |e| parents.get(e).map(|p| p.0);
+    let scroll_of = |e| scrolls.get(e).copied();
+    let (local_x, _) = super::cell_helpers::tap_local_point(
+        node, rect.0, input.x, input.y, &parent_of, &scroll_of,
+    );
+    let idx = ((local_x - bw).max(Fixed::ZERO) / tab_w)
         .to_int()
         .clamp(0, tab.count as i32 - 1) as u8;
     let old = tab.selected;

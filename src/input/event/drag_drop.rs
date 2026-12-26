@@ -26,6 +26,7 @@ use super::listeners::InputBranch;
 /// requiring a separate [`HitTarget`][crate::ui::HitTarget] marker. The
 /// optional `payload` word lets game or UI code carry a lightweight item or
 /// slot identifier without heap allocation.
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Draggable {
@@ -50,6 +51,7 @@ impl Draggable {
 
 /// Marks a widget as a drop destination accepting [`Draggable`] items whose
 /// `group` matches (or any group when `group` is `None`).
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DropTarget {
@@ -87,6 +89,7 @@ impl DropTarget {
 }
 
 /// Delivered to a [`DropTarget`] when a compatible drag enters its visible bounds.
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragEnter {
     pub source: Entity,
@@ -105,6 +108,7 @@ impl Event for DragEnter {
 }
 
 /// Delivered to a [`DropTarget`] while a compatible drag moves over its visible bounds.
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragOver {
     pub source: Entity,
@@ -123,6 +127,7 @@ impl Event for DragOver {
 }
 
 /// Delivered to a [`DropTarget`] when a drag leaves its bounds or is cancelled.
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragLeave {
     pub source: Entity,
@@ -137,6 +142,7 @@ impl Event for DragLeave {
 }
 
 /// Delivered to a [`DropTarget`] when a compatible drag is released over it.
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dropped {
     pub source: Entity,

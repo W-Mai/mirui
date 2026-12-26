@@ -154,36 +154,6 @@ impl<
 
 const MAX_RUN_GLYPHS: usize = 128;
 
-fn with_paint_font<R>(
-    fonts: Option<&FontManager>,
-    paint: &mut PaintCtx<'_>,
-    f: impl FnOnce(&mut PaintCtx<'_>, Option<&Font>, Fixed) -> R,
-) -> R {
-    let font_size = paint.typography().font_size;
-    let handle = fonts.map(|manager| {
-        let typography = paint.typography();
-        let key = typography.font_stack.primary().cache_key();
-        manager
-            .resolve_registered(key)
-            .unwrap_or_else(|| manager.fallback_value())
-    });
-    if let Some(handle) = handle {
-        let base = handle.as_ref();
-        let ppem = base.ppem_for(font_size);
-        let lh = base.metrics(ppem).line_height.max(Fixed::ONE);
-        if base.size == ppem {
-            f(paint, Some(base), lh)
-        } else {
-            let mut sized = base.clone();
-            sized.size = ppem;
-            f(paint, Some(&sized), lh)
-        }
-    } else {
-        let lh = Fixed::from_int(i32::from(font_size.unwrap_or(16))).max(Fixed::ONE);
-        f(paint, None, lh)
-    }
-}
-
 fn draw_stack_text(
     paint: &mut PaintCtx<'_>,
     font: &Font,
@@ -287,7 +257,7 @@ fn help_bar_render(
     let Some(clip) = paint.clip().intersect(&rect) else {
         return;
     };
-    with_paint_font(fonts.as_deref(), paint, |paint, font, lh| {
+    super::cell_helpers::with_paint_font(fonts.as_deref(), paint, |paint, font, lh| {
         let Some(font) = font else {
             return;
         };

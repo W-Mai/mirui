@@ -72,11 +72,12 @@ impl crate::ui::prepared_layout::LayoutParticipant for PreparedProbe {
         &mut self,
         world: &mut World,
         _: &mut crate::ui::prepared_layout::PreparedLayout<'_>,
-    ) -> crate::ui::property::PropertyChange {
+    ) -> Result<crate::ui::property::PropertyChange, crate::ui::render_system::TextLayoutFailure>
+    {
         use crate::ui::property::{PropertyChange, apply_to_world, prop};
         let request = world.resource_mut::<PreparedRequest>().unwrap();
         let target = request.target;
-        match request.change.take() {
+        Ok(match request.change.take() {
             Some(PropertyChange::Visual) => apply_to_world::<prop::BackgroundColor>(
                 world,
                 target,
@@ -91,7 +92,7 @@ impl crate::ui::prepared_layout::LayoutParticipant for PreparedProbe {
                 apply_to_world::<prop::Width>(world, target, Dimension::px(24))
             }
             _ => PropertyChange::Unchanged,
-        }
+        })
     }
     fn as_any(&self) -> &dyn core::any::Any {
         self
@@ -922,7 +923,14 @@ fn clean_wrapped_text_does_not_trigger_redundant_second_layout_pass() {
             Column (id: "panel", width: 24, height: 80) {
                 Text ("ab cd", id: "wrapped")
                 View (id: "sibling", width: 10, height: 10)
-                View (id: "badge", position: Position::Absolute, left: 2, top: 2, width: 4, height: 4)
+                View (
+                    id: "badge",
+                    position: Position::Absolute,
+                    left: 2,
+                    top: 2,
+                    width: 4,
+                    height: 4
+                )
             }
         };
     });
@@ -1113,4 +1121,72 @@ fn resizing_text_inside_fixed_box_badge_stays_local_and_matches_full_render() {
         app.backend.framebuffer().read_pixels().unwrap().bytes(),
         pixels
     );
+}
+
+#[test]
+fn settled_split_pane_skips_layout_and_text_work_on_visual_and_unrelated_updates() {
+    use crate::ui::widgets::SplitDirection;
+
+    let mut app = App::headless(120, 80);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (grow: Fixed::ONE) {
+                Text ("CPU:50%", id: "header_text")
+                SplitPane (
+                    id: "split",
+                    grow: Fixed::ONE,
+                    orientation: SplitDirection::Horizontal,
+                    ratio: Fixed::HALF,
+                    handle_size: Fixed::from_int(4)
+                ) {
+                    Column (id: "left_pane", grow: Fixed::ONE, min_width: 0) {
+                        Text ("Left pane static text", id: "left_label")
+                    }
+                    Column (id: "right_pane", grow: Fixed::ONE, min_width: 0) {
+                        Text ("Right pane static text", id: "right_label")
+                    }
+                }
+            }
+        };
+    });
+    app.render().unwrap();
+    let header = app.world.find_by_id("header_text").unwrap();
+    let left_label = app.world.find_by_id("left_label").unwrap();
+
+    // Settled SplitPane must not force prepared_layout_count > 0 or leave dirty work.
+    assert_eq!(
+        crate::ui::view::ViewRegistry::prepared_layout_count(&app.world),
+        0
+    );
+    assert!(app.dirty_regions().unwrap().is_empty());
+
+    // Visual-only invalidation (e.g. Spinner tick / Canvas repaint) does 0 layout solves and 0 text work.
+    counts();
+    TEXT_PREPARATIONS.with(|c| c.set((0, 0)));
+    app.world.invalidate_visual(left_label);
+    app.render_dirty().unwrap();
+    assert_eq!(counts(), (0, 0));
+    assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (0, 0));
+
+    // Same-width header Text mutation must re-shape ONLY that 1 Text (never re-solving SplitPane or panes!).
+    counts();
+    TEXT_PREPARATIONS.with(|c| c.set((0, 0)));
+    app.world
+        .get_mut::<Text>(header)
+        .unwrap()
+        .set_content("CPU:51%");
+    app.world.invalidate(header);
+    app.render_dirty().unwrap();
+    assert_eq!(
+        counts(),
+        (0, 0),
+        "Same-width header text update must not trigger full layout solve or SplitPane ping-pong"
+    );
+    assert_eq!(
+        TEXT_PREPARATIONS.with(Cell::get),
+        (1, 1),
+        "Only the 1 dirty header Text should measure/layout; clean pane labels must reuse cache"
+    );
+    assert!(app.dirty_regions().unwrap().is_empty());
 }
