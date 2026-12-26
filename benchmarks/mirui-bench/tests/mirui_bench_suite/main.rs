@@ -244,3 +244,81 @@ fn compose_backend_pixel_accelerator_is_bit_exact_and_active() {
         "expected compose_backend! to route Blit into PixelKernelAccelerator"
     );
 }
+
+#[test]
+fn banded_suite_matches_full_framebuffer_golden_hashes_zero_lsb() {
+    struct BandRefRgb565Accelerator;
+
+    impl PixelKernelAccelerator for BandRefRgb565Accelerator {
+        fn name(&self) -> &'static str {
+            "BandRefRgb565"
+        }
+
+        fn fill_solid_rgb565(&self, dst: &mut [u16], pixel: u16) {
+            dst.fill(pixel);
+        }
+
+        fn copy_blit_rgb565(&self, dst: &mut [u16], src: &[u16]) {
+            dst.copy_from_slice(src);
+        }
+
+        fn blend_const_alpha_rgb565(&self, _dst: &mut [u16], _src: &[u16], _alpha: u8) {}
+
+        fn blend_coverage_4bit_rgb565(&self, _dst: &mut [u16], _cov: &[u8], _fg_pixel: u16) {}
+
+        fn blend_solid_rgb565(&self, dst: &mut [u16], fg_pixel: u16, alpha: u8) -> bool {
+            if alpha == 0 {
+                return true;
+            }
+            let a5 = (u32::from(alpha) + 4) >> 3;
+            if a5 == 0 {
+                return true;
+            }
+            if a5 >= 32 {
+                dst.fill(fg_pixel);
+                return true;
+            }
+            let inv = 32 - a5;
+            let s = u32::from(u16::from_be(fg_pixel));
+            let sp = (s | (s << 16)) & 0x07E0_F81F;
+            let sp_a5_r = sp * a5 + 0x0200_8010;
+            for px in dst.iter_mut() {
+                let d = u32::from(u16::from_be(*px));
+                let dp = (d | (d << 16)) & 0x07E0_F81F;
+                let out = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
+                *px = ((out | (out >> 16)) as u16).to_be();
+            }
+            true
+        }
+    }
+
+    static ACCEL: BandRefRgb565Accelerator = BandRefRgb565Accelerator;
+
+    for (quality, text_engine) in [
+        (SwQuality::STANDARD, mirui_bench::TextEngine::FULL),
+        (SwQuality::CRISP, mirui_bench::TextEngine::SIMPLE),
+    ] {
+        let full_cfg = RunConfig::for_profile(BenchProfile::Compact)
+            .with_frames(2, 4, 2)
+            .with_quality(quality)
+            .with_text_engine(text_engine);
+        let band_cfg = full_cfg.with_band_height(Some(16));
+
+        let full = run_suite(full_cfg, false, None, Some(&ACCEL), |_| {});
+        let band = run_suite(band_cfg, false, None, Some(&ACCEL), |_| {});
+        assert_eq!(full.reports.len(), band.reports.len());
+        for (f, b) in full.reports.iter().zip(band.reports.iter()) {
+            assert_eq!(f.id, b.id);
+            assert_eq!(
+                f.fb_hash, b.fb_hash,
+                "banded fbHash diverged from full framebuffer on `{}` ({quality:?})",
+                f.id
+            );
+            assert_eq!(
+                f.dirty.max_dirty_px, b.dirty.max_dirty_px,
+                "band hash verification perturbed dirty pixel accounting on `{}`",
+                f.id
+            );
+        }
+    }
+}

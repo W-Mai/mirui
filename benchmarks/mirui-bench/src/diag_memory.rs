@@ -248,37 +248,39 @@ pub fn run_memory_wall(
             }
         };
         let n = ext_dst.len().min(ext_src.len());
-        let ext_cov: Vec<u8> = (0..(n / 2))
-            .map(|i| (((i * 7) & 0x0F) as u8) << 4 | (((i * 13 + 3) & 0x0F) as u8))
-            .collect();
         let rounds_large = match profile {
             BenchProfile::Rich => 12,
             BenchProfile::Compact | BenchProfile::Embedded => 6,
         };
-        let ext_fill = measure_mpix_s(n, rounds_large, || {
-            scalar_fill_solid(&mut ext_dst[..n], fg);
-            black_box(&ext_dst[..n]);
-        });
-        let ext_copy = measure_mpix_s(n, rounds_large, || {
-            scalar_copy_blit(&mut ext_dst[..n], &ext_src[..n]);
-            black_box(&ext_dst[..n]);
-        });
-        let ext_blend = measure_mpix_s(n, rounds_large, || {
-            scalar_blend_const_alpha(&mut ext_dst[..n], &ext_src[..n], 160);
-            black_box(&ext_dst[..n]);
-        });
-        let ext_cov4 = measure_mpix_s(n, rounds_large, || {
-            scalar_blend_coverage_4bit(&mut ext_dst[..n], &ext_cov, fg);
-            black_box(&ext_dst[..n]);
-        });
-        submetrics.push(ThroughputMetric::new("ext_fill_solid", "MPix/s", ext_fill));
-        submetrics.push(ThroughputMetric::new("ext_copy_blit", "MPix/s", ext_copy));
-        submetrics.push(ThroughputMetric::new(
-            "ext_blend_alpha",
-            "MPix/s",
-            ext_blend,
-        ));
-        submetrics.push(ThroughputMetric::new("ext_blend_cov4", "MPix/s", ext_cov4));
+        if n > 0 {
+            let ext_cov: Vec<u8> = (0..(n / 2))
+                .map(|i| (((i * 7) & 0x0F) as u8) << 4 | (((i * 13 + 3) & 0x0F) as u8))
+                .collect();
+            let ext_fill = measure_mpix_s(n, rounds_large, || {
+                scalar_fill_solid(&mut ext_dst[..n], fg);
+                black_box(&ext_dst[..n]);
+            });
+            let ext_copy = measure_mpix_s(n, rounds_large, || {
+                scalar_copy_blit(&mut ext_dst[..n], &ext_src[..n]);
+                black_box(&ext_dst[..n]);
+            });
+            let ext_blend = measure_mpix_s(n, rounds_large, || {
+                scalar_blend_const_alpha(&mut ext_dst[..n], &ext_src[..n], 160);
+                black_box(&ext_dst[..n]);
+            });
+            let ext_cov4 = measure_mpix_s(n, rounds_large, || {
+                scalar_blend_coverage_4bit(&mut ext_dst[..n], &ext_cov, fg);
+                black_box(&ext_dst[..n]);
+            });
+            submetrics.push(ThroughputMetric::new("ext_fill_solid", "MPix/s", ext_fill));
+            submetrics.push(ThroughputMetric::new("ext_copy_blit", "MPix/s", ext_copy));
+            submetrics.push(ThroughputMetric::new(
+                "ext_blend_alpha",
+                "MPix/s",
+                ext_blend,
+            ));
+            submetrics.push(ThroughputMetric::new("ext_blend_cov4", "MPix/s", ext_cov4));
+        }
 
         if let Some(accel) = accelerator {
             // Verify bit-exactness on fill/copy (0 LSB) and distinct-pattern blend
@@ -374,18 +376,6 @@ pub fn run_memory_wall(
                 let _ = accel.blend_solid_rgb565(&mut sram_dst, fg, 160);
                 black_box(&sram_dst);
             });
-            let simd_ext_fill = measure_mpix_s(n, rounds_large, || {
-                accel.fill_solid_rgb565(&mut ext_dst[..n], fg);
-                black_box(&ext_dst[..n]);
-            });
-            let simd_ext_blend = measure_mpix_s(n, rounds_large, || {
-                accel.blend_const_alpha_rgb565(&mut ext_dst[..n], &ext_src[..n], 160);
-                black_box(&ext_dst[..n]);
-            });
-            let simd_ext_blend_solid = measure_mpix_s(n, rounds_large, || {
-                let _ = accel.blend_solid_rgb565(&mut ext_dst[..n], fg, 160);
-                black_box(&ext_dst[..n]);
-            });
             submetrics.push(ThroughputMetric::new(
                 "simd_sram_fill",
                 "MPix/s",
@@ -401,21 +391,35 @@ pub fn run_memory_wall(
                 "MPix/s",
                 simd_sram_blend_solid,
             ));
-            submetrics.push(ThroughputMetric::new(
-                "simd_ext_fill",
-                "MPix/s",
-                simd_ext_fill,
-            ));
-            submetrics.push(ThroughputMetric::new(
-                "simd_ext_blend",
-                "MPix/s",
-                simd_ext_blend,
-            ));
-            submetrics.push(ThroughputMetric::new(
-                "simd_ext_blend_solid",
-                "MPix/s",
-                simd_ext_blend_solid,
-            ));
+            if n > 0 {
+                let simd_ext_fill = measure_mpix_s(n, rounds_large, || {
+                    accel.fill_solid_rgb565(&mut ext_dst[..n], fg);
+                    black_box(&ext_dst[..n]);
+                });
+                let simd_ext_blend = measure_mpix_s(n, rounds_large, || {
+                    accel.blend_const_alpha_rgb565(&mut ext_dst[..n], &ext_src[..n], 160);
+                    black_box(&ext_dst[..n]);
+                });
+                let simd_ext_blend_solid = measure_mpix_s(n, rounds_large, || {
+                    let _ = accel.blend_solid_rgb565(&mut ext_dst[..n], fg, 160);
+                    black_box(&ext_dst[..n]);
+                });
+                submetrics.push(ThroughputMetric::new(
+                    "simd_ext_fill",
+                    "MPix/s",
+                    simd_ext_fill,
+                ));
+                submetrics.push(ThroughputMetric::new(
+                    "simd_ext_blend",
+                    "MPix/s",
+                    simd_ext_blend,
+                ));
+                submetrics.push(ThroughputMetric::new(
+                    "simd_ext_blend_solid",
+                    "MPix/s",
+                    simd_ext_blend_solid,
+                ));
+            }
         }
     }
 

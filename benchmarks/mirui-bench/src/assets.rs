@@ -22,15 +22,28 @@ pub const DISPLAY_SDF_32_MIRX: &[u8] = include_bytes!("../assets/display_sdf_32.
 #[cfg(feature = "cjk-font")]
 pub const CJK_COV4_16_MIRX: &[u8] = include_bytes!("../assets/cjk_cov4_16.mirx");
 
+#[repr(C, align(16))]
+struct AlignedBytes<const N: usize>([u8; N]);
+
+macro_rules! include_aligned_bytes {
+    ($path:literal) => {{
+        const ALIGNED: &AlignedBytes<{ include_bytes!($path).len() }> =
+            &AlignedBytes(*include_bytes!($path));
+        &ALIGNED.0
+    }};
+}
+
 /// 64×64 opaque `RGB565Swapped` telemetry radar tile (exercises `blit_fast` 1:1 path).
-pub const TILE_RADAR_RGB565_MIRX: &[u8] = include_bytes!("../assets/tile_radar_rgb565.mirx");
+pub const TILE_RADAR_RGB565_MIRX: &[u8] =
+    include_aligned_bytes!("../assets/tile_radar_rgb565.mirx");
 /// 48×48 anti-aliased `RGBA8888` orbital badge (exercises alpha-blended blit & 2D rotation).
-pub const BADGE_ORB_RGBA8888_MIRX: &[u8] = include_bytes!("../assets/badge_orb_rgba8888.mirx");
+pub const BADGE_ORB_RGBA8888_MIRX: &[u8] =
+    include_aligned_bytes!("../assets/badge_orb_rgba8888.mirx");
 /// 24×24 chamfered `RGBA8888` instrument panel bezel (exercises `NineSlice` stretching).
 pub const BEZEL_9SLICE_RGBA8888_MIRX: &[u8] =
-    include_bytes!("../assets/bezel_9slice_rgba8888.mirx");
+    include_aligned_bytes!("../assets/bezel_9slice_rgba8888.mirx");
 /// 32×32 `I4` 16-color indexed chevron emblem (exercises `Texture::repaletted`).
-pub const EMBLEM_I4_MIRX: &[u8] = include_bytes!("../assets/emblem_i4.mirx");
+pub const EMBLEM_I4_MIRX: &[u8] = include_aligned_bytes!("../assets/emblem_i4.mirx");
 
 /// Custom font token for the 32px SDF display typeface (digits & telemetry headers).
 pub const FONT_DISPLAY_SDF: FontToken = FontToken::custom("bench_display_sdf");

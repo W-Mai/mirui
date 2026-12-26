@@ -345,10 +345,6 @@ where
     let steady_start = config.memory_profiler.map(|p| p.snapshot());
 
     for i in 0..config.measure_frames {
-        let capture_band_hash = i == target_snap && app.backend.is_banded();
-        if capture_band_hash {
-            app.backend.set_band_hash_capture(true);
-        }
         on_frame(app, frame_cursor);
         app.advance_clock_ns(step_ns);
         let t0 = clock_now_ns();
@@ -366,13 +362,28 @@ where
             max_dirty_px = last.dirty_pixels;
         }
         if i == target_snap {
-            fb_hash = app.backend.hash_framebuffer();
-            if capture_band_hash {
-                app.backend.set_band_hash_capture(false);
-            }
             sample_rects.clear();
             for r in last.as_slice() {
                 sample_rects.push([r.x(), r.y(), r.width(), r.height()]);
+            }
+            if app.backend.is_banded() {
+                if let Some(p) = config.memory_profiler {
+                    p.pause();
+                }
+                app.backend.set_band_hash_capture(true);
+                app.render().unwrap_or_else(|e| {
+                    panic!(
+                        "benchmark `{}` band golden hash render failed: {e:?}",
+                        spec.id
+                    )
+                });
+                fb_hash = app.backend.hash_framebuffer();
+                app.backend.set_band_hash_capture(false);
+                if let Some(p) = config.memory_profiler {
+                    p.resume();
+                }
+            } else {
+                fb_hash = app.backend.hash_framebuffer();
             }
             if capture_snapshot {
                 if let Some(p) = config.memory_profiler {

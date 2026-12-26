@@ -121,12 +121,7 @@ impl PixelTransport<Vec<u8>> for BandBenchTransport {
     ) -> Result<Self::Transfer, (Vec<u8>, RenderError)> {
         let mut st = self.state.get();
         if st.capture {
-            let area = frame.buffer_rect;
-            st.hasher.update(&area.x().to_le_bytes());
-            st.hasher.update(&area.y().to_le_bytes());
-            st.hasher.update(&area.width().to_le_bytes());
-            st.hasher.update(&area.height().to_le_bytes());
-            if let Some(range) = frame.contiguous_range(area) {
+            if let Some(range) = frame.contiguous_range(frame.buffer_rect) {
                 st.hasher.update(&buf[range]);
             }
             self.state.set(st);
@@ -156,6 +151,7 @@ pub struct BenchSurface<F = NoopBenchFlush, S = Vec<u8>> {
     total_dirty_pixels: u64,
     total_flushed_frames: u32,
     use_projective: bool,
+    suppress_stats: bool,
 }
 
 impl BenchSurface<NoopBenchFlush, Vec<u8>> {
@@ -198,6 +194,7 @@ impl BenchSurface<NoopBenchFlush, Vec<u8>> {
             total_dirty_pixels: 0,
             total_flushed_frames: 0,
             use_projective: profile.use_projective(),
+            suppress_stats: false,
         }
     }
 }
@@ -213,6 +210,7 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
             total_dirty_pixels: 0,
             total_flushed_frames: 0,
             use_projective,
+            suppress_stats: false,
         }
     }
 
@@ -222,9 +220,14 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
         matches!(self.inner, BenchSurfaceInner::Band { .. })
     }
 
-    /// Enable or disable streaming strip hash capture for the next frame (band mode only).
+    /// Enable or disable full-frame streaming strip hash capture (band mode only).
+    ///
+    /// While enabled, flush stats are suppressed so a post-timing full-screen `app.render()`
+    /// sweep hashes every pixel in row-major order (producing the exact same 64-bit `FNV-1a`
+    /// hash as a full framebuffer) without perturbing measured dirty-rect statistics.
     #[inline]
     pub(crate) fn set_band_hash_capture(&mut self, enabled: bool) {
+        self.suppress_stats = enabled;
         if let BenchSurfaceInner::Band { hash_state, .. } = &self.inner {
             hash_state.set(BandHashState {
                 capture: enabled,
@@ -358,7 +361,9 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
     }
 
     fn begin_flush(&mut self) -> Result<(), RenderError> {
-        self.current.reset();
+        if !self.suppress_stats {
+            self.current.reset();
+        }
         match &mut self.inner {
             BenchSurfaceInner::Full(fb) => fb.begin_flush(),
             BenchSurfaceInner::Band { surface, .. } => surface.begin_flush(),
@@ -366,7 +371,9 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
-        self.current.record(area);
+        if !self.suppress_stats {
+            self.current.record(area);
+        }
         match &mut self.inner {
             BenchSurfaceInner::Full(fb) => fb.flush(area),
             BenchSurfaceInner::Band { surface, .. } => surface.flush(area),
@@ -378,18 +385,22 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
             BenchSurfaceInner::Full(fb) => fb.end_flush()?,
             BenchSurfaceInner::Band { surface, .. } => surface.end_flush()?,
         }
-        self.last_completed = self.current;
-        self.total_dirty_pixels = self
-            .total_dirty_pixels
-            .saturating_add(self.current.dirty_pixels);
-        if self.current.flush_calls > 0 {
-            self.total_flushed_frames = self.total_flushed_frames.saturating_add(1);
+        if !self.suppress_stats {
+            self.last_completed = self.current;
+            self.total_dirty_pixels = self
+                .total_dirty_pixels
+                .saturating_add(self.current.dirty_pixels);
+            if self.current.flush_calls > 0 {
+                self.total_flushed_frames = self.total_flushed_frames.saturating_add(1);
+            }
         }
         Ok(())
     }
 
     fn abort_flush(&mut self) {
-        self.current.reset();
+        if !self.suppress_stats {
+            self.current.reset();
+        }
         match &mut self.inner {
             BenchSurfaceInner::Full(fb) => fb.abort_flush(),
             BenchSurfaceInner::Band { surface, .. } => surface.abort_flush(),
@@ -399,10 +410,12 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
     fn frame_end(&mut self) -> Result<(), RenderError> {
         // When a frame produced zero dirty damage (`end_flush` was not called),
         // reflect zero dirty pixels in `last_completed`.
-        if self.current.flush_calls == 0 {
-            self.last_completed.reset();
+        if !self.suppress_stats {
+            if self.current.flush_calls == 0 {
+                self.last_completed.reset();
+            }
+            self.current.reset();
         }
-        self.current.reset();
         match &mut self.inner {
             BenchSurfaceInner::Full(fb) => fb.frame_end(),
             BenchSurfaceInner::Band { surface, .. } => surface.frame_end(),
