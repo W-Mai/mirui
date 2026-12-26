@@ -254,3 +254,31 @@ Declare `selected: model!(owned ModelSet<UserId>)` for selected IDs, enabled opt
 `load(values)` installs and deduplicates input, while `reconcile(values)` preserves stored values that compare equal and changes only membership. Reordering the input or repeating existing members does not publish a reconciliation change. Both methods retain capacity and the hard limit; loading publishes the installed dataset.
 
 The hard limit counts distinct members: a set bounded at two accepts `[1, 1, 2, 2]`. The first excess distinct value stops consumption. On failure, `CollectionLoadError::into_input()` returns the complete consumed prefix, including duplicates, followed by the remaining input. Recoverable staging therefore uses memory proportional to consumed input records, not only distinct members; batch import is an explicit allocating operation.
+
+## Selection, tables, and virtualized trees {#selection-tables-and-trees}
+
+`LazyList` composes with three built-in workbench primitives—all sharing the same recycled cell pool and `ListItem` model with zero steady-state allocations.
+
+### List selection (`ListSelection`) {#list-selection}
+
+Attach `[Focusable, ListSelection::single()]` or `[Focusable, ListSelection::multi()]` (`SelectionMode::{Single, Multi}`, optional `.with_wrap(true)` and `.with_pointer_select(bool)`) to any `LazyList` or `Table`:
+
+- **Stable identity (`ListKey`)**: uses `ListKey::Item(ModelItemId)` for `ModelList` / `ModelMap` sources so inserting or deleting rows never shifts the cursor onto another item, and `ListKey::Index(u32)` for count-based lists.
+- **O(1) cell propagation**: selection updates invalidate only the affected recycled slots on `ListItem::is_active()` and `ListItem::is_selected()` without rebuilding rows.
+- **Keyboard, pointer, and notifications**: supports `ArrowUp`/`ArrowDown` (or `Left`/`Right` for horizontal lists), `Home`/`End`, `PageUp`/`PageDown`, auto-scrolling the active row into view, `Return`/double-tap activation, and typed notifications `on ListActiveChanged` (`{ key, index }`), `on ListSelectionChanged` (`{ count }`), and `on ListActivated` (`{ key, index }`).
+
+### Virtualized data tables (`Table`) {#table}
+
+`Table` renders a virtualized multi-column grid with a pinned sortable header painted in `PaintPhase::AfterChildren`, lockstep horizontal scrolling, and automatic column width resolution shared across header and recycled rows:
+
+- Define columns with `TableColumn::px(title, width)`, `TableColumn::percent(title, pct)`, or `TableColumn::fill(title, weight)` (plus `const_px` / `const_percent` / `const_fill` for zero-alloc static tables), refined with `.with_min_width(...)`, `.with_align(...)`, and `.sortable()`.
+- Provide an `on CreateRow` callback returning one `Row` entity whose direct children `0..N` are automatically sized to match `ResolvedColumns`.
+- Bind `sort: ${ state.sort() }` (`Option<TableSort { column, descending }>`) and listen for `on SortChanged` (`{ column, descending }`). Compose directly with `[Focusable, ListSelection::single(), Scrollbar::both()]`.
+
+### Virtualized trees (`TreeProjection`, `TreeGuides`, `TreeNavigation`) {#tree-views}
+
+Flatten any hierarchy implementing `TreeSource` (`root_count`, `root_at`, `child_count`, `child_at`, `is_expanded`) into a reusable `TreeProjection` (`TreeProjection::rebuild(&source)` retains its `Vec` capacities across expand/collapse):
+
+- Each visible row is a `TreeRow` carrying `id: TreeNodeId`, `parent`, `depth`, `has_children`, `expanded`, `is_last`, and a 64-level `guides_mask`.
+- Feed `projection.len() as u32` into `LazyList` and place `TreeGuides` (`TreeGuides::from_row(row)` or reactive `depth`, `has_children`, `expanded`, `is_last`, `guides_mask` properties) at the start of each row—rendering vector indent lines in GUI and crisp `│ ├─ ▾` / `└─ ▸` box connectors in TUI.
+- Attach `[Focusable, ListSelection::single(), TreeNavigation::new()]` to handle `ArrowRight` / `ArrowLeft` via `on TreeExpandRequested { index }` and `on TreeCollapseRequested { index }`, pairing cleanly with `TreeProjection::nav_right(index)` and `nav_left(index)` (`TreeNavAction::{Expand, Collapse, FocusRow, None}`).

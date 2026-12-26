@@ -73,6 +73,50 @@ app.render_dirty()?;
 
 关于桌面端 SDL 运行环境与 macOS 触控板配置，请参阅[环境搭建与多端工程](quickstart.md#desktop-sdl)。
 
+### 键盘滚动 (`ScrollConfig.keyboard`) {#keyboard-scrolling}
+
+`ScrollConfig::default()` 默认将 `keyboard` 设为 `true`，当滚动容器持有键盘焦点时，自动响应内置键盘滚动（`ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight`、`PageUp` / `PageDown`、`Home` / `End`）。由于普通 `Scroll` 容器默认不可聚焦，请为容器挂载 `[Focusable]` 并安装 `KeyboardFocusPlugin`（详见[手势识别与事件回调](events.md#keyboard-focus-and-keymaps)），或通过 `app.focus(entity)` 程序化聚焦：
+
+```rust,ignore
+use mirui::prelude::*;
+
+ui! {
+    Scroll (height: 200) [Focusable, Scrollbar::vertical()] {
+        // 可滚动子内容...
+    }
+};
+```
+
+自行接管键盘导航的控件（例如 `CodeEditor`）会将 `ScrollConfig.keyboard` 设为 `false`，让方向键与翻页键优先驱动光标移动。
+
+## 滚动条 (`Scrollbar`) {#scrollbars}
+
+通过组件挂载方式，将 `Scrollbar` 附加到任意可滚动控件（`Scroll`、`LazyList`、`Table`、`CodeEditor` 或自定义 `ScrollConfig` + `ScrollOffset` 容器）上，支持 `Scrollbar::vertical()`、`Scrollbar::horizontal()`、`Scrollbar::both()` 与 `Scrollbar::new(ScrollbarAxes)`：
+
+```rust,ignore
+use mirui::prelude::*;
+
+ui! {
+    Scroll (height: 240) [
+        Scrollbar::vertical()
+            .with_placement(ScrollbarPlacement::Reserve)
+            .with_visibility(ScrollbarVisibility::Auto)
+    ] {
+        // 可滚动子内容...
+    }
+};
+```
+
+- **占位策略（`ScrollbarPlacement`）**：
+  - `Reserve`（默认）：在 `padding_rect` 内侧预留固定槽位，相应收缩 `content_rect`、`child_clip` 与 `ScrollBounds`，避免内容被滚动条遮挡（桌面与 TUI 布局首选）。
+  - `Overlay`：悬浮绘制在子节点上方，不改变内容布局宽度/高度。
+- **可见策略（`ScrollbarVisibility`）**：
+  - `Auto`（默认）：当 `max_scroll <= 0` 时隐藏轨道与滑块，同时保持 `Reserve` 预留槽位稳定不抖动。
+  - `Always`：只要轨道区域非零即始终绘制。
+  - `Hidden`：同时关闭槽位预留与绘制（支持响应式绑定）。
+- **交互与绘制**：`Scrollbar` 在 `PaintPhase::AfterChildren` 阶段绘制，内置滑块拖拽、轨道点击跳转与悬停高亮，并根据继承的 `line_height` 和 `DisplayInfo::effective_pixel_aspect()` 自动推导默认厚度与最小滑块长度（可用 `.with_thickness(...)`、`.with_min_thumb(...)`、`.with_track_color(...)`、`.with_thumb_color(...)`、`.with_active_thumb_color(...)` 覆盖）。
+- **自定义绘制**：调用 `.custom_paint()` 可关闭默认绘制器，同时完整保留布局槽位预留、命中测试与滑块拖拽逻辑，随后在 `#[view(component = MyBar, phase = AfterChildren)]` 中结合 `Scrollbar::geometry(...)` 与 `ScrollbarState` 自行绘制外观。
+
 ## 程序化滚动与边界观察 {#observing-content-movement}
 
 - **`commands.scroll_into(row)`**：以最小滚动幅度驱动各层可滚动祖先，使目标控件完整露出；若目标已在可视区内则保持当前位置与动画不变；

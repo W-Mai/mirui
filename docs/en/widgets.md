@@ -113,7 +113,8 @@ fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)
 | **`Switch`** | `on Toggled` (`event.now`) | Binary toggle pill with animated thumb; accepts `on: bool`. |
 | **`Checkbox`** | `on Toggled` (`event.now`) | Square checkmark toggle; accepts `checked: bool`. |
 | **`Slider`** | `on ValueChanged` (`event.new`) | Continuous `Fixed` range (`min`, `max`, `value`) supporting pointer drag and rotary/keyboard steps. |
-| **`TextInput`** | `TextEditing`, `on Key`, clipboard requests | Single-line or multi-line editable text backed by `TextDocument` and `Placeholder` (see [Text editing](text-editing.md)). |
+| **`TextInput`** | `TextEditing`, `on Key`, clipboard requests | Single-line or auto-growing multi-line editable text (`lines`, `max_rows` / `.with_auto_grow`), `TabKey`, `TabSize`, `TextInputCaret`, backed by `TextDocument` and `Placeholder` (see [Text editing](text-editing.md)). |
+| **`CodeEditor`** | `CodeEditor::Changed`, `CodeEditor::CursorMoved`, `on Key`, clipboard requests | Virtualized cross-backend code editor with `IndexedTextBuffer`, soft wrap (`CodeWrap`), 8 built-in `SyntaxLanguage` lexers + `SyntaxHighlighter`, `CodeDiagnostic` undercurls, `GutterConfig`/`GutterMark`, multi-cursor `SelectionSet`, `SearchQuery`, and `CodeEditorCommand` (see [Built-in CodeEditor](text-editing.md#code-editor)). |
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -139,6 +140,16 @@ ui! {
 };
 ```
 
+### Code editor (`CodeEditor`) {#code-editor}
+
+`CodeEditor` is a built-in virtualized multi-line editor that works identically across GUI, Web, Embedded (`no_std + alloc`), and TUI without adding Flash/RAM overhead to apps that do not instantiate it:
+
+- **Shared documents & split views**: `CodeEditor::new()` / `CodeEditor::from_text(...)` own a local `IndexedTextBuffer` with bounded undo/redo history (`HistoryLimits::EDITOR_DEFAULT`), while `CodeEditor::with_document(doc)` / `CodeEditor (document: doc.clone(), ...)` bind a shared `TextDocument` model so multiple panes (e.g. inside `SplitPane`) edit the same file with independent scroll offsets, cursors, and wrap modes.
+- **Configuration (`CodeEditorConfig`)**: soft wrap (`CodeWrap::{None, Viewport, Column}`), pinned gutter (`GutterConfig` with `LineNumberMode::{None, Absolute, Relative, Hybrid}`, diagnostic signs, and `GutterMark` diff bars), `IndentStyle`, `TabSize`, `EditorInputMode::{Standard, ReadOnly, Custom}`, active-line highlight, bracket matching, indent guides, and optional `ruler_column`.
+- **Syntax, diagnostics, multi-cursor & search**: 8 zero-dependency built-in `SyntaxLanguage` lexers (`Plain`, `Rust`, `CLike`, `Python`, `Json`, `Toml`, `Markdown`, `Diff`) with 64-line `LexState` checkpointing, pluggable `SyntaxHighlighter`, theme-adaptive `SyntaxTheme`, `CodeDiagnostic` (`DiagnosticSeverity`) curly undercurls, multi-cursor `SelectionSet`, `SearchQuery`, and zero-`World` semantic commands via `commands.code_editor(target, CodeEditorCommand::...)`.
+
+See [Built-in CodeEditor](text-editing.md#code-editor) for full configuration, syntax, command, and example details.
+
 ## Collections and navigation widgets {#collections-and-navigation}
 
 | Widget | Purpose | Guide |
@@ -146,19 +157,19 @@ ui! {
 | **`TabBar` & `TabContent`** | Segmented tab strip paired with indexed content panels and optional `FollowBounds` sliding indicator. | [Navigation and motion](navigation.md) |
 | **`NavigationStack`** | Push/pop hierarchical page stack driven by `NavigationPath` with configurable `PageTransition`. | [Navigation and motion](navigation.md) |
 | **`PageView`** | Horizontal swipeable pager with snap physics and page index binding. | [Navigation and motion](navigation.md) |
-| **`LazyList`** | Windowed virtualized list (`ListItems` / `ListItem`) that materializes only visible rows; the list is its own scroll viewport. | [Model collections](model-collections.md) |
-| **`ListSelection`** | Attachable single/multi-row cursor and selection capability on `LazyList` or `Table` (`ListKey`, `ListActiveChanged`, `ListSelectionChanged`, `ListActivated`) with keyboard navigation, auto-scroll, and double-tap activation. | [Model collections](model-collections.md) |
-| **`Table`** | Virtualized multi-column data grid (`TableColumn`, `ColumnWidth::{Px, Percent, Fill}`, sticky sortable header `SortChanged`, horizontal scroll sync, and `CreateRow` recycling). | [Model collections](model-collections.md) |
-| **`TreeProjection`, `TreeGuides` & `TreeNavigation`** | Flat visible-row tree adapter over `LazyList` + `ListSelection`, rendering GUI indent guides or TUI box connectors (`├─`/`└─`/`│`) and handling `Left`/`Right` expand/collapse/parent navigation. | [Model collections](model-collections.md) |
+| **`LazyList`** | Windowed virtualized list (`ListItems` / `ListItem`) that materializes only visible rows; the list is its own scroll viewport. | [Virtualized rows](model-collections.md#virtualized-rows) |
+| **`ListSelection`** | Attachable single/multi-row cursor and selection capability on `LazyList` or `Table` (`ListKey`, `ListActiveChanged`, `ListSelectionChanged`, `ListActivated`) with keyboard navigation, auto-scroll, and double-tap activation. | [List selection](model-collections.md#list-selection) |
+| **`Table`** | Virtualized multi-column data grid (`TableColumn`, `ColumnWidth::{Px, Percent, Fill}`, sticky sortable header `SortChanged`, horizontal scroll sync, and `CreateRow` recycling). | [Virtualized data tables](model-collections.md#table) |
+| **`TreeProjection`, `TreeGuides` & `TreeNavigation`** | Flat visible-row tree adapter over `LazyList` + `ListSelection`, rendering GUI indent guides or TUI box connectors (`├─`/`└─`/`│`) and handling `Left`/`Right` expand/collapse/parent navigation. | [Virtualized trees](model-collections.md#tree-views) |
 
 ## Overlays, panes, scrollbars, and recipes {#overlays-panes-recipes}
 
 | Component / Helper | Purpose |
 | --- | --- |
-| **`Scrollbar`** | Attachable vertical/horizontal scrollbar (`ScrollbarPlacement::{Reserve, Overlay}`, `ScrollbarVisibility::{Auto, Always, Hidden}`) supporting thumb drag, track jump, and custom `PaintPhase::AfterChildren` rendering via `Scrollbar::geometry()`. |
+| **`Scrollbar`** | Attachable vertical/horizontal scrollbar (`ScrollbarPlacement::{Reserve, Overlay}`, `ScrollbarVisibility::{Auto, Always, Hidden}`) supporting thumb drag, track jump, and custom `PaintPhase::AfterChildren` rendering via `Scrollbar::geometry()` (see [Scrollbars](scrolling.md#scrollbars)). |
 | **`SplitPane`** | Horizontal or vertical two-pane resizable container (`ratio`, `min_first`, `min_second`, `handle_size`) supporting pointer drag, double-tap reset, keyboard stepping, and automatic collapse when one pane is `Hidden`. |
 | **`Popover`** | Cross-layer anchored floating overlay (`AnchorTarget::{Entity, Caret, Point}`, 12 `Placement`s, viewport flip/clamp, scroll/clip tracking, `DismissPolicy`, and `PopoverDismissed`). |
-| **`KeymapPlugin`** | Scoped multi-key chord recognizer (`KeyStroke`, `KeyChord`, `KeyBinding`, `KeymapTriggered`, prefix-shadowed timeout/mismatch handling) on the App fallback `Key` channel. |
-| **`PickerFilter` & `ToastQueue`** | Zero-churn `no_std + alloc` fuzzy subsequence filter (designed for command palettes over `LazyList`) and `MonoClock`-driven bounded toast queue (`ToastTone::{Info, Success, Warning, Error}`). |
+| **`KeymapPlugin`** | Scoped multi-key chord recognizer (`KeyStroke`, `KeyChord`, `KeyBinding`, `KeymapTriggered`, prefix-shadowed timeout/mismatch handling) on the App fallback `Key` channel (see [Keyboard focus and scoped keymaps](events.md#keyboard-focus-and-keymaps)). |
+| **`PickerFilter` & `ToastQueue`** | Zero-churn `no_std + alloc` fuzzy subsequence filter (`PickerFilter`, `fuzzy_score`, designed for command palettes over `LazyList`) and `MonoClock`-driven bounded toast queue (`ToastQueue`, `ToastEntry`, `ToastTone::{Info, Success, Warning, Error}`). |
 
 For building custom interactive controls with typed events and custom `#[view]` draw code, see [Building custom widgets](widget-events.md).

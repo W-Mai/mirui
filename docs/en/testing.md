@@ -16,31 +16,64 @@ Click `Replay 3× Tap` to install a live `SimTimeline` anchored to `+1 Target`. 
 
 ## Headless app and deterministic clock {#headless-app}
 
-`App::headless(width, height)` constructs an `App` backed by an in-memory software framebuffer (`FramebufSurface` + `SwRendererFactory`). Because animations, springs, scroll momentum, and input simulation read wall time from `MonoClock`, unit tests replace the system clock with an atomic nanosecond counter so every frame advances deterministically with zero wall-clock sleeps:
+`App::headless(width, height)` constructs an `App` backed by an in-memory software framebuffer (`FramebufSurface` + `SwRendererFactory`). Because animations, springs, scroll momentum, timers, and input simulation read monotonic time from `MonoClock`, tests can install a deterministic manual clock via `AppBuilder::manual_clock()` and drive time explicitly with `app.advance_ms(ms)` (or `app.advance_clock_ns(delta_ns)` for sub-millisecond control) with zero wall-clock sleeps:
 
 ```rust,ignore
-use mirui::ecs::MonoClock;
 use mirui::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use mirui::surface::framebuf::FramebufSurface;
 
-static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000);
-
-let mut app = App::headless(320, 240);
-app.add_resource(MonoClock::new(|| TEST_CLOCK_NS.load(Ordering::Relaxed)));
+let mut app = App::builder(FramebufSurface::headless(320, 240))
+    .manual_clock()
+    .build();
 
 let root = app.spawn_root().id();
 // Compose models and views onto `root`, then render the initial frame:
 assert!(!app.tick());
 app.render().unwrap();
 
-// Advance exactly one 60 Hz frame (16 ms) and re-render only dirty regions:
-TEST_CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
-assert!(!app.tick());
+// Advance exactly one 60 Hz frame (16 ms) via `app.step()` slices and re-render only dirty regions:
+app.advance_ms(16);
 app.render_dirty().unwrap();
 ```
 
+- `App::headless(width, height)` starts with `.without_clock()` so plain `app.tick()` steps at a fixed 16 ms; calling `app.advance_ms(ms)` or `app.advance_clock_ns(delta_ns)` lazily installs `MonoClock::manual(0)` and advances deterministically (for custom external time sources, use `AppBuilder::clock(fn() -> u64)`).
 - Prefer `app.render_dirty().unwrap()` after the initial `app.render().unwrap()` in behavioral tests. `render_dirty()` exercises the same incremental damage-tracking path used on live displays and catches missing `#[observe]` or `watch(...)` subscriptions that a full-frame `render()` would mask.
 - `App::headless` requires no display server, SDL library, or browser environment, and runs under standard `cargo test`.
+
+## Headless TUI testing with `MemoryTuiSurface` {#headless-tui-testing}
+
+Enable `feature = "tui"` (zero terminal, PTY, or `std` dependencies) to test terminal layouts, CJK/Emoji widths, subcell graphics, keyboard focus, and ANSI output deterministically through `MemoryTuiSurface`:
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::surface::{MemoryTuiSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
+use mirui::ui::widgets::Text;
+
+let surface = MemoryTuiSurface::builder(40, 4)
+    .color(TuiColor::TrueColor)
+    .graphics(TuiGraphics::HalfBlock)
+    .build();
+let mut app = App::builder(surface).manual_clock().build();
+let root = app.spawn_root().direction(FlexDirection::Column).id();
+app.compose(root, |cx| {
+    ui! {
+        Column {
+            Text ("Hello 你好 👍🏽", text_color: ColorToken::Primary)
+        }
+    };
+});
+app.advance_ms(16);
+app.render().unwrap();
+
+assert_eq!(app.backend.row_text(0), "Hello 你好 👍🏽");
+assert!(!app.backend.last_ansi_frame().is_empty());
+
+// Re-rendering an unchanged frame emits 0 ANSI diff bytes:
+app.render().unwrap();
+assert!(app.backend.last_ansi_frame().is_empty());
+```
+
+`MemoryTuiSurface` exposes `grid()` (`CellGrid::get(col, row)` for exact glyph, color, width, and `GlyphStyle` assertions), `row_text(row)`, `to_plain_text()`, `ansi_output()`, `last_ansi_frame()`, `cursor_position()`, `cursor_shape()`, `clipboard_text()` / `set_clipboard_text(...)`, and `insert_before(...)` / `scrollback()`. See [Terminal (TUI) backend](tui-backend.md#headless-testing) for surface configuration options.
 
 ## Simulating raw input with SimulatedInput {#simulated-input}
 

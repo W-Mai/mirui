@@ -113,7 +113,8 @@ fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)
 | **`Switch`** | `on Toggled`（`event.now`） | 带滑动动画的二态拨动开关，接受 `on: bool`。 |
 | **`Checkbox`** | `on Toggled`（`event.now`） | 方形复选框，接受 `checked: bool`。 |
 | **`Slider`** | `on ValueChanged`（`event.new`） | 连续 `Fixed` 区间（`min`、`max`、`value`），同时响应指针拖拽、旋钮与方向键步进。 |
-| **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行/多行文本输入框（详见 [文本编辑与输入法](text-editing.md)）。 |
+| **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行或自动增高多行输入框（`lines`、`max_rows` / `.with_auto_grow`、`TabKey`、`TabSize`、`TextInputCaret`，详见 [文本编辑与输入法](text-editing.md)）。 |
+| **`CodeEditor`** | `CodeEditor::Changed`、`CodeEditor::CursorMoved`、`on Key`、剪贴板请求 | 跨后端虚拟化代码编辑器，内置 `IndexedTextBuffer`、软换行（`CodeWrap`）、8 种内置 `SyntaxLanguage` 词法器与 `SyntaxHighlighter`、`CodeDiagnostic` 波浪线、`GutterConfig`/`GutterMark`、多光标 `SelectionSet`、`SearchQuery` 与 `CodeEditorCommand`（详见 [内置代码编辑器](text-editing.md#code-editor)）。 |
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -139,6 +140,16 @@ ui! {
 };
 ```
 
+### 内置代码编辑器 (`CodeEditor`) {#code-editor}
+
+`CodeEditor` 是跨 GUI、Web、嵌入式（`no_std + alloc`）与 TUI 的虚拟化多行代码编辑器，按需注册，未使用的应用零 Flash/RAM 开销：
+
+- **共享文档与分屏编辑**：`CodeEditor::new()` / `CodeEditor::from_text(...)` 持有本地 `IndexedTextBuffer` 与有界撤销/重做历史（`HistoryLimits::EDITOR_DEFAULT`）；`CodeEditor::with_document(doc)` / `CodeEditor (document: doc.clone(), ...)` 绑定共享 `TextDocument` 模型，可在 `SplitPane` 分屏中以各自独立的滚动偏移、多光标与换行模式同步编辑同一份源码。
+- **配置项（`CodeEditorConfig`）**：软换行（`CodeWrap::{None, Viewport, Column}`）、左侧固定边栏（`GutterConfig`，含 `LineNumberMode::{None, Absolute, Relative, Hybrid}`、诊断图标与 `GutterMark` 差异条）、`IndentStyle`、`TabSize`、`EditorInputMode::{Standard, ReadOnly, Custom}`、当前行高亮、括号匹配、缩进引导线与可选列标尺 `ruler_column`。
+- **语法高亮、诊断、多光标与搜索**：内置 8 种零依赖 `SyntaxLanguage` 词法器（`Plain`、`Rust`、`CLike`、`Python`、`Json`、`Toml`、`Markdown`、`Diff`）配 64 行 `LexState` 检查点，支持自定义 `SyntaxHighlighter`、跟随主题的 `SyntaxTheme`、`CodeDiagnostic`（`DiagnosticSeverity`）波浪线、多光标 `SelectionSet`、`SearchQuery`，以及通过 `commands.code_editor(target, CodeEditorCommand::...)` 派发的零 `World` 语义命令。
+
+完整配置、语法接口、命令与示例请参阅 [内置代码编辑器](text-editing.md#code-editor)。
+
 ## 集合与导航控件 {#collections-and-navigation}
 
 | 控件 | 适用场景 | 专题指南 |
@@ -146,19 +157,19 @@ ui! {
 | **`TabBar` 与 `TabContent`** | 分段标签栏与索引切换面板，可配合 `FollowBounds` 实现滑块指示条。 | [页面导航与物理动效](navigation.md) |
 | **`NavigationStack`** | 由 `NavigationPath` 驱动的入栈/出栈式页面导航与 `PageTransition` 转场动画。 | [页面导航与物理动效](navigation.md) |
 | **`PageView`** | 支持横向滑动吸附物理效果的分页视口。 | [页面导航与物理动效](navigation.md) |
-| **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行；列表自身即滚动视口。 | [有界列表与键值复用](model-collections.md) |
-| **`ListSelection`** | 挂载于 `LazyList` 或 `Table` 的单选/多选光标与选区能力（`ListKey`、`ListActiveChanged`、`ListSelectionChanged`、`ListActivated`），内置键盘导航、自动滚动与双击激活。 | [有界列表与键值复用](model-collections.md) |
-| **`Table`** | 虚拟化多列数据表格（`TableColumn`、`ColumnWidth::{Px, Percent, Fill}`、固定可排序表头 `SortChanged`、水平滚同步与 `CreateRow` 行复用）。 | [有界列表与键值复用](model-collections.md) |
-| **`TreeProjection`、`TreeGuides` 与 `TreeNavigation`** | 构建在 `LazyList` + `ListSelection` 之上的扁平可见行树适配层，自动绘制 GUI 缩进引导线或 TUI `├─`/`└─`/`│` 连接符，并支持左右键展开/收起/跳转父节点。 | [有界列表与键值复用](model-collections.md) |
+| **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行；列表自身即滚动视口。 | [虚拟化行列表](model-collections.md#virtualized-rows) |
+| **`ListSelection`** | 挂载于 `LazyList` 或 `Table` 的单选/多选光标与选区能力（`ListKey`、`ListActiveChanged`、`ListSelectionChanged`、`ListActivated`），内置键盘导航、自动滚动与双击激活。 | [列表选区](model-collections.md#list-selection) |
+| **`Table`** | 虚拟化多列数据表格（`TableColumn`、`ColumnWidth::{Px, Percent, Fill}`、固定可排序表头 `SortChanged`、水平滚同步与 `CreateRow` 行复用）。 | [虚拟化多列数据表](model-collections.md#table) |
+| **`TreeProjection`、`TreeGuides` 与 `TreeNavigation`** | 构建在 `LazyList` + `ListSelection` 之上的扁平可见行树适配层，自动绘制 GUI 缩进引导线或 TUI `├─`/`└─`/`│` 连接符，并支持左右键展开/收起/跳转父节点。 | [虚拟化树视图](model-collections.md#tree-views) |
 
 ## 浮层、分栏、滚动条与高阶组合 {#overlays-panes-recipes}
 
 | 组件 / 工具 | 用途 |
 | --- | --- |
-| **`Scrollbar`** | 可动态挂载的纵/横向滚动条（`ScrollbarPlacement::{Reserve, Overlay}`、`ScrollbarVisibility::{Auto, Always, Hidden}`），支持拖拽滑块、轨道跳转及基于 `Scrollbar::geometry()` 的 `PaintPhase::AfterChildren` 自定义绘制。 |
+| **`Scrollbar`** | 可动态挂载的纵/横向滚动条（`ScrollbarPlacement::{Reserve, Overlay}`、`ScrollbarVisibility::{Auto, Always, Hidden}`），支持拖拽滑块、轨道跳转及基于 `Scrollbar::geometry()` 的 `PaintPhase::AfterChildren` 自定义绘制（详见 [滚动条](scrolling.md#scrollbars)）。 |
 | **`SplitPane`** | 水平或垂直双栏可调分栏容器（`ratio`、`min_first`、`min_second`、`handle_size`），支持拖拽调节、双击复位、键盘步进，以及一侧 `Hidden` 时自动折叠。 |
 | **`Popover`** | 跨层锚定浮层（`AnchorTarget::{Entity, Caret, Point}`、12 方位 `Placement`、视口边缘自动翻转裁剪、滚动/裁剪联动追踪、`DismissPolicy` 与 `PopoverDismissed`）。 |
-| **`KeymapPlugin`** | 安装在 App 兜底键盘通道的作用域多键和弦识别插件（`KeyStroke`、`KeyChord`、`KeyBinding`、`KeymapTriggered`，支持前缀遮蔽精确绑定的超时与失配回退）。 |
-| **`PickerFilter` 与 `ToastQueue`** | 稳态零堆抖动的 `no_std + alloc` 模糊子序列筛选器（适配 `LazyList` 命令面板）及由 `MonoClock` 驱动的有界提示队列（`ToastTone::{Info, Success, Warning, Error}`）。 |
+| **`KeymapPlugin`** | 安装在 App 兜底键盘通道的作用域多键和弦识别插件（`KeyStroke`、`KeyChord`、`KeyBinding`、`KeymapTriggered`，支持前缀遮蔽精确绑定的超时与失配回退；详见 [键盘焦点与作用域快捷键](events.md#keyboard-focus-and-keymaps)）。 |
+| **`PickerFilter` 与 `ToastQueue`** | 稳态零堆抖动的 `no_std + alloc` 模糊子序列筛选器（`PickerFilter`、`fuzzy_score`，适配 `LazyList` 命令面板）及由 `MonoClock` 驱动的有界提示队列（`ToastQueue`、`ToastEntry`、`ToastTone::{Info, Success, Warning, Error}`）。 |
 
 如需从零封装带强类型事件与自定义 `#[view]` 绘制逻辑的新控件，请参考 [自定义控件与绘制](widget-events.md)。

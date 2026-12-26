@@ -55,7 +55,7 @@ impl Event for Hit {
 
 `EventResult<R>` 编码路由返回值策略：可消费路由接受 `()`、`bool` 或 `BubbleControl`，通知路由只接受 `()`。`EventOptions` 校验强类型参数并在存入事件键前返回显式错误；声明新载荷无需专用定义宏，也无需改动 `ui!` 宏事件目录。
 
-内置控件通知载荷位于各控件模块中：`slider::ValueChanged`、`slider::DragStarted`、`slider::DragEnded`、`slider::DragCancelled`、`switch::Toggled`、`checkbox::Toggled`、`progress_bar::ValueChanged`、`tabbar::SelectionChanged` 与 `text_editing::Changed`，对应常量（如 `Slider::ValueChanged`）即为强类型事件键。限定选择器不能跨控件混装通知，`Switch::Toggled` 依然强制要求 `WidgetSource<Switch>`。
+内置控件通知载荷位于各控件模块中：`slider::{ValueChanged, DragStarted, DragEnded, DragCancelled}`、`switch::Toggled`、`checkbox::Toggled`、`progress_bar::ValueChanged`、`tabbar::SelectionChanged`、`text_editing::{Changed, SelectionChanged, Submitted}`、`code_editor::{Changed, CursorMoved}`、`list_selection::{ActiveChanged, SelectionChanged, Activated}`、`table::SortChanged`、`split_pane::RatioChanged`、`popover::Dismissed` 与 `tree_view::{TreeExpandRequested, TreeCollapseRequested}`（完整对照见[通知派发](widget-events.md#notification-delivery)），对应常量（如 `Slider::ValueChanged` 或 `CodeEditor::Changed`）即为强类型事件键。限定选择器不能跨控件混装通知，`Switch::Toggled` 依然强制要求 `WidgetSource<Switch>`。
 
 常规 `prelude` 导出 `Tap`、`LongPress`、`DragStart`、`DragMove`、`DragEnd`、`DragCancel`、`Pinch`、`Rotate` 以及 `Event`、`EventKey`，字段与手势识别器数据（含原始命中目标）一一对应；`GestureSelectors` 为任意组件提供对应常量。默认 `Tap` 键匹配任意点击次数，显式计次仅匹配对应连击数（因此 `Tap::EVENT.configure((1,))` 与 `Tap::EVENT` 不同），超出 `1..=255` 返回 `TapCountError`；其余手势键无选项。
 
@@ -95,7 +95,7 @@ View ()
 
 SDL、WGPU 与 Web 将 `Ctrl/Command+A/C/X/V` 作为携带 `KEY_A`/`KEY_C`/`KEY_X`/`KEY_V` 的 `Key` 转发。物理按键不直接插入文本，字符由文本输入源单独提交。允许 `Key` 传播后，界面调用聚焦组件的选区或剪贴板能力；返回 `()` 或 `true` 会消费该按键并阻止默认行为。原生剪贴板菜单动作以 `InputEvent::ClipboardInput` 抵达并直接走聚焦组件剪贴板请求，不触发 `Key` 监听器。
 
-SDL、WGPU 与 Web 无需文本框即可保留按键按下、抬起与长按重复元数据；`Escape` 是普通 `Key`，不直接等同于关窗请求。`TextEditing` 聚焦时会消费文本键位按键而不重复插入字符，活跃原生输入法组合期间拼写键不会泄露给 `App` 回退；Web 编辑器字符 `Key` 不会取消 DOM 文本输入。字符输入源自文本提交或按键按下，不源自按键抬起；硬件按钮源独立于键盘物理键位。
+SDL、WGPU 与 Web 无需文本框即可保留按键按下、抬起与长按重复元数据。在终端表面（`CrosstermSurface`）上，宿主支持时会自动协商 Kitty 键盘协议以保留修饰键、长按重复与抬起状态；可打印 ASCII 采用双轨投递——依次发出 `Key`（供快捷键、Vim/Helix 和弦与 `KeyboardState`）与零分配 `TextCommitted`（供文本编辑器）——而非 ASCII 输入法突发与多码点组合/Emoji 簇会原子合并为单条 `TextCommitted`，Bracketed Paste 也经由 `TextCommitted` 规范化交付。`Escape` 是普通 `Key`，不直接等同于关窗请求。`TextEditing` 聚焦时会消费文本键位按键而不重复插入字符，活跃原生输入法组合期间拼写键不会泄露给 `App` 回退；Web 编辑器字符 `Key` 不会取消 DOM 文本输入。字符输入源自文本提交或按键按下，不源自按键抬起；硬件按钮源独立于键盘物理键位。
 
 `Started`、`Suspended`、`Resumed`、`MemoryWarning`、`HostInteraction` 与 `Quit` 是选项与返回值均为单元类型的 `App` 通知载荷，不实现平台输入投影：原始挂起/恢复/退出请求绝不能直接当作已完成的生命周期通知处理。
 
@@ -173,6 +173,48 @@ app.on_event(Key::EVENT, handle_key::callback(shortcuts));
 ```
 
 聚焦键盘处理器与默认文本编辑优先于 `App` 按键/字符回退；滚轮与旋钮事件优先尝试滚动路由；已被消费的输入不会再落入第二条路由。`App` 回退在没有 UI 根节点时同样可用。插件消费可阻断用户输入，但不会阻断生命周期请求流向其他插件或绕过取消逻辑。
+
+### 键盘焦点与作用域快捷键 (`KeyboardFocusPlugin`、`KeymapPlugin`、`HelpBar`) {#keyboard-focus-and-keymaps}
+
+两个内置插件直接挂载在 App 的 `InputFallback` `Key` 通道上（而非原始 `Plugin::on_event`），确保聚焦控件（带 `TabKey::Insert` 的 `TextInput`、`CodeEditor`、`Slider`、`ListSelection` 或启用 `keyboard: true` 的 `Scroll`）始终优先处理按键：
+
+- **`KeyboardFocusPlugin`**：在 `[Focusable]` 控件间提供 `Tab` / `Shift+Tab` 焦点循环（遵循 `FocusScope` 陷阱与 `InitialFocus`）、由 `.with_arrows(mode)` 控制的二维方向键空间导航——**`ArrowFocus::Fallback`**（默认，未被消费的无修饰方向键移动焦点）、**`ArrowFocus::AltOnly`**（仅 `Alt+方向键` 移动焦点）或 **`ArrowFocus::Off`**（方向键不移动焦点）——以及可选的 `.with_escape_blur(true)`（先让可关闭的 `Popover` 处理 `Escape`，再清除焦点）。
+- **`KeymapPlugin` 与 `HelpBar`**：在热路径零堆分配地识别作用域 1–3 键和弦（`KeyStroke::{key, char, ctrl, alt, shift, meta, with_modifiers}`、`KeyChord::{single, pair, triple}`、`KeyBinding::{global, scoped}`、`.bind(...)`、`.with_scope(...)`、`.with_timeout_ms(...)`）。实时状态存放在 `KeymapState` 资源中，运行期可通过 `res!(mut KeymapState)` 调用 `state.set_scope("editor")` 切换作用域；支持前缀遮蔽超时与 `Escape` 取消，匹配完成时发出 `KeymapTriggered { action, scope }`（`AppNotification`，通过 `App::on_event(KeymapTriggered::EVENT, ...)` 监听），并自动与底栏 `HelpBar`（支持静态 `HelpHint` 补充）实时联动，在和弦输入中途动态收窄候选提示。若多键和弦与单键全局快捷键共享前缀，请先注册 `KeymapPlugin`，再注册单键回调与 `KeyboardFocusPlugin`。
+
+```rust,ignore
+use mirui::app::plugins::{
+    ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
+    KeymapTriggered,
+};
+use mirui::input::event::input::PhysicalKey;
+use mirui::prelude::*;
+
+app.add_plugin(
+    KeymapPlugin::new()
+        .bind(KeyBinding::global(
+            KeyChord::pair(
+                KeyStroke::key(PhysicalKey::KeyG),
+                KeyStroke::key(PhysicalKey::KeyG),
+            ),
+            "nav.top",
+            "Top",
+        ))
+        .bind(KeyBinding::scoped(
+            "editor",
+            KeyChord::single(KeyStroke::ctrl(PhysicalKey::KeyS)),
+            "file.save",
+            "Save",
+        )),
+);
+app.add_plugin(
+    KeyboardFocusPlugin::new()
+        .with_arrows(ArrowFocus::Fallback)
+        .with_escape_blur(true),
+);
+app.on_event(KeymapTriggered::EVENT, handle_action::callback(state));
+```
+
+关于交互式滚动条、固定表头与分栏手柄使用的子节点后置绘制阶段（`PaintPhase::AfterChildren`），请参阅[自定义视图](composition.md#custom-views)。
 
 Gallery 中的 Atlas Restoration、Echo Walker、Pocket Post、Twin Beacons 与 Folding Ark 均使用 `#[event]`、`event!(Key)` 与 `model!` 绑定键盘操作，并通过 `PhysicalKey` 按美式键盘物理位置识别 WASD（不受当前输入法布局影响）；仅响应按下与重复按下，忽略抬起与 Ctrl/Command/Alt 组合及提交/粘贴文本，聚焦编辑器消费的输入也不会触发游戏操作。Web 端聚焦画布将非组合字符键（含空格）作为 `TextCommitted` 投递，聚焦文本编辑器则改走 DOM 输入避免重复提交。WGPU 在无活跃原生编辑会话时把平台键盘文本投递给 `App` 回调；编辑器失焦后迟到的 IME 提交仍绑定原会话，不会误触 `App` 快捷键。
 

@@ -84,6 +84,8 @@ Gallery 中的 Pixel Loom 在 `PixelSurface` 上注册了上述请求：其选�
 | **Linux Wayland** (`wl_data_device`) | 宿主事件循环驱动的非阻塞管道 | 单条目多 MIME（含二进制载荷） | 要求窗口持有键盘焦点与真实输入序列号；服务端同步回执 |
 | **iOS 14+** (`UIPasteboard`) | 主线程同步提交 | 多条目、多 MIME（纯文本、HTML、RTF、PNG、URI、二进制） | `UIImage` 自动应用朝向并转为 PNG；每个条目单个 URI |
 | **Android** (`ClipData` + `platform/android` 提供方) | 异步 Java 工作线程 + `CancellationSignal` | 多条目、多 MIME（通过私有快照文件 URI 流式传输） | 跨进程重建保留快照；应用挂起时安全取消在途任务 |
+| **终端 (`CrosstermSurface`)**（OSC 52 + 进程内缓存） | 同步 `Complete` | 单条目 `text/plain` | 发送 OSC 52（`ESC ] 52 ; c ; <b64> BEL`）并自动包裹 `$TMUX` DCS 透传；读取走进程内缓存 |
+| **无头终端 (`MemoryTuiSurface`)** | 同步 `Complete` | 单条目 `text/plain` | 内存缓冲区，可通过 `clipboard_text()` / `set_clipboard_text(...)` 读写断言 |
 | **回退 / 自定义 `Surface`** | 同步 `Complete` 或异步 `Pending` | SDL 回退仅支持单条目 `text/plain`；自定义由 `Surface` 决定 | `write_clipboard` / `read_clipboard` + `InputEvent::ClipboardInput` |
 
 ### Web Clipboard API {#web-clipboard-api}
@@ -133,6 +135,8 @@ Java 宿主桥接在单个 `ClipData` 中发布直接文本/HTML 与带类型的
 `platform/android` 宿主库提供非导出（non-exported）且启用 URI 临时授权的剪贴板提供方，其私有快照文件可在进程重建后保留每个条目的 MIME 表示。替换操作退役旧文件而不影响已打开的流；发布失败或中断会保留准备好的数据直到成功替换。该提供方不暴露应用目录也不允许外部写入。Android 应用包必须引入对应 Mirui 依赖中的该宿主库；缺少宿主类会直接返回 `Unsupported` 而非退化为纯文本。
 
 在其他平台上，SDL 软件与 GPU 表面通过 SDL 剪贴板读写纯文本：写入仅接受恰好一个 `text/plain` 表示，遇到其他条目或表示时显式拒绝而不静默丢弃（同时拒绝内嵌 NUL 字节）。除 macOS、iOS、Android、Windows 与 Linux X11/Wayland 之外的 WGPU 表面及其他无剪贴板桥接的表面统一返回 `Unsupported`。
+
+在终端后端上，`CrosstermSurface` 通过 OSC 52（`ESC ] 52 ; c ; <base64> BEL`）写入单条目 `text/plain` 快照，并在检测到 `$TMUX` 时自动包裹 DCS 透传（`ESC P tmux; ... ESC \`）。由于多数终端模拟器出于安全原因默认禁用 OSC 52 读取，`CrosstermSurface` 同时在进程内缓存已写入的纯文本，使 `read_clipboard` 在不等待终端应答的前提下完成应用内复制/粘贴闭环（首次应用内复制前返回 `ClipboardError::Unsupported`，外部粘贴仍通过终端 Bracketed Paste 以 `TextCommitted` 送达）。`MemoryTuiSurface` 在内存中提供完全一致的同步单条目 `text/plain` 协议，并通过 `clipboard_text()` 与 `set_clipboard_text(...)` 支持确定性无头测试。
 
 自定义 `Surface` 实现 `write_clipboard(ClipboardWrite)` 与 `read_clipboard(ClipboardRead)`。写请求拥有不可变数据，读完成接管 `Result<ClipboardData, ClipboardError>`。同步实现返回 `ClipboardDispatch::Complete(request.complete(result))`；异步实现保留请求、返回 `Pending`，完成后向输入队列推入 `InputEvent::Clipboard(request.complete(result))`。每个挂起请求（包括失败）都必须恰好产生一次完成回执。`App` 串行化平台读写，并在挂起状态下仍接收完成回执。
 

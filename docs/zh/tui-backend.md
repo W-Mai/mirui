@@ -1,13 +1,13 @@
 # 终端（TUI）后端 {#tui-backend}
 
-`mirui` 将终端作为一等 [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) 后端实现。应用作者照常使用高层 `ui!`、`#[model]`、`#[system]`、`Canvas`、`TextInput`、`Scroll` + `Scrollbar`、`Table`、`SplitPane`、`Popover`、`TreeProjection`、`Spinner`、`Divider`、`TabBar`、`HelpBar` 与 `AppLayer::Top` 模态层编写界面——无需直接操作 `World` 或手拼 ANSI 转义序列。
+`mirui` 将终端作为一等 [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) 后端实现。应用作者照常使用高层 `ui!`、`#[model]`、`#[system]`、`Canvas`、`TextInput`、`CodeEditor`、`Scroll` + `Scrollbar`、`Table`、`SplitPane`、`Popover`、`TreeProjection`、`Spinner`、`Divider`、`TabBar`、`HelpBar` 与 `AppLayer::Top` 模态层编写界面——无需直接操作 `World` 或手拼 ANSI 转义序列。
 
 ## Feature 与 Surface {#features-and-surfaces}
 
 | Cargo Feature | 额外依赖 | Surface | 适用场景 |
 | --- | --- | --- | --- |
-| `tui` | 无（仅 `std`） | `MemoryTuiSurface` | 无头确定性字符网格、ANSI 差量输出、快照测试、SSH / 虚拟终端桥接 |
-| `crossterm` | `crossterm`（`0.29`） | `CrosstermSurface` | 实机终端（macOS / Linux / Windows），支持 Raw Mode、SGR 鼠标、Kitty 键盘协议、DEC Mode 2027、OSC 52 与 Panic 安全恢复 |
+| `tui` | 无（`no_std + alloc`；`TuiColor::Auto` 仅在启用 `std` 时读取 `std::env`，`no_std` 下默认 `TrueColor`） | `MemoryTuiSurface` | 无头确定性字符网格、ANSI 差量输出、快照测试、SSH / 虚拟终端桥接 |
+| `crossterm` | `crossterm`（`0.29`）+ `std` + `tui` | `CrosstermSurface` | 实机终端（macOS / Linux / Windows），支持 Raw Mode、SGR 鼠标、Kitty 键盘协议、DEC Mode 2027、OSC 52 与 Panic 安全恢复 |
 
 两个 Surface 均通过 `DefaultRenderer` 自动配对 `TuiRendererFactory`，其 `default_fonts()` 会自动安装 `TerminalFontProvider`（由 `textflow::unicode` 驱动，零外部字体文件）。
 
@@ -20,6 +20,7 @@ use mirui::prelude::*;
 use mirui::surface::{CrosstermSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
 use mirui::ui::layout::FlexDirection;
 use mirui::ui::theme::{ColorToken, Theme};
+use mirui::ui::widgets::Text;
 
 fn main() -> std::io::Result<()> {
     let surface = CrosstermSurface::builder()
@@ -47,13 +48,14 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-运行内置的 3 页签交互式 Workbench 示例（含 60 FPS 实时双通道波形、1:1 正圆 Donut 仪表盘、延迟直方图、Rust 语法高亮与红色 LSP 波浪线、响应式任务清单、滚动日志和模态命令面板）：
+运行内置的 3 页签交互式 Workbench 示例——**Telemetry**（60 FPS 实时多通道波形、1:1 正圆 Donut 仪表盘、延迟直方图与交互控件）、**Code**（可编辑 `CodeEditor`，内置 Rust 语法高亮、软换行、撤销/重做、实时 Rust 迷你分析器驱动的诊断波浪线与左侧变更条、通过 `Popover::at_caret` 光标锚定的自动补全与 LSP 悬停卡片、`TreeGuides` 资源树及共享文档 `TextInput`），以及 **Tasks & Logs**（响应式任务清单、滚动日志与 `AppLayer::Top` `FocusScope::modal()` 模态命令面板）：
 
 ```sh
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --braille
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --kitty
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --inline 24
+cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --tab 1 --fps 60
 ```
 
 ## 坐标系统与像素纵横比 {#coordinate-systems-and-aspect-ratio}
@@ -105,7 +107,7 @@ Canvas (frame: (32, 5), view_box: (240, 100), fit: CanvasFit::Contain)
 - **`ListSelection` 与 `Table`**：挂载在 `LazyList` 和虚拟化多列 `Table` 上的单/多选能力（`ListSelection`），具备 O(1) 槽位局部失效、键盘导航与自动滚动可见；`Table` 支持固定表头、排序状态和与滚动条对齐的列宽解析。
 - **`Popover`**：跨层（`AppLayer::Top`）锚定浮层，支持锚定到 `Entity`、`Caret(Entity)`（配合 `TextEditing::caret_rect()`）或 `Point`，内置 12 方向定位、视口翻转/钳位与可配置 `DismissPolicy`。
 - **`TreeProjection`、`TreeGuides`、`TreeNavigation` 与 `Spinner`**：基于 `LazyList` 的扁平虚拟化树投影与连接线（TUI 下绘制 `├─`/`└─`/`│ `），以及由 `MonoClock` 驱动的紧凑活动指示器 `Spinner`（GUI 旋转圆弧 / TUI 盲文点阵 `⠋⠙⠹…`）。
-- **`TextInput` 自动增高与高层配方**：`TextInput` 支持 `max_rows` / `.with_auto_grow(min, max)` 随内容自动扩展后再切换滚动；纯状态配方 `PickerFilter`、`ToastQueue`、`DialogSpec` 让模糊选择器、轻提示与对话框保持声明式。
+- **`TextInput` 自动增高、`CodeEditor` 与高层配方**：`TextInput` 支持 `max_rows` / `.with_auto_grow(min, max)` 随内容自动扩展后再切换滚动；`CodeEditor` 提供虚拟化语法高亮、软换行、多光标编辑与诊断波浪线（详见[文本编辑与输入法](text-editing.md#code-editor)）。`mirui::ui::widgets::recipes` 中的纯状态配方（`PickerFilter`、`fuzzy_score`、`ToastQueue`、`ToastEntry`、`ToastTone`）以稳态零堆抖动保持模糊命令面板与定时轻提示的声明式状态。
 - **`KeymapPlugin` 与 `HelpBar`**：支持作用域隔离的 1–3 键和弦（如 `g g`、`Space f f`）、超时与 `Escape` 取消，发出 `KeymapTriggered` 通知并与底栏 `HelpBar` 实时联动。
 
 ## 输入、CJK/Emoji、剪贴板与 60 FPS 帧控 {#input-unicode-clipboard-and-pacing}
@@ -124,6 +126,7 @@ Canvas (frame: (32, 5), view_box: (240, 100), fit: CanvasFit::Contain)
 use mirui::app::App;
 use mirui::surface::MemoryTuiSurface;
 use mirui::ui;
+use mirui::ui::widgets::Text;
 
 let mut app = App::new(MemoryTuiSurface::new(40, 4));
 let root = app.spawn_root().id();

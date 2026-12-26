@@ -35,10 +35,10 @@
   - `frame: 24` 同时设置宽高为 `24`；`frame: (Dimension::FULL, 32)` 通过二元组分别设置宽和高。`Button::size` 继续专用于按钮密度档位（`ButtonSize::Compact` / `Regular` / `Custom`）。
   - `padding: 12` 设置四边等距像素内边距；`padding: (16, 8)` 设置水平/垂直对称内边距（等价于 `Padding::hv(16, 8)`）。`Padding` 同时提供编译期常量构造 `Padding::ZERO`、`Padding::px(v)`、`Padding::hv_px(h, v)`、`Padding::from_dim(d)`、`Padding::hv_dim(h, v)`，以及 `Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
   - `border: (color, width)` 同时设置边框颜色与宽度（`ui!` 与 `style!` 均支持）；单独写 `border_color` 与 `border_width` 时书写顺序无关，不会互相覆盖。`mirui` 遵循 CSS `border-box` 盒模型：`border_width` 是向内扣减的结构性布局内缩（触发 `Layout` 失效），`padding` 从边框内侧起算，`clip_children` 与 `Position::Absolute` 均以 `padding-box` 为基准。
-  - `outline: (color, width)` / `outline_color` / `outline_width` 挂载稀疏的 `Outline` 组件，在子元素之后向内叠加绘制描边（仅触发 `VisualDirty`、零布局重排，且在 TUI 下不与相邻边框拼合）。响应式选中框、悬停高亮和强调框请优先使用 `outline`；键盘获得焦点时会临时接管同一 outline 通道，失焦后自动恢复。
+  - `outline: (color, width)` / `outline_color` / `outline_width` 挂载稀疏的 `Outline` 组件（`Outline::new(color, width)` / `Outline::NONE`），在子元素之后沿 CSS border-box 向内叠加绘制描边（仅触发 `VisualDirty`、零布局重排、不影响裁剪与命中测试，且在 TUI 下不与相邻边框拼合）。响应式选中框、悬停高亮和强调框请优先使用 `outline`；键盘获得焦点时会临时接管同一 outline 通道，失焦后自动恢复。
   - 单向 `Column`、`Scroll`、`Row` 直接使用 `gap: 8` 即可设置主轴间距（仅在 `FlexWrap::Wrap` 需要行列不同间距时分别写 `row_gap` 与 `column_gap`）。
   - 声明 `left` 或 `top` 且未显式指定 `position` 时，自动设为 `Position::Absolute`（若需关闭可显式写 `position: Position::Flex`）。
-- **`Dimension` 常量与 `Fixed` 整数比较**：`Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）。`Fixed` 支持直接与 `i32` 比较（例如在 `@id(...)` 响应式表达式中直接写 `node.width < 400`）。
+- **`Dimension` 单位、常量与 `Fixed` 整数比较**：`Dimension` 支持像素（`Dimension::Px` / `Dimension::px(n)` / `16.px()`）、百分比（`Dimension::Percent` / `Dimension::percent(n)` / `50.pct()`）、相对字体排版的 **`Dimension::Em`**（`Dimension::em(n)` / `Dimension::em_f32(f)` / 通过 `DimensionExt` 书写 `1.em()`，经 `resolve_em` 按节点继承的 `line_height` 解析，使跨后端布局在 GUI 字号、HiDPI 与 1×1 TUI `Native` 格间自然缩放），以及 `Auto`、`Content` 和常量 `Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）。`Fixed` 支持直接与 `i32` 比较（例如在 `@id(...)` 响应式表达式中直接写 `node.width < 400`）。
 - **整数弹性系数与交叉轴拉伸**：`grow: 1` 与 `shrink: 0` 同时支持整数与浮点字面量。在 `Column`、`Row` 或 `Stack` 上显式声明 `align: AlignItems::Stretch` 时，`Auto` 尺寸的子项（包括 `Text` 与 `Button`）会受 `min_*`/`max_*` 约束地拉伸至容器交叉轴宽度，从而把子项重复写的 `width: Dimension::FULL` 统一收口到父级 `Column`。
 - **文本尺寸与段落简写**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内推开或吃剩余空间时使用 `Spacer ()` 或 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。`ParagraphStyle` 提供编译期常量预设（`ParagraphStyle::label()`、`label_start()`、`label_end()`）与链式构造（`with_align`、`with_wrap`、`with_overflow`、`with_max_lines`、`with_direction`）；`ui!` 与 `style!` 也支持零运行时开销的 `text_align`、`text_wrap`、`overflow`、`max_lines`、`line_height` 简写（编译期直接折叠进 `ParagraphStyle`）。
 
@@ -371,6 +371,15 @@ app.with_widget(paint_counter::view());
 - `model!(component.field, watch(selector, ...))` 在绘制期间借用组件中持有的模型，并订阅一个或多个以逗号分隔的 `#[observe]` 字段、派生方法或具名修订号，使局部脏区刷新（`render_dirty`）在状态变化时自动标脏并重绘该节点。仅通过 `component!()` 读取模型句柄不会建立脏区重绘订阅。
 - 持有 `model!(...)` 字段的 `#[component]` 结构体使用具名字段声明（例如 `struct Canvas { state: model!(MyState) }`）。
 - `invalidation = Layout` 将所观察的变更提升为布局级失效（默认 `Visual` 仅触发视觉重绘）。
+- `phase = AfterChildren` 指定 `PaintPhase::AfterChildren`（默认为 `PaintPhase::BeforeChildren`），使绘制回调在当前实体的全部子节点绘制完成后、`Outline` 与焦点环覆盖层之前执行。内置的 `Scrollbar`、`Table` 固定表头以及 `SplitPane` 分割条手柄均使用该阶段以叠加在子内容之上：
+
+```rust,ignore
+#[view(component = CustomBar, phase = AfterChildren, priority = 80)]
+fn paint_bar(paint: paint!()) {
+    let _ = paint.rect();
+}
+```
+
 - `attach = initialize::callback()`、`input = (tap::callback(), key::callback())` 与 `systems = [...]` 用于声明控件挂载钩子、输入处理能力与伴随系统。
 - 自定义控件还可以在组件字段上标注 `#[property(P)]`（其中 `P: Property`），使其在 `ui!` 中直接支持 `$` 响应式属性绑定。
 - 空函数体的 `#[view]`（如 `TabPages` 或 `LazyList`）只注册挂载钩子、观察与系统，不注册绘制回调。

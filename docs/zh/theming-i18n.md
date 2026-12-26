@@ -16,7 +16,13 @@
 
 ## 语义色板与 `ColorToken` {#color-tokens}
 
-`Theme::light()` 与 `Theme::dark()` 都是普通的可编辑色板。控件字段接受 `ThemedColor`（既可传 `ColorToken` 语义角色，也可直接传字面量 `Color::rgb(...)`），在绘制时按当前生效的 `Theme` 解析：
+内置色板覆盖桌面、移动、嵌入式与终端显示设备，且全部是普通的可编辑 `Theme` 值：
+
+- **`Theme::dark()`**（默认）与 **`Theme::light()`**：内置全彩色板（默认以 `"dark"` 与 `"light"` 注册在 `ThemeCatalog` 中）。
+- **`Theme::ansi16()`**（ID `"ansi16"`）：标准 16 色 VGA/ANSI 色板，与 TUI ANSI-16 色彩量化表完全对齐，零量化漂移，适用于基础终端与 4-bit 屏幕。
+- **`Theme::monochrome()`**（ID `"monochrome"`）：高对比度黑白单色色板，面向 1-bit OLED、电子墨水屏与遵循 `NO_COLOR` 的终端。
+
+控件字段接受 `ThemedColor`（既可传 `ColorToken` 语义角色——`Primary`/`OnPrimary`、`Secondary`/`OnSecondary`、`Tertiary`/`OnTertiary`、`Surface`/`OnSurface`、`SurfaceVariant`/`OnSurfaceVariant`、`Success`、`Error`、`Outline`、`Shadow`、用于键盘焦点环与活跃指示的 **`Focus`**，或 `ColorToken::custom(...)`——也可直接传字面量 `Color::rgb(...)`），在绘制时按当前生效的 `Theme` 解析：
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -24,9 +30,12 @@ use mirui::prelude::*;
 let ocean = Theme::dark()
     .with_info(ThemeInfo::new("ocean", "Ocean", "低眩光青色调色板"))
     .with(ColorToken::Primary, Color::rgb(72, 214, 200))
+    .with(ColorToken::Focus, Color::rgb(120, 232, 224))
     .with(ColorToken::custom("accent.live"), Color::rgb(120, 240, 216));
 
 app.register_theme(ocean);
+app.register_theme(Theme::ansi16());
+app.register_theme(Theme::monochrome());
 app.set_theme("ocean").unwrap();
 
 // 原地微调令牌并触发单次重绘：

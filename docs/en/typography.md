@@ -22,7 +22,74 @@ Tap `Slide +18` to advance the leading offset along the Bézier curve, or tap `F
 
 `font`, `font_stack`, `font_size`, and `text_color` are inherited along the UI parent chain. Each field uses the nearest declaration. The root uses the default font stack, the selected font's native size, and `ColorToken::OnSurface`. Specify `font_size: FontSize::Native` to use the selected font's native size within a subtree that inherits a different size. Paragraph layout is supplied on each text widget. Custom paint callbacks read the effective values through `paint.typography()`.
 
-Every font uses `FontProvider`, including the embedded face. A custom provider is shared through the `provider: Rc<dyn FontProvider>` field of `Font`; cloning a font shares that provider. Software and accelerated renderers consume the same raster regions and coverage metadata.
+Every font uses `FontProvider`, including the embedded face. `Font` keeps its provider storage private (supporting either a shared `Rc<dyn FontProvider>` or a zero-allocation `&'static dyn FontProvider`) and exposes it through `font.provider()`. Construct custom fonts with `Font::from_provider(family, size, provider)`, `Font::from_static_provider(family, size, &STATIC_PROVIDER)`, or `Font::from_static_bitmap(&STATIC_BITMAP)`; cloning a `Font` shares that provider without duplicating glyph data. Software and accelerated renderers consume the same raster regions and coverage metadata.
+
+### Static Flash bitmap fonts (`StaticBitmapFont`) {#static-bitmap-font}
+
+For embedded targets where every byte of heap matters, `mirui::render::font::StaticBitmapFont` stores packed `A1` (1-bit MSB-first) or `A4` (4-bit high-nibble-first) glyph bitmaps directly in Flash/ROM (`memory_bytes() == 0`). Printable ASCII (`0x20..=0x7E`) resolves in `O(1)` through `StaticBitmapGlyph` slots (`StaticBitmapGlyph::new`, `blank`, `MISSING`), while optional non-ASCII characters attach via `.with_sparse(&[StaticSparseGlyph::new(ch, glyph), ...])` (sorted for binary search), `.with_notdef(...)`, and `.with_face_id(...)`:
+
+```rust,ignore
+use mirui::render::font::{
+    Font, StaticBitmapFont, StaticBitmapFormat, StaticBitmapGlyph, StaticSparseGlyph,
+};
+
+static BITMAP: &[u8] = &[/* packed A1/A4 glyph rows */];
+static ASCII: &[StaticBitmapGlyph] = &[StaticBitmapGlyph::blank(6) /* ' '..='~' */];
+static SPARSE: &[StaticSparseGlyph] = &[StaticSparseGlyph::new('°', StaticBitmapGlyph::new(0, 4, 4, 0, 7, 5))];
+
+static HUD_FONT: StaticBitmapFont = StaticBitmapFont::new(
+    "hud",
+    8,
+    7,
+    -1,
+    10,
+    StaticBitmapFormat::A1,
+    BITMAP,
+    ASCII,
+)
+.with_sparse(SPARSE);
+
+let font = Font::from_static_bitmap(&HUD_FONT); // const, zero heap allocation
+```
+
+### Selecting `TextEngine::FULL` vs `TextEngine::SIMPLE` {#text-engine}
+
+Apps select their paragraph layout engine through `AppConfig::text_engine` or `AppBuilder::text_engine` (`AppBuilder::text_engine` takes precedence regardless of call order; omitting both defaults to `TextEngine::FULL`):
+
+- **`TextEngine::FULL` (default)** — enables complete Unicode bidirectional reordering, UAX #14 line breaking, grapheme segmentation, complex shaping, `TextPath`, justification, and OpenType features.
+- **`TextEngine::SIMPLE`** — selects the zero-table, zero-scratch left-to-right engine so embedded firmware laying out single-scalar LTR labels can dead-code-eliminate the full Unicode tables and shaping workspace under LTO. Unsupported scripts, combining marks, bidi controls, `TextPath`, `Justify`, `FontFeatures`, and `ShapingPolicy::Required` fail closed with `TextLayoutError::UnsupportedCapability`.
+
+```rust,ignore
+let app = App::builder(surface)
+    .config(AppConfig::mcu_standard().text_engine(TextEngine::SIMPLE))
+    .try_build()?;
+```
+
+### Inline rich text styling and tab stops {#inline-rich-text-and-tabs}
+
+`TextSpan` (`Copy` UTF-8 byte-range overlay) styles sub-ranges of a `Text` widget without splitting nodes or breaking paragraph shaping, and is supplied through `Text (..., spans: ...)` or `Text::build(...).spans(...)`:
+
+- **`TextStyle`** (UI layer, theme-switch safe, `BitOr`-combinable): `TextStyle::PLAIN`, `BOLD`, `ITALIC`, `DIM`, `STRIKETHROUGH`, plus fluent combinators `.bold()`, `.italic()`, `.dim()`, `.strikethrough()`, `.underline(style)`, `.with_underline(TextUnderline { style, color })`, `.underline_colored(style, color)`, and `.undercurl(color)`. Use `ParagraphStyle::with_text_style(...)` to apply emphasis to a whole paragraph, or `TextSpan::new(start..end).color(...).bg(...).bold().undercurl(ColorToken::Error)` per range.
+- **`GlyphStyle` & `UnderlineStyle`**: `TextStyle::resolve(theme)` resolves themed colors into a 7-byte `Copy` `GlyphStyle` carried by `DrawCommand::GlyphRun` and `PosedGlyphRun`. `UnderlineStyle` supports `Single`, `Double`, `Curly` (LSP diagnostic undercurl), `Dotted`, and `Dashed`, with `TextUnderline::color` / `GlyphUnderline::color` inheriting the glyph foreground when `None`.
+- **`TabSize`**: controls uniform horizontal tab stops via `ParagraphStyle::with_tab_size(...)` (as well as `TextEditing::with_tab_size(...)` and `CodeEditorConfig.tab_size`): `TabSize::None` (default), `TabSize::spaces(n)` (`TabSize::Spaces(NonZeroU8)` — scales uniformly across 16 px GUI monospace and 1×1 TUI cells), or `TabSize::px(w)` (`TabSize::Px(Fixed)`).
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::widgets::{ParagraphStyle, TabSize, Text, TextSpan};
+
+let spans = [
+    TextSpan::new(0..6).color(ColorToken::Primary).bold(),
+    TextSpan::new(7..11).italic(),
+    TextSpan::new(12..16).undercurl(ColorToken::Error),
+];
+ui! {
+    Text (
+        "pub fn main oops",
+        paragraph: ParagraphStyle::label_start().with_tab_size(TabSize::spaces(4)),
+        spans: spans.as_slice()
+    )
+};
+```
 
 ### Choosing a raster size
 
@@ -259,12 +326,14 @@ Mixed-direction selections are split at visual-run and line boundaries. Exhauste
 
 <ArchFlow kind="compose-backend-route" />
 
-| Geometry | Software | WGPU | SDL GPU | Web Canvas |
-|---|---|---|---|---|
-| Linear and affine | native | native | native run cache | native canvas path |
-| Posed coverage | inverse sampled | instanced atlas | batched scalar atlas | per-glyph transform |
-| Posed SDF | derivative-aware | derivative-aware | exact coverage route | exact coverage route |
-| Projective glyphs | inverse sampled | projective atlas | bounded software target | bounded software target |
+| Geometry | Software | WGPU | SDL GPU | Web Canvas | TUI (`TuiRenderer`) |
+|---|---|---|---|---|---|
+| Linear and affine | native | native | native run cache | native canvas path | `TerminalFontProvider` grapheme cells + SGR emphasis/underlines |
+| Posed coverage | inverse sampled | instanced atlas | batched scalar atlas | per-glyph transform | cell-snapped `TerminalFontProvider` clusters |
+| Posed SDF | derivative-aware | derivative-aware | exact coverage route | exact coverage route | cell-snapped `TerminalFontProvider` clusters (no raster atlas) |
+| Projective glyphs | inverse sampled | projective atlas | bounded software target | bounded software target | unsupported (`RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`) |
+
+On terminal surfaces (`MemoryTuiSurface` and `CrosstermSurface`), `TuiRendererFactory::default_fonts()` installs `TerminalFontProvider` automatically—a symbolic monospace provider powered by `textflow::unicode` grapheme segmentation and `CellWidth` tables (direct ASCII lookup plus an epoch-GC intern pool for CJK/emoji clusters; `raster()` returns `None`). `TuiRenderer` writes shaped clusters and resolved `GlyphStyle` attributes (bold, dim, italic, strikethrough, and colored SGR underlines/undercurls) directly onto `DoubleCellGrid`.
 
 SDL GPU run textures store straight RGB and glyph coverage separately. Transparent texels retain the text color so linear filtering does not introduce a dark fringe; text color alpha and draw opacity are applied during composition.
 

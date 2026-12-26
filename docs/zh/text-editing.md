@@ -32,6 +32,61 @@
 
 `SearchEditor` 上的 `document` 字段仅在组件首次挂载（attach）时提供初始文档绑定。后续单纯修改该字段并不会让已经挂载的 `TextEditing` 重新绑定到新文档；若需切换现有编辑器的数据源，请通过 `commands.insert` 直接替换节点上的 `TextEditing` 组件。
 
+## 可插拔文档存储与撤销/重做历史 {#document-backends-and-history}
+
+`TextDocument::new()` 默认使用 32 字节内联栈缓冲区（零堆分配、零虚表），并可按需调用 `set_capacity(...)` 扩容。大型或多行文档编辑器可在不改变 `TextDocument` 模型类型的前提下替换底层存储：
+
+- **`IndexedTextBuffer` 与 `TextBufferBackend`**：`TextDocument::indexed()` 与 `TextDocument::indexed_from(text)` 使用 `mirui::ui::widgets::IndexedTextBuffer`——面向多行大文件的 `no_std + alloc` 行索引 UTF-8 缓冲区，提供 `O(1)` 长度/行数/克隆与 `O(log N)` 字节/行定位及编辑。外部存储结构（Rope、Piece Table、Gap Buffer）只需实现对象安全的 `TextBufferBackend`（`len`、`capacity`、`set_capacity`、`is_char_boundary`、`line_count`、`byte_to_line`、`line_range`、`chunk_at`、`chunk_before`、`replace`、`clone_box`）并通过 `TextDocument::with_backend(backend)` 接入。`TextDocument::edits_since(prev_rev)` 提供 16 槽内联 `TextEditDelta` 环形日志，供语法高亮器与分屏视图增量同步。
+- **文档级撤销/重做（`HistoryLimits`）**：调用 `doc.enable_history(HistoryLimits::EDITOR_DEFAULT)`（512 笔事务、256 KiB 字节上限、500 ms 连续输入合并窗口；亦提供 `HistoryLimits::UNBOUNDED` 与 `.with_max_entries` / `.with_max_bytes` / `.with_merge_window_ms`）即可启用按字节限额的事务历史，支持 `doc.undo()`、`doc.redo()`、`doc.undo_into(&mut selections)`、`doc.redo_into(&mut selections)`、`doc.mark_saved()`、`doc.is_clean()`、`doc.seal_history()`、`doc.apply_batch(...)` 以及可观察的 `doc.history_summary()`。
+- **零堆分配 `InlineHistory<T, const N: usize>`**：位于 `mirui::core::history`，提供定容内联环形撤销/重做历史（`N <= 254`、`T: Copy` 时自身为 `Copy`、仅 4 字节元数据；支持 `push`、`undo`、`redo`、`pop_undo`、`mark_saved`、`is_clean`、`summary`），零堆分配，适合嵌入式 `#[model]` 结构体与游戏状态。
+
+## 自动增高、制表符与光标集成 {#auto-grow-tabs-caret}
+
+- **自动增高 `TextInput`**：`lines` 指定基础可见行数（`1` 为单行输入框，回车发出 `Submitted`；`> 1` 为自动折行多行区域）。设置 `max_rows`（如 `TextInput (lines: 1, max_rows: 4)`、`TextInput::new().with_auto_grow(1, 4)` 或 `TextInput::build().auto_grow(1, 4)`）后，输入框会随内容折行从 `lines` 自动增高至 `max_rows`，超出后再切换为纵向滚动。
+- **制表符控制（`TabKey` 与 `TabSize`）**：`TextEditing::with_tab_key(TabKey::Focus)`（默认）保留 `Tab` 键给焦点循环，而 `TabKey::Insert` 直接向文档插入 `'\t'`。`TextEditing::with_tab_size(TabSize::spaces(4))`（或 `TabSize::px(w)` / `TabSize::None`，亦可写在 `TextInput::build().tab_key(...).tab_size(...)` 上）在 GUI 与 1×1 TUI 网格下统一控制水平制表位宽度。
+- **光标组件与锚定（`TextInputCaret` 与 `caret_rect`）**：`TextInputCaret`（`rect`、`shape: CursorShape::{Bar, Block, Underline, Hidden}`、`blinking`、`ime_enabled`，提供 `.with_shape(...)`、`.with_blinking(...)`、`.with_ime(...)`）同时驱动操作系统输入法候选窗定位与终端 `DECSCUSR` 光标形态。内置编辑器更新 `rect` 时会保留作者指定的光标形状与闪烁开关。底层调用方可通过 `TextEditing::caret_rect(world, entity)`（或 `CodeEditor::caret_rect(&self)`）读取视口坐标系下的实时光标矩形；高层组合界面直接挂载 `[Popover::at_caret(id("editor"))]` 即可将自动补全或悬停卡片锚定在光标处，全程无需触碰 `World`。
+
+## 内置代码编辑器 (`CodeEditor`) {#code-editor}
+
+`mirui::ui::widgets::CodeEditor` 是跨后端（`GUI`、`Web`、`no_std + alloc`、`TUI`）虚拟化多行代码编辑器，依赖按需 `ViewRegistry` 注册实现链接期零开销裁剪：
+
+- **本地或共享分屏文档**：`CodeEditor::new()` 与 `CodeEditor::from_text(src)` 自动创建带 `HistoryLimits::EDITOR_DEFAULT` 的本地 `IndexedTextBuffer`；`CodeEditor::with_document(doc)` 或 `CodeEditor (document: doc.clone(), ...)` 绑定已注册的 `TextDocument` 模型，让多个编辑器（例如 `SplitPane` 中的左右分栏）共享文本与撤销历史，同时各自保留独立的滚动偏移、多光标与换行模式。
+- **行为与外观配置（`CodeEditorConfig`）**：
+  - **软换行（`CodeWrap`）**：`CodeWrap::None`（默认，横向滚动，行映射表 0 字节）、`CodeWrap::Viewport` 或 `CodeWrap::Column(NonZeroU16)`（`CodeWrap::column(80)`）。
+  - **左侧固定边栏（`GutterConfig`）**：`line_numbers: LineNumberMode::{None, Absolute, Relative, Hybrid}`、`diagnostics: bool`、`diff_markers: bool`、`min_digits: u8`（亦提供 `GutterConfig::hidden()`）。
+  - **编辑与辅助视觉**：`indent: IndentStyle::{Spaces(NonZeroU8), Tabs}`、`tab_size: TabSize`、`input_mode: EditorInputMode::{Standard, ReadOnly, Custom}`（`Custom` 静音内置键入与移动，让基于 `KeymapPlugin` 的 Vim/Helix 模态层通过 `CodeEditorCommand` 驱动编辑）、`highlight_active_line`、`match_brackets`、`indent_guides`、`auto_indent`、`copy_line_on_empty_selection`、`ruler_column: Option<u16>`、`line_ending: LineEnding::{Lf, CrLf}` 与 `overscan_lines`。
+- **语法高亮（`SyntaxLanguage`、`SyntaxHighlighter`、`SyntaxTheme`）**：内置 **8 种零依赖词法高亮器**——`SyntaxLanguage::{Plain, Rust, CLike, Python, Json, Toml, Markdown, Diff}`——采用 **64 行 `LexState` 检查点**（10 万行仅约 12.5 KiB）配单行滚动游标，顺序绘制可视区零重复词法分析。实现 `SyntaxHighlighter`（`highlight_line`、可选 `on_edits`、`line_comment_prefix`）即可接入 `tree-sitter` 或 LSP 语义 Token；色彩通过跟随主题切换的 `SyntaxTheme`（`SyntaxTheme::themed()`、`.with_kind(HighlightKind, color, TextStyle)`）定制。
+- **诊断波浪线与边栏差异标记**：通过 `CodeDiagnostic`（`CodeDiagnostic::error` / `warning` / `info` / `hint`，对应 `DiagnosticSeverity::{Hint, Info, Warning, Error}`）绘制彩色波浪下划线与边栏符号，并在收到 `TextEditDelta` 时自动重映射范围；通过 `GutterMark::new(line, GutterMarkKind::{Added, Modified, Deleted})` 显示工作区行变更条。
+- **多光标与视口搜索**：`SelectionSet` 维护有序、互不重叠的 `EditorCursor` 集合（支持 `add`、`collapse_to_primary`、`normalize_merge`、字素/单词跳转与多光标同步编辑/复制/粘贴）；`SearchQuery`（`SearchQuery::new(pat).with_case_sensitive(bool).with_whole_word(bool)`）负责可视区匹配高亮与查找替换。
+- **零 `World` 语义命令与通知**：通过 `commands.code_editor(target, cmd)`（显式预算用 `CommandCapacity::code_editor(count)`）或 `editor.execute_command(cmd)` 派发 `CodeEditorCommand`（`Undo`、`Redo`、`MarkSaved`、`JumpToLine`、`RevealPrimaryCursor`、`Indent`、`Outdent`、`ToggleLineComment`、`DuplicateLines`、`MoveLinesUp`、`MoveLinesDown`、`AddCursorAbove`、`AddCursorBelow`、`SelectNextOccurrence`、`CollapseCursors`、`SelectAll`、`InsertText`、`SetWrap`、`SetInputMode`、`SetLineNumbers`、`SetSyntaxLanguage`、`SetSearch`、`FindNext`、`FindPrev`、`ReplaceCurrent`、`ReplaceAll`、`SetDiagnostics`、`SetGutterMarks`）。通过 `on CodeEditor::Changed`（`{ revision, line_count }`）与 `on CodeEditor::CursorMoved`（`{ line, column, cursors }`）响应文档与光标变化。
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::widgets::TextDocument;
+
+#[compose]
+fn rust_pane(doc: model!(TextDocument)) -> Entity {
+    ui! {
+        CodeEditor (
+            id: "editor",
+            grow: Fixed::ONE,
+            document: doc,
+            syntax: SyntaxLanguage::Rust,
+            soft_wrap: CodeWrap::Viewport,
+            line_numbers: LineNumberMode::Hybrid
+        ) [
+            Scrollbar::both(),
+        ]
+            on CodeEditor::Changed {
+                let _ = (event.revision, event.line_count);
+            }
+            on CodeEditor::CursorMoved {
+                let _ = (event.line, event.column, event.cursors);
+            }
+    }
+}
+```
+
 ## 软件输入法 {#software-input-methods}
 
 `InputMethod::software` 在每个 `App` 中一次性安装一个 `TextInputChanged` 回调以及可选的 `Key` 回调。当存在活动编辑器时，`TextInputChanged::state` 包含当前聚焦编辑器的会话标识（`session`）与光标几何信息。会话标识改变意味着旧的候选词已失效；仅光标几何位置发生变化时，会话标识保持不变。若 `state` 为 `None`，则表示当前没有活动的文本编辑器。
@@ -107,6 +162,15 @@ cargo run -p gallery --example editor_lab_demo --no-default-features --features 
 
 ## 原生输入后端 {#native-input-backends}
 
+| 后端 | 预编辑 / 输入法支持 | 光标定位与形态 | 说明 |
+| --- | --- | --- | --- |
+| **SDL（软件 / GPU）** | 定长原生文本事件 | 上报逻辑光标矩形给系统输入法 | 切换会话时清除平台组合状态与排队文本 |
+| **WGPU（桌面端）** | 完整 Winit 0.30 预编辑与提交 | 上报逻辑光标矩形给系统输入法 | 焦点切换不篡改已捕获会话 |
+| **WGPU（iOS / Android）** | 键盘字符提交与软键盘显隐 | Winit 0.30 移动端适配器暂未暴露 | 需屏上组合预览时可启用 `InputMethod::software` |
+| **Web Canvas** | 透明 DOM `<textarea>` `compositionupdate`/`end` | 沿 Canvas CSS 边界定位 | 自动转换 UTF-16 ↔ UTF-8 选区偏移 |
+| **TUI（`CrosstermSurface`）** | Bracketed Paste + 非 ASCII 输入法突发原子合并 | 终端硬件光标（`DECSCUSR` `Bar`/`Block`/`Underline`/`Hidden`、闪烁）+ 终端原生输入法锚点 | 可打印 ASCII 双轨发出 `Key` 与零分配 `TextCommitted`；自动协商 Kitty 键盘协议 |
+| **无头 TUI（`MemoryTuiSurface`）** | 确定性注入 `InputEvent` / `TextCommitted` | 通过 `cursor_position()` 与 `cursor_shape()` 断言 | 零终端/PTY 依赖（`feature = "tui"`） |
+
 `App` 会在轮询输入前以及完成布局与渲染后调用 `Surface::set_text_input(Option<TextInputState>)`。传入 `Some` 会激活一个原生编辑器会话并上报其在逻辑表面坐标系下的光标矩形；传入 `None` 则停止原生文本输入。单纯移动光标不会替换当前会话标识。不具备原生文本输入服务的表面可以直接使用默认的空实现。
 
 各后端在接收原生输入时捕获当时的 `state.session`，并从 `poll_event` 返回 `session.preedit(text, selection)`、`session.commit(text)` 或 `session.cancel()`。预编辑内部选区同样使用 UTF-8 字节偏移。这些构造器可接收自有 `String` 或借用静态字符串；事件派发期间仅借用载荷。归属已退役会话的事件会被直接丢弃，绝不会张冠李戴地转发给后来新获焦的编辑器。
@@ -122,3 +186,5 @@ Web Canvas 为每个原生编辑器会话创建一个透明的 DOM `<textarea>`�
 Web 运行器在浏览器事件冒泡阶段交付输入，并在 `requestAnimationFrame` 动画帧上执行渲染。Canvas 与其配套的 `<textarea>` 共享宿主焦点；在二者之间切换焦点不会取消当前编辑器会话。`<textarea>` 根据 Canvas 的 CSS 边界定位在逻辑光标处。浏览器自身的用户激活策略（user activation）依然决定移动端软键盘何时弹出。该轴对齐的候选框锚点不反映 CSS 旋转或斜切（skew）变换。
 
 这个透明 DOM `<textarea>` 仅充当新输入文本的传输通道，不会在 DOM 中保留整篇文档的副本。因此，该传输层不提供原生上下文联想（surrounding-text prediction）、跨整篇文档的 DOM 原生选区或富格式剪贴板操作。创建会话时会分配对应的 DOM 节点与事件监听器；浏览器侧的字符串转换与 CSS 光标位置更新可能会产生分配，而 `Model`/`View` 状态更新与编辑器内部缓冲区复用则严格保持既有的内存契约。
+
+在终端后端上，`CrosstermSurface` 将 `TextInputState.caret` 从逻辑坐标映射为终端 `(col, row)` 字符格，并按 `TextInputCaret`（`CursorShape::{Bar, Block, Underline, Hidden}` 与闪烁标志）输出 `DECSCUSR` 硬件光标序列，同时把终端模拟器的系统输入法候选窗锚定在当前光标处。宿主终端支持时会自动协商 Kitty 键盘协议与 Bracketed Paste：可打印 ASCII 同步发出 `Key`（供快捷键与和弦）和零分配 `TextCommitted`，非 ASCII 输入法突发与多码点组合/Emoji 簇则原子合并为单条 `TextCommitted`。`MemoryTuiSurface` 在内存中镜像相同的 `set_text_input` 映射，并通过 `cursor_position()` 与 `cursor_shape()` 供无头测试断言。

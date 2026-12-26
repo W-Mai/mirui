@@ -236,3 +236,31 @@ workspace.users().reconcile(records, |current, incoming| {
 - `remove(&key)` 返回是否实际移除了元素（移除不存在的值或插入重复值不会发布变更通知）；
 - `for_each` 按排序顺序借用每个值；`to_vec()` 则要求 `K: Clone` 并创建一份显式的自有快照；
 - `load(values)` 替换并去重安装新集合，而 `reconcile(values)` 保留相等的已有值并仅发布成员资格变化。硬上限按去重后的不同成员数计算。
+
+## 选区、数据表格与虚拟化树视图 {#selection-tables-and-trees}
+
+`LazyList` 可直接组合三组内置工作台原语——共用同一套复用的单元格池与 `ListItem` 模型，稳态零堆分配。
+
+### 列表选区 (`ListSelection`) {#list-selection}
+
+在任意 `LazyList` 或 `Table` 上挂载 `[Focusable, ListSelection::single()]` 或 `[Focusable, ListSelection::multi()]`（`SelectionMode::{Single, Multi}`，支持 `.with_wrap(true)` 与 `.with_pointer_select(bool)`）：
+
+- **稳定行身份（`ListKey`）**：面向 `ModelList` / `ModelMap` 数据源使用 `ListKey::Item(ModelItemId)`，在光标上方增删行时不会误偏到其他条目；计数列表使用 `ListKey::Index(u32)`。
+- **O(1) 槽位局部失效**：选区变化仅更新受影响复用槽位上的 `ListItem::is_active()` 与 `ListItem::is_selected()`，不重建行实体。
+- **键盘、指针与通知**：支持方向键、`Home`/`End`、`PageUp`/`PageDown`、自动将当前行滚入可视区、回车/双击激活，以及强类型通知 `on ListActiveChanged`（`{ key, index }`）、`on ListSelectionChanged`（`{ count }`）与 `on ListActivated`（`{ key, index }`）。
+
+### 虚拟化多列数据表 (`Table`) {#table}
+
+`Table` 渲染带固定可排序表头（在 `PaintPhase::AfterChildren` 绘制）、水平滚动同步与共享列宽解析的虚拟化多列网格：
+
+- 使用 `TableColumn::px(title, width)`、`TableColumn::percent(title, pct)` 或 `TableColumn::fill(title, weight)`（以及零分配静态表专用的 `const_px` / `const_percent` / `const_fill`）声明列定义，并可链式调用 `.with_min_width(...)`、`.with_align(...)` 与 `.sortable()`。
+- 提供返回单个 `Row` 实体的 `on CreateRow` 回调：框架会自动按 `ResolvedColumns` 为该行的直接子节点 `0..N` 分配列宽。
+- 绑定 `sort: ${ state.sort() }`（`Option<TableSort { column, descending }>`）并监听 `on SortChanged`（`{ column, descending }`），可直接叠加 `[Focusable, ListSelection::single(), Scrollbar::both()]`。
+
+### 虚拟化树视图 (`TreeProjection`、`TreeGuides`、`TreeNavigation`) {#tree-views}
+
+将任意实现了 `TreeSource`（`root_count`、`root_at`、`child_count`、`child_at`、`is_expanded`）的层级数据扁平化到可复用的 `TreeProjection` 中（`TreeProjection::rebuild(&source)` 在展开/折叠时复用内部 `Vec` 容量）：
+
+- 每一行可见项均为 `TreeRow`，携带 `id: TreeNodeId`、`parent`、`depth`、`has_children`、`expanded`、`is_last` 及 64 层 `guides_mask`。
+- 将 `projection.len() as u32` 传给 `LazyList`，并在行首放置 `TreeGuides`（可通过 `TreeGuides::from_row(row)` 或响应式属性 `depth`、`has_children`、`expanded`、`is_last`、`guides_mask` 驱动）：GUI 下绘制缩进引导线与展开箭头，TUI 下渲染清晰的 `│ ├─ ▾` / `└─ ▸` 框线连接符。
+- 挂载 `[Focusable, ListSelection::single(), TreeNavigation::new()]` 拦截左右方向键并发出 `on TreeExpandRequested { index }` 与 `on TreeCollapseRequested { index }`，可直接配合 `TreeProjection::nav_right(index)` / `nav_left(index)`（`TreeNavAction::{Expand, Collapse, FocusRow, None}`）实现标准文件树导航。

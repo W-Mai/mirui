@@ -55,7 +55,7 @@ The source capability accepts only `Pad`, not another widget or an App listener.
 
 `EventResult<R>` encodes the route's result policy. Consumable routes accept `()`, `bool`, or `BubbleControl`; notifications accept only `()`. `EventOptions` validates typed arguments and returns explicit errors before storing options in an event key. Declaring a payload does not require an event-definition macro or changes to the UI macro's event catalog.
 
-Built-in notification payloads live in their widget modules: `slider::ValueChanged`, `slider::DragStarted`, `slider::DragEnded`, `slider::DragCancelled`, `switch::Toggled`, `checkbox::Toggled`, `progress_bar::ValueChanged`, `tabbar::SelectionChanged`, and `text_editing::Changed`. The corresponding constants, such as `Slider::ValueChanged`, are typed event keys. Qualifying a selector does not permit installing a different widget's notification: `Switch::Toggled` retains `WidgetSource<Switch>`.
+Built-in notification payloads live in their widget modules: `slider::{ValueChanged, DragStarted, DragEnded, DragCancelled}`, `switch::Toggled`, `checkbox::Toggled`, `progress_bar::ValueChanged`, `tabbar::SelectionChanged`, `text_editing::{Changed, SelectionChanged, Submitted}`, `code_editor::{Changed, CursorMoved}`, `list_selection::{ActiveChanged, SelectionChanged, Activated}`, `table::SortChanged`, `split_pane::RatioChanged`, `popover::Dismissed`, and `tree_view::{TreeExpandRequested, TreeCollapseRequested}` (see the complete table in [Notification delivery](widget-events.md#notification-delivery)). The corresponding constants, such as `Slider::ValueChanged` or `CodeEditor::Changed`, are typed event keys. Qualifying a selector does not permit installing a different widget's notification: `Switch::Toggled` retains `WidgetSource<Switch>`.
 
 The ordinary prelude exports `Tap`, `LongPress`, `DragStart`, `DragMove`, `DragEnd`, `DragCancel`, `Pinch`, and `Rotate`, plus `Event` and `EventKey`. Their fields match the recognizer's gesture data, including its original target. `GestureSelectors` provides the corresponding typed constants for any component. The default Tap key matches every tap. An explicit count matches only that multiplicity, so `Tap::EVENT.configure((1,))` differs from `Tap::EVENT`. Counts outside 1 through 255 return `TapCountError`. Other gesture keys have no options.
 
@@ -97,7 +97,7 @@ SDL, WGPU, and Web forward Ctrl/Command+A, C, X, and V as `Key` with `KEY_A`, `K
 
 Native clipboard menu actions arrive as `InputEvent::ClipboardInput` and use the focused component's clipboard requests directly. They do not represent a physical key and therefore do not invoke Key listeners. Native paste supplies its owned data; copying and cutting still require a successful platform write.
 
-SDL, WGPU, and Web preserve press, release, and repeat metadata for supported keyboard positions without requiring a text editor. Escape is a `Key`, not a window-close request. TextEditing consumes text-position keys while focused without inserting their characters; active native composition keeps spelling keys out of App fallback. A Web editor's character Key does not cancel the DOM text input. Character input is produced by text input or key presses, not key releases. Hardware-button sources remain independent of keyboard positions.
+SDL, WGPU, and Web preserve press, release, and repeat metadata for supported keyboard positions without requiring a text editor. On terminal surfaces (`CrosstermSurface`), Kitty Keyboard Protocol is negotiated when supported to preserve modifiers, repeat, and release metadata; printable ASCII uses dual-track delivery—emitting `Key` (for shortcuts, Vim/Helix chords, and `KeyboardState`) followed by zero-alloc `TextCommitted` (for editors)—while non-ASCII IME bursts and multi-codepoint combining/emoji clusters coalesce atomically into one `TextCommitted`, and bracketed paste delivers normalized text through `TextCommitted`. Escape is a `Key`, not a window-close request. TextEditing consumes text-position keys while focused without inserting their characters; active native composition keeps spelling keys out of App fallback. A Web editor's character Key does not cancel the DOM text input. Character input is produced by text input or key presses, not key releases. Hardware-button sources remain independent of keyboard positions.
 
 `Started`, `Suspended`, `Resumed`, `MemoryWarning`, `HostInteraction`, and `Quit` are App notification payloads with unit options and results. They do not implement platform-input projection: raw suspend/resume/quit requests must not be treated as notifications of completed lifecycle transitions.
 
@@ -177,6 +177,48 @@ app.on_event(Key::EVENT, handle_key::callback(shortcuts));
 ```
 
 Focused keyboard handlers and default text editing run before App key and character fallback. Wheel and rotary events first try the scroll route. An accepted input is not dispatched again through a second handler path. App fallback also works without a widget root. Plugin consumption can stop user input, but does not stop lifecycle requests from reaching other plugins or bypass cancellation.
+
+### Keyboard focus and scoped keymaps (`KeyboardFocusPlugin`, `KeymapPlugin`, `HelpBar`) {#keyboard-focus-and-keymaps}
+
+Two bundled plugins install directly on the App `InputFallback` `Key` channel (never raw `Plugin::on_event`), guaranteeing that focused widgets (`TextInput` with `TabKey::Insert`, `CodeEditor`, `Slider`, `ListSelection`, or `Scroll` with `keyboard: true`) always see keys first:
+
+- **`KeyboardFocusPlugin`**: handles `Tab` / `Shift+Tab` focus cycling across `[Focusable]` widgets (respecting `FocusScope` traps and `InitialFocus`), optional 2D spatial arrow traversal via `.with_arrows(mode)` with **`ArrowFocus::Fallback`** *(default: unconsumed unmodified arrows move focus)*, **`ArrowFocus::AltOnly`** *(only `Alt+Arrow` moves focus)*, or **`ArrowFocus::Off`** *(arrows never move focus)*, and optional `.with_escape_blur(true)` (which yields to dismissible `Popover`s before blurring focus).
+- **`KeymapPlugin` & `HelpBar`**: installs a zero-hot-allocation scoped 1–3 key chord recognizer (`KeyStroke::{key, char, ctrl, alt, shift, meta, with_modifiers}`, `KeyChord::{single, pair, triple}`, `KeyBinding::{global, scoped}`, `.bind(...)`, `.with_scope(...)`, `.with_timeout_ms(...)`). Live state lives in the `KeymapState` resource—switch scopes at runtime via `res!(mut KeymapState)` (`state.set_scope("editor")`)—handling prefix-shadowed timeouts and `Escape` cancellation cleanly, emitting `KeymapTriggered { action, scope }` (`AppNotification` via `App::on_event(KeymapTriggered::EVENT, ...)`), and automatically synchronizing with `HelpBar` (which displays active bindings for the current scope, narrows live mid-chord, and accepts static `HelpHint` fallbacks). Register `KeymapPlugin` before single-key fallback shortcuts and `KeyboardFocusPlugin` when multi-key chords share prefix keys.
+
+```rust,ignore
+use mirui::app::plugins::{
+    ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
+    KeymapTriggered,
+};
+use mirui::input::event::input::PhysicalKey;
+use mirui::prelude::*;
+
+app.add_plugin(
+    KeymapPlugin::new()
+        .bind(KeyBinding::global(
+            KeyChord::pair(
+                KeyStroke::key(PhysicalKey::KeyG),
+                KeyStroke::key(PhysicalKey::KeyG),
+            ),
+            "nav.top",
+            "Top",
+        ))
+        .bind(KeyBinding::scoped(
+            "editor",
+            KeyChord::single(KeyStroke::ctrl(PhysicalKey::KeyS)),
+            "file.save",
+            "Save",
+        )),
+);
+app.add_plugin(
+    KeyboardFocusPlugin::new()
+        .with_arrows(ArrowFocus::Fallback)
+        .with_escape_blur(true),
+);
+app.on_event(KeymapTriggered::EVENT, handle_action::callback(state));
+```
+
+For post-children overlay rendering (`PaintPhase::AfterChildren`) used by interactive scrollbars, pinned headers, and split handles, see [Custom Views](composition.md#custom-views).
 
 Atlas Restoration, Echo Walker, Pocket Post, Twin Beacons, and Folding Ark bind keyboard controls with `#[event]`, `event!(Key)`, and `model!` parameters. Controls use `PhysicalKey` positions; WASD labels refer to US keyboard positions, independently of the active text layout. Presses and repeated presses operate the game, while releases and Control/Command/Alt combinations do not. Committed or pasted text does not trigger game actions. Registered instances are shared with the rest of each game; input consumed by a focused editor does not trigger the control.
 

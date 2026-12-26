@@ -22,7 +22,74 @@ mirui 先将文本整形（shaping）为带位置的字形（glyph），随后�
 
 `font`、`font_stack`、`font_size` 与 `text_color` 沿 UI 父子链向下继承，每个字段各自取最近的祖先声明值。根节点默认使用默认字体栈、所选字体的原生字号以及 `ColorToken::OnSurface`。若子树继承了其他字号，可显式指定 `font_size: FontSize::Native` 以恢复所选字体的原生字号。段落排版属性（`paragraph`）在每个文本控件上单独指定。自定义绘制回调可通过 `paint.typography()` 读取最终生效的排版参数。
 
-包括内嵌字体在内，所有字体均通过 `FontProvider` 接口访问。自定义提供方保存在 `Font` 的 `provider: Rc<dyn FontProvider>` 字段中；克隆 `Font` 会共享同一个提供方。软件渲染器与硬件加速渲染器消费相同的光栅区域与覆盖率元数据。
+包括内嵌字体在内，所有字体均通过 `FontProvider` 接口访问。`Font` 内部私有持有提供方存储（支持共享的 `Rc<dyn FontProvider>` 或零堆分配的 `&'static dyn FontProvider`），并通过 `font.provider()` 对外借用。构造自定义字体时请使用 `Font::from_provider(family, size, provider)`、`Font::from_static_provider(family, size, &STATIC_PROVIDER)` 或 `Font::from_static_bitmap(&STATIC_BITMAP)`；克隆 `Font` 会共享底层提供方而不复制字形数据。软件渲染器与硬件加速渲染器消费相同的光栅区域与覆盖率元数据。
+
+### 静态 Flash 位图字体 (`StaticBitmapFont`) {#static-bitmap-font}
+
+面向堆内存极其紧张的嵌入式目标，`mirui::render::font::StaticBitmapFont` 将紧凑打包的 `A1`（1-bit MSB-first）或 `A4`（4-bit 高半字节优先）字形位图直接存放在 Flash/ROM 中（`memory_bytes() == 0`）。可打印 ASCII（`0x20..=0x7E`）通过 `StaticBitmapGlyph` 表项（`StaticBitmapGlyph::new`、`blank`、`MISSING`）实现 `O(1)` 查表；可选的非 ASCII 字符通过 `.with_sparse(&[StaticSparseGlyph::new(ch, glyph), ...])`（按码点排序二分查找）、`.with_notdef(...)` 与 `.with_face_id(...)` 附加：
+
+```rust,ignore
+use mirui::render::font::{
+    Font, StaticBitmapFont, StaticBitmapFormat, StaticBitmapGlyph, StaticSparseGlyph,
+};
+
+static BITMAP: &[u8] = &[/* 紧凑打包的 A1/A4 字形位图 */];
+static ASCII: &[StaticBitmapGlyph] = &[StaticBitmapGlyph::blank(6) /* ' '..='~' */];
+static SPARSE: &[StaticSparseGlyph] = &[StaticSparseGlyph::new('°', StaticBitmapGlyph::new(0, 4, 4, 0, 7, 5))];
+
+static HUD_FONT: StaticBitmapFont = StaticBitmapFont::new(
+    "hud",
+    8,
+    7,
+    -1,
+    10,
+    StaticBitmapFormat::A1,
+    BITMAP,
+    ASCII,
+)
+.with_sparse(SPARSE);
+
+let font = Font::from_static_bitmap(&HUD_FONT); // const，零堆分配
+```
+
+### 选择 `TextEngine::FULL` 与 `TextEngine::SIMPLE` {#text-engine}
+
+应用可通过 `AppConfig::text_engine` 或 `AppBuilder::text_engine` 选择段落排版引擎（无论调用先后，`AppBuilder::text_engine` 优先级更高；两者均省略时默认 `TextEngine::FULL`）：
+
+- **`TextEngine::FULL`（默认）**：启用完整的 Unicode 双向排布（Bidi）、UAX #14 断行、字素簇切分、复杂脚本整形、`TextPath`、两端对齐与 OpenType 特性。
+- **`TextEngine::SIMPLE`**：选用零查表、零暂存区的左向右轻量引擎，使仅渲染单标量 LTR 标签的嵌入式固件在 LTO 链接期彻底裁剪掉完整 Unicode 表与整形工作区。遇到不支持的复杂脚本、组合附加符、双向控制符、`TextPath`、`Justify`、`FontFeatures` 或 `ShapingPolicy::Required` 时显式返回 `TextLayoutError::UnsupportedCapability`。
+
+```rust,ignore
+let app = App::builder(surface)
+    .config(AppConfig::mcu_standard().text_engine(TextEngine::SIMPLE))
+    .try_build()?;
+```
+
+### 行内富文本样式与制表位 (`TabSize`) {#inline-rich-text-and-tabs}
+
+`TextSpan`（`Copy` UTF-8 字节范围覆盖层）可在不拆散节点、不打断段落整形的前提下为 `Text` 子区间施加局部颜色与强调样式，通过 `Text (..., spans: ...)` 或 `Text::build(...).spans(...)` 传入：
+
+- **`TextStyle`**（UI 层，主题切换安全，支持 `BitOr` 组合）：提供 `TextStyle::PLAIN`、`BOLD`、`ITALIC`、`DIM`、`STRIKETHROUGH` 及链式方法 `.bold()`、`.italic()`、`.dim()`、`.strikethrough()`、`.underline(style)`、`.with_underline(TextUnderline { style, color })`、`.underline_colored(style, color)` 与 `.undercurl(color)`。整段样式可用 `ParagraphStyle::with_text_style(...)`，局部区间用 `TextSpan::new(start..end).color(...).bg(...).bold().undercurl(ColorToken::Error)`。
+- **`GlyphStyle` 与 `UnderlineStyle`**：`TextStyle::resolve(theme)` 将主题颜色解析为 7 字节 `Copy` 的渲染层 `GlyphStyle`，随 `DrawCommand::GlyphRun` 与 `PosedGlyphRun` 下发。`UnderlineStyle` 支持 `Single`、`Double`、`Curly`（LSP 诊断波浪线）、`Dotted` 与 `Dashed`；`TextUnderline::color` / `GlyphUnderline::color` 为 `None` 时继承字形前景色。
+- **`TabSize`**：通过 `ParagraphStyle::with_tab_size(...)`（以及 `TextEditing::with_tab_size(...)`、`CodeEditorConfig.tab_size`）控制等距水平制表位：`TabSize::None`（默认）、`TabSize::spaces(n)`（`TabSize::Spaces(NonZeroU8)`，在 16 px GUI 等宽字体与 1×1 TUI 字符格间保持一致对齐）或 `TabSize::px(w)`（`TabSize::Px(Fixed)`）。
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::widgets::{ParagraphStyle, TabSize, Text, TextSpan};
+
+let spans = [
+    TextSpan::new(0..6).color(ColorToken::Primary).bold(),
+    TextSpan::new(7..11).italic(),
+    TextSpan::new(12..16).undercurl(ColorToken::Error),
+];
+ui! {
+    Text (
+        "pub fn main oops",
+        paragraph: ParagraphStyle::label_start().with_tab_size(TabSize::spaces(4)),
+        spans: spans.as_slice()
+    )
+};
+```
 
 ### 如何选择字形尺寸 {#choosing-a-raster-size}
 
@@ -259,12 +326,14 @@ DSL 支持将 `Signal<PathId>` 作为响应式 `path` 属性传入。更新信�
 
 <ArchFlow kind="compose-backend-route" />
 
-| 几何类型 | Software | WGPU | SDL GPU | Web Canvas |
-|---|---|---|---|---|
-| 线性与仿射变换 | 原生 | 原生 | 原生字形段缓存 | 原生 Canvas 路径 |
-| 带姿态覆盖率字形（Posed coverage） | 逆变换采样 | 实例化图集 | 批处理标量图集 | 逐字形变换 |
-| 带姿态 SDF 字形（Posed SDF） | 偏导感知采样 | 偏导感知采样 | 精确覆盖率路由 | 精确覆盖率路由 |
-| 透视投影字形（Projective glyphs） | 逆变换采样 | 透视投影图集 | 有界软件渲染目标 | 有界软件渲染目标 |
+| 几何类型 | Software | WGPU | SDL GPU | Web Canvas | TUI (`TuiRenderer`) |
+|---|---|---|---|---|---|
+| 线性与仿射变换 | 原生 | 原生 | 原生字形段缓存 | 原生 Canvas 路径 | `TerminalFontProvider` 字素格 + SGR 强调/下划线 |
+| 带姿态覆盖率字形（Posed coverage） | 逆变换采样 | 实例化图集 | 批处理标量图集 | 逐字形变换 | 按格对齐的 `TerminalFontProvider` 字素簇 |
+| 带姿态 SDF 字形（Posed SDF） | 偏导感知采样 | 偏导感知采样 | 精确覆盖率路由 | 精确覆盖率路由 | 按格对齐的 `TerminalFontProvider` 字素簇（无光栅图集） |
+| 透视投影字形（Projective glyphs） | 逆变换采样 | 透视投影图集 | 有界软件渲染目标 | 有界软件渲染目标 | 不支持（`RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`） |
+
+在终端表面（`MemoryTuiSurface` 与 `CrosstermSurface`）上，`TuiRendererFactory::default_fonts()` 会自动安装 `TerminalFontProvider`——由 `textflow::unicode` 字素切分与 `CellWidth` 宽度表驱动的符号化等宽提供方（ASCII 直接映射，CJK/Emoji 簇使用按帧周期回收的驻留池；`raster()` 返回 `None`）。`TuiRenderer` 将整形后的字素簇及解析好的 `GlyphStyle`（粗体、暗淡、斜体、删除线与彩色 SGR 下划线/波浪线）直接写入 `DoubleCellGrid`。
 
 SDL GPU 的字形段纹理将非预乘（straight）RGB 颜色与字形覆盖率分开存储。透明纹素保留文本颜色，从而避免线性滤波在字形边缘引入暗边；文本颜色透明度与绘制不透明度在最终合成阶段统一应用。
 

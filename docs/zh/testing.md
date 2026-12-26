@@ -16,31 +16,64 @@ Mirui 应用无需窗口系统或 GPU 驱动即可运行完整的集成测试：
 
 ## 无头应用与确定性时钟 {#headless-app}
 
-`App::headless(width, height)` 构建由内存软件帧缓冲驱动的 `App`（`FramebufSurface` + `SwRendererFactory`）。由于动画、弹簧、惯性滚动与输入仿真均从 `MonoClock` 读取单调时间，单元测试可将系统时钟替换为原子纳秒计数器，实现零 `sleep` 的逐帧确定性推进：
+`App::headless(width, height)` 构建由内存软件帧缓冲驱动的 `App`（`FramebufSurface` + `SwRendererFactory`）。由于动画、弹簧、惯性滚动、定时器与输入仿真均从 `MonoClock` 读取单调时间，单元测试可直接通过 `AppBuilder::manual_clock()` 安装确定性手动时钟，并用 `app.advance_ms(ms)`（或纳秒级 `app.advance_clock_ns(delta_ns)`）实现零 `sleep` 的逐帧确定性推进：
 
 ```rust,ignore
-use mirui::ecs::MonoClock;
 use mirui::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use mirui::surface::framebuf::FramebufSurface;
 
-static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000);
-
-let mut app = App::headless(320, 240);
-app.add_resource(MonoClock::new(|| TEST_CLOCK_NS.load(Ordering::Relaxed)));
+let mut app = App::builder(FramebufSurface::headless(320, 240))
+    .manual_clock()
+    .build();
 
 let root = app.spawn_root().id();
 // 将模型与视图挂载到 `root` 后渲染首帧：
 assert!(!app.tick());
 app.render().unwrap();
 
-// 精确推进一个 60 Hz 帧周期（16 ms）并仅重绘脏区：
-TEST_CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
-assert!(!app.tick());
+// 按 16 ms 步片推进一个 60 Hz 帧周期并仅重绘脏区：
+app.advance_ms(16);
 app.render_dirty().unwrap();
 ```
 
+- `App::headless(width, height)` 默认使用 `.without_clock()`（普通 `app.tick()` 按固定 16 ms 推进）；首次调用 `app.advance_ms(ms)` 或 `app.advance_clock_ns(delta_ns)` 时会自动安装从 `0 ns` 起步的手动 `MonoClock`（如需接入外部时钟源可使用 `AppBuilder::clock(fn() -> u64)`）。
 - 交互回归测试在首帧 `app.render().unwrap()` 之后应优先调用 `app.render_dirty().unwrap()`。`render_dirty()` 与真实屏幕/浏览器主循环走同一条局部脏区重绘路径，能够立刻暴露全帧 `render()` 会掩盖的漏写 `#[observe]` 或 `watch(...)` 订阅问题。
 - `App::headless` 不依赖任何显示服务、SDL 动态库或浏览器环境，可直接在 CI 无头容器中运行。
+
+## 使用 `MemoryTuiSurface` 进行无头 TUI 测试 {#headless-tui-testing}
+
+启用 `feature = "tui"`（零终端、PTY 或 `std` 依赖）即可通过 `MemoryTuiSurface` 确定性地测试终端布局、CJK/Emoji 宽字符、亚像素图形、键盘焦点与 ANSI 差量输出：
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::surface::{MemoryTuiSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
+use mirui::ui::widgets::Text;
+
+let surface = MemoryTuiSurface::builder(40, 4)
+    .color(TuiColor::TrueColor)
+    .graphics(TuiGraphics::HalfBlock)
+    .build();
+let mut app = App::builder(surface).manual_clock().build();
+let root = app.spawn_root().direction(FlexDirection::Column).id();
+app.compose(root, |cx| {
+    ui! {
+        Column {
+            Text ("Hello 你好 👍🏽", text_color: ColorToken::Primary)
+        }
+    };
+});
+app.advance_ms(16);
+app.render().unwrap();
+
+assert_eq!(app.backend.row_text(0), "Hello 你好 👍🏽");
+assert!(!app.backend.last_ansi_frame().is_empty());
+
+// 静止帧再次渲染输出 0 字节 ANSI 差量：
+app.render().unwrap();
+assert!(app.backend.last_ansi_frame().is_empty());
+```
+
+`MemoryTuiSurface` 提供 `grid()`（通过 `CellGrid::get(col, row)` 精确断言字符、前后景色、列宽与 `GlyphStyle`）、`row_text(row)`、`to_plain_text()`、`ansi_output()`、`last_ansi_frame()`、`cursor_position()`、`cursor_shape()`、`clipboard_text()` / `set_clipboard_text(...)` 以及 `insert_before(...)` / `scrollback()`。更多配置请参阅[终端（TUI）后端](tui-backend.md#headless-testing)。
 
 ## 使用 SimulatedInput 注入底层输入事件 {#simulated-input}
 

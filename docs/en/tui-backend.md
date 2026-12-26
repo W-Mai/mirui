@@ -1,13 +1,13 @@
 # Terminal (TUI) backend {#tui-backend}
 
-`mirui` treats the terminal as a first-class [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) backend. Applications author standard `ui!`, `#[model]`, `#[system]`, `Canvas`, `TextInput`, `Scroll` + `Scrollbar`, `Table`, `SplitPane`, `Popover`, `TreeProjection`, `Spinner`, `Divider`, `TabBar`, `HelpBar`, and `AppLayer::Top` modals once—without touching raw `World` or terminal escape codes.
+`mirui` treats the terminal as a first-class [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) backend. Applications author standard `ui!`, `#[model]`, `#[system]`, `Canvas`, `TextInput`, `CodeEditor`, `Scroll` + `Scrollbar`, `Table`, `SplitPane`, `Popover`, `TreeProjection`, `Spinner`, `Divider`, `TabBar`, `HelpBar`, and `AppLayer::Top` modals once—without touching raw `World` or terminal escape codes.
 
 ## Features and surfaces {#features-and-surfaces}
 
 | Cargo feature | Extra dependencies | Surface | Purpose |
 | --- | --- | --- | --- |
-| `tui` | None (`std` only) | `MemoryTuiSurface` | Headless deterministic cell grid, ANSI diff output, golden snapshots, SSH/virtual-TTY bridges |
-| `crossterm` | `crossterm` (`0.29`) | `CrosstermSurface` | Live terminal (macOS, Linux, Windows) with raw mode, SGR mouse, Kitty keyboard, DEC Mode 2027, OSC 52, and panic-safe restore |
+| `tui` | None (`no_std + alloc`; `TuiColor::Auto` gates `std::env` behind `std` and defaults to `TrueColor` on `no_std`) | `MemoryTuiSurface` | Headless deterministic cell grid, ANSI diff output, golden snapshots, SSH/virtual-TTY bridges |
+| `crossterm` | `crossterm` (`0.29`) + `std` + `tui` | `CrosstermSurface` | Live terminal (macOS, Linux, Windows) with raw mode, SGR mouse, Kitty keyboard, DEC Mode 2027, OSC 52, and panic-safe restore |
 
 Both surfaces implement `DefaultRenderer` pairing `TuiRendererFactory`, whose `default_fonts()` automatically installs `TerminalFontProvider` (powered by `textflow::unicode`—no font files required).
 
@@ -20,6 +20,7 @@ use mirui::prelude::*;
 use mirui::surface::{CrosstermSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
 use mirui::ui::layout::FlexDirection;
 use mirui::ui::theme::{ColorToken, Theme};
+use mirui::ui::widgets::Text;
 
 fn main() -> std::io::Result<()> {
     let surface = CrosstermSurface::builder()
@@ -47,13 +48,14 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Run the interactive 3-tab workbench example (real-time waveform, 1:1 donut gauges, latency histogram, syntax-highlighted code with LSP curly undercurl, reactive task list, scroll log, and modal command palette):
+Run the interactive 3-tab workbench example—**Telemetry** (60 FPS multi-series waveform, 1:1 donut gauges, latency histogram, and interactive controls), **Code** (live `CodeEditor` with Rust syntax highlighting, soft wrap, undo/redo, a live Rust mini-analyzer driving diagnostic undercurls and gutter diff bars, caret-anchored autocomplete and LSP hover via `Popover::at_caret`, `TreeGuides` explorer, and shared-document `TextInput`), and **Tasks & Logs** (reactive task list, virtualized scroll log, and `AppLayer::Top` `FocusScope::modal()` command palette):
 
 ```sh
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --braille
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --kitty
 cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --inline 24
+cargo run -p gallery --no-default-features --features crossterm --example tui_showcase -- --tab 1 --fps 60
 ```
 
 ## Coordinate systems and aspect ratio {#coordinate-systems-and-aspect-ratio}
@@ -105,7 +107,7 @@ All high-level workbench primitives share identical semantics across GUI, Web, E
 - **`ListSelection` & `Table`** — attached single/multi selection with O(1) slot invalidation & keyboard navigation (`ListSelection`) on `LazyList` and virtualized multi-column `Table` (sticky header, sortable columns, aligned `Reserve` scrollbar gutter).
 - **`Popover`** — cross-layer (`AppLayer::Top`) anchored overlay (`Entity`, `Caret(Entity)` via `TextEditing::caret_rect()`, or `Point`) with 12 placements, viewport flip/clamp, and configurable `DismissPolicy`.
 - **`TreeProjection`, `TreeGuides`, `TreeNavigation` & `Spinner`** — flat virtualized tree projection over `LazyList` (`├─`/`└─`/`│ ` guides in TUI, vector lines in GUI) and `MonoClock`-driven `Spinner` (GUI arc / TUI Braille `⠋⠙⠹…`).
-- **`TextInput` auto-grow & recipes** — `TextInput` supports `max_rows` / `.with_auto_grow(min, max)` before switching to vertical scroll; pure headless helpers `PickerFilter`, `ToastQueue`, and `DialogSpec` keep modal/picker/toast state declarative.
+- **`TextInput` auto-grow, `CodeEditor`, & recipes** — `TextInput` supports `max_rows` / `.with_auto_grow(min, max)` before switching to vertical scroll, while `CodeEditor` adds virtualized syntax highlighting, soft wrap, multi-cursor editing, and curly diagnostic undercurls (see [Text editing](text-editing.md#code-editor)). Pure headless helpers in `mirui::ui::widgets::recipes` (`PickerFilter`, `fuzzy_score`, `ToastQueue`, `ToastEntry`, `ToastTone`) keep fuzzy command palettes and timed toast notifications declarative with zero steady-state heap churn.
 - **`KeymapPlugin` & `HelpBar`** — scoped 1–3 key chords (`g g`, `Space f f`) with timeout and `Escape` cancellation emitting `KeymapTriggered` notices, synchronized live with `HelpBar`.
 
 ## Input, CJK/Emoji, clipboard, and 60 FPS pacing {#input-unicode-clipboard-and-pacing}
@@ -124,6 +126,7 @@ All high-level workbench primitives share identical semantics across GUI, Web, E
 use mirui::app::App;
 use mirui::surface::MemoryTuiSurface;
 use mirui::ui;
+use mirui::ui::widgets::Text;
 
 let mut app = App::new(MemoryTuiSurface::new(40, 4));
 let root = app.spawn_root().id();

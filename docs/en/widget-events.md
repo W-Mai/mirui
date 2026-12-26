@@ -42,7 +42,7 @@ Native and simulated input use the same delivery order. Recognized gestures, the
 
 Spatial input refreshes stale layout or transformed hit geometry before dispatch. Unchanged geometry is reused; pending paint damage remains for the frame renderer. A layout failure skips spatial dispatch and cancels active input instead of hitting stale coordinates.
 
-`Key` carries `code`, `pressed`, `modifiers: Option<KeyModifiers>`, and `repeat: Option<bool>`. Modifiers expose `shift`, `control`, `alt`, and `meta`. `Some(false)` identifies a non-repeated key event; `None` means the platform did not provide that information. SDL and Web supply both snapshots; WGPU modifiers remain unknown until a native modifier update and are cleared on focus loss or suspension. Linux uses the keyboard device state and native repeat flag. NuttX keyboard records do not provide modifiers or repeat metadata. Simulated input supplies the fields explicitly.
+`Key` carries `code`, `pressed`, `modifiers: Option<KeyModifiers>`, and `repeat: Option<bool>`. Modifiers expose `shift`, `control`, `alt`, and `meta`. `Some(false)` identifies a non-repeated key event; `None` means the platform did not provide that information. SDL and Web supply both snapshots; WGPU modifiers remain unknown until a native modifier update and are cleared on focus loss or suspension. Linux uses the keyboard device state and native repeat flag. NuttX keyboard records do not provide modifiers or repeat metadata. Terminal (`CrosstermSurface`) negotiates Kitty Keyboard Protocol when available, reports `modifiers` and `repeat`, emits dual-track `Key` + zero-alloc `TextCommitted` for printable ASCII, and atomically coalesces non-ASCII IME bursts and combining clusters into one `TextCommitted`. Simulated input supplies the fields explicitly.
 
 ## Text editing
 
@@ -218,6 +218,8 @@ TextInput() on FocusChanged(focus_changed::callback(state))
 
 Focus notifications share `EventCapacity` storage and its flush limit. Failed enqueue attempts are logged and discarded without rolling back focus or retrying the notification.
 
+Install `KeyboardFocusPlugin` (`.with_arrows(ArrowFocus::{Fallback, AltOnly, Off})`, `.with_escape_blur(bool)`) to drive `Tab` / `Shift+Tab` cycling, 2D spatial arrow movement, and optional `Escape` blur across `[Focusable]` nodes. Because `KeyboardFocusPlugin` attaches to the App `InputFallback` `Key` channel, focused widgets always handle keys first; see [Keyboard focus and scoped keymaps](events.md#keyboard-focus-and-keymaps).
+
 ## Surface changes
 
 Register `ViewportChanged` and `SafeAreaChanged` through `App::on_event`. Both carry `old` and `new` values. `ViewportChanged` includes changes to physical size or scale even when logical dimensions stay the same; safe-area insets are in logical pixels.
@@ -283,7 +285,7 @@ fn toggle(
 fn checkbox_input() {}
 ```
 
-Register this descriptor through `App::with_widget`. A custom descriptor for an existing component replaces its default input implementation only when the default descriptor is not also registered. An empty body supplies no painting. Input and painting can belong to the same descriptor.
+Register this descriptor through `App::with_widget`. A custom descriptor for an existing component replaces its default input implementation only when the default descriptor is not also registered. An empty body supplies no painting. Input and painting can belong to the same descriptor—add `phase = AfterChildren` (`PaintPhase::AfterChildren`) when a widget paints post-children overlays such as `Scrollbar`, `Table` pinned headers, or `SplitPane` handles (see [Custom Views](composition.md#custom-views)).
 
 Use a tuple for multiple input callbacks: `input = (tap::callback(), drag::callback(), key::callback())`. Handlers declare their payload with `event!(Tap)`, `event!(DragMove)`, `event!(Key)`, or another supported input type. Supported gestures are Tap, LongPress, DragStart, DragMove, DragEnd, DragCancel, Pinch, and Rotate; keyboard inputs are Key and TextCommitted. Business notifications remain authored `on` bindings, not View input hooks.
 
@@ -303,7 +305,7 @@ Toggle the `Switch` (`on Toggled`) or `Checkbox` (`Limiter`) and drag the `Slide
 
 </MiruiSnippet>
 
-| Built-in Widget | Notification Payload(s) | Emitted When |
+| Built-in Widget / Plugin | Notification Payload(s) | Emitted When |
 | --- | --- | --- |
 | **`Slider`** | `ValueChanged { new, old }`, `DragStarted`, `DragEnded`, `DragCancelled` | User drags or taps the track; cancellation preserves the last value without emitting `DragEnded` |
 | **`Switch`** | `Toggled { now: bool }` | User taps the switch (`WidgetSource<Switch>`) |
@@ -311,6 +313,13 @@ Toggle the `Switch` (`on Toggled`) or `Checkbox` (`Limiter`) and drag the `Slide
 | **`ProgressBar`** | `ValueChanged { new: Fixed, old: Fixed }` | Interactive scrub changes normalized progress (`0..=1`) |
 | **`TabBar`** | `SelectionChanged { new: u8, old: u8 }` | User selects a different tab index |
 | **`TextEditing`** | `Changed { len }`, `SelectionChanged { anchor, cursor }`, `Submitted` | User commits/deletes text, moves caret/selection, or presses Return |
+| **`CodeEditor`** | `CodeEditorChanged { revision, line_count }` (`code_editor::Changed`), `CodeEditorCursorMoved { line, column, cursors }` (`code_editor::CursorMoved`) | Editor mutates its bound document or moves/changes its cursor set |
+| **`ListSelection`** | `ListActiveChanged { key, index }` (`list_selection::ActiveChanged`), `ListSelectionChanged { count }` (`list_selection::SelectionChanged`), `ListActivated { key, index }` (`list_selection::Activated`) | Active cursor moves, multi-selection count changes, or user activates a row via Return/double-tap on `LazyList` or `Table` |
+| **`Table`** | `SortChanged { column, descending }` (`table::SortChanged`) | User taps a sortable column header |
+| **`SplitPane`** | `SplitRatioChanged { new, old }` (`split_pane::RatioChanged`) | User drags the divider handle, double-taps to reset, or steps with arrow keys |
+| **`Popover`** | `PopoverDismissed { reason }` (`popover::Dismissed`) | Outside pointer click or `Escape` requests dismissal under `DismissPolicy` |
+| **`TreeNavigation`** | `TreeExpandRequested { index }`, `TreeCollapseRequested { index }` | User presses `ArrowRight` or `ArrowLeft` on an active `LazyList` / `Table` row with `ListSelection` |
+| **`KeymapPlugin`** *(App)* | `KeymapTriggered { action, scope }` (`AppNotification`) | Scoped 1–3 key chord completes (listen via `App::on_event(KeymapTriggered::EVENT, ...)`) |
 
 Slider reports `DragStarted`, `ValueChanged`, and either `DragEnded` or `DragCancelled`. Cancellation preserves the last value and does not also report a normal end.
 

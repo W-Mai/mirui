@@ -42,7 +42,7 @@ document.read(|text| assert_eq!(text, "Find"));
 
 空间输入在派发前会先刷新过期的布局或变换后的命中几何。未改变的几何直接复用；待处理的绘制脏区保留给帧渲染器。若布局计算失败，将跳过空间输入派发并取消当前活动输入，而不会去命中过期的旧坐标。
 
-`Key` 携带 `code`、`pressed`、`modifiers: Option<KeyModifiers>` 与 `repeat: Option<bool>`。修饰键结构暴露 `shift`、`control`、`alt` 与 `meta`。`Some(false)` 表示非自动重复按键；`None` 表示当前平台未提供该元数据。SDL 与 Web 同时提供修饰键与重复标志快照；WGPU 的修饰键在收到原生修饰键更新前保持未知，并在失去焦点或挂起时清空。Linux 使用键盘设备状态与原生重复标志。NuttX 键盘记录不提供修饰键与重复元数据。模拟输入则显式指定这些字段。
+`Key` 携带 `code`、`pressed`、`modifiers: Option<KeyModifiers>` 与 `repeat: Option<bool>`。修饰键结构暴露 `shift`、`control`、`alt` 与 `meta`。`Some(false)` 表示非自动重复按键；`None` 表示当前平台未提供该元数据。SDL 与 Web 同时提供修饰键与重复标志快照；WGPU 的修饰键在收到原生修饰键更新前保持未知，并在失去焦点或挂起时清空。Linux 使用键盘设备状态与原生重复标志。NuttX 键盘记录不提供修饰键与重复元数据。终端（`CrosstermSurface`）在宿主支持时协商 Kitty 键盘协议、上报 `modifiers` 与 `repeat`，对可打印 ASCII 双轨发出 `Key` 与零分配 `TextCommitted`，并将非 ASCII 输入法突发与组合簇原子合并为单条 `TextCommitted`。模拟输入则显式指定这些字段。
 
 ## 文本编辑 {#text-editing}
 
@@ -218,6 +218,8 @@ TextInput() on FocusChanged(focus_changed::callback(state))
 
 焦点通知共享 `EventCapacity` 存储及其单次刷新上限。入队失败会记录日志并丢弃通知，既不回滚焦点也不重试。
 
+安装 `KeyboardFocusPlugin`（`.with_arrows(ArrowFocus::{Fallback, AltOnly, Off})`、`.with_escape_blur(bool)`）即可在 `[Focusable]` 节点间启用 `Tab` / `Shift+Tab` 循环、二维方向键空间导航与可选 `Escape` 失焦。由于它挂载在 App 的 `InputFallback` `Key` 通道上，聚焦控件始终优先处理按键；详见[键盘焦点与作用域快捷键](events.md#keyboard-focus-and-keymaps)。
+
 ## 表面变更 {#surface-changes}
 
 通过 `App::on_event` 注册 `ViewportChanged` 与 `SafeAreaChanged`。两者均携带 `old` 与 `new` 值。即使逻辑宽高不变，只要物理像素尺寸或缩放因子（scale）改变，就会触发 `ViewportChanged`；安全区域内边距（safe-area insets）以逻辑像素为单位。
@@ -283,7 +285,7 @@ fn toggle(
 fn checkbox_input() {}
 ```
 
-通过 `App::with_widget` 注册该描述符。只有当默认描述符未被同时注册时，针对已有组件编写的自定义描述符才会接管其默认输入实现。空函数体表示不提供绘制逻辑；输入处理与绘制可以合并在同一个描述符中。
+通过 `App::with_widget` 注册该描述符。只有当默认描述符未被同时注册时，针对已有组件编写的自定义描述符才会接管其默认输入实现。空函数体表示不提供绘制逻辑；输入处理与绘制可以合并在同一个描述符中——需要绘制在子节点之上的覆盖层（如 `Scrollbar`、`Table` 固定表头或 `SplitPane` 分割手柄）可声明 `phase = AfterChildren`（`PaintPhase::AfterChildren`，详见[自定义视图](composition.md#custom-views)）。
 
 若有多个输入回调，请传入元组：`input = (tap::callback(), drag::callback(), key::callback())`。处理器通过 `event!(Tap)`、`event!(DragMove)`、`event!(Key)` 等声明所需载荷类型。支持的手势包括 `Tap`、`LongPress`、`DragStart`、`DragMove`、`DragEnd`、`DragCancel`、`Pinch` 与 `Rotate`；键盘输入包括 `Key` 与 `TextCommitted`。业务通知仍通过 `on` 绑定编写，不属于 `View` 输入钩子。
 
@@ -303,7 +305,7 @@ fn checkbox_input() {}
 
 </MiruiSnippet>
 
-| 内置控件 | 业务通知载荷 | 触发时机与语义契约 |
+| 内置控件 / 插件 | 业务通知载荷 | 触发时机与语义契约 |
 | --- | --- | --- |
 | **`Slider`** | `ValueChanged { new, old }`、`DragStarted`、`DragEnded`、`DragCancelled` | 用户拖动或点击滑轨时触发；中途取消会保留最后一次有效值且不再发送 `DragEnded` |
 | **`Switch`** | `Toggled { now: bool }` | 用户点击切换开关时触发（受 `WidgetSource<Switch>` 约束） |
@@ -311,6 +313,13 @@ fn checkbox_input() {}
 | **`ProgressBar`** | `ValueChanged { new: Fixed, old: Fixed }` | 交互式拖动改变归一化进度（`0..=1`）时触发 |
 | **`TabBar`** | `SelectionChanged { new: u8, old: u8 }` | 用户切换到不同标签页下标时触发 |
 | **`TextEditing`** | `Changed { len }`、`SelectionChanged { anchor, cursor }`、`Submitted` | 用户输入/删除文本、移动光标/选区或按下回车键提交时触发 |
+| **`CodeEditor`** | `CodeEditorChanged { revision, line_count }`（`code_editor::Changed`）、`CodeEditorCursorMoved { line, column, cursors }`（`code_editor::CursorMoved`） | 编辑器修改绑定文档或移动/增删光标集合时触发 |
+| **`ListSelection`** | `ListActiveChanged { key, index }`（`list_selection::ActiveChanged`）、`ListSelectionChanged { count }`（`list_selection::SelectionChanged`）、`ListActivated { key, index }`（`list_selection::Activated`） | `LazyList` 或 `Table` 的当前焦点行移动、多选数量变化或回车/双击激活行时触发 |
+| **`Table`** | `SortChanged { column, descending }`（`table::SortChanged`） | 用户点击可排序列表头时触发 |
+| **`SplitPane`** | `SplitRatioChanged { new, old }`（`split_pane::RatioChanged`） | 用户拖拽分割条、双击复位或方向键步进调整比例时触发 |
+| **`Popover`** | `PopoverDismissed { reason }`（`popover::Dismissed`） | 外部点击或 `Escape` 依据 `DismissPolicy` 请求关闭浮层时触发 |
+| **`TreeNavigation`** | `TreeExpandRequested { index }`、`TreeCollapseRequested { index }` | 在带 `ListSelection` 的 `LazyList` / `Table` 活动行上按下左右方向键时触发 |
+| **`KeymapPlugin`**（App 级） | `KeymapTriggered { action, scope }`（`AppNotification`） | 作用域内 1–3 键和弦匹配完成时触发（通过 `App::on_event(KeymapTriggered::EVENT, ...)` 监听） |
 
 `Slider` 会汇报 `DragStarted`、`ValueChanged`，并以 `DragEnded` 或 `DragCancelled` 收尾。取消拖拽会保留最后一次有效数值，且不会再额外汇报正常结束。
 

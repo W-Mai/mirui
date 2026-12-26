@@ -78,6 +78,50 @@ Web pixel deltas follow the canvas's current CSS-to-logical scale; line deltas u
 
 For SDL runtime requirements and macOS trackpad setup, see the [desktop setup](quickstart.md#desktop-sdl).
 
+### Keyboard scrolling (`ScrollConfig.keyboard`) {#keyboard-scrolling}
+
+`ScrollConfig.keyboard` defaults to `true` on `ScrollConfig::default()` and enables built-in keyboard scrolling (`ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight`, `PageUp` / `PageDown`, `Home` / `End`) whenever the scroll container holds keyboard focus. Because a plain `Scroll` container is not focusable by default, attach `[Focusable]` to the scroll container and install `KeyboardFocusPlugin` (see [Events and callbacks](events.md#keyboard-focus-and-keymaps))—or focus the node programmatically via `app.focus(entity)`—so keyboard navigation can land on it:
+
+```rust,ignore
+use mirui::prelude::*;
+
+ui! {
+    Scroll (height: 200) [Focusable, Scrollbar::vertical()] {
+        // Scrollable children...
+    }
+};
+```
+
+Widgets that own their own keyboard navigation (such as `CodeEditor`) set `ScrollConfig { keyboard: false, .. }` so arrow and page keys move cursors instead of scrolling directly.
+
+## Scrollbars (`Scrollbar`) {#scrollbars}
+
+Attach `Scrollbar` to any scrollable widget (`Scroll`, `LazyList`, `Table`, `CodeEditor`, or any container with `ScrollConfig` + `ScrollOffset`) using `Scrollbar::vertical()`, `Scrollbar::horizontal()`, `Scrollbar::both()`, or `Scrollbar::new(ScrollbarAxes)`:
+
+```rust,ignore
+use mirui::prelude::*;
+
+ui! {
+    Scroll (height: 240) [
+        Scrollbar::vertical()
+            .with_placement(ScrollbarPlacement::Reserve)
+            .with_visibility(ScrollbarVisibility::Auto)
+    ] {
+        // Scrollable children...
+    }
+};
+```
+
+- **Placement (`ScrollbarPlacement`)**:
+  - `Reserve` *(default)* — reserves a stable layout gutter flush inside `padding_rect`, shrinking `content_rect`, `child_clip`, and `ScrollBounds` so children never overlap the track or thumb (ideal for desktop and TUI layouts).
+  - `Overlay` — floats the scrollbar over children inside `padding_rect` without shifting layout.
+- **Visibility (`ScrollbarVisibility`)**:
+  - `Auto` *(default)* — hides track/thumb visuals when `max_scroll <= 0` while keeping the `Reserve` gutter stable so content never oscillates or reflows.
+  - `Always` — always paints the track and thumb when the track has non-zero extent.
+  - `Hidden` — suppresses both gutter reservation and painting (bindable reactively).
+- **Interaction & painting**: `Scrollbar` paints in `PaintPhase::AfterChildren`, supports thumb dragging, track click-to-jump, and hover highlighting, and derives default thickness and minimum thumb size from inherited `line_height` and `DisplayInfo::effective_pixel_aspect()` (override with `.with_thickness(...)`, `.with_min_thumb(...)`, `.with_track_color(...)`, `.with_thumb_color(...)`, `.with_active_thumb_color(...)`).
+- **Custom rendering**: call `.custom_paint()` to suppress the built-in painter while retaining layout gutter reservation, hit-testing, and thumb drag logic, then render custom visuals in a `#[view(component = MyBar, phase = AfterChildren)]` using `Scrollbar::geometry(...)` and `ScrollbarState`.
+
 ## Observing content movement
 
 Use `commands.scroll_into(row)` to reveal an existing widget with the smallest movement of its scrollable ancestors. An already visible target leaves its position and active motion unchanged. `commands.scroll_to(container, row)` instead aligns that descendant with the container's leading edge; `commands.scroll_to(container, ScrollOffset { x, y })` sets a content position. Positions clamp to the content bounds and respect the configured axes. Requests run after layout, so they also account for changes made in the same callback.

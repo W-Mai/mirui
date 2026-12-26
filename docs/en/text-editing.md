@@ -32,6 +32,61 @@ Programmatic changes go through `form.query()` and publish to its observers. The
 
 The `document` field supplies the binding when the custom component is attached. Replacing that field alone is not a request to rebind an already attached TextEditing; replace the TextEditing component through `commands.insert` when changing an existing editor's source.
 
+## Pluggable document storage and Undo/Redo history {#document-backends-and-history}
+
+`TextDocument::new()` uses a 32-byte inline stack buffer (zero heap allocation, zero vtable) and grows up to an explicit `set_capacity(...)` limit. Large or multi-line editors can swap the backing store without changing the `TextDocument` model type:
+
+- **`IndexedTextBuffer` & `TextBufferBackend`**: `TextDocument::indexed()` and `TextDocument::indexed_from(text)` install `mirui::ui::widgets::IndexedTextBuffer`—a scalable, `no_std + alloc` line-indexed UTF-8 buffer with `O(1)` length/line-count/clone and `O(log N)` byte/line indexing and edits. External storage engines (ropes, piece tables, gap buffers) implement the object-safe `TextBufferBackend` trait (`len`, `capacity`, `set_capacity`, `is_char_boundary`, `line_count`, `byte_to_line`, `line_range`, `chunk_at`, `chunk_before`, `replace`, `clone_box`) and mount via `TextDocument::with_backend(backend)`. `TextDocument::edits_since(prev_rev)` exposes an inline 16-slot `TextEditDelta` ring so highlighters and split views sync incrementally.
+- **Document Undo/Redo (`HistoryLimits`)**: call `doc.enable_history(HistoryLimits::EDITOR_DEFAULT)` (512 transactions, 256 KiB byte cap, 500 ms typing-burst merge window; or `HistoryLimits::UNBOUNDED` / `.with_max_entries` / `.with_max_bytes` / `.with_merge_window_ms`) to enable byte-budgeted transaction history with `doc.undo()`, `doc.redo()`, `doc.undo_into(&mut selections)`, `doc.redo_into(&mut selections)`, `doc.mark_saved()`, `doc.is_clean()`, `doc.seal_history()`, `doc.apply_batch(...)`, and observable `doc.history_summary()`.
+- **Zero-heap `InlineHistory<T, const N: usize>`**: in `mirui::core::history`, `InlineHistory<T, N>` (`N <= 254`, `Copy` when `T: Copy`, 4 bytes of metadata) provides fixed-capacity inline ring Undo/Redo (`push`, `undo`, `redo`, `pop_undo`, `mark_saved`, `is_clean`, `summary`) with zero heap allocations for embedded `#[model]` structs and games.
+
+## Auto-grow, tabs, and caret integration {#auto-grow-tabs-caret}
+
+- **Auto-growing `TextInput`**: `lines` sets the baseline visible row count (`1` = single-line field submitting on Return; `> 1` = wrapping multiline area). Setting `max_rows` (e.g. `TextInput (lines: 1, max_rows: 4)`, `TextInput::new().with_auto_grow(1, 4)`, or `TextInput::build().auto_grow(1, 4)`) wraps and grows automatically from `lines` up to `max_rows` before switching to vertical scrolling.
+- **Tab handling (`TabKey` & `TabSize`)**: `TextEditing::with_tab_key(TabKey::Focus)` *(default)* leaves `Tab` unconsumed for focus cycling, while `TabKey::Insert` inserts `'\t'` directly into the document. `TextEditing::with_tab_size(TabSize::spaces(4))` (or `TabSize::px(w)` / `TabSize::None`; also on `TextInput::build().tab_key(...).tab_size(...)`) controls visual tab-stop expansion identically on GUI and 1×1 TUI grids.
+- **Caret component & anchoring (`TextInputCaret` & `caret_rect`)**: `TextInputCaret` (`rect`, `shape: CursorShape::{Bar, Block, Underline, Hidden}`, `blinking`, `ime_enabled`, with `.with_shape(...)`, `.with_blinking(...)`, `.with_ime(...)`) drives both OS IME candidate positioning and terminal `DECSCUSR` cursor shapes. Built-in editors update `rect` while preserving author-chosen shape/blinking flags. Low-level consumers read the live surface-space caret rectangle with `TextEditing::caret_rect(world, entity)` (or `CodeEditor::caret_rect(&self)`); high-level compositions anchor autocomplete and hover popups directly via `[Popover::at_caret(id("editor"))]` without touching `World`.
+
+## Built-in `CodeEditor` {#code-editor}
+
+`mirui::ui::widgets::CodeEditor` is a virtualized cross-backend (`GUI`, `Web`, `no_std + alloc`, `TUI`) multi-line code editor that is linker-DCE sliceable via on-demand `ViewRegistry` registration:
+
+- **Local or shared split-view documents**: `CodeEditor::new()` and `CodeEditor::from_text(src)` create a local `IndexedTextBuffer` with `HistoryLimits::EDITOR_DEFAULT`; `CodeEditor::with_document(doc)` or `CodeEditor (document: doc.clone(), ...)` binds a registered `TextDocument` model so multiple editors (such as two panes in a `SplitPane`) share content and undo history while keeping independent scroll offsets, cursors, and wrap modes.
+- **Configuration (`CodeEditorConfig`)**:
+  - **Soft wrap (`CodeWrap`)**: `CodeWrap::None` *(default, horizontal scroll, 0-byte row map)*, `CodeWrap::Viewport`, or `CodeWrap::Column(NonZeroU16)` (`CodeWrap::column(80)`).
+  - **Pinned gutter (`GutterConfig`)**: `line_numbers: LineNumberMode::{None, Absolute, Relative, Hybrid}`, `diagnostics: bool`, `diff_markers: bool`, `min_digits: u8` (or `GutterConfig::hidden()`).
+  - **Editing & display**: `indent: IndentStyle::{Spaces(NonZeroU8), Tabs}`, `tab_size: TabSize`, `input_mode: EditorInputMode::{Standard, ReadOnly, Custom}` (`Custom` mutes built-in typing/navigation so modal Vim/Helix `KeymapPlugin` layers drive edits via `CodeEditorCommand`), `highlight_active_line`, `match_brackets`, `indent_guides`, `auto_indent`, `copy_line_on_empty_selection`, `ruler_column: Option<u16>`, `line_ending: LineEnding::{Lf, CrLf}`, and `overscan_lines`.
+- **Syntax highlighting (`SyntaxLanguage`, `SyntaxHighlighter`, `SyntaxTheme`)**: ships with **8 zero-dependency built-in lexers**—`SyntaxLanguage::{Plain, Rust, CLike, Python, Json, Toml, Markdown, Diff}`—using **64-line `LexState` checkpointing** (~12.5 KiB for 100,000 lines) plus a 1-line rolling cursor so sequential viewport painting performs zero re-lexing. Implement `SyntaxHighlighter` (`highlight_line`, optional `on_edits`, `line_comment_prefix`) to plug in external parsers such as `tree-sitter` or LSP semantic tokens, and customize colors via theme-adaptive `SyntaxTheme` (`SyntaxTheme::themed()`, `.with_kind(HighlightKind, color, TextStyle)`).
+- **Diagnostics & gutter diff marks**: attach `CodeDiagnostic` (`CodeDiagnostic::error` / `warning` / `info` / `hint` with `DiagnosticSeverity::{Hint, Info, Warning, Error}`) for curly undercurls and gutter signs (automatically remapped across `TextEditDelta`s), and `GutterMark::new(line, GutterMarkKind::{Added, Modified, Deleted})` for working-tree diff bars.
+- **Multi-cursor & search**: `SelectionSet` maintains sorted, non-overlapping `EditorCursor`s (with `add`, `collapse_to_primary`, `normalize_merge`, grapheme/word motion, and multi-cursor editing/copy/paste); `SearchQuery` (`SearchQuery::new(pat).with_case_sensitive(bool).with_whole_word(bool)`) highlights matches in the visible viewport and drives find/replace.
+- **Zero-`World` commands & notifications**: dispatch `CodeEditorCommand` (`Undo`, `Redo`, `MarkSaved`, `JumpToLine`, `RevealPrimaryCursor`, `Indent`, `Outdent`, `ToggleLineComment`, `DuplicateLines`, `MoveLinesUp`, `MoveLinesDown`, `AddCursorAbove`, `AddCursorBelow`, `SelectNextOccurrence`, `CollapseCursors`, `SelectAll`, `InsertText`, `SetWrap`, `SetInputMode`, `SetLineNumbers`, `SetSyntaxLanguage`, `SetSearch`, `FindNext`, `FindPrev`, `ReplaceCurrent`, `ReplaceAll`, `SetDiagnostics`, `SetGutterMarks`) through `commands.code_editor(target, cmd)` (explicit budgets use `CommandCapacity::code_editor(count)`) or `editor.execute_command(cmd)`. Subscribe to `on CodeEditor::Changed` (`{ revision, line_count }`) and `on CodeEditor::CursorMoved` (`{ line, column, cursors }`).
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::widgets::TextDocument;
+
+#[compose]
+fn rust_pane(doc: model!(TextDocument)) -> Entity {
+    ui! {
+        CodeEditor (
+            id: "editor",
+            grow: Fixed::ONE,
+            document: doc,
+            syntax: SyntaxLanguage::Rust,
+            soft_wrap: CodeWrap::Viewport,
+            line_numbers: LineNumberMode::Hybrid
+        ) [
+            Scrollbar::both(),
+        ]
+            on CodeEditor::Changed {
+                let _ = (event.revision, event.line_count);
+            }
+            on CodeEditor::CursorMoved {
+                let _ = (event.line, event.column, event.cursors);
+            }
+    }
+}
+```
+
 ## Software input methods
 
 `InputMethod::software` installs a `TextInputChanged` callback and an optional `Key` callback once per App. `TextInputChanged::state` contains the focused editor's session and caret geometry when available. A changed session invalidates old candidates; changes to caret geometry alone do not. `None` means the provider has no active editor.
@@ -105,7 +160,16 @@ cargo run -p gallery --example editor_lab_demo --no-default-features --features 
 cargo run -p gallery --example editor_lab_demo --no-default-features --features wgpu
 ```
 
-## Native input backends
+## Native input backends {#native-input-backends}
+
+| Backend | Preedit / IME | Caret Anchoring & Cursor Shape | Notes |
+| --- | --- | --- | --- |
+| **SDL (Software / GPU)** | Fixed-size native text events | Logical caret rect to OS IME | Session switch clears platform composition & queued text |
+| **WGPU (Desktop)** | Full Winit 0.30 preedit + commit | Logical caret rect to OS IME | Retains capture-time session across focus changes |
+| **WGPU (iOS / Android)** | Keyboard text commits & soft-keyboard visibility | Not exposed by Winit 0.30 mobile adapter | Use `InputMethod::software` when in-app preedit is needed |
+| **Web Canvas** | DOM `<textarea>` `compositionupdate`/`end` | Positioned via canvas CSS bounds | UTF-16 ↔ UTF-8 selection conversion |
+| **TUI (`CrosstermSurface`)** | Bracketed paste + coalesced non-ASCII IME bursts | Terminal hardware cursor (`DECSCUSR` `Bar`/`Block`/`Underline`/`Hidden`, blink) + OS terminal IME anchor | Dual-track ASCII `Key` + zero-alloc `TextCommitted`; Kitty Keyboard Protocol negotiated |
+| **Headless TUI (`MemoryTuiSurface`)** | Deterministic injected `InputEvent` / `TextCommitted` | Captured via `cursor_position()` & `cursor_shape()` | Zero terminal/PTY dependency (`feature = "tui"`) |
 
 App calls `Surface::set_text_input(Option<TextInputState>)` before polling input and after layout and rendering. `Some` selects a native editor session and its logical surface-space caret rectangle; `None` stops native text input. Moving the caret does not replace the session. Surfaces without a text-input service can use the default no-op implementation.
 
@@ -122,3 +186,5 @@ Web Canvas uses a transparent DOM textarea for each native editor session. Compo
 The web runner delivers input during browser event bubbling and renders on animation frames. Canvas and its textarea share host focus; switching between them does not cancel the editor. The textarea is positioned at the logical caret through the canvas CSS bounds. Browser activation policies still govern software-keyboard display. CSS rotation and skew are not represented by this axis-aligned candidate anchor.
 
 The DOM textarea transports new text, not a copy of the document. Native surrounding-text prediction, document-wide DOM selection and rich clipboard operations are not provided by this transport. Creating a session allocates its DOM node and listeners; browser string conversion and CSS caret updates may allocate. Model/View updates and editor buffer reuse retain their existing memory contracts.
+
+On terminal backends, `CrosstermSurface` maps `TextInputState.caret` from logical coordinates to terminal `(col, row)` cells and emits `DECSCUSR` cursor shape and blink sequences matching `TextInputCaret` (`CursorShape::{Bar, Block, Underline, Hidden}`), positioning the terminal emulator's native IME candidate window at the active caret. When supported by the host terminal, `CrosstermSurface` negotiates Kitty Keyboard Protocol and bracketed paste: printable ASCII emits both `Key` (for shortcuts/chords) and zero-alloc `TextCommitted`, while non-ASCII IME bursts and multi-codepoint combining/emoji clusters coalesce atomically into a single `TextCommitted`. `MemoryTuiSurface` mirrors the exact same `set_text_input` mapping in memory and exposes `cursor_position()` and `cursor_shape()` for deterministic tests.

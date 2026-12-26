@@ -210,7 +210,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 `mircc` 依据 `mirui` 的 `ApiCatalog` 对动态模块执行完整静态类型检查，并在产出字节码前落实确定性安全边界：
 
 - **Rust 语言能力**：完整值模型（`bool`、`char`、`i8`–`i64`、`u8`–`u64`、`isize`/`usize`、`f32`/`f64`、`Fixed`、`Fixed64`、`Color`、`ColorToken`、`String`/`&str`、`Cow<'static, [T]>`、元组、定长数组 `[T; N]`、切片 `&[T]`/`&mut [T]`、`BoundedVec<T, N>`、受 `VmLimits::heap_bytes` 约束的模块堆 `Vec<T>`、结构体、带载荷枚举、`Option`、`Result`）、泛型、Trait、固有与已描述 Trait 的 `impl` 块（如 `ModelCodec`）、参数与返回值 `impl Trait`、面向任意用户值类型的类型擦除泛型 `Signal<T>`、非逃逸闭包、零分配迭代器管道（`iter`、`iter_mut`、`enumerate`、`map`、`filter`、`zip`、`chain`、`flatten`、`Option` 遍历以及返回 `impl Iterator`）、`const` 项、`macro_rules!` 展开、`include_bytes!`、`format!` / `format_args!` / `t!` / `tr!`（含响应式 `Phrase::get()` 与 `locale()`）、自动剥离 `#[cfg(test)]` 以及多文件 `mod sub;` 模块图。
-- **UI 与内置控件**：`#[compose(export)]`（含经由 `NativeApi` 暴露的已描述原生 `#[compose(export)]` 调用）、`const style! { ... }` 预设、覆盖全部内置控件的 `ui!` 树（`View`、`Row`、`Column`、`Scroll`、`Stack`、`Spacer`、`Text`、`Button`、`Image`、`Icon` 与 `mirui::ui::icons::ICON_*` 矢量图标、`ProgressBar`、`Slider`、`Switch`、`Checkbox`、`TextInput`、`TabBar`、`Canvas`、`MirrorOf`、带 `on CreateCell` + `ListItem` 的 `LazyList`、带 `on CreatePage` 的 `PageView` 与 `NavigationStack`）、直接在 `ui!` 中使用的模块局部 `#[component]` + `#[view]` 自定义控件、`id("...")`、`style:`、`class:`、`animate:`、`enter:`/`exit:`、`${ ... }` / `$ sig` 响应式绑定、`@width` / `@height` 响应式布局查询、带模式绑定的 `if` / `match`、`walk` 以及 `ui!(compose Name)` 插槽声明。
+- **UI 与内置控件**：`#[compose(export)]`（含经由 `NativeApi` 暴露的已描述原生 `#[compose(export)]` 调用）、`const style! { ... }` 预设、覆盖全部内置控件的 `ui!` 树（`View`、`Row`、`Column`、`Scroll`、`Stack`、`Spacer`、`Text`、`Button`、`Image`、`Icon` 与 `mirui::ui::icons::ICON_*` 矢量图标、`ProgressBar`、`Slider`、`Switch`、`Checkbox`、`TextInput`、`TabBar`、`Canvas`、`MirrorOf`、`Divider`、`Spinner`、`SplitPane`、`Table`、`HelpBar`、`TreeGuides`、`CodeEditor`、带 `on CreateCell` + `ListItem` 的 `LazyList`、带 `on CreatePage` 的 `PageView` 与 `NavigationStack`）、直接在 `ui!` 中使用的模块局部 `#[component]` + `#[view]` 自定义控件、`id("...")`、`style:`、`class:`、`animate:`、`enter:`/`exit:`、`${ ... }` / `$ sig` 响应式绑定、`@width` / `@height` 响应式布局查询、带模式绑定的 `if` / `match`、`walk` 以及 `ui!(compose Name)` 插槽声明。
 - **Model、自定义视图、系统、资源与事件**：`#[model(export)]`（含 `#[observe]`、`#[model(persistence(key = "..."))]` / `#[persist]`、`#[model(change = C, watch(...))]`、`#[effects]`、拥有型子模型、`ModelList<M>`、`ModelMap<K, M>`、`ModelSet<K>`、`TextDocument` 与泛型框架模型如 `NavigationPath<R>`）、`#[view(component = C, ...)]` 自定义视图（`paint!()`、`component!()`、`entity!()`、`res!()`、只读 `query!()`、模型/watch 订阅与接收 `&Style` / `&Component` / `&mut Component` 行的零分配辅助函数）、`#[system]`、`#[timer]`、`#[animate(component = ...)]`、`#[component]`、`#[install]`、暂存式 `commands.set::<prop::P>(entity, val)`、带参数命令链、借用型非 `Clone` 资源（`FontManager`、`PathStore`）、`mirx` 字体 API、`ModulePackage` 中的索引色（`I1`/`I2`/`I4`/`I8`）MIRX 图像、`#[event]` 处理器（具名函数、内联闭包、模块声明的 `#[event] struct` 通知、`LayoutNotification` 如 `on SizeChanged`，以及可消费的 `InputFallback` 事件如 `on Key` 与 `on TextCommitted`），以及基于 `NativeApi` 的宿主扩展。
 - **编译期直接拒绝与边界**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`static` 项、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、`dyn Trait` 特征对象、在结构体中存放引用或返回局部引用、直接访问 `World`、跨动态模块组合调用以及未支持的过程宏。命中后立即报出带行列号与可操作 `help` 建议的诊断，绝不产出字节码。
 - **原生一致的拼写与完整类型检查**：所有属性、事件、字段、方法、资源与宿主模型签名均对照已注册的 `ApiCatalog` 静态类型检查，与原生 `mirui-macros` 保持完全一致。
@@ -222,10 +222,10 @@ pub fn panel(state: model!(Notes)) -> Entity {
 
 | 类别 | 内置附加组件 |
 | --- | --- |
-| 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`PointerFocus`、`UserState`、`TouchAction`、`InteractionFeedback`、`Hidden`、`InputBlocked` |
-| 布局和导航 | `RespectSafeArea`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset` |
+| 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`FocusScope`、`InitialFocus`、`PointerFocus`、`UserState`、`TouchAction`、`Draggable`、`DropTarget`、`InteractionFeedback`、`Hidden`、`InputBlocked`、`Dirty` |
+| 布局、滚动和导航 | `RespectSafeArea`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset`、`Scrollbar`、`ListSelection`、`Popover`、`TreeNavigation` |
 | 文本 | `Text`、`Placeholder`、`TextEditing` |
-| 合成和特效 | `OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
+| 合成和特效 | `NodeOpacity`、`Outline`、`OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
 | 变换 | `TransformOrigin`、`WidgetTransform`、`WidgetTransform3D` |
 
 `DropShadow`、`DropGlow`、`FollowBounds`、`MirrorOf`、`TemporalMix` 和 `TabContent` 的目标字段可用 `id("name")` 引用树中稍后声明的控件。运行时在树完成 ID 注册后解析目标。

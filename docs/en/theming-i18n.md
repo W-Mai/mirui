@@ -16,7 +16,13 @@ Click `Switch theme` to cycle `Light`, `Dark`, and `Warm` palettes via `commands
 
 ## Semantic palettes and `ColorToken` {#color-tokens}
 
-`Theme::light()` and `Theme::dark()` are ordinary editable palettes. Widgets accept `ThemedColor` (either a `ColorToken` role or a literal `Color::rgb(...)`) and resolve against the active `Theme` during painting:
+Built-in palettes cover desktop, mobile, embedded, and terminal displays—all are ordinary editable `Theme` values:
+
+- **`Theme::dark()`** *(default)* and **`Theme::light()`** — bundled full-color palettes (pre-registered in `ThemeCatalog` as `"dark"` and `"light"`).
+- **`Theme::ansi16()`** (id `"ansi16"`) — canonical 16-color VGA/ANSI palette designed to round-trip through TUI ANSI-16 quantization with zero drift, and suitable for basic terminals and 4-bit displays.
+- **`Theme::monochrome()`** (id `"monochrome"`) — high-contrast black-and-white palette for 1-bit OLEDs, e-ink panels, and `NO_COLOR` terminals.
+
+Widgets accept `ThemedColor` (either a semantic `ColorToken` role—`Primary`/`OnPrimary`, `Secondary`/`OnSecondary`, `Tertiary`/`OnTertiary`, `Surface`/`OnSurface`, `SurfaceVariant`/`OnSurfaceVariant`, `Success`, `Error`, `Outline`, `Shadow`, **`Focus`** for keyboard focus rings and active highlights, or `ColorToken::custom(...)`—or a literal `Color::rgb(...)`) and resolve against the active `Theme` during painting:
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -24,9 +30,12 @@ use mirui::prelude::*;
 let ocean = Theme::dark()
     .with_info(ThemeInfo::new("ocean", "Ocean", "Low-glare cyan palette"))
     .with(ColorToken::Primary, Color::rgb(72, 214, 200))
+    .with(ColorToken::Focus, Color::rgb(120, 232, 224))
     .with(ColorToken::custom("accent.live"), Color::rgb(120, 240, 216));
 
 app.register_theme(ocean);
+app.register_theme(Theme::ansi16());
+app.register_theme(Theme::monochrome());
 app.set_theme("ocean").unwrap();
 
 // Mutate tokens in place with a single repaint:
