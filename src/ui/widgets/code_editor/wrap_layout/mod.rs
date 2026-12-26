@@ -1,6 +1,6 @@
 //! First-class soft-wrap layout ([`CodeWrap`], [`VisualRowMap`]) and bounded visible-line [`LineCache`].
 
-mod cache;
+pub(crate) mod cache;
 
 pub(crate) use cache::{CachedLine, LineCache};
 

@@ -191,6 +191,38 @@ struct ShapeScratch {
     units: Vec<ClusterUnit>,
 }
 
+/// Compute the bounded visible-line cache slot count for the active target.
+///
+/// Desktop (`std`) keeps generous scroll-back headroom (`8..=256`); `no_std` MCUs bound the pool
+/// to `4..=32` slots so 128×128 panels stay lean (~11 slots) while 240×320/320×240 panels still
+/// fit every visible row without frame-to-frame LRU thrashing.
+#[inline]
+pub(crate) const fn line_cache_slot_cap(desired_slots: usize) -> usize {
+    #[cfg(feature = "std")]
+    let (min_slots, max_slots) = (8, 256);
+    #[cfg(not(feature = "std"))]
+    let (min_slots, max_slots) = (4, 32);
+
+    if desired_slots < min_slots {
+        min_slots
+    } else if desired_slots > max_slots {
+        max_slots
+    } else {
+        desired_slots
+    }
+}
+
+/// Compute the `additional` argument for `Vec::reserve` so `capacity >= target` even when
+/// `len < capacity < target`.
+#[inline]
+pub(crate) const fn warm_reserve_additional(len: usize, cap: usize, target: usize) -> usize {
+    if cap < target {
+        target.saturating_sub(len)
+    } else {
+        0
+    }
+}
+
 impl ShapeScratch {
     fn ensure_warm(&mut self) {
         #[cfg(feature = "std")]
@@ -202,19 +234,27 @@ impl ShapeScratch {
         #[cfg(not(feature = "std"))]
         const GLYPH_CAP: usize = 32;
 
-        if self.shaped.capacity() < SHAPED_CAP {
-            self.shaped.reserve(SHAPED_CAP - self.shaped.capacity());
+        let shaped_add =
+            warm_reserve_additional(self.shaped.len(), self.shaped.capacity(), SHAPED_CAP);
+        if shaped_add > 0 {
+            self.shaped.reserve(shaped_add);
         }
-        if self.raw_glyphs.capacity() < GLYPH_CAP {
-            self.raw_glyphs
-                .reserve(GLYPH_CAP - self.raw_glyphs.capacity());
+        let glyphs_add =
+            warm_reserve_additional(self.raw_glyphs.len(), self.raw_glyphs.capacity(), GLYPH_CAP);
+        if glyphs_add > 0 {
+            self.raw_glyphs.reserve(glyphs_add);
         }
-        if self.raw_glyph_advances.capacity() < GLYPH_CAP {
-            self.raw_glyph_advances
-                .reserve(GLYPH_CAP - self.raw_glyph_advances.capacity());
+        let adv_add = warm_reserve_additional(
+            self.raw_glyph_advances.len(),
+            self.raw_glyph_advances.capacity(),
+            GLYPH_CAP,
+        );
+        if adv_add > 0 {
+            self.raw_glyph_advances.reserve(adv_add);
         }
-        if self.units.capacity() < GLYPH_CAP {
-            self.units.reserve(GLYPH_CAP - self.units.capacity());
+        let units_add = warm_reserve_additional(self.units.len(), self.units.capacity(), GLYPH_CAP);
+        if units_add > 0 {
+            self.units.reserve(units_add);
         }
     }
 }
@@ -230,10 +270,7 @@ pub(crate) struct LineCache {
 impl LineCache {
     pub(crate) fn begin_frame(&mut self, desired_slots: usize) {
         self.frame_counter = self.frame_counter.saturating_add(1);
-        #[cfg(feature = "std")]
-        let cap = desired_slots.clamp(8, 256);
-        #[cfg(not(feature = "std"))]
-        let cap = desired_slots.clamp(4, 16);
+        let cap = line_cache_slot_cap(desired_slots);
         if self.slots.len() < cap {
             self.slots.resize_with(cap, CachedLine::with_capacity);
         }

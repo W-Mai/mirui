@@ -81,12 +81,41 @@ impl EditorHighlighter {
 
 /// Store one [`LexState`] checkpoint every 64 logical lines (~12.5 KiB for 100,000 lines instead
 /// of 800 KiB), paired with a 1-line rolling cursor so sequential viewport painting does 0 re-lexing.
-const LEX_CHECKPOINT_STRIDE: usize = 64;
+pub(crate) const LEX_CHECKPOINT_STRIDE: usize = 64;
 
 #[inline]
-const fn lex_checkpoint_count(line_count: usize) -> usize {
+pub(crate) const fn lex_checkpoint_count(line_count: usize) -> usize {
     let n = if line_count == 0 { 1 } else { line_count };
     n.div_ceil(LEX_CHECKPOINT_STRIDE)
+}
+
+#[inline]
+pub(crate) fn invalidate_lex_for_edit(
+    lex_valid_checkpoint: &mut usize,
+    lex_cursor: &mut (usize, LexState),
+    edit_start_line: usize,
+) {
+    let dirty_cp = edit_start_line / LEX_CHECKPOINT_STRIDE;
+    *lex_valid_checkpoint = (*lex_valid_checkpoint).min(dirty_cp);
+    if lex_cursor.0 > edit_start_line {
+        *lex_cursor = (0, LexState(0));
+    }
+}
+
+#[inline]
+pub(crate) fn clamp_lex_after_resize(
+    lex_valid_checkpoint: &mut usize,
+    lex_cursor: &mut (usize, LexState),
+    line_count: usize,
+) {
+    let effective_lines = line_count.max(1);
+    let need = lex_checkpoint_count(effective_lines);
+    *lex_valid_checkpoint = (*lex_valid_checkpoint).min(need.saturating_sub(1));
+    if lex_cursor.0 >= effective_lines
+        || lex_cursor.0 / LEX_CHECKPOINT_STRIDE > *lex_valid_checkpoint
+    {
+        *lex_cursor = (0, LexState(0));
+    }
 }
 
 pub(crate) struct EditorRuntime {
@@ -297,17 +326,21 @@ impl EditorRuntime {
                     }
                     wrap_structural |= self.visual_rows.apply_delta_structural(delta);
 
-                    let dirty_cp = old_l.start / LEX_CHECKPOINT_STRIDE;
-                    self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(dirty_cp);
-                    if self.lex_cursor.0 > old_l.start {
-                        self.lex_cursor = (0, LexState(0));
-                    }
+                    invalidate_lex_for_edit(
+                        &mut self.lex_valid_checkpoint,
+                        &mut self.lex_cursor,
+                        old_l.start,
+                    );
                 }
                 let need = lex_checkpoint_count(line_count);
                 if self.lex_checkpoints.len() != need {
                     self.lex_checkpoints.resize(need, LexState(0));
                 }
-                self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(need.saturating_sub(1));
+                clamp_lex_after_resize(
+                    &mut self.lex_valid_checkpoint,
+                    &mut self.lex_cursor,
+                    line_count,
+                );
                 self.selections.clamp_to_doc(slice);
                 clamp_diagnostics(&mut self.diagnostics, slice.len());
                 clamp_gutter_marks(&mut self.gutter_marks, line_count);
@@ -382,7 +415,7 @@ impl EditorRuntime {
                     if changed {
                         self.line_cache.invalidate_from_line(l);
                     }
-                    if cp > self.lex_valid_checkpoint {
+                    if cp == self.lex_valid_checkpoint + 1 {
                         self.lex_valid_checkpoint = cp;
                     }
                 }
@@ -520,18 +553,21 @@ impl EditorRuntime {
                 self.scroll_extents_dirty = true;
             }
         }
+        let line_count = doc.line_count().max(1);
         let next_line = line_index + 1;
-        self.lex_cursor = (next_line, lex_out);
-        if next_line % LEX_CHECKPOINT_STRIDE == 0 {
-            let next_cp = next_line / LEX_CHECKPOINT_STRIDE;
-            if next_cp < self.lex_checkpoints.len() {
-                if self.lex_checkpoints[next_cp] != lex_out {
-                    self.lex_checkpoints[next_cp] = lex_out;
-                    self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(next_cp);
-                    self.line_cache.invalidate_from_line(next_line);
-                }
-                if self.lex_valid_checkpoint + 1 == next_cp {
-                    self.lex_valid_checkpoint = next_cp;
+        if next_line < line_count {
+            self.lex_cursor = (next_line, lex_out);
+            if next_line % LEX_CHECKPOINT_STRIDE == 0 {
+                let next_cp = next_line / LEX_CHECKPOINT_STRIDE;
+                if next_cp < self.lex_checkpoints.len() {
+                    if self.lex_checkpoints[next_cp] != lex_out {
+                        self.lex_checkpoints[next_cp] = lex_out;
+                        self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(next_cp);
+                        self.line_cache.invalidate_from_line(next_line);
+                    }
+                    if self.lex_valid_checkpoint + 1 == next_cp {
+                        self.lex_valid_checkpoint = next_cp;
+                    }
                 }
             }
         }
@@ -556,3 +592,7 @@ pub(crate) const fn decimal_digits(mut n: usize) -> usize {
 
     d
 }
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/ui/widgets/code_editor.rs"]
+mod kani_proofs;

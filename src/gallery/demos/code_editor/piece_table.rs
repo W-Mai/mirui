@@ -116,6 +116,16 @@ impl PieceTableBackend {
     /// `\n` delimiters in `source`.
     #[must_use]
     pub fn from_static(source: &'static str, line_starts: &'static [u32]) -> Self {
+        debug_assert!(
+            if source.is_empty() {
+                line_starts.is_empty() || line_starts == [0]
+            } else {
+                !line_starts.is_empty()
+                    && line_starts[0] == 0
+                    && (*line_starts.last().unwrap_or(&0) as usize) <= source.len()
+            },
+            "PieceTableBackend::from_static requires a valid 0-based line_starts table matching source"
+        );
         Self::from_base(BaseSource::Static {
             source,
             line_starts,
@@ -388,7 +398,7 @@ impl TextBufferBackend for PieceTableBackend {
         let base_src = self.base.source();
         if range.start == 0
             && range.end == self.total_bytes
-            && text.as_ptr() == base_src.as_ptr()
+            && core::ptr::eq(text.as_ptr(), base_src.as_ptr())
             && text.len() == base_src.len()
         {
             let old_lines = self.line_count();

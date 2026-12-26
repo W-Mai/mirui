@@ -161,9 +161,11 @@ fn code_editor_render(
 
                 let first_vrow = (scroll_y / lh).floor().to_int().max(0) as usize;
                 let visible_vrows = (viewport.h / lh).ceil().to_int().max(1) as usize + 1;
-                let overscan = usize::from(editor.config.overscan_lines);
                 let (first_line, _) = rt.visual_rows.visual_row_to_line(first_vrow);
-                let cache_slots = visible_vrows + overscan * 2 + 6;
+                #[cfg(feature = "std")]
+                let cache_slots = visible_vrows + usize::from(editor.config.overscan_lines) * 2 + 6;
+                #[cfg(not(feature = "std"))]
+                let cache_slots = visible_vrows + 2;
                 rt.line_cache.begin_frame(cache_slots);
 
                 // Resolve theme colours once per frame (0 allocs).

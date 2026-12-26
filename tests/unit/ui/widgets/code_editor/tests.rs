@@ -704,3 +704,169 @@ fn code_editor_eager_vrows_disjoint_duplicate_move_eof_and_blank_comment() {
     );
     blank.read_str(|s| assert_eq!(s, "// \n"));
 }
+
+#[test]
+fn lex_checkpoints_match_full_relex_across_64_line_boundaries_and_edits() {
+    use super::diagnostics::strip_line_ending;
+    use super::runtime::{EditorHighlighter, EditorRuntime, LEX_CHECKPOINT_STRIDE};
+
+    fn full_relex_entry_states(doc: &TextDocument, lang: SyntaxLanguage) -> Vec<LexState> {
+        doc.read(|slice| {
+            let count = slice.line_count().max(1);
+            let mut out = Vec::with_capacity(count);
+            let mut state = LexState(0);
+            let mut spans = Vec::new();
+            let mut buf = String::new();
+            for l in 0..count {
+                out.push(state);
+                buf.clear();
+                if let Some(r) = slice.line_range(l) {
+                    for c in slice.slice(r).chunks() {
+                        buf.push_str(c);
+                    }
+                }
+                spans.clear();
+                state = lang.highlight_line(l, strip_line_ending(&buf), state, &mut spans);
+            }
+            out
+        })
+    }
+
+    // Build a 195-line Rust document with multi-line block comments and raw strings crossing
+    // both the line 64 and line 128 checkpoint boundaries.
+    let mut src = String::new();
+    for i in 0..195 {
+        match i {
+            10 => src.push_str("/* open before cp 1"),
+            66 => src.push_str("close after cp 1 */ let a = 1;"),
+            120 => src.push_str("let s = r#\"open raw before cp 2"),
+            132 => src.push_str("close raw after cp 2\"#;"),
+            _ => {
+                src.push_str("let v = 42;");
+            }
+        }
+        if i + 1 < 195 {
+            src.push('\n');
+        }
+    }
+
+    let mut doc = TextDocument::indexed_from(&src);
+    let config = super::CodeEditorConfig::new();
+    let mut rt = EditorRuntime::new(EditorHighlighter::builtin(SyntaxLanguage::Rust));
+    rt.sync_document(&doc, &config, false);
+
+    let assert_all_lines_match =
+        |rt: &mut EditorRuntime, doc: &TextDocument, lang: SyntaxLanguage| {
+            let expected = full_relex_entry_states(doc, lang);
+            doc.read(|slice| {
+                // Probe in adversarial jump order (far -> near -> boundary -> sequential).
+                for &probe in &[
+                    expected.len() - 1,
+                    LEX_CHECKPOINT_STRIDE * 2,
+                    LEX_CHECKPOINT_STRIDE - 1,
+                    LEX_CHECKPOINT_STRIDE,
+                    0,
+                    11,
+                    65,
+                    129,
+                ] {
+                    if probe < expected.len() {
+                        assert_eq!(
+                            rt.lex_state_for_line(slice, probe),
+                            expected[probe],
+                            "random-jump mismatch at line {probe}"
+                        );
+                    }
+                }
+                for (line, &exp) in expected.iter().enumerate() {
+                    assert_eq!(
+                        rt.lex_state_for_line(slice, line),
+                        exp,
+                        "sequential mismatch at line {line}"
+                    );
+                }
+            });
+        };
+
+    assert_all_lines_match(&mut rt, &doc, SyntaxLanguage::Rust);
+
+    // Edit 1: remove `/*` on line 10 (invalidates cp 1 & cp 2 downstream).
+    let l10 = doc.read(|s| s.line_range(10).unwrap());
+    doc.replace(l10.start..l10.start + 2, "//").unwrap();
+    rt.sync_document(&doc, &config, false);
+    assert_all_lines_match(&mut rt, &doc, SyntaxLanguage::Rust);
+
+    // Edit 2: open a nested block comment right on checkpoint line 63 and insert lines across boundary.
+    let l63 = doc.read(|s| s.line_range(63).unwrap());
+    doc.replace(l63.start..l63.start, "/* nested /*\nline_a\nline_b\n")
+        .unwrap();
+    rt.sync_document(&doc, &config, false);
+    assert_all_lines_match(&mut rt, &doc, SyntaxLanguage::Rust);
+
+    // Edit 3: shrink document across checkpoint boundary (delete lines 60..140).
+    let del_start = doc.read(|s| s.line_range(60).unwrap().start);
+    let del_end = doc.read(|s| s.line_range(140).unwrap().start);
+    doc.replace(del_start..del_end, "*/ */ let done = true;\n")
+        .unwrap();
+    rt.sync_document(&doc, &config, false);
+    assert_all_lines_match(&mut rt, &doc, SyntaxLanguage::Rust);
+
+    // Edit 4: switch highlighter language at runtime.
+    rt.set_highlighter(EditorHighlighter::builtin(SyntaxLanguage::CLike));
+    assert_all_lines_match(&mut rt, &doc, SyntaxLanguage::CLike);
+}
+
+#[test]
+fn line_cache_warm_reserve_and_slot_cap_stay_bounded() {
+    use super::wrap_layout::cache::{line_cache_slot_cap, warm_reserve_additional};
+
+    assert_eq!(
+        line_cache_slot_cap(0),
+        if cfg!(feature = "std") { 8 } else { 4 }
+    );
+    assert_eq!(
+        line_cache_slot_cap(10_000),
+        if cfg!(feature = "std") { 256 } else { 32 }
+    );
+
+    // Regression test: when `len == 0` and `0 < cap < target`, `Vec::reserve` needs
+    // `target - len` (not `target - cap`) so capacity actually reaches `target`.
+    let mut v: Vec<u32> = Vec::with_capacity(32);
+    let add = warm_reserve_additional(v.len(), v.capacity(), 64);
+    v.reserve(add);
+    assert!(v.capacity() >= 64);
+    assert_eq!(warm_reserve_additional(v.len(), v.capacity(), 64), 0);
+}
+
+#[test]
+fn lex_checkpoint_invalidation_and_cursor_invariants() {
+    use super::runtime::{
+        LEX_CHECKPOINT_STRIDE, clamp_lex_after_resize, invalidate_lex_for_edit,
+        lex_checkpoint_count,
+    };
+
+    assert_eq!(lex_checkpoint_count(0), 1);
+    assert_eq!(lex_checkpoint_count(1), 1);
+    assert_eq!(lex_checkpoint_count(LEX_CHECKPOINT_STRIDE), 1);
+    assert_eq!(lex_checkpoint_count(LEX_CHECKPOINT_STRIDE + 1), 2);
+    assert_eq!(lex_checkpoint_count(100_000), 1_563);
+
+    // Editing line 70 invalidates checkpoints past block 1 and resets a cursor past line 70.
+    let mut valid_cp = 3usize;
+    let mut cursor = (140usize, LexState(7));
+    invalidate_lex_for_edit(&mut valid_cp, &mut cursor, 70);
+    assert_eq!(valid_cp, 1);
+    assert_eq!(cursor, (0, LexState(0)));
+
+    // Editing at or after the cursor preserves the cursor's entry state and valid checkpoint floor.
+    valid_cp = 2;
+    cursor = (65, LexState(3));
+    invalidate_lex_for_edit(&mut valid_cp, &mut cursor, 65);
+    assert_eq!(valid_cp, 1);
+    assert_eq!(cursor, (65, LexState(3)));
+
+    // Shrinking the document below the cursor resets both cursor and valid checkpoint in-bounds.
+    clamp_lex_after_resize(&mut valid_cp, &mut cursor, 64);
+    assert_eq!(valid_cp, 0);
+    assert_eq!(cursor, (0, LexState(0)));
+}

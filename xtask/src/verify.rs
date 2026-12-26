@@ -323,6 +323,8 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
                 "ui::dirty::",
                 "ui::layout::",
                 "ui::widgets::text_document::indexed::tests",
+                "ui::widgets::code_editor::tests::lex_checkpoint_invalidation_and_cursor_invariants",
+                "ui::widgets::code_editor::tests::line_cache_warm_reserve_and_slot_cap_stay_bounded",
                 "ui::widgets::split_pane::tests",
                 "ui::widgets::popover::tests",
                 "--skip",

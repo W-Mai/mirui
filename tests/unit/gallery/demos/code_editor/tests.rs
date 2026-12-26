@@ -101,6 +101,95 @@ fn piece_table_edits_lookups_and_zero_copy_reset() {
 }
 
 #[test]
+fn piece_table_matches_indexed_buffer_on_utf8_empty_and_trailing_newlines() {
+    use crate::ui::widgets::text_document::IndexedTextBuffer;
+
+    static BASE: &str = "你好\n🚀rust\n";
+    static STARTS: [u32; 3] = [0, 7, 16];
+
+    let mut pt = PieceTableBackend::from_static(BASE, &STARTS);
+    let mut idx = IndexedTextBuffer::from_text(BASE);
+
+    let assert_parity = |pt: &PieceTableBackend, idx: &IndexedTextBuffer| {
+        assert_eq!(pt.len(), idx.len());
+        assert_eq!(pt.line_count(), idx.line_count());
+        for b in 0..=idx.len() + 2 {
+            assert_eq!(
+                pt.is_char_boundary(b),
+                idx.is_char_boundary(b),
+                "boundary {b}"
+            );
+            if b <= idx.len() && idx.is_char_boundary(b) {
+                assert_eq!(pt.byte_to_line(b), idx.byte_to_line(b), "byte_to_line {b}");
+            }
+        }
+        for l in 0..=idx.line_count() + 1 {
+            assert_eq!(pt.line_range(l), idx.line_range(l), "line_range {l}");
+        }
+        let mut pt_text = alloc::string::String::new();
+        let mut pos = 0;
+        while pos < pt.len() {
+            let chunk = pt.chunk_at(pos);
+            assert!(!chunk.is_empty());
+            pt_text.push_str(chunk);
+            pos += chunk.len();
+        }
+        let mut idx_text = alloc::string::String::new();
+        pos = 0;
+        while pos < idx.len() {
+            let chunk = idx.chunk_at(pos);
+            idx_text.push_str(chunk);
+            pos += chunk.len();
+        }
+        assert_eq!(pt_text, idx_text);
+    };
+
+    assert_parity(&pt, &idx);
+
+    // Mid-UTF-8 boundary must fail identically on both backends.
+    assert_eq!(
+        pt.replace(1..1, "x"),
+        Err(TextEditError::InvalidBoundary { offset: 1 })
+    );
+    assert_eq!(
+        pt.replace(0..8, "x"),
+        Err(TextEditError::InvalidBoundary { offset: 8 })
+    );
+
+    // Sequence of inserts and splits across base/added pieces.
+    for (r, s) in [(7..7, "⚡\n"), (0..6, "世界")] {
+        assert_eq!(pt.replace(r.clone(), s), idx.replace(r, s));
+        assert_parity(&pt, &idx);
+    }
+
+    // Delete entire buffer down to empty and verify empty-buffer invariants.
+    let full = 0..pt.len();
+    assert_eq!(pt.replace(full.clone(), ""), idx.replace(full, ""));
+    assert_eq!(pt.len(), 0);
+    assert_eq!(pt.line_count(), 1);
+    assert_parity(&pt, &idx);
+
+    // Re-insert multi-line UTF-8 text into empty piece table.
+    assert_eq!(
+        pt.replace(0..0, "alpha\n🚀\nomega"),
+        idx.replace(0..0, "alpha\n🚀\nomega")
+    );
+    assert_parity(&pt, &idx);
+
+    // Empty static base construction.
+    static EMPTY: &str = "";
+    static EMPTY_STARTS: [u32; 1] = [0];
+    let mut empty_pt = PieceTableBackend::from_static(EMPTY, &EMPTY_STARTS);
+    let mut empty_idx = IndexedTextBuffer::from_text(EMPTY);
+    assert_parity(&empty_pt, &empty_idx);
+    assert_eq!(
+        empty_pt.replace(0..0, "hi\n"),
+        empty_idx.replace(0..0, "hi\n")
+    );
+    assert_parity(&empty_pt, &empty_idx);
+}
+
+#[test]
 fn motion_curves_stay_bounded_and_symmetric() {
     assert_eq!(smootherstep_q16(0, 88), 0);
     assert_eq!(smootherstep_q16(88, 88), 65_536);
