@@ -1834,13 +1834,15 @@ fn compute_join_points(
             let outer = (turn > Fixed::ZERO && side < Fixed::ZERO)
                 || (turn < Fixed::ZERO && side > Fixed::ZERO);
             if !outer {
-                let limit_bits = i64::from((half * miter_limit.max(Fixed::from_int(2))).to_bits());
+                let limit = i64::from((half * miter_limit.max(Fixed::from_int(2))).to_bits());
+                let min_x = i64::from(b.x.min(c.x).min(d.x).to_bits()) - limit;
+                let max_x = i64::from(b.x.max(c.x).max(d.x).to_bits()) + limit;
+                let min_y = i64::from(b.y.min(c.y).min(d.y).to_bits()) - limit;
+                let max_y = i64::from(b.y.max(c.y).max(d.y).to_bits()) + limit;
                 if let Some(inner) = line_intersect(p_in, dir_prev, p_out, dir_curr) {
-                    let dx = i64::from(inner.x.to_bits()) - i64::from(center.x.to_bits());
-                    let dy = i64::from(inner.y.to_bits()) - i64::from(center.y.to_bits());
-                    if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
-                        <= limit_bits.saturating_mul(limit_bits)
-                    {
+                    let ix = i64::from(inner.x.to_bits());
+                    let iy = i64::from(inner.y.to_bits());
+                    if ix >= min_x && ix <= max_x && iy >= min_y && iy <= max_y {
                         out.push(inner);
                         return;
                     }
