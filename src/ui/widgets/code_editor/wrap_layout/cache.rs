@@ -57,14 +57,21 @@ pub(crate) struct CachedLine {
 }
 
 impl CachedLine {
+    /// Pre-allocate retained slot buffers sized to the target platform: full desktop width on
+    /// `std` and compact SRAM-friendly capacity on `no_std` MCUs (preserving 0 steady-state heap
+    /// allocations during scrolling and typing on both targets).
     fn with_capacity() -> Self {
+        #[cfg(feature = "std")]
+        let (text_cap, span_cap, glyph_cap, stop_cap, vline_cap) = (128, 24, 128, 144, 8);
+        #[cfg(not(feature = "std"))]
+        let (text_cap, span_cap, glyph_cap, stop_cap, vline_cap) = (40, 12, 32, 40, 4);
         Self {
-            text: String::with_capacity(128),
-            spans: Vec::with_capacity(24),
-            glyphs: Vec::with_capacity(128),
-            glyph_clusters: Vec::with_capacity(128),
-            stops: Vec::with_capacity(144),
-            visual_lines: Vec::with_capacity(8),
+            text: String::with_capacity(text_cap),
+            spans: Vec::with_capacity(span_cap),
+            glyphs: Vec::with_capacity(glyph_cap),
+            glyph_clusters: Vec::with_capacity(glyph_cap),
+            stops: Vec::with_capacity(stop_cap),
+            visual_lines: Vec::with_capacity(vline_cap),
             ..Self::default()
         }
     }
@@ -186,18 +193,28 @@ struct ShapeScratch {
 
 impl ShapeScratch {
     fn ensure_warm(&mut self) {
-        if self.shaped.capacity() < 256 {
-            self.shaped.reserve(256 - self.shaped.capacity());
+        #[cfg(feature = "std")]
+        const SHAPED_CAP: usize = 256;
+        #[cfg(feature = "std")]
+        const GLYPH_CAP: usize = 128;
+        #[cfg(not(feature = "std"))]
+        const SHAPED_CAP: usize = 64;
+        #[cfg(not(feature = "std"))]
+        const GLYPH_CAP: usize = 32;
+
+        if self.shaped.capacity() < SHAPED_CAP {
+            self.shaped.reserve(SHAPED_CAP - self.shaped.capacity());
         }
-        if self.raw_glyphs.capacity() < 128 {
-            self.raw_glyphs.reserve(128 - self.raw_glyphs.capacity());
+        if self.raw_glyphs.capacity() < GLYPH_CAP {
+            self.raw_glyphs
+                .reserve(GLYPH_CAP - self.raw_glyphs.capacity());
         }
-        if self.raw_glyph_advances.capacity() < 128 {
+        if self.raw_glyph_advances.capacity() < GLYPH_CAP {
             self.raw_glyph_advances
-                .reserve(128 - self.raw_glyph_advances.capacity());
+                .reserve(GLYPH_CAP - self.raw_glyph_advances.capacity());
         }
-        if self.units.capacity() < 128 {
-            self.units.reserve(128 - self.units.capacity());
+        if self.units.capacity() < GLYPH_CAP {
+            self.units.reserve(GLYPH_CAP - self.units.capacity());
         }
     }
 }
@@ -213,7 +230,10 @@ pub(crate) struct LineCache {
 impl LineCache {
     pub(crate) fn begin_frame(&mut self, desired_slots: usize) {
         self.frame_counter = self.frame_counter.saturating_add(1);
+        #[cfg(feature = "std")]
         let cap = desired_slots.clamp(8, 256);
+        #[cfg(not(feature = "std"))]
+        let cap = desired_slots.clamp(4, 16);
         if self.slots.len() < cap {
             self.slots.resize_with(cap, CachedLine::with_capacity);
         }
@@ -304,7 +324,11 @@ impl LineCache {
         // Choose the stale valid slot for `line_index` first (maintaining <=1 valid slot per
         // logical line across resize/font/style changes), then any invalid slot, then LRU.
         if self.slots.is_empty() {
-            self.slots.resize_with(16, CachedLine::with_capacity);
+            #[cfg(feature = "std")]
+            let initial = 16;
+            #[cfg(not(feature = "std"))]
+            let initial = 8;
+            self.slots.resize_with(initial, CachedLine::with_capacity);
             self.scratch.ensure_warm();
         }
         let slot_idx = self
