@@ -1,14 +1,14 @@
 error[E0521]: borrowed data escapes outside of closure
-  --> tests/event_type_contracts/fail/deferred_borrow.rs:11:48
+  --> tests/event_type_contracts/fail/deferred_borrow.rs:11:49
    |
- 6 |     let retained: Cell<Option<DeferredCommands<'static>>> = Cell::new(None);
+ 6 |     let retained: RefCell<Option<DeferredCommands<'static>>> = RefCell::new(None);
    |         -------- `retained` declared here, outside of the closure body
 ...
-11 |             move |(), _, (), _scope, commands| retained.set(Some(commands)),
-   |                                      --------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `commands` escapes the closure body here
+11 |             move |(), _, (), _scope, commands| *retained.borrow_mut() = Some(commands),
+   |                                      --------   ^^^^^^^^^^^^^^^^^^^^^ `commands` escapes the closure body here
    |                                      |
    |                                      `commands` is a reference that is only valid in the closure body
    |
-   = note: requirement occurs because of the type `std::cell::Cell<std::option::Option<DeferredCommands<'_>>>`, which makes the generic argument `std::option::Option<DeferredCommands<'_>>` invariant
-   = note: the struct `std::cell::Cell<T>` is invariant over the parameter `T`
+   = note: requirement occurs because of the type `RefCell<std::option::Option<DeferredCommands<'_>>>`, which makes the generic argument `std::option::Option<DeferredCommands<'_>>` invariant
+   = note: the struct `RefCell<T>` is invariant over the parameter `T`
    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

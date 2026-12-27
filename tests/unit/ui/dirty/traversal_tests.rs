@@ -21,8 +21,13 @@ fn warmed_subtree_dirty_traversal_reuses_its_stack() {
     world.mark_subtree_dirty(root);
     world.clear_subtree_dirty(root);
 
+    #[cfg(miri)]
+    const ITERATIONS: usize = 64;
+    #[cfg(not(miri))]
+    const ITERATIONS: usize = 20_000;
+
     let allocations = tracked_allocations(|| {
-        for _ in 0..20_000 {
+        for _ in 0..ITERATIONS {
             world.mark_subtree_dirty(root);
             world.clear_subtree_dirty(root);
         }

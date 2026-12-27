@@ -1,13 +1,16 @@
-error[E0599]: the method `pixels` exists for struct `FramebufSurface<mirui::surface::framebuf::TransportFlush, NoInput, mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>>`, but its trait bounds were not satisfied
-  --> tests/surface_transport_contracts/dma_pixels.rs:42:21
+error[E0277]: the trait bound `mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>: AsRef<[u8]>` is not satisfied
+  --> tests/surface_transport_contracts/dma_pixels.rs:42:37
    |
-42 |     let _ = surface.pixels();
-   |                     ^^^^^^ method cannot be called due to unsatisfied trait bounds
+42 |     let _ = FramebufSurface::pixels(&surface);
+   |             ----------------------- ^^^^^^^^ the trait `AsRef<[u8]>` is not implemented for `mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>`
+   |             |
+   |             required by a bound introduced by this call
    |
-  ::: src/surface/framebuf.rs
+note: required by a bound in `FramebufSurface::<F, I, S>::pixels`
+  --> src/surface/framebuf.rs
    |
-   | pub struct DmaSlots<B, T: PixelTransport<B>, const N: usize> {
-   | ------------------------------------------------------------ doesn't satisfy `_: AsRef<[u8]>`
-   |
-   = note: the following trait bounds were not satisfied:
-           `mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>: AsRef<[u8]>`
+   | impl<F, I, S: AsRef<[u8]>> FramebufSurface<F, I, S> {
+   |               ^^^^^^^^^^^ required by this bound in `FramebufSurface::<F, I, S>::pixels`
+   |     /// Borrow the active physical pixel bytes (`width * height * bytes_per_pixel`).
+   |     pub fn pixels(&self) -> &[u8] {
+   |            ------ required by a bound in this associated function

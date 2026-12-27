@@ -65,17 +65,24 @@ pub(crate) fn run(args: &[String]) -> Result {
 
     let mut run_verus = false;
     let mut run_miri = false;
-    let mut run_kani = false;
+    let mut run_kani_mirx = false;
+    let mut run_kani_mirui = false;
     for target in targets {
         match target {
             "all" => {
                 run_verus = true;
                 run_miri = true;
-                run_kani = true;
+                run_kani_mirx = true;
+                run_kani_mirui = true;
             }
             "verus" => run_verus = true,
             "miri" => run_miri = true,
-            "kani" => run_kani = true,
+            "kani" => {
+                run_kani_mirx = true;
+                run_kani_mirui = true;
+            }
+            "kani-mirx" => run_kani_mirx = true,
+            "kani-mirui" => run_kani_mirui = true,
             other => {
                 print_usage();
                 return Err(format!("unknown verify target `{other}`").into());
@@ -89,8 +96,8 @@ pub(crate) fn run(args: &[String]) -> Result {
     if run_miri {
         cmd_miri(&root, &versions)?;
     }
-    if run_kani {
-        cmd_kani(&root, &versions)?;
+    if run_kani_mirx || run_kani_mirui {
+        cmd_kani(&root, &versions, run_kani_mirx, run_kani_mirui)?;
     }
 
     println!("  ✅ verification completed.");
@@ -98,12 +105,14 @@ pub(crate) fn run(args: &[String]) -> Result {
 }
 
 fn print_usage() {
-    println!("usage: cargo xtask verify [all|verus|miri|kani]");
+    println!("usage: cargo xtask verify [all|verus|miri|kani|kani-mirx|kani-mirui]");
     println!();
     println!("Runs formal verification suites pinned in {VERSIONS_FILE}:");
-    println!("  verus  Unbounded SMT proofs for mirx & mirui pure math kernels");
-    println!("  miri   Dynamic UB checks for mirx and mirui ECS/layout/render/core tests");
-    println!("  kani   Bounded model checking harnesses for mirx and mirui kernels");
+    println!("  verus       Unbounded SMT proofs for mirx & mirui pure math kernels");
+    println!("  miri        Dynamic UB checks for mirx and mirui ECS/layout/render/core tests");
+    println!("  kani        Bounded model checking harnesses for mirx and mirui kernels");
+    println!("  kani-mirx   Bounded model checking harnesses for mirx only");
+    println!("  kani-mirui  Bounded model checking harnesses for mirui (+ tui) only");
 }
 
 fn cmd_verus(root: &Path, versions: &ToolVersions) -> Result {
@@ -378,10 +387,16 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
     )
 }
 
-fn cmd_kani(root: &Path, versions: &ToolVersions) -> Result {
+fn cmd_kani(root: &Path, versions: &ToolVersions, run_mirx: bool, run_mirui: bool) -> Result {
     println!(
-        "  → Kani ({}) — mirx & mirui bounded proofs",
-        versions.kani_version
+        "  → Kani ({}) — {} bounded proofs",
+        versions.kani_version,
+        match (run_mirx, run_mirui) {
+            (true, true) => "mirx & mirui",
+            (true, false) => "mirx",
+            (false, true) => "mirui",
+            (false, false) => return Ok(()),
+        }
     );
     let ver = Command::new("cargo-kani").arg("--version").output().map_err(|_| {
         format!(
@@ -401,42 +416,36 @@ fn cmd_kani(root: &Path, versions: &ToolVersions) -> Result {
         );
     }
 
-    run_checked(
-        Command::new("cargo-kani")
-            .args(["kani", "-p", "mirx", "--lib", "-j", "--output-format=terse"])
-            .current_dir(root),
-        "kani (mirx)",
-    )?;
+    if run_mirx {
+        run_checked(
+            Command::new("cargo-kani")
+                .args(["kani", "-p", "mirx", "--lib", "-j", "--output-format=terse"])
+                .current_dir(root),
+            "kani (mirx)",
+        )?;
+    }
 
-    run_checked(
-        Command::new("cargo-kani")
-            .args([
-                "kani",
-                "--lib",
-                "--no-default-features",
-                "-j",
-                "--output-format=terse",
-            ])
-            .current_dir(root),
-        "kani (mirui)",
-    )?;
+    if run_mirui {
+        // `tui` is a zero-dependency `no_std` feature that only adds
+        // `surface::tui` harnesses, so running `--features tui` once covers all
+        // core `mirui` proofs plus the TUI cell-grid proofs in a single build.
+        run_checked(
+            Command::new("cargo-kani")
+                .args([
+                    "kani",
+                    "--lib",
+                    "--no-default-features",
+                    "--features",
+                    "tui",
+                    "-j",
+                    "--output-format=terse",
+                ])
+                .current_dir(root),
+            "kani (mirui)",
+        )?;
+    }
 
-    run_checked(
-        Command::new("cargo-kani")
-            .args([
-                "kani",
-                "--lib",
-                "--no-default-features",
-                "--features",
-                "tui",
-                "--harness",
-                "surface::tui::cell_grid::kani_proofs",
-                "-j",
-                "--output-format=terse",
-            ])
-            .current_dir(root),
-        "kani (mirui/tui)",
-    )
+    Ok(())
 }
 
 fn rustup_toolchain_cargo(toolchain: &str) -> Option<PathBuf> {

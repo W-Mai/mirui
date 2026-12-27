@@ -39,5 +39,5 @@ fn main() {
     )
     .build()
     .unwrap();
-    let _ = surface.pixels();
+    let _ = FramebufSurface::pixels(&surface);
 }
