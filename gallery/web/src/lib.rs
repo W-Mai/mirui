@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 extern crate alloc;
 
 mod chord;
+mod tui;
 
 use alloc::rc::Rc;
 use core::cell::RefCell;
@@ -18,6 +19,8 @@ const HOME_DEMO: &str = "iris";
 
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<Option<WebApp>>>>> = const { RefCell::new(None) };
+    /// Parked main canvas application while an interactive TUI demo occupies focus mode.
+    static APP_PARKED: RefCell<Option<WebApp>> = const { RefCell::new(None) };
     /// The homepage's game pane runs a second application on its own canvas.
     static PLAY: RefCell<Option<Rc<RefCell<Option<WebApp>>>>> = const { RefCell::new(None) };
     /// The game pane's application while paused; its frame loop idles without it.
@@ -25,6 +28,10 @@ thread_local! {
     static DARK: core::cell::Cell<bool> = const { core::cell::Cell::new(true) };
     /// The page language; every application follows it.
     static LOCALE: core::cell::Cell<Locale> = const { core::cell::Cell::new(Locale::EnUs) };
+}
+
+pub(crate) fn current_locale() -> Locale {
+    LOCALE.with(|locale| locale.get())
 }
 
 fn apply_locale(app: &WebApp) {
@@ -118,6 +125,12 @@ pub fn set_locale(tag: &str) {
             apply_locale(app);
         }
     });
+    APP_PARKED.with(|slot| {
+        if let Some(app) = slot.borrow().as_ref() {
+            apply_locale(app);
+        }
+    });
+    tui::sync_locale(locale);
 }
 
 #[wasm_bindgen(start)]
@@ -138,9 +151,11 @@ pub fn start() {
     let app = if backend_parity_enabled() {
         build_backend_parity_app(backend)
     } else {
-        let demo = lookup_demo(&slug)
-            .unwrap_or_else(|| lookup_demo(DEFAULT_DEMO).expect("default demo registered"));
-        build_app_for(demo, backend)
+        let requested = lookup_demo(&slug);
+        let initial_canvas_demo = requested
+            .filter(|demo| demo.category != "TUI")
+            .unwrap_or_else(|| lookup_demo(HOME_DEMO).expect("home demo registered"));
+        build_app_for(initial_canvas_demo, backend)
     };
     let cell = Rc::new(RefCell::new(Some(app)));
     APP.with(|slot| *slot.borrow_mut() = Some(cell.clone()));
@@ -184,6 +199,12 @@ pub fn set_theme(theme_id: &str) {
             apply_appearance(app);
         }
     });
+    APP_PARKED.with(|slot| {
+        if let Some(app) = slot.borrow_mut().as_mut() {
+            apply_appearance(app);
+        }
+    });
+    tui::sync_theme(matches!(theme_id, "dark" | "showcase-dark"));
 }
 
 fn play_cell() -> Option<Rc<RefCell<Option<WebApp>>>> {
@@ -267,29 +288,64 @@ pub fn play_set_paused(paused: bool) {
     });
 }
 
+/// Paused, the main canvas keeps its last frame and stops ticking (used while an interactive
+/// TUI terminal session occupies the stage).
+#[wasm_bindgen]
+pub fn canvas_set_paused(paused: bool) {
+    let Some(cell) = APP.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    APP_PARKED.with(|slot| {
+        let mut parked = slot.borrow_mut();
+        if paused {
+            if parked.is_none() {
+                *parked = cell.borrow_mut().take();
+            }
+        } else if let Some(app) = parked.take() {
+            *cell.borrow_mut() = Some(app);
+        }
+    });
+}
+
 #[wasm_bindgen]
 pub fn switch_demo(slug: &str) {
     let Some(demo) = lookup_demo(slug) else {
         return;
     };
+    if demo.category == "TUI" {
+        return;
+    }
     let cell = APP.with(|slot| slot.borrow().clone());
     let Some(cell) = cell else { return };
-    let old = cell.borrow_mut().take();
-    let Some(old) = old else { return };
+    let parked = APP_PARKED.with(|slot| slot.borrow_mut().take());
+    let paused = parked.is_some();
+    let Some(old) = parked.or_else(|| cell.borrow_mut().take()) else {
+        return;
+    };
     let mut backend = old.into_backend();
     backend.reset_size_control();
     let app = build_app_for(demo, backend);
-    *cell.borrow_mut() = Some(app);
+    if paused {
+        APP_PARKED.with(|slot| *slot.borrow_mut() = Some(app));
+    } else {
+        *cell.borrow_mut() = Some(app);
+    }
 }
 
 #[wasm_bindgen]
 pub fn set_canvas_logical_size(width: u16, height: u16) {
-    let cell = APP.with(|slot| slot.borrow().clone());
-    let Some(cell) = cell else { return };
-    if let Some(app) = cell.borrow().as_ref() {
-        let size = (width > 0 && height > 0).then_some((width, height));
+    let size = (width > 0 && height > 0).then_some((width, height));
+    if let Some(cell) = APP.with(|slot| slot.borrow().clone())
+        && let Some(app) = cell.borrow().as_ref()
+    {
         app.backend.set_logical_size(size);
+        return;
     }
+    APP_PARKED.with(|slot| {
+        if let Some(app) = slot.borrow().as_ref() {
+            app.backend.set_logical_size(size);
+        }
+    });
 }
 
 fn with_active_app<R>(f: impl FnOnce(&mut WebApp) -> R) -> Option<R> {
@@ -431,10 +487,11 @@ pub fn demo_catalog_json() -> String {
                 .unwrap_or_else(|| "null".to_string())
         };
         out.push_str(&alloc::format!(
-            "{{\"slug\":\"{}\",\"label\":\"{}\",\"category\":\"{}\",\"minWidth\":{},\"minHeight\":{},\"maxWidth\":{},\"maxHeight\":{},\"preferredWidth\":{},\"preferredHeight\":{},\"darkTheme\":\"{}\",\"lightTheme\":\"{}\"}}",
+            "{{\"slug\":\"{}\",\"label\":\"{}\",\"category\":\"{}\",\"isTui\":{},\"minWidth\":{},\"minHeight\":{},\"maxWidth\":{},\"maxHeight\":{},\"preferredWidth\":{},\"preferredHeight\":{},\"darkTheme\":\"{}\",\"lightTheme\":\"{}\"}}",
             json_escape(demo.slug),
             json_escape(demo.label),
             json_escape(demo.category),
+            if demo.category == "TUI" { "true" } else { "false" },
             bound(demo.size.min_width),
             bound(demo.size.min_height),
             bound(demo.size.max_width),

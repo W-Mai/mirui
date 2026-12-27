@@ -1,0 +1,266 @@
+/* Interactive xterm.js terminal stage inside mirui Gallery focus view */
+
+.stage.is-tui {
+  width: fit-content;
+  min-width: min(100%, 720px);
+  max-width: min(100%, 1180px);
+  height: auto;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 0;
+}
+
+.stage.is-tui.is-fit {
+  width: min(100%, 1180px);
+  height: min(100%, 760px);
+}
+
+.stage.is-tui #mirui,
+.stage.is-tui #resize-ring,
+.stage.is-tui .device-deco,
+.stage.is-tui .device-grip,
+.stage.is-tui #rotate-btn,
+.stage.is-tui #reset-btn {
+  display: none !important;
+}
+
+.stage.is-tui .stage-meta {
+  position: static;
+  width: 100%;
+  padding: 0 2px;
+}
+
+.tui-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r3);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: var(--lift-hero);
+  overflow: hidden;
+}
+
+.tui-stage[hidden] {
+  display: none !important;
+}
+
+.tui-chrome {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--panel-2) 0%, var(--panel) 100%);
+  flex-wrap: wrap;
+}
+
+.tui-chrome-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tui-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r2);
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.tui-control-label {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--ink-faint);
+  padding: 0 6px 0 4px;
+  user-select: none;
+}
+
+.tui-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.tui-seg-btn:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+.tui-seg-btn[aria-pressed="true"] {
+  color: var(--signal-on);
+  background: var(--signal);
+  font-weight: 600;
+}
+
+.tui-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+  margin-left: auto;
+}
+
+.tui-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--r1);
+  border: 1px solid var(--line);
+  background: var(--well);
+  white-space: nowrap;
+}
+
+.tui-metric-key {
+  color: var(--ink-faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tui-metric-val {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tui-metric-val.is-idle {
+  color: var(--signal);
+}
+
+.tui-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 14px;
+  background: #131416;
+  overflow: hidden;
+  cursor: text;
+}
+
+.catalog-card[data-tui="true"] .catalog-cover {
+  background: #131416;
+}
+
+:root[data-theme="light"] .catalog-card[data-tui="true"] .catalog-cover {
+  background: #f2f3f5;
+}
+
+.catalog-card[data-tui="true"] .catalog-cover img {
+  object-fit: contain;
+}
+
+:root[data-theme="light"] .tui-viewport {
+  background: #f2f3f5;
+}
+
+.tui-viewport.is-fit {
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.tui-xterm-host {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.tui-viewport.is-fit .tui-xterm-host {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tui-xterm-host .xterm {
+  padding: 0;
+}
+
+.tui-xterm-host .xterm-viewport {
+  overflow: hidden !important;
+  scrollbar-width: none;
+}
+
+.tui-xterm-host .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r1);
+  border: 1px solid var(--signal-edge);
+  background: var(--signal-wash);
+  color: var(--signal-bright);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.stage-mode-switch:hover {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--signal-on);
+}
+
+.stage-mode-switch[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  .stage.is-tui {
+    width: 100%;
+    height: 100%;
+  }
+
+  .tui-chrome {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .tui-control-label {
+    display: none;
+  }
+
+  .tui-seg-btn {
+    padding: 4px 6px;
+    font-size: 10.5px;
+  }
+
+  .tui-viewport {
+    padding: 4px;
+  }
+}

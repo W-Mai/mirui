@@ -12,6 +12,11 @@ stage = "pre_build"
 command = "sh"
 command_arguments = ["./build-live-studio.sh"]
 
+[[hooks]]
+stage = "pre_build"
+command = "sh"
+command_arguments = ["./build-tui-terminal.sh"]
+
 [serve]
 addresses = ["127.0.0.1"]
 port = 8080

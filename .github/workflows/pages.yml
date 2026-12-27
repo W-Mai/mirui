@@ -71,6 +71,8 @@ jobs:
           test -s gallery/web/dist/chord-prompter/style.css
           test -s gallery/web/dist/live-studio/live-studio.js
           test -s gallery/web/dist/live-studio/live-studio.css
+          test -s gallery/web/dist/tui-terminal/tui-terminal.js
+          test -s gallery/web/dist/tui-terminal/tui-terminal.css
           test -s gallery/web/dist/chord-practice.md
           test -s gallery/web/dist/orbit-console.png
           grep --fixed-strings --quiet '<link rel="canonical" href="https://mirui.rs/"' gallery/web/dist/index.html

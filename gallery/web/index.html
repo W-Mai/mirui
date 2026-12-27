@@ -54,6 +54,8 @@
     <link data-trunk rel="copy-dir" href="../../target/gallery-site/demo-previews" />
     <link data-trunk rel="copy-dir" href="../../target/gallery-site/live-studio" />
     <link rel="stylesheet" href="/live-studio/live-studio.css" />
+    <link data-trunk rel="copy-dir" href="../../target/gallery-site/tui-terminal" />
+    <link rel="stylesheet" href="/tui-terminal/tui-terminal.css" />
     <link data-trunk rel="copy-dir" href="fonts" />
     <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
     <script>
@@ -1503,7 +1505,7 @@
             <div>
               <div class="section-kicker" data-i18n="catalog.kicker">Demos</div>
               <h2 class="section-title"><span data-i18n-html="catalog.title">Explore<i class="dot-ui">.</i></span></h2>
-              <p class="section-intro" data-i18n="catalog.intro">Components, rendering, motion, effects, state and scrolling, each with its Rust source.</p>
+              <p class="section-intro" data-i18n="catalog.intro">Components, live terminal TUI, rendering, motion, effects, state and scrolling, each with its Rust source.</p>
             </div>
           </div>
           <nav class="catalog-nav" id="catalog-nav" role="tablist" aria-label="Demo categories"></nav>
@@ -2219,6 +2221,7 @@ fn counter_panel(counter: model!(Counter)) {
                 <span class="name" id="stage-name">—</span>
                 <span class="meta-right">
                   <span class="size" id="stage-size">—</span>
+                  <button class="stage-mode-switch" id="mode-switch-btn" type="button" hidden></button>
                   <button class="icon-btn" id="simulation-btn" type="button" hidden title="Toggle network simulation (F2)" data-i18n="gallery.simulation">Simulate</button>
                   <button class="icon-btn audio-toggle" id="audio-btn" type="button" hidden aria-pressed="false" title="Enable sound" aria-label="Enable sound">
                     <svg class="audio-on" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -2245,6 +2248,38 @@ fn counter_panel(counter: model!(Counter)) {
                 </span>
               </div>
               <canvas id="mirui" tabindex="0" data-mirui-size-host="true"></canvas>
+              <div class="tui-stage" id="tui-stage" hidden>
+                <div class="tui-chrome" role="toolbar" aria-label="Terminal emulator controls">
+                  <div class="tui-chrome-group">
+                    <div class="tui-control-group" role="group" aria-label="Terminal size">
+                      <span class="tui-control-label" data-i18n="tui.grid">Grid</span>
+                      <button class="tui-seg-btn" type="button" data-tui-size="80x24" aria-pressed="false">80×24</button>
+                      <button class="tui-seg-btn" type="button" data-tui-size="100x30" aria-pressed="true">100×30</button>
+                      <button class="tui-seg-btn" type="button" data-tui-size="120x36" aria-pressed="false">120×36</button>
+                      <button class="tui-seg-btn" type="button" data-tui-size="fit" aria-pressed="false" data-i18n="tui.fit">Fit</button>
+                    </div>
+                    <div class="tui-control-group" role="group" aria-label="Color depth">
+                      <span class="tui-control-label" data-i18n="tui.color">Color</span>
+                      <button class="tui-seg-btn" type="button" data-tui-color="truecolor" aria-pressed="true">24-bit</button>
+                      <button class="tui-seg-btn" type="button" data-tui-color="ansi256" aria-pressed="false">256</button>
+                      <button class="tui-seg-btn" type="button" data-tui-color="ansi16" aria-pressed="false">16</button>
+                      <button class="tui-seg-btn" type="button" data-tui-color="mono" aria-pressed="false" data-i18n="tui.mono">Mono</button>
+                    </div>
+                    <div class="tui-control-group" role="group" aria-label="Subcell graphics">
+                      <span class="tui-control-label" data-i18n="tui.gfx">Gfx</span>
+                      <button class="tui-seg-btn" type="button" data-tui-gfx="halfblock" aria-pressed="true" data-i18n="tui.halfblock">HalfBlock</button>
+                      <button class="tui-seg-btn" type="button" data-tui-gfx="braille" aria-pressed="false" data-i18n="tui.braille">Braille</button>
+                      <button class="tui-seg-btn" type="button" data-tui-gfx="off" aria-pressed="false" data-i18n="tui.off">Off</button>
+                    </div>
+                  </div>
+                  <div class="tui-telemetry">
+                    <span class="tui-metric"><span class="tui-metric-key">ANSI</span><span class="tui-metric-val is-idle" id="tui-diff-bytes">0 B</span></span>
+                  </div>
+                </div>
+                <div class="tui-viewport" id="tui-viewport">
+                  <div class="tui-xterm-host" id="tui-xterm-host"></div>
+                </div>
+              </div>
               <div class="resize-ring" id="resize-ring" title="Drag to resize"></div>
               <div class="device-deco" aria-hidden="true">
                 <i class="dv b bezel"></i><i class="dv b hole h1"></i><i class="dv b hole h2"></i><i class="dv b hole h3"></i><i class="dv b hole h4"></i>
@@ -2366,7 +2401,11 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.simulation": "Simulate", "gallery.simulationHint": "Toggle network simulation (F2)",
             "gallery.prompter": "Open prompter",
             "gallery.prompterCompact": "Prompter",
-            "gallery.noSource": "No source available for"
+            "gallery.noSource": "No source available for",
+            "tui.grid": "Grid", "tui.fit": "Fit", "tui.color": "Color", "tui.mono": "Mono",
+            "tui.gfx": "Gfx", "tui.halfblock": "HalfBlock", "tui.braille": "Braille", "tui.off": "Off",
+            "tui.idle": "0 B idle", "tui.cells": "cells",
+            "tui.openTerminal": "Run in Terminal", "tui.openGui": "Run in GUI"
           },
           zh: {
             "nav.play": "游戏", "nav.demos": "示例", "nav.live": "试写", "nav.how": "工作原理", "nav.targets": "平台", "nav.start": "开始使用", "nav.playground": "Playground", "nav.docs": "文档",
@@ -2388,7 +2427,7 @@ fn counter_panel(counter: model!(Counter)) {
             "play.intro": "面向小屏幕和桌面窗口的小游戏，每一个也能编译成原生应用。",
             "play.search": "搜索 Demo", "play.empty": "没有匹配的游戏。",
             "catalog.kicker": "Demo", "catalog.title": '继续看<i class="dot-ui">。</i>',
-            "catalog.intro": "组件、渲染、动效、特效、状态与滚动，每个都附带 Rust 源码。",
+            "catalog.intro": "组件、在线终端 TUI、渲染、动效、特效、状态与滚动，每个都附带 Rust 源码。",
             "catalog.empty": "没有匹配的 Demo。", "catalog.count": "{n} 个",
             "live.kicker": "动态模块", "live.title": '实时试写<i class="dot-see">。</i>',
             "live.intro": "在浏览器里把 #[model]、#[compose]、#[preview] 与常驻 Canvas 2D 编成 .mirx 字节码，热重载不丢状态。",
@@ -2430,7 +2469,11 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.simulation": "模拟联机", "gallery.simulationHint": "打开或关闭联机模拟面板（F2）",
             "gallery.prompter": "打开提词器",
             "gallery.prompterCompact": "提词器",
-            "gallery.noSource": "没有可用源码："
+            "gallery.noSource": "没有可用源码：",
+            "tui.grid": "网格", "tui.fit": "自适应", "tui.color": "色彩", "tui.mono": "单色",
+            "tui.gfx": "图形", "tui.halfblock": "半块", "tui.braille": "盲文", "tui.off": "关闭",
+            "tui.idle": "0 B 空闲", "tui.cells": "格",
+            "tui.openTerminal": "终端中运行", "tui.openGui": "切换 GUI"
           }
         };
 
@@ -3416,6 +3459,10 @@ fn counter_panel(counter: model!(Counter)) {
         adoptPortraitOrientation();
 
         function applyCanvasSize(size, notifySurface = true) {
+          if (tuiState.active || (siteMode === "focus" && activeDemo?.isTui)) {
+            updateTuiTelemetry(true);
+            return;
+          }
           const displayWidth = Math.max(1, size.displayWidth);
           const displayHeight = Math.max(1, size.displayHeight);
           canvas.style.width = `${displayWidth + hostExtraWidth * size.scale}px`;
@@ -3472,6 +3519,240 @@ fn counter_panel(counter: model!(Counter)) {
         function syncSimulationControl() {
           simulationBtn.hidden = activeSlug !== "nearby";
           simulationBtn.title = window.miruiLanguage.t("gallery.simulationHint");
+        }
+
+        const modeSwitchBtn = document.getElementById("mode-switch-btn");
+        const MODE_PAIRS = {
+          workbench: { target: "tui_ops", key: "tui.openTerminal" },
+          tui_ops: { target: "workbench", key: "tui.openGui" },
+        };
+        function syncModeSwitchControl() {
+          const pair = MODE_PAIRS[activeSlug];
+          if (!pair || !demosBySlug.has(pair.target)) {
+            modeSwitchBtn.hidden = true;
+            return;
+          }
+          modeSwitchBtn.hidden = false;
+          modeSwitchBtn.textContent = window.miruiLanguage.t(pair.key);
+        }
+        modeSwitchBtn.addEventListener("click", () => {
+          const pair = MODE_PAIRS[activeSlug];
+          if (pair) openDemo(pair.target, true, false);
+        });
+
+        // ── Real xterm.js + WASM MemoryTuiSurface terminal stage ───
+        const tuiStage = document.getElementById("tui-stage");
+        const tuiViewport = document.getElementById("tui-viewport");
+        const tuiXtermHost = document.getElementById("tui-xterm-host");
+        const tuiDiffBytes = document.getElementById("tui-diff-bytes");
+        const tuiSizeBtns = Array.from(tuiStage.querySelectorAll("[data-tui-size]"));
+        const tuiColorBtns = Array.from(tuiStage.querySelectorAll("[data-tui-color]"));
+        const tuiGfxBtns = Array.from(tuiStage.querySelectorAll("[data-tui-gfx]"));
+
+        const tuiState = {
+          active: false,
+          slug: null,
+          preset: "100x30",
+          color: "truecolor",
+          graphics: "halfblock",
+          cols: 100,
+          rows: 30,
+          term: null,
+          raf: 0,
+          lastStatsUpdate: 0,
+          pendingStartSlug: null,
+        };
+
+        function formatByteCount(bytes) {
+          if (bytes <= 0) return window.miruiLanguage.t("tui.idle");
+          if (bytes < 1024) return `${bytes} B`;
+          return `${(bytes / 1024).toFixed(1)} KB`;
+        }
+
+        function updateTuiTelemetry(force = false) {
+          if (!tuiState.active) return;
+          const now = performance.now();
+          if (!force && now - tuiState.lastStatsUpdate < 160) return;
+          tuiState.lastStatsUpdate = now;
+          try {
+            const stats = JSON.parse(wasmBindings.tui_stats_json());
+            tuiState.cols = stats.cols || tuiState.cols;
+            tuiState.rows = stats.rows || tuiState.rows;
+            stageSize.textContent = `${tuiState.cols} × ${tuiState.rows} ${window.miruiLanguage.t("tui.cells")}`;
+            tuiDiffBytes.textContent = formatByteCount(stats.lastBytes || 0);
+            tuiDiffBytes.classList.toggle("is-idle", (stats.lastBytes || 0) === 0);
+          } catch (_) {}
+        }
+
+        function syncTuiControlButtons() {
+          for (const btn of tuiSizeBtns) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.tuiSize === tuiState.preset));
+          }
+          for (const btn of tuiColorBtns) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.tuiColor === tuiState.color));
+          }
+          for (const btn of tuiGfxBtns) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.tuiGfx === tuiState.graphics));
+          }
+          tuiViewport.classList.toggle("is-fit", tuiState.preset === "fit");
+          stage.classList.toggle("is-fit", tuiState.preset === "fit");
+        }
+
+        function ensureTuiTerminal() {
+          if (tuiState.term) return tuiState.term;
+          if (!window.miruiTuiTerminal) return null;
+          tuiState.term = window.miruiTuiTerminal.create(tuiXtermHost, {
+            dark: isDark(),
+            preset: tuiState.preset,
+            cols: tuiState.cols,
+            rows: tuiState.rows,
+            onData(chunk) {
+              if (!tuiState.active) return;
+              try {
+                wasmBindings.tui_feed_input(chunk);
+                const out = wasmBindings.tui_tick();
+                if (out) tuiState.term?.write(out);
+                updateTuiTelemetry(true);
+              } catch (_) {}
+            },
+            onResize(cols, rows) {
+              tuiState.cols = cols;
+              tuiState.rows = rows;
+              if (!tuiState.active) return;
+              try {
+                const out = wasmBindings.tui_resize(cols, rows);
+                if (out) tuiState.term?.write(out);
+                updateTuiTelemetry(true);
+              } catch (_) {}
+            },
+          });
+          return tuiState.term;
+        }
+
+        function stopTuiLoop() {
+          if (tuiState.raf) {
+            cancelAnimationFrame(tuiState.raf);
+            tuiState.raf = 0;
+          }
+        }
+
+        function startTuiLoop() {
+          stopTuiLoop();
+          const step = () => {
+            if (!tuiState.active) {
+              tuiState.raf = 0;
+              return;
+            }
+            if (!document.hidden) {
+              try {
+                const out = wasmBindings.tui_tick();
+                if (out) tuiState.term?.write(out);
+                updateTuiTelemetry(false);
+              } catch (_) {}
+            }
+            tuiState.raf = requestAnimationFrame(step);
+          };
+          tuiState.raf = requestAnimationFrame(step);
+        }
+
+        function deactivateTuiStage() {
+          tuiState.pendingStartSlug = null;
+          stopTuiLoop();
+          if (tuiState.active) {
+            tuiState.active = false;
+            tuiState.slug = null;
+            try { wasmBindings.tui_stop(); } catch (_) {}
+          }
+          stage.classList.remove("is-tui", "is-fit");
+          tuiStage.hidden = true;
+          try { wasmBindings.canvas_set_paused(false); } catch (_) {}
+        }
+
+        function activateTuiStage(slug) {
+          stage.classList.add("is-tui");
+          tuiStage.hidden = false;
+          syncTuiControlButtons();
+          try { wasmBindings.canvas_set_paused(true); } catch (_) {}
+          const term = ensureTuiTerminal();
+          if (!term) {
+            tuiState.pendingStartSlug = slug;
+            return;
+          }
+          tuiState.pendingStartSlug = null;
+          tuiState.active = true;
+          tuiState.slug = slug;
+          term.setTheme(isDark());
+          term.resetSession();
+          term.setPreset(tuiState.preset);
+          const { cols, rows } = term.size();
+          tuiState.cols = cols;
+          tuiState.rows = rows;
+          try {
+            const firstFrame = wasmBindings.tui_start(
+              slug,
+              cols,
+              rows,
+              isDark(),
+              tuiState.color,
+              tuiState.graphics,
+            );
+            if (firstFrame) term.write(firstFrame);
+          } catch (err) {
+            console.error("mirui: failed to start TUI demo", slug, err);
+          }
+          updateTuiTelemetry(true);
+          startTuiLoop();
+          requestAnimationFrame(() => {
+            term.relayout();
+            term.focus();
+          });
+        }
+
+        window.addEventListener("mirui-tui-terminal-ready", () => {
+          if (tuiState.pendingStartSlug && siteMode === "focus" && activeDemo?.isTui) {
+            activateTuiStage(tuiState.pendingStartSlug);
+          }
+        });
+
+        tuiViewport.addEventListener("pointerdown", () => {
+          tuiState.term?.focus();
+        });
+
+        for (const btn of tuiSizeBtns) {
+          btn.addEventListener("click", () => {
+            tuiState.preset = btn.dataset.tuiSize;
+            syncTuiControlButtons();
+            tuiState.term?.setPreset(tuiState.preset);
+            tuiState.term?.focus();
+          });
+        }
+        for (const btn of tuiColorBtns) {
+          btn.addEventListener("click", () => {
+            tuiState.color = btn.dataset.tuiColor;
+            syncTuiControlButtons();
+            if (tuiState.active) {
+              try {
+                const out = wasmBindings.tui_set_color(tuiState.color);
+                if (out) tuiState.term?.write(out);
+                updateTuiTelemetry(true);
+              } catch (_) {}
+            }
+            tuiState.term?.focus();
+          });
+        }
+        for (const btn of tuiGfxBtns) {
+          btn.addEventListener("click", () => {
+            tuiState.graphics = btn.dataset.tuiGfx;
+            syncTuiControlButtons();
+            if (tuiState.active) {
+              try {
+                const out = wasmBindings.tui_set_graphics(tuiState.graphics);
+                if (out) tuiState.term?.write(out);
+                updateTuiTelemetry(true);
+              } catch (_) {}
+            }
+            tuiState.term?.focus();
+          });
         }
 
         simulationBtn.addEventListener("click", () => {
@@ -3668,6 +3949,14 @@ fn counter_panel(counter: model!(Counter)) {
             ? activeDemo[dark ? "darkTheme" : "lightTheme"]
             : (dark ? "dark" : "light");
           try { wasmBindings.set_theme(id); } catch (_) {}
+          if (tuiState.term) tuiState.term.setTheme(dark);
+          if (tuiState.active) {
+            try {
+              const out = wasmBindings.tui_set_theme(dark);
+              if (out) tuiState.term?.write(out);
+              updateTuiTelemetry(true);
+            } catch (_) {}
+          }
         }
         function applyTheme(dark, persist) {
           document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
@@ -3706,7 +3995,11 @@ fn counter_panel(counter: model!(Counter)) {
         // flipped by hand. The page follows and keeps it as the visitor's choice.
         function followCanvasTheme() {
           let dark;
-          try { dark = wasmBindings.app_appearance_dark(); } catch (_) { return; }
+          try {
+            dark = tuiState.active
+              ? wasmBindings.tui_appearance_dark()
+              : wasmBindings.app_appearance_dark();
+          } catch (_) { return; }
           if (typeof dark === "boolean" && dark !== isDark()) applyTheme(dark, true);
         }
         // Input lands on the canvas, then the app switches a frame or two later.
@@ -4094,6 +4387,26 @@ fn counter_panel(counter: model!(Counter)) {
           const demo = demosBySlug.get(slug);
           if (!demo) return false;
 
+          if (demo.isTui) {
+            hostExtraWidth = 0;
+            activeDemo = demo;
+            activeSlug = slug;
+            syncPrompterLink();
+            syncSimulationControl();
+            syncModeSwitchControl();
+
+            stageName.textContent = demo.label;
+            focusTitle.textContent = demo.label;
+            demoContract = sizeContract(demo);
+            if (siteMode === "focus") activateTuiStage(slug);
+            syncAudioControl();
+
+            loadSource(slug);
+            renderSource();
+            return true;
+          }
+
+          deactivateTuiStage();
           try {
             wasmBindings.switch_demo(slug);
           } catch (err) {
@@ -4107,6 +4420,7 @@ fn counter_panel(counter: model!(Counter)) {
           activeSlug = slug;
           syncPrompterLink();
           syncSimulationControl();
+          syncModeSwitchControl();
 
           stageName.textContent = demo.label;
           focusTitle.textContent = demo.label;
@@ -4128,6 +4442,7 @@ fn counter_panel(counter: model!(Counter)) {
             if (siteMode === "home") homeScrollY = window.scrollY;
             focusStageHost.appendChild(stage);
           } else {
+            deactivateTuiStage();
             setDrawer(false);
             homeStageHost.appendChild(stage);
           }
@@ -4139,6 +4454,11 @@ fn counter_panel(counter: model!(Counter)) {
             : `${stageName.textContent} — mirui`;
           if (next === "home" && restoreScroll) {
             window.scrollTo({ top: homeScrollY, behavior: "instant" });
+          }
+          syncModeSwitchControl();
+          if (next === "focus" && activeDemo?.isTui) {
+            activateTuiStage(activeSlug);
+            return;
           }
           requestAnimationFrame(() => {
             adoptPortraitOrientation();
@@ -4979,6 +5299,11 @@ fn counter_panel(counter: model!(Counter)) {
         let playCategory = playFilters[0].dataset.filter;
 
         function demoSizeLabel(demo) {
+          if (demo.isTui) {
+            const cols = demo.preferredWidth ?? demo.minWidth ?? 100;
+            const rows = demo.preferredHeight ?? demo.minHeight ?? 30;
+            return `${cols} × ${rows} ${window.miruiLanguage.t("tui.cells")}`;
+          }
           const fixed = demo.minWidth !== null && demo.minHeight !== null
             && demo.minWidth === demo.maxWidth && demo.minHeight === demo.maxHeight;
           if (fixed) return `${demo.minWidth} × ${demo.minHeight}`;
@@ -5050,6 +5375,7 @@ fn counter_panel(counter: model!(Counter)) {
             const card = document.createElement("article");
             card.className = "catalog-card";
             card.dataset.search = `${demo.label} ${demo.slug} ${demo.category}`.toLowerCase();
+            if (demo.isTui) card.dataset.tui = "true";
             card.dataset.fixedSquare = String(
               demo.minWidth !== null && demo.minWidth === demo.maxWidth
                 && demo.minHeight !== null && demo.minHeight === demo.maxHeight
@@ -5743,6 +6069,8 @@ fn counter_panel(counter: model!(Counter)) {
           applyCanvasSize(currentSize || resolveCanvasSize());
           syncAudioControl();
           syncSimulationControl();
+          syncModeSwitchControl();
+          updateTuiTelemetry(true);
           renderSource();
           applyTheme(isDark(), false);
           for (const count of document.querySelectorAll(".catalog-group-head [data-count]")) {
@@ -5773,5 +6101,6 @@ fn counter_panel(counter: model!(Counter)) {
       });
     </script>
     <script type="module" src="/live-studio/live-studio.js"></script>
+    <script type="module" src="/tui-terminal/tui-terminal.js"></script>
   </body>
 </html>
