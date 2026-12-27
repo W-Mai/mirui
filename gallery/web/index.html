@@ -2271,7 +2271,7 @@ fn counter_panel(counter: model!(Counter)) {
                       <button class="tui-seg-btn" type="button" data-tui-size="80x24" aria-pressed="false">80×24</button>
                       <button class="tui-seg-btn" type="button" data-tui-size="100x30" aria-pressed="true">100×30</button>
                       <button class="tui-seg-btn" type="button" data-tui-size="120x36" aria-pressed="false">120×36</button>
-                      <button class="tui-seg-btn" type="button" data-tui-size="fit" aria-pressed="false" data-i18n="tui.fit">Fit</button>
+                      <button class="tui-seg-btn" type="button" data-tui-size="fit" aria-pressed="false" data-i18n="tui.fit" data-i18n-label="tui.fitHint" title="Fill the stage and follow browser window size">Fit</button>
                     </div>
                     <div class="tui-control-group" role="group" aria-label="Color depth">
                       <span class="tui-control-label" data-i18n="tui.color">Color</span>
@@ -2416,7 +2416,7 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.prompter": "Open prompter",
             "gallery.prompterCompact": "Prompter",
             "gallery.noSource": "No source available for",
-            "tui.grid": "Grid", "tui.fit": "Fit", "tui.color": "Color", "tui.mono": "Mono",
+            "tui.grid": "Grid", "tui.fit": "Fit", "tui.fitHint": "Fill the stage and follow browser window size", "tui.color": "Color", "tui.mono": "Mono",
             "tui.gfx": "Gfx", "tui.halfblock": "HalfBlock", "tui.braille": "Braille", "tui.off": "Off",
             "tui.idle": "0 B idle", "tui.cells": "cells", "tui.reset": "Reset terminal to 100 × 30",
             "tui.openTerminal": "Run in Terminal", "tui.openGui": "Run in GUI"
@@ -2486,7 +2486,7 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.prompter": "打开提词器",
             "gallery.prompterCompact": "提词器",
             "gallery.noSource": "没有可用源码：",
-            "tui.grid": "网格", "tui.fit": "自适应", "tui.color": "色彩", "tui.mono": "单色",
+            "tui.grid": "网格", "tui.fit": "铺满", "tui.fitHint": "铺满舞台并随浏览器窗口自动调整行列", "tui.color": "色彩", "tui.mono": "单色",
             "tui.gfx": "图形", "tui.halfblock": "半块", "tui.braille": "盲文", "tui.off": "关闭",
             "tui.idle": "0 B 空闲", "tui.cells": "格", "tui.reset": "重置终端为 100 × 30",
             "tui.openTerminal": "终端中运行", "tui.openGui": "切换 GUI"
@@ -3897,10 +3897,13 @@ fn counter_panel(counter: model!(Counter)) {
           const nextW = startW + (e.clientX - startX) * 2;
           const nextH = startH + (e.clientY - startY) * 2;
           if (tuiState.active && tuiState.term && tuiDragMetrics) {
-            const cellW = tuiDragMetrics.cellW > 1 ? tuiDragMetrics.cellW : 8;
-            const cellH = tuiDragMetrics.cellH > 1 ? tuiDragMetrics.cellH : 16;
-            const nextCols = Math.max(48, Math.min(180, Math.round((nextW - 24) / cellW)));
-            const nextRows = Math.max(16, Math.min(56, Math.round((nextH - 20) / cellH)));
+            const computeGrid = window.miruiTuiTerminal?.computeDragGridSize;
+            const { cols: nextCols, rows: nextRows } = typeof computeGrid === "function"
+              ? computeGrid(nextW, nextH, tuiDragMetrics.cellW, tuiDragMetrics.cellH)
+              : {
+                  cols: Math.max(48, Math.min(180, Math.round((nextW - 24) / (tuiDragMetrics.cellW > 1 ? tuiDragMetrics.cellW : 8)))),
+                  rows: Math.max(16, Math.min(56, Math.round((nextH - 20) / (tuiDragMetrics.cellH > 1 ? tuiDragMetrics.cellH : 16)))),
+                };
             if (tuiState.preset !== "custom") {
               tuiState.preset = "custom";
               syncTuiControlButtons();
@@ -4511,6 +4514,7 @@ fn counter_panel(counter: model!(Counter)) {
           demoContract = sizeContract(demo);
           adoptPortraitOrientation();
           applyCanvasSize(resolveCanvasSize());
+          try { wasmBindings.render_canvas_now(); } catch (_) {}
           applyStoredAudioPreference();
 
           loadSource(slug);
@@ -4608,8 +4612,9 @@ fn counter_panel(counter: model!(Counter)) {
 
         function openDemo(slug, push, sourceOpen = false, trigger = null) {
           const requestedSlug = slug || activeSlug;
+          if (!demosBySlug.has(requestedSlug)) return;
           const homeSlug = activeSlug;
-          const demoChanged = switchDemo(requestedSlug);
+          const demoChanged = requestedSlug !== activeSlug;
           const modeChanged = siteMode !== "focus";
           const fromHome = siteMode === "home";
           if (fromHome) {
@@ -4624,14 +4629,17 @@ fn counter_panel(counter: model!(Counter)) {
             }
           }
           runViewTransition(
-            () => applySiteMode("focus"),
+            () => {
+              switchDemo(requestedSlug);
+              applySiteMode("focus");
+            },
             { from: fromHome ? homeTransitionTarget : null },
           );
           if (push && (demoChanged || modeChanged || !location.search.includes("demo="))) {
             history.pushState(
-              { mode: "focus", demo: activeSlug, fromHome, scrollY: homeScrollY },
+              { mode: "focus", demo: requestedSlug, fromHome, scrollY: homeScrollY },
               "",
-              "?demo=" + encodeURIComponent(activeSlug),
+              "?demo=" + encodeURIComponent(requestedSlug),
             );
           }
           if (sourceOpen) requestAnimationFrame(() => setDrawer(true));

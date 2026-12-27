@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { applyFixedGridLayout, computeDragGridSize, pickFontSize } from '../tui-terminal/layout.js';
+import { applyFixedGridLayout, computeDragGridSize, computeFitGridSize, pickFontSize } from '../tui-terminal/layout.js';
 
 const INDEX_HTML = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -110,6 +110,9 @@ function buildLifecycleHarness({ initialMode = 'home', initialSlug = 'workbench'
     },
     switch_demo(slug) {
       calls.push({ op: 'switch_demo', slug });
+    },
+    render_canvas_now() {
+      calls.push({ op: 'render_canvas_now' });
     },
     tui_start(slug, cols, rows, dark, color, graphics) {
       wasmSessionSlug = null;
@@ -224,7 +227,11 @@ function buildLifecycleHarness({ initialMode = 'home', initialSlug = 'workbench'
     openHome: (push) => { calls.push({ op: 'openHome', push }); },
     setDrawer: () => {},
     homeOriginFor: () => stage,
-    runViewTransition: (update) => update(),
+    runViewTransition: (update) => {
+      calls.push({ op: 'viewTransition:start' });
+      update();
+      calls.push({ op: 'viewTransition:end' });
+    },
     applyTheme: () => {},
     setLoupe: () => {},
     updatePresetButtons: () => {},
@@ -311,7 +318,7 @@ function buildLifecycleHarness({ initialMode = 'home', initialSlug = 'workbench'
   };
 }
 
-describe('TUI fixed-grid layout (P2-1)', () => {
+describe('TUI grid layout calculations', () => {
   test('never calls term.resize when fixed cols/rows are unchanged across container resizes', () => {
     const resizeCalls = [];
     const term = {
@@ -338,6 +345,13 @@ describe('TUI fixed-grid layout (P2-1)', () => {
     expect(computeDragGridSize(824, 500, 8, 16)).toEqual({ cols: 100, rows: 30 });
     expect(computeDragGridSize(100, 100, 8, 16)).toEqual({ cols: 48, rows: 16 });
     expect(computeDragGridSize(4000, 2000, 8, 16)).toEqual({ cols: 180, rows: 56 });
+  });
+
+  test('computeFitGridSize fills available viewport pixels and clamps cleanly on shrink/grow', () => {
+    expect(computeFitGridSize(1280, 680, 8, 16)).toEqual({ cols: 160, rows: 42 });
+    expect(computeFitGridSize(640, 384, 8, 16)).toEqual({ cols: 80, rows: 24 });
+    expect(computeFitGridSize(200, 120, 8, 16)).toEqual({ cols: 48, rows: 16 });
+    expect(computeFitGridSize(4000, 2000, 8, 16)).toEqual({ cols: 220, rows: 72 });
   });
 });
 
@@ -371,7 +385,7 @@ describe('Homepage targets section & unified TUI stage markup', () => {
   });
 });
 
-describe('Web Gallery TUI session lifecycle (P1-1, P1-2, P2-2)', () => {
+describe('Web Gallery TUI session lifecycle', () => {
   test('focus-mode GUI -> TUI transition activates tui_start exactly once', () => {
     const h = buildLifecycleHarness({ initialMode: 'focus', initialSlug: 'workbench' });
     h.api.openDemo('tui_ops', true);
@@ -441,6 +455,25 @@ describe('Web Gallery TUI session lifecycle (P1-1, P1-2, P2-2)', () => {
     stepFn();
 
     expect(h.calls.some((c) => c.op === 'openHome')).toBe(true);
+  });
+
+  test('TUI -> GUI switch runs deactivateTuiStage and render_canvas_now inside runViewTransition', () => {
+    const h = buildLifecycleHarness({ initialMode: 'focus', initialSlug: 'tui_ops' });
+    h.api.applySiteMode('focus', false);
+    h.calls.length = 0;
+
+    h.api.openDemo('workbench', true);
+
+    const ops = h.calls.map((c) => c.op);
+    const vtStart = ops.indexOf('viewTransition:start');
+    const vtEnd = ops.indexOf('viewTransition:end');
+    const stopIdx = ops.indexOf('tui_stop');
+    const renderIdx = ops.indexOf('render_canvas_now');
+    expect(vtStart).toBeGreaterThanOrEqual(0);
+    expect(stopIdx).toBeGreaterThan(vtStart);
+    expect(stopIdx).toBeLessThan(vtEnd);
+    expect(renderIdx).toBeGreaterThan(stopIdx);
+    expect(renderIdx).toBeLessThan(vtEnd);
   });
 
   test('switching language refreshes TUI catalog card cell labels live', () => {

@@ -9,6 +9,26 @@ export function pickFontSize(cols, rows, availWidth, availHeight) {
 }
 
 /**
+ * Convert available terminal viewport inner pixels into clamped fit grid dimensions.
+ */
+export function computeFitGridSize(
+  availW,
+  availH,
+  cellW,
+  cellH,
+  { minCols = 48, maxCols = 220, minRows = 16, maxRows = 72 } = {},
+) {
+  const safeCellW = cellW > 1 ? cellW : 8.2;
+  const safeCellH = cellH > 1 ? cellH : 16;
+  const cols = Math.floor(availW / safeCellW);
+  const rows = Math.floor(availH / safeCellH);
+  return {
+    cols: Math.max(minCols, Math.min(maxCols, cols)),
+    rows: Math.max(minRows, Math.min(maxRows, rows)),
+  };
+}
+
+/**
  * Convert a dragged stage viewport pixel size into clamped terminal grid dimensions.
  */
 export function computeDragGridSize(

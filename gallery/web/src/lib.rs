@@ -348,6 +348,16 @@ pub fn set_canvas_logical_size(width: u16, height: u16) {
     });
 }
 
+/// Immediately advance and paint one frame on the active main GUI canvas so
+/// View Transitions (`TUI -> GUI` or `home -> focus`) capture the freshly
+/// rendered canvas instead of a stale or blank buffer.
+#[wasm_bindgen]
+pub fn render_canvas_now() {
+    let _ = with_active_app(|app| {
+        let _ = app.try_step();
+    });
+}
+
 fn with_active_app<R>(f: impl FnOnce(&mut WebApp) -> R) -> Option<R> {
     let cell = APP.with(|slot| slot.borrow().clone())?;
     let mut app = cell.borrow_mut();

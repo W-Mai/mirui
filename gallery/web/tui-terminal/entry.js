@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { applyFixedGridLayout } from './layout.js';
+import { applyFixedGridLayout, computeDragGridSize, computeFitGridSize } from './layout.js';
 
 const DARK_THEME = {
   background: '#131416',
@@ -149,16 +149,42 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     applyFixedGridLayout(term, nextCols, nextRows, hostWidth, hostHeight);
   }
 
+  function measureCell() {
+    const coreCell = term._core?._renderService?.dimensions?.css?.cell;
+    if (coreCell && coreCell.width > 1 && coreCell.height > 1) {
+      return { cellW: coreCell.width, cellH: coreCell.height };
+    }
+    const screen = hostElement.querySelector('.xterm-screen');
+    const fontSize = term.options.fontSize || 13.5;
+    const cellW = screen && term.cols > 0 && screen.clientWidth > 0
+      ? screen.clientWidth / term.cols
+      : fontSize * 0.605;
+    const cellH = screen && term.rows > 0 && screen.clientHeight > 0
+      ? screen.clientHeight / term.rows
+      : fontSize * 1.18;
+    return { cellW, cellH };
+  }
+
   function applyFitPreset() {
     const targetFont = window.innerWidth < 760 ? 11.5 : 13.5;
     if (term.options.fontSize !== targetFont) {
       term.options.fontSize = targetFont;
     }
     try {
+      const availW = hostElement.clientWidth;
+      const availH = hostElement.clientHeight;
+      if (availW > 32 && availH > 32) {
+        const { cellW, cellH } = measureCell();
+        const { cols: clampedCols, rows: clampedRows } = computeFitGridSize(availW, availH, cellW, cellH);
+        if (term.cols !== clampedCols || term.rows !== clampedRows) {
+          term.resize(clampedCols, clampedRows);
+        }
+        return;
+      }
       const dims = fitAddon.proposeDimensions();
       if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows)) {
-        const clampedCols = Math.max(60, Math.min(180, dims.cols));
-        const clampedRows = Math.max(18, Math.min(60, dims.rows));
+        const clampedCols = Math.max(48, Math.min(220, dims.cols));
+        const clampedRows = Math.max(16, Math.min(72, dims.rows));
         if (term.cols !== clampedCols || term.rows !== clampedRows) {
           term.resize(clampedCols, clampedRows);
         }
@@ -181,20 +207,26 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     }
   }
 
-  const resizeObserver = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(() => {
-        if (fitQueued) cancelAnimationFrame(fitQueued);
-        fitQueued = requestAnimationFrame(() => {
-          fitQueued = 0;
-          if (hostElement.offsetWidth > 0 && hostElement.offsetHeight > 0) {
-            layout();
-          }
-        });
-      })
-    : null;
-  if (resizeObserver && hostElement.parentElement) {
-    resizeObserver.observe(hostElement.parentElement);
+  function queueLayout() {
+    if (fitQueued) cancelAnimationFrame(fitQueued);
+    fitQueued = requestAnimationFrame(() => {
+      fitQueued = 0;
+      if (hostElement.offsetWidth > 0 && hostElement.offsetHeight > 0) {
+        layout();
+      }
+    });
   }
+
+  const resizeObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(queueLayout)
+    : null;
+  const stageHost = hostElement.closest('#focus-stage-host');
+  if (resizeObserver) {
+    resizeObserver.observe(hostElement);
+    if (hostElement.parentElement) resizeObserver.observe(hostElement.parentElement);
+    if (stageHost) resizeObserver.observe(stageHost);
+  }
+  window.addEventListener('resize', queueLayout);
 
   function resetSession() {
     term.reset();
@@ -220,6 +252,9 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     setPreset(nextPreset) {
       preset = nextPreset || '100x30';
       layout();
+      if (preset === 'fit') {
+        queueLayout();
+      }
     },
     setCustomSize(nextCols, nextRows) {
       preset = 'custom';
@@ -230,15 +265,7 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
       }
     },
     cellMetrics() {
-      const screen = hostElement.querySelector('.xterm-screen');
-      const fontSize = term.options.fontSize || 13.5;
-      const cellW = screen && term.cols > 0 && screen.clientWidth > 0
-        ? screen.clientWidth / term.cols
-        : fontSize * 0.605;
-      const cellH = screen && term.rows > 0 && screen.clientHeight > 0
-        ? screen.clientHeight / term.rows
-        : fontSize * 1.18;
-      return { cellW, cellH };
+      return measureCell();
     },
     relayout() {
       layout();
@@ -248,6 +275,7 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     },
     dispose() {
       if (fitQueued) cancelAnimationFrame(fitQueued);
+      window.removeEventListener('resize', queueLayout);
       resizeObserver?.disconnect();
       dataDisposable.dispose();
       resizeDisposable.dispose();
@@ -258,5 +286,6 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
 
 window.miruiTuiTerminal = {
   create: createMiruiTuiTerminal,
+  computeDragGridSize,
 };
 window.dispatchEvent(new CustomEvent('mirui-tui-terminal-ready'));
