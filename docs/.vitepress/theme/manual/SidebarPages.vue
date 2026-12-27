@@ -51,7 +51,7 @@ watch(
             <button
               v-if="entry.children"
               :aria-label="entry.title"
-              :aria-controls="'pages-' + entry.path"
+              :aria-controls="entry.panelId"
               :aria-expanded="expanded(entry.path)"
               @click="emit('toggle', entry.path)"
             >
@@ -69,7 +69,7 @@ watch(
           </div>
           <SidebarPages
             v-if="entry.children"
-            :id="'pages-' + entry.path"
+            :id="entry.panelId"
             :open="expanded(entry.path)"
             :entries="entry.children"
             :current="current"

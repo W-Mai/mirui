@@ -25,7 +25,8 @@ for (const locale of ['en', 'zh']) {
   });
 }
 
-test('folding a directory keeps its own page and the order of every descendant', () => {
+test('the sidebar preserves reading order and gives each directory a unique fragment-safe ID', () => {
+  const panels = new Set();
   for (const { pages } of handbook(false)) {
     const paths = [];
     const directories = pages.filter((page) => page.path.endsWith('/'));
@@ -39,6 +40,9 @@ test('folding a directory keeps its own page and the order of every descendant',
             .filter((path) => entry.path !== path && entry.path.startsWith(path)),
         );
         if (entry.path.endsWith('/')) {
+          expect(entry.panelId).toMatch(/^[a-z][a-z0-9-]+$/);
+          expect(panels.has(entry.panelId)).toBe(false);
+          panels.add(entry.panelId);
           expect(entry.children.length).toBeGreaterThan(0);
           visit(entry.children, [...parents, entry.path]);
         }

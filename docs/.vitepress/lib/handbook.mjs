@@ -217,6 +217,8 @@ export function sidebarEntries(pages) {
     const entry = { ...page, depth: ancestors.length - 1 };
     ancestors.at(-1).children.push(entry);
     if (page.path.endsWith('/')) {
+      // The version index also records these IDs as URL fragments.
+      entry.panelId = page.path.replaceAll('/', '-') + 'pages';
       entry.children = [];
       ancestors.push(entry);
     }
