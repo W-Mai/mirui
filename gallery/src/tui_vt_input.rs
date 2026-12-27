@@ -10,9 +10,20 @@ use mirui::input::event::input::{
 };
 use mirui::types::Fixed;
 
+/// End marker for xterm bracketed-paste mode (`CSI 201 ~`).
+/// All six bytes are pairwise distinct ASCII bytes, so matching across arbitrary
+/// chunk boundaries only requires tracking the current matched prefix length (`0..=5`).
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// Maximum bytes retained for a single bracketed-paste burst (64 KiB).
+/// Excess bytes are dropped while still scanning for `PASTE_END` so input never locks up.
+pub const MAX_PASTE_BYTES: usize = 64 * 1024;
+
 /// Stateful VT100 / SGR-1006 input parser retaining bracketed-paste and UTF-8 burst scratch.
 pub struct VtInputDecoder {
     in_paste: bool,
+    paste_end_matched: u8,
+    paste_trailing_cr: bool,
     paste_buf: String,
     text_buf: String,
 }
@@ -27,6 +38,8 @@ impl VtInputDecoder {
     pub fn new() -> Self {
         Self {
             in_paste: false,
+            paste_end_matched: 0,
+            paste_trailing_cr: false,
             paste_buf: String::with_capacity(256),
             text_buf: String::with_capacity(64),
         }
@@ -34,6 +47,8 @@ impl VtInputDecoder {
 
     pub fn reset(&mut self) {
         self.in_paste = false;
+        self.paste_end_matched = 0;
+        self.paste_trailing_cr = false;
         self.paste_buf.clear();
         self.text_buf.clear();
     }
@@ -47,24 +62,7 @@ impl VtInputDecoder {
 
         while i < bytes.len() {
             if self.in_paste {
-                if let Some(rel) = find_subslice(&bytes[i..], b"\x1b[201~") {
-                    if let Ok(chunk) = core::str::from_utf8(&bytes[i..i + rel]) {
-                        append_normalized_paste(&mut self.paste_buf, chunk);
-                    }
-                    self.in_paste = false;
-                    if !self.paste_buf.is_empty() {
-                        out.push_back(InputEvent::TextCommitted(TextCommitted::new(
-                            self.paste_buf.clone(),
-                        )));
-                        self.paste_buf.clear();
-                    }
-                    i += rel + 6;
-                } else {
-                    if let Ok(chunk) = core::str::from_utf8(&bytes[i..]) {
-                        append_normalized_paste(&mut self.paste_buf, chunk);
-                    }
-                    break;
-                }
+                i += self.consume_paste(&bytes[i..], out);
                 continue;
             }
 
@@ -81,17 +79,19 @@ impl VtInputDecoder {
                     continue;
                 }
                 let next = bytes[i + 1];
-                if next == b'[' {
-                    if let Some(consumed) = self.decode_csi(&bytes[i + 2..], out) {
-                        i += 2 + consumed;
-                        continue;
-                    }
-                } else if next == b'O' && i + 2 < bytes.len() {
+                if next == b'[' && i + 2 < bytes.len() {
+                    let consumed = self.decode_csi(&bytes[i + 2..], out);
+                    i += 2 + consumed;
+                    continue;
+                } else if next == b'O'
+                    && i + 2 < bytes.len()
+                    && (0x40..=0x7e).contains(&bytes[i + 2])
+                {
                     if let Some(ev) = decode_ss3(bytes[i + 2]) {
                         out.push_back(ev);
-                        i += 3;
-                        continue;
                     }
+                    i += 3;
+                    continue;
                 } else if next == 0x1b {
                     out.push_back(key_press(
                         KEY_ESCAPE,
@@ -158,59 +158,134 @@ impl VtInputDecoder {
         }
     }
 
-    fn decode_csi(&mut self, tail: &[u8], out: &mut VecDeque<InputEvent>) -> Option<usize> {
-        if tail.is_empty() {
-            return None;
-        }
+    fn consume_paste(&mut self, slice: &[u8], out: &mut VecDeque<InputEvent>) -> usize {
+        let mut pos = 0;
+        while pos < slice.len() {
+            if self.paste_end_matched > 0 {
+                let matched = usize::from(self.paste_end_matched);
+                if slice[pos] == PASTE_END[matched] {
+                    self.paste_end_matched += 1;
+                    pos += 1;
+                    if usize::from(self.paste_end_matched) == PASTE_END.len() {
+                        self.in_paste = false;
+                        self.paste_end_matched = 0;
+                        self.paste_trailing_cr = false;
+                        if !self.paste_buf.is_empty() {
+                            let text = core::mem::take(&mut self.paste_buf);
+                            out.push_back(InputEvent::TextCommitted(TextCommitted::new(text)));
+                        }
+                        return pos;
+                    }
+                    continue;
+                }
+                // Mismatch: emit the previously held ASCII prefix of `PASTE_END` as literal paste.
+                if let Ok(prefix) = core::str::from_utf8(&PASTE_END[..matched]) {
+                    self.append_paste_str(prefix);
+                }
+                self.paste_end_matched = 0;
+            }
 
+            let start = pos;
+            while pos < slice.len() && slice[pos] != 0x1b {
+                pos += 1;
+            }
+            if pos > start
+                && let Ok(chunk) = core::str::from_utf8(&slice[start..pos])
+            {
+                self.append_paste_str(chunk);
+            }
+            if pos < slice.len() && slice[pos] == 0x1b {
+                self.paste_end_matched = 1;
+                pos += 1;
+            }
+        }
+        pos
+    }
+
+    fn append_paste_str(&mut self, raw: &str) {
+        for c in raw.chars() {
+            if c == '\n' && self.paste_trailing_cr {
+                self.paste_trailing_cr = false;
+                continue;
+            }
+            self.paste_trailing_cr = false;
+            if c == '\r' {
+                self.paste_trailing_cr = true;
+                if self.paste_buf.len() < MAX_PASTE_BYTES {
+                    self.paste_buf.push('\n');
+                }
+            } else if self.paste_buf.len().saturating_add(c.len_utf8()) <= MAX_PASTE_BYTES {
+                self.paste_buf.push(c);
+            }
+        }
+    }
+
+    fn decode_csi(&mut self, tail: &[u8], out: &mut VecDeque<InputEvent>) -> usize {
         if tail.starts_with(b"200~") {
             self.in_paste = true;
+            self.paste_end_matched = 0;
+            self.paste_trailing_cr = false;
             self.paste_buf.clear();
-            return Some(4);
+            return 4;
         }
 
         if tail[0] == b'I' {
             out.push_back(InputEvent::HostFocus { focused: true });
-            return Some(1);
+            return 1;
         }
         if tail[0] == b'O' {
             out.push_back(InputEvent::HostFocus { focused: false });
-            return Some(1);
+            return 1;
         }
 
         if tail[0] == b'<' {
             let mut end = 1;
-            while end < tail.len() && tail[end] != b'M' && tail[end] != b'm' {
+            while end < tail.len() && end <= 64 && (tail[end].is_ascii_digit() || tail[end] == b';')
+            {
                 end += 1;
             }
-            if end >= tail.len() {
-                return None;
-            }
-            let pressed = tail[end] == b'M';
-            if let Ok(params) = core::str::from_utf8(&tail[1..end]) {
-                let mut parts = params.split(';');
-                if let (Some(cb), Some(cx), Some(cy)) = (
-                    parts.next().and_then(|s| s.parse::<u16>().ok()),
-                    parts.next().and_then(|s| s.parse::<u16>().ok()),
-                    parts.next().and_then(|s| s.parse::<u16>().ok()),
-                ) {
-                    let x = Fixed::from_int(i32::from(cx.saturating_sub(1)));
-                    let y = Fixed::from_int(i32::from(cy.saturating_sub(1)));
-                    push_sgr_mouse(cb, pressed, x, y, out);
+            if end < tail.len() && (tail[end] == b'M' || tail[end] == b'm') {
+                let pressed = tail[end] == b'M';
+                if let Ok(params) = core::str::from_utf8(&tail[1..end]) {
+                    let mut parts = params.split(';');
+                    if let (Some(cb), Some(cx), Some(cy), None) = (
+                        parts.next().and_then(|s| s.parse::<u16>().ok()),
+                        parts.next().and_then(|s| s.parse::<u16>().ok()),
+                        parts.next().and_then(|s| s.parse::<u16>().ok()),
+                        parts.next(),
+                    ) {
+                        let x = Fixed::from_int(i32::from(cx.saturating_sub(1)));
+                        let y = Fixed::from_int(i32::from(cy.saturating_sub(1)));
+                        push_sgr_mouse(cb, pressed, x, y, out);
+                    }
                 }
+                return end + 1;
             }
-            return Some(end + 1);
+            // Malformed or truncated SGR-1006: stop cleanly at optional single ECMA-48 final
+            // byte instead of scanning across unrelated subsequent text.
+            if end < tail.len() && (0x40..=0x7e).contains(&tail[end]) {
+                return end + 1;
+            }
+            return end;
         }
 
+        // Standard ECMA-48 CSI grammar: parameter bytes (0x30..=0x3F),
+        // intermediate bytes (0x20..=0x2F), then one final byte (0x40..=0x7E).
         let mut idx = 0;
-        while idx < tail.len() && !(0x40..=0x7e).contains(&tail[idx]) {
+        while idx < tail.len() && idx < 64 && (0x30..=0x3f).contains(&tail[idx]) {
             idx += 1;
         }
-        if idx >= tail.len() {
-            return None;
+        let param_end = idx;
+        while idx < tail.len() && idx < 72 && (0x20..=0x2f).contains(&tail[idx]) {
+            idx += 1;
+        }
+        if idx >= tail.len() || !(0x40..=0x7e).contains(&tail[idx]) {
+            // Unterminated or malformed CSI: consume only the invalid prefix so we neither emit
+            // bogus Escape + literal parameter text nor swallow any following valid sequence.
+            return idx;
         }
         let final_byte = tail[idx];
-        let params_str = core::str::from_utf8(&tail[..idx]).unwrap_or("");
+        let params_str = core::str::from_utf8(&tail[..param_end]).unwrap_or("");
         let mut p1: u16 = 0;
         let mut p2: u16 = 0;
         let mut parts = params_str.split(';');
@@ -276,7 +351,7 @@ impl VtInputDecoder {
         if let Some(event) = ev {
             out.push_back(event);
         }
-        Some(idx + 1)
+        idx + 1
     }
 }
 
@@ -360,6 +435,7 @@ fn decode_ss3(byte: u8) -> Option<InputEvent> {
         b'D' => key_press(KEY_LEFT, Some(PhysicalKey::ArrowLeft), mods),
         b'H' => key_press(KEY_HOME, Some(PhysicalKey::Home), mods),
         b'F' => key_press(KEY_END, Some(PhysicalKey::End), mods),
+        b'M' => key_press(KEY_RETURN, Some(PhysicalKey::NumpadEnter), mods),
         b'P' => key_press(KEY_UNKNOWN, Some(PhysicalKey::F1), mods),
         b'Q' => key_press(KEY_UNKNOWN, Some(PhysicalKey::F2), mods),
         b'R' => key_press(KEY_UNKNOWN, Some(PhysicalKey::F3), mods),
@@ -492,27 +568,6 @@ fn ascii_static_str(byte: u8) -> &'static str {
 `abcdefghijklmnopqrstuvwxyz{|}~\x7f";
     let idx = usize::from(byte & 0x7f);
     &TABLE[idx..idx + 1]
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn append_normalized_paste(out: &mut String, raw: &str) {
-    let mut chars = raw.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            out.push('\n');
-        } else {
-            out.push(c);
-        }
-    }
 }
 
 #[cfg(test)]

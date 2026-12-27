@@ -531,6 +531,22 @@ impl fmt::Display for TabLabelDisplay {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ExplorerCountDisplay {
+    pub(super) dirty: usize,
+    pub(super) total: usize,
+}
+
+impl fmt::Display for ExplorerCountDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.dirty > 0 {
+            write!(f, "{} mod", self.dirty)
+        } else {
+            write!(f, "{} rs", self.total)
+        }
+    }
+}
+
 // Marker components for zero-World typed queries inside `#[crate::event]` callbacks.
 #[crate::component]
 pub(super) struct ExplorerTreeMarker;

@@ -441,6 +441,7 @@ pub(crate) fn editor_completion_key(
 }
 
 #[crate::event]
-pub(crate) fn quit_app(commands: commands!()) {
+pub(crate) fn quit_app(state: model!(WorkbenchState), commands: commands!()) {
+    state.close_modal();
     commands.request_exit();
 }

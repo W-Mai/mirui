@@ -1,10 +1,13 @@
 #[cfg(feature = "tui")]
 mod tui_tests {
     use super::super::setup_app;
-    use crate::app::App;
+    use crate::app::{App, StepOutcome};
     use crate::ecs::MonoClock;
-    use crate::input::event::input::{InputEvent, KeyModifiers, PhysicalKey};
+    use crate::input::event::input::{
+        InputEvent, KeyModifiers, PhysicalKey, PointerButton, PointerKind,
+    };
     use crate::surface::{MemoryTuiSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
+    use crate::types::Fixed;
     use crate::ui::Theme;
 
     fn mount_tui_workbench(
@@ -90,5 +93,69 @@ mod tui_tests {
             modal.contains("Command Palette"),
             "pressing p must open Command Palette modal: {modal}"
         );
+
+        let find_cell = |screen: &str, needle: &str| {
+            screen
+                .lines()
+                .enumerate()
+                .filter_map(|(row, line)| {
+                    let byte_col = line.rfind(needle)?;
+                    let char_col = line[..byte_col].chars().count();
+                    Some((char_col + 1, row))
+                })
+                .last()
+                .unwrap_or_else(|| panic!("expected `{needle}` in rendered TUI screen:\n{screen}"))
+        };
+
+        // Clicking Close dismisses the Command Palette modal while keeping the app running.
+        let close_pos = find_cell(&modal, "Close");
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 1,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(close_pos.0 as i32),
+            y: Fixed::from_int(close_pos.1 as i32),
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 1,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(close_pos.0 as i32),
+            y: Fixed::from_int(close_pos.1 as i32),
+        });
+        assert_ne!(app.try_step().unwrap(), StepOutcome::Quit);
+        let after_close = app.backend.to_plain_text();
+        assert!(
+            !after_close.contains("FocusScope::modal")
+                && after_close.contains("Closed Command Palette"),
+            "Close button at {close_pos:?} must dismiss Command Palette modal cleanly.\nafter:\n{after_close}"
+        );
+
+        // Reopen modal and click Quit -> cleanly emits StepOutcome::Quit for native and web hosts.
+        app.send_input(InputEvent::Key {
+            code: u32::from('p'),
+            physical: Some(PhysicalKey::KeyP),
+            pressed: true,
+            modifiers: Some(KeyModifiers::default()),
+            repeat: Some(false),
+        });
+        app.try_step().unwrap();
+        let modal2 = app.backend.to_plain_text();
+        let quit_pos = find_cell(&modal2, "Quit");
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 1,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(quit_pos.0 as i32),
+            y: Fixed::from_int(quit_pos.1 as i32),
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 1,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(quit_pos.0 as i32),
+            y: Fixed::from_int(quit_pos.1 as i32),
+        });
+        assert_eq!(app.try_step().unwrap(), StepOutcome::Quit);
     }
 }

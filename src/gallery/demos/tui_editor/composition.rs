@@ -428,13 +428,12 @@ pub(super) fn studio_view(
                         Text (
                             text: ${
                                 let _ = state.tab_rev();
-                                let dirty = state.dirty_file_count();
-                                if dirty > 0 {
-                                    alloc::format!("{dirty} mod")
-                                } else {
-                                    alloc::format!("{} rs", FILES.len())
+                                super::data::ExplorerCountDisplay {
+                                    dirty: state.dirty_file_count(),
+                                    total: FILES.len(),
                                 }
                             },
+                            capacity: 12,
                             shrink: 0,
                             paragraph: LABEL_END,
                             text_color: ${

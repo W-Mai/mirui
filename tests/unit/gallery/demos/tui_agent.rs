@@ -327,9 +327,20 @@ mod tui_tests {
             "post-stream idle render must emit 0 B ANSI diff"
         );
 
-        // 5. Clicking Clear resets the transcript cleanly.
+        // 5. Clicking Clear resets both the transcript and any unsent composer draft cleanly.
+        assert!(focus_entity(&mut app.world, composer));
+        app.send_input(InputEvent::TextCommitted(TextCommitted::new(
+            "unsent draft",
+        )));
+        app.try_step().unwrap();
+        assert!(!app.world.get::<TextEditing>(composer).unwrap().is_empty());
+
         click_entity(&mut app, "agent_btn_clear");
         app.try_step().unwrap();
+        assert!(
+            app.world.get::<TextEditing>(composer).unwrap().is_empty(),
+            "Clear button must clear unsent composer draft just like Ctrl+L"
+        );
         assert!(
             app.backend.to_plain_text().contains("Session cleared."),
             "Clear button must reset transcript to welcome state"

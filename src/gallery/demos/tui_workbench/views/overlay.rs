@@ -219,7 +219,7 @@ pub(crate) fn command_palette_overlay(
                             ] on Tap { state.close_modal(); }
                             Button ("Quit") [
                                 Focusable,
-                            ] on Tap(quit_app::callback())
+                            ] on Tap(quit_app::callback(state.clone()))
                         }
                     }
                 }

@@ -176,10 +176,20 @@ pub(super) fn on_composer_submit(
 pub(super) fn on_quick_slash_action(
     action: SlashAction,
     state: model!(AgentState),
+    editors: query!(mut TextEditing; with ComposerInputMarker;),
     scrolls: query!(Entity; with TranscriptScrollMarker;),
     commands: commands!(),
 ) {
     state.run_slash_action(action);
+    if matches!(action, SlashAction::Clear) {
+        for mut editing in editors {
+            let _ = editing.set_text("");
+        }
+        for entity in scrolls {
+            commands.scroll_to(entity, ScrollOffset::default());
+        }
+        return;
+    }
     for entity in scrolls {
         commands.scroll_to(
             entity,
