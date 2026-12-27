@@ -1877,3 +1877,41 @@ fn tui_transparent_bg_and_monochrome_light_theme_work_end_to_end() {
         "Contrasting Primary fill on Light theme must emit SGR 7 reverse under Monochrome: {light_ansi:?}"
     );
 }
+
+#[test]
+fn tui_memory_surface_set_color_switches_quantization_at_runtime() {
+    let surface = MemoryTuiSurface::builder(24, 4)
+        .color(TuiColor::TrueColor)
+        .build();
+    let mut app = App::builder(surface).theme(Theme::dark()).build();
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            View (bg_color: ColorToken::Primary, width: 12, height: 1) {
+                Text ("Accent", text_color: ColorToken::OnPrimary)
+            }
+        }
+    });
+    app.render().unwrap();
+    let truecolor = String::from_utf8_lossy(app.backend.last_ansi_frame()).into_owned();
+    assert!(
+        truecolor.contains("48;2;"),
+        "TrueColor must emit 24-bit RGB SGR: {truecolor:?}"
+    );
+
+    app.backend.set_color(TuiColor::Ansi256);
+    app.render().unwrap();
+    let ansi256 = String::from_utf8_lossy(app.backend.last_ansi_frame()).into_owned();
+    assert!(
+        ansi256.contains("48;5;") && !ansi256.contains("48;2;"),
+        "Ansi256 runtime switch must emit 256-colour SGR without 24-bit RGB: {ansi256:?}"
+    );
+
+    app.backend.set_color(TuiColor::Monochrome);
+    app.render().unwrap();
+    let mono = String::from_utf8_lossy(app.backend.last_ansi_frame()).into_owned();
+    assert!(
+        !mono.contains("38;") && !mono.contains("48;"),
+        "Monochrome runtime switch must omit colour SGR escapes: {mono:?}"
+    );
+}

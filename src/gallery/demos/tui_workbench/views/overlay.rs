@@ -1,21 +1,23 @@
 //! `AppLayer::Top` caret-anchored Autocomplete / LSP Hover `Popover` and modal Command Palette.
 
-use mirui::input::event::focus::{FocusScope, Focusable, InitialFocus};
-use mirui::prelude::*;
-use mirui::ui::layout::{AlignItems, JustifyContent};
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::{ParagraphStyle, TextDocument};
+use alloc::format;
 
-use crate::data::MAX_COMPLETIONS;
-use crate::events::{accept_completion_at, modal_cycle_theme, modal_toggle_caret, quit_app};
-use crate::state::WorkbenchState;
+use crate::input::event::focus::{FocusScope, Focusable, InitialFocus};
+use crate::prelude::*;
+use crate::ui::layout::{AlignItems, JustifyContent};
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::{ParagraphStyle, TextDocument};
 
-#[compose]
+use super::super::data::MAX_COMPLETIONS;
+use super::super::events::{accept_completion_at, modal_cycle_theme, modal_toggle_caret, quit_app};
+use super::super::state::WorkbenchState;
+
+#[crate::compose]
 pub(crate) fn command_palette_overlay(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
 ) {
-    ui! {
+    crate::ui! {
         Stack (grow: Fixed::ONE) {
             if ${ state.completion_open() } {
                 Column (
@@ -150,7 +152,7 @@ pub(crate) fn command_palette_overlay(
                 Column (
                     grow: Fixed::ONE,
                     padding: 4,
-                    bg_color: mirui::types::Color::rgba(0, 0, 0, 150),
+                    bg_color: ColorToken::Shadow,
                     justify: JustifyContent::Center,
                     align: AlignItems::Center
                 ) {

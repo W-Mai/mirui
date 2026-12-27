@@ -13,6 +13,7 @@ web-canvas = [
     "pixel-flight",
     "flux-run",
     "continuum",
+    "mirui/tui",
     "mirui/web-canvas",
     "mirui/web-audio",
     "dep:wasm-bindgen",
@@ -23,7 +24,7 @@ linux-drm = ["mirui/linux-drm"]
 crossterm = ["mirui/crossterm"]
 perf = ["mirui/perf"]
 persistence = ["mirui/persistence"]
-snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum", "mirvm"]
+snapshot = ["mirui/std", "mirui/tui", "persistence", "pixel-flight", "flux-run", "continuum", "mirvm"]
 mirvm = ["dep:mirvm", "dep:mircc"]
 pixel-flight = ["dep:mirui-pixel-flight"]
 flux-run = ["dep:mirui-flux-run"]

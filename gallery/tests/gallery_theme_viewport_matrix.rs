@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use gallery::{DEMOS, setup_demo};
 use mirui::app::App;
 use mirui::core::reactive::Signal;
-use mirui::surface::FramebufferAccess;
+use mirui::surface::{FramebufferAccess, TuiSurfaceBuilder};
 use mirui::ui::Theme;
 
 #[derive(Clone, Copy)]
@@ -192,6 +192,74 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
         }};
     }
 
+    macro_rules! tui_responsive {
+        ($module:ident) => {{
+            covered.insert(stringify!($module));
+            for (cols, rows) in [(80, 24), (100, 30), (120, 36)] {
+                let mut hashes = [0u64; 2];
+                for (slot, theme) in [Theme::light(), Theme::dark()].into_iter().enumerate() {
+                    let surface = mirui::surface::MemoryTuiSurface::builder(cols, rows)
+                        .color(mirui::surface::TuiColor::TrueColor)
+                        .graphics(mirui::surface::TuiGraphics::HalfBlock)
+                        .build();
+                    let mut app = gallery::demo_app(stringify!($module), surface);
+                    app.add_resource(mirui::ecs::MonoClock::manual(100_000_000));
+                    let root =
+                        setup_demo(stringify!($module), &mut app).expect("registered TUI demo");
+                    app.set_root(root);
+                    let id = gallery::appearance_theme_id(app.theme().id().as_str(), slot == 1)
+                        .unwrap_or(if slot == 1 { "dark" } else { "light" });
+                    let _ = theme;
+                    app.set_theme(id).unwrap();
+                    app.prepare_text_layout().unwrap();
+                    app.try_step().unwrap();
+                    let ansi = app.backend.ansi_output();
+                    assert!(
+                        !ansi.is_empty(),
+                        "{} produced empty ANSI at {cols}x{rows}",
+                        stringify!($module),
+                    );
+                    let grid = app.backend.grid();
+                    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+                    let mut colour_bins = [false; 4096];
+                    for r in 0..rows {
+                        for c in 0..cols {
+                            if let Some(cell) = grid.get(c, r) {
+                                for byte in cell.symbol().as_bytes() {
+                                    hash ^= u64::from(*byte);
+                                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                                }
+                                for col_px in [cell.fg(), cell.bg()] {
+                                    for byte in [col_px.r, col_px.g, col_px.b] {
+                                        hash ^= u64::from(byte);
+                                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                                    }
+                                    let idx = (usize::from(col_px.r >> 4) << 8)
+                                        | (usize::from(col_px.g >> 4) << 4)
+                                        | usize::from(col_px.b >> 4);
+                                    colour_bins[idx] = true;
+                                }
+                            }
+                        }
+                    }
+                    let colours = colour_bins.into_iter().filter(|p| *p).count();
+                    assert!(
+                        colours >= 3,
+                        "{} TUI collapsed to {colours} colours at {cols}x{rows}",
+                        stringify!($module),
+                    );
+                    hashes[slot] = hash;
+                }
+                assert_ne!(
+                    hashes[0],
+                    hashes[1],
+                    "{} TUI produced identical light and dark frames at {cols}x{rows}",
+                    stringify!($module),
+                );
+            }
+        }};
+    }
+
     responsive!(orbit_console);
     responsive!(iris);
     responsive!(layout_lab);
@@ -282,6 +350,10 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     responsive!(widgets);
     compact!(widgets_compact);
     responsive!(workbench, [(320, 568), (480, 320), (680, 440), (1024, 640)]);
+    tui_responsive!(tui_workbench);
+    tui_responsive!(tui_ops);
+    tui_responsive!(tui_agent);
+    tui_responsive!(tui_editor);
     responsive!(builder_form);
 
     assert_eq!(covered, DEMOS.iter().map(|demo| demo.slug).collect());

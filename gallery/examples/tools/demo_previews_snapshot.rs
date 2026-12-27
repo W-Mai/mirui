@@ -1,4 +1,5 @@
 mod snapshot_render;
+mod tui_preview;
 
 use std::cell::Cell;
 use std::env;
@@ -479,6 +480,48 @@ fn main() {
 
     for demo in gallery::DEMOS {
         if selected.as_ref().is_some_and(|slug| slug != demo.slug) {
+            continue;
+        }
+        if demo.category == "TUI" {
+            let (dark, follows_host) = tui_preview::capture_tui_preview(demo.slug, true);
+            let light = if follows_host {
+                tui_preview::capture_tui_preview(demo.slug, false).0
+            } else {
+                dark.clone()
+            };
+            if site {
+                let name = format!("{}.webp", demo.slug);
+                write_webp(
+                    &output.join("dark").join(&name),
+                    tui_preview::TUI_PREVIEW_PX,
+                    &dark,
+                );
+                write_webp(
+                    &output.join("light").join(&name),
+                    tui_preview::TUI_PREVIEW_PX,
+                    &light,
+                );
+            } else {
+                let path = output.join(format!("{}.png", demo.slug));
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent).expect("create snapshot directory");
+                }
+                let file =
+                    std::io::BufWriter::new(std::fs::File::create(&path).expect("create TUI png"));
+                let mut encoder = png::Encoder::new(
+                    file,
+                    u32::from(tui_preview::TUI_PREVIEW_PX.0),
+                    u32::from(tui_preview::TUI_PREVIEW_PX.1),
+                );
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .expect("write PNG header")
+                    .write_image_data(&dark)
+                    .expect("write PNG pixels");
+                println!("wrote {}", path.display());
+            }
             continue;
         }
         let viewport = if let Ok(value) = env::var("DEMO_VIEWPORT") {

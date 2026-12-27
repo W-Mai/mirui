@@ -1,18 +1,20 @@
 //! Tab 1: Live telemetry waveform, per-core load bars, donut gauges, and interactive controls.
 
-use mirui::input::event::focus::Focusable;
-use mirui::prelude::*;
-use mirui::ui::layout::{AlignItems, JustifyContent};
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::CanvasFit;
+use alloc::format;
 
-use crate::charts::{ChartKind, ChartStage};
-use crate::events::cycle_theme;
-use crate::state::WorkbenchState;
+use crate::input::event::focus::Focusable;
+use crate::prelude::*;
+use crate::ui::layout::{AlignItems, JustifyContent};
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::CanvasFit;
 
-#[compose]
+use super::super::charts::{ChartKind, ChartStage};
+use super::super::events::cycle_theme;
+use super::super::state::WorkbenchState;
+
+#[crate::compose]
 fn core_bar_row(state: model!(WorkbenchState), idx: usize, fill: ColorToken) -> Entity {
-    ui! {
+    crate::ui! {
         Row (gap: 1, align: AlignItems::Center) {
             Text (format!("C{idx}"), width: 2, text_color: ColorToken::OnSurfaceVariant)
             ProgressBar (
@@ -31,9 +33,9 @@ fn core_bar_row(state: model!(WorkbenchState), idx: usize, fill: ColorToken) -> 
     }
 }
 
-#[compose]
+#[crate::compose]
 pub(crate) fn telemetry_tab(state: model!(WorkbenchState)) -> Entity {
-    ui! {
+    crate::ui! {
         Row (grow: Fixed::ONE, gap: 1) {
             // Left Column: Live Multi-Series Waveform + Per-Core Load + Latency Histogram.
             Column (grow: Fixed::ONE, gap: 1) {
@@ -184,7 +186,7 @@ pub(crate) fn telemetry_tab(state: model!(WorkbenchState)) -> Entity {
                         ) [
                             Focusable,
                         ] on Toggled { state.set_live_stream(event.now); }
-                        Text ("Live", text_color: ColorToken::OnSurface)
+                        Text ("Stream", text_color: ColorToken::OnSurface)
                         Checkbox (
                             checked: ${ state.show_grid() },
                             frame: (3, 1),

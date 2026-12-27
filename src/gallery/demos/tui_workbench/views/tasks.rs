@@ -1,22 +1,24 @@
 //! Tab 3: Sortable services `Table`, reactive checklist, and scrollable live event log inside `SplitPane`.
 
-use std::borrow::Cow;
+use alloc::format;
 
-use mirui::core::model::ModelHandle;
-use mirui::input::event::focus::Focusable;
-use mirui::prelude::*;
-use mirui::ui::layout::{AlignItems, JustifyContent};
-use mirui::ui::text_input::TextInputCaret;
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::{ListItem, ParagraphStyle, TabKey, TextAlign, TextDocument, TextEditing};
+use alloc::borrow::Cow;
 
-use crate::data::{DEMO_SERVICES, SERVICE_COLUMNS};
-use crate::events::{TaskInput, add_task_from_input};
-use crate::state::{LogEntry, TaskItem, WorkbenchState};
+use crate::core::model::ModelHandle;
+use crate::input::event::focus::Focusable;
+use crate::prelude::*;
+use crate::ui::layout::{AlignItems, JustifyContent};
+use crate::ui::text_input::TextInputCaret;
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::{ListItem, ParagraphStyle, TabKey, TextAlign, TextDocument, TextEditing};
 
-#[compose]
+use super::super::data::{DEMO_SERVICES, SERVICE_COLUMNS};
+use super::super::events::{TaskInput, add_task_from_input};
+use super::super::state::{LogEntry, TaskItem, WorkbenchState};
+
+#[crate::compose]
 fn service_grid_row(item: model!(ListItem), state: model!(WorkbenchState)) -> Entity {
-    ui! {
+    crate::ui! {
         Row (
             height: 1,
             bg_color: ${ if item.is_active() { ColorToken::SurfaceVariant } else { ColorToken::Surface } }
@@ -60,17 +62,17 @@ fn service_grid_row(item: model!(ListItem), state: model!(WorkbenchState)) -> En
     }
 }
 
-#[event]
+#[crate::event]
 fn make_service_grid_row(state: model!(WorkbenchState), event: event!(CreateRow)) -> Entity {
-    ui! {
+    crate::ui! {
         service_grid_row (event.item.clone(), state.clone())
     }
 }
 
-#[compose]
+#[crate::compose]
 fn task_row(item: model!(TaskItem)) -> Entity {
     let title = item.read(|t| t.title.clone());
-    ui! {
+    crate::ui! {
         Row (gap: 1, align: AlignItems::Center) {
             Checkbox (
                 checked: ${ item.done() },
@@ -93,7 +95,7 @@ fn task_row(item: model!(TaskItem)) -> Entity {
     }
 }
 
-#[compose]
+#[crate::compose]
 fn log_row(entry: model!(LogEntry)) -> Entity {
     let (seq, tag, message) = entry.read(|e| (e.seq, e.tag.clone(), e.message.clone()));
     let tag_color = match tag.as_str() {
@@ -102,7 +104,7 @@ fn log_row(entry: model!(LogEntry)) -> Entity {
         "TASK" | "BOOT" => ColorToken::Success,
         _ => ColorToken::Secondary,
     };
-    ui! {
+    crate::ui! {
         Row (gap: 1) {
             Text (format!("#{seq:02}"), width: 3, text_color: ColorToken::OnSurfaceVariant)
             Text (format!("{tag:<6}"), width: 6, text_color: tag_color)
@@ -111,7 +113,7 @@ fn log_row(entry: model!(LogEntry)) -> Entity {
     }
 }
 
-#[compose]
+#[crate::compose]
 pub(crate) fn tasks_logs_tab(
     state: model!(WorkbenchState),
     task_doc: model!(TextDocument),
@@ -121,7 +123,7 @@ pub(crate) fn tasks_logs_tab(
         .expect("initial task draft")
         .with_tab_key(TabKey::Focus);
 
-    ui! {
+    crate::ui! {
         Column (grow: Fixed::ONE, gap: 1) {
             Row (padding: Padding::horizontal(1), gap: 1, align: AlignItems::Center) {
                 Text ("New Task:", text_color: ColorToken::Secondary)

@@ -518,6 +518,7 @@ fn filter_chip_region(
     cell_native: bool,
 ) -> Entity {
     let h = if cell_native { 1 } else { 24 };
+    let bw = if cell_native { 0 } else { 1 };
     let pad = if cell_native {
         Padding::hv_px(1, 0)
     } else {
@@ -530,7 +531,7 @@ fn filter_chip_region(
             grow: Fixed::ONE,
             height: h,
             padding: pad,
-            border: (ColorToken::Outline, 1),
+            border: (ColorToken::Outline, bw),
             border_radius: rad,
             normal_color: ${
                 if state.region_filter() == region {
@@ -570,6 +571,7 @@ fn filter_chip_health(
     cell_native: bool,
 ) -> Entity {
     let h = if cell_native { 1 } else { 24 };
+    let bw = if cell_native { 0 } else { 1 };
     let pad = if cell_native {
         Padding::hv_px(1, 0)
     } else {
@@ -582,7 +584,7 @@ fn filter_chip_health(
             grow: Fixed::ONE,
             height: h,
             padding: pad,
-            border: (ColorToken::Outline, 1),
+            border: (ColorToken::Outline, bw),
             border_radius: rad,
             normal_color: ${
                 if state.health_filter() == filter {
@@ -697,7 +699,7 @@ pub(super) fn workbench_view(
                         height: btn_h,
                         padding: btn_pad,
                         gap: if cell_native { 1 } else { 6 },
-                        border: (ColorToken::Outline, 1),
+                        border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                         border_radius: btn_radius,
                         normal_color: ColorToken::Surface,
                         pressed_color: ColorToken::Primary,
@@ -743,7 +745,7 @@ pub(super) fn workbench_view(
                         size: ButtonSize::Custom,
                         height: btn_h,
                         padding: btn_pad,
-                        border: (ColorToken::Outline, 1),
+                        border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                         border_radius: btn_radius,
                         normal_color: ${
                             if state.has_active_filter() || state.filter_open() {
@@ -778,7 +780,7 @@ pub(super) fn workbench_view(
                         size: ButtonSize::Custom,
                         height: btn_h,
                         padding: btn_pad,
-                        border: (ColorToken::Outline, 1),
+                        border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                         border_radius: btn_radius,
                         normal_color: ColorToken::Surface,
                         pressed_color: ColorToken::Primary,
@@ -806,7 +808,7 @@ pub(super) fn workbench_view(
                         size: ButtonSize::Custom,
                         height: btn_h,
                         padding: btn_pad,
-                        border: (ColorToken::Primary, 1),
+                        border: (ColorToken::Primary, if cell_native { 0 } else { 1 }),
                         border_radius: btn_radius,
                         normal_color: ColorToken::Primary,
                         pressed_color: ColorToken::Primary,
@@ -937,7 +939,7 @@ pub(super) fn workbench_view(
                                     size: ButtonSize::Custom,
                                     height: small_btn_h,
                                     padding: small_btn_pad,
-                                    border: (ColorToken::Outline, 1),
+                                    border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                                     border_radius: btn_radius,
                                     normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
@@ -960,7 +962,7 @@ pub(super) fn workbench_view(
                                     size: ButtonSize::Custom,
                                     height: small_btn_h,
                                     padding: small_btn_pad,
-                                    border: (ColorToken::Outline, 1),
+                                    border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                                     border_radius: btn_radius,
                                     normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
@@ -983,7 +985,7 @@ pub(super) fn workbench_view(
                                     size: ButtonSize::Custom,
                                     height: small_btn_h,
                                     padding: small_btn_pad,
-                                    border: (ColorToken::Outline, 1),
+                                    border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                                     border_radius: btn_radius,
                                     normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
@@ -1275,7 +1277,7 @@ pub(super) fn workbench_view(
                                         size: ButtonSize::Custom,
                                         height: 1,
                                         padding: Padding::hv_px(1, 0),
-                                        border: (ColorToken::Outline, 1),
+                                        border: (ColorToken::Outline, 0),
                                         normal_color: ColorToken::SurfaceVariant,
                                         pressed_color: ColorToken::Primary,
                                         style: StylePreset::CENTER
@@ -1327,7 +1329,7 @@ pub(super) fn workbench_view(
                                     size: ButtonSize::Custom,
                                     height: if cell_native { 1 } else { 26 },
                                     padding: if cell_native { Padding::hv_px(1, 0) } else { Padding::hv_px(12, 0) },
-                                    border: (ColorToken::Primary, 1),
+                                    border: (ColorToken::Primary, if cell_native { 0 } else { 1 }),
                                     border_radius: btn_radius,
                                     normal_color: ColorToken::Primary,
                                     pressed_color: ColorToken::Primary,
@@ -1706,7 +1708,7 @@ pub(super) fn overlay_layer(
                         size: ButtonSize::Custom,
                         height: btn_h,
                         padding: btn_pad,
-                        border: (ColorToken::Outline, 1),
+                        border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                         border_radius: btn_radius,
                         normal_color: ColorToken::Surface,
                         pressed_color: ColorToken::Primary,
@@ -1879,7 +1881,7 @@ pub(super) fn overlay_layer(
                                     size: ButtonSize::Custom,
                                     height: if cell_native { 1 } else { 22 },
                                     padding: close_btn_pad,
-                                    border: (ColorToken::Outline, 1),
+                                    border: (ColorToken::Outline, if cell_native { 0 } else { 1 }),
                                     border_radius: btn_radius,
                                     normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,

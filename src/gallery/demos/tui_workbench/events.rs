@@ -1,30 +1,28 @@
-//! Typed `#[event]` callbacks for global shortcuts, keymap chords, editor commands, and autocomplete.
+//! Typed `#[crate::event]` callbacks for global shortcuts, keymap chords, editor commands, and autocomplete.
 
-use mirui::app::plugins::KeymapTriggered;
-use mirui::input::event::input::{KEY_ESCAPE, KEY_RETURN, KEY_TAB, Key, PhysicalKey};
-use mirui::prelude::*;
-use mirui::ui::text_input::{CursorShape, TextInputCaret};
-use mirui::ui::widgets::code_editor::{
+use alloc::string::String;
+
+use crate::app::plugins::KeymapTriggered;
+use crate::input::event::input::{KEY_ESCAPE, KEY_RETURN, KEY_TAB, Key, PhysicalKey};
+use crate::prelude::*;
+use crate::ui::text_input::{CursorShape, TextInputCaret};
+use crate::ui::widgets::code_editor::{
     Changed as CodeEditorChanged, CursorMoved as CodeEditorCursorMoved, EditorCursor, SelectionSet,
 };
-use mirui::ui::widgets::switch::Toggled as SwitchToggled;
-use mirui::ui::widgets::{TabKey, TextDocument, TextEditing};
+use crate::ui::widgets::switch::Toggled as SwitchToggled;
+use crate::ui::widgets::{TabKey, TextDocument, TextEditing};
 
-use crate::analyzer::analyze_rust_source;
-use crate::state::WorkbenchState;
+use super::analyzer::analyze_rust_source;
+use super::state::WorkbenchState;
 
-#[component]
+#[crate::component]
 pub(crate) struct CodeInput;
 
-#[component]
+#[crate::component]
 pub(crate) struct TaskInput;
 
-#[event]
-pub(crate) fn toggle_caret(
-    state: model!(WorkbenchState),
-    rows: query!(mut TextInputCaret; with CodeInput;),
-    code_carets: query!(mut TextInputCaret; with CodeEditor;),
-) {
+#[crate::event]
+pub(crate) fn toggle_caret(state: model!(WorkbenchState), carets: query!(mut TextInputCaret;)) {
     state.toggle_cursor_shape();
     let block = state.block_cursor();
     let shape = if block {
@@ -32,21 +30,16 @@ pub(crate) fn toggle_caret(
     } else {
         CursorShape::Bar
     };
-    for mut caret in rows {
-        caret.shape = shape;
-        caret.ime_enabled = !block;
-    }
-    for mut caret in code_carets {
+    for mut caret in carets {
         caret.shape = shape;
         caret.ime_enabled = !block;
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn modal_toggle_caret(
     state: model!(WorkbenchState),
-    rows: query!(mut TextInputCaret; with CodeInput;),
-    code_carets: query!(mut TextInputCaret; with CodeEditor;),
+    carets: query!(mut TextInputCaret;),
 ) {
     state.toggle_cursor_shape();
     let block = state.block_cursor();
@@ -55,18 +48,14 @@ pub(crate) fn modal_toggle_caret(
     } else {
         CursorShape::Bar
     };
-    for mut caret in rows {
-        caret.shape = shape;
-        caret.ime_enabled = !block;
-    }
-    for mut caret in code_carets {
+    for mut caret in carets {
         caret.shape = shape;
         caret.ime_enabled = !block;
     }
     state.close_modal();
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn toggle_tab_key(
     toggled: event!(SwitchToggled),
     state: model!(WorkbenchState),
@@ -83,20 +72,20 @@ pub(crate) fn toggle_tab_key(
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn cycle_theme(state: model!(WorkbenchState), commands: commands!()) {
     state.next_theme();
     commands.set_theme(state.active_theme());
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn modal_cycle_theme(state: model!(WorkbenchState), commands: commands!()) {
     state.next_theme();
     commands.set_theme(state.active_theme());
     state.close_modal();
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn add_task_from_input(
     state: model!(WorkbenchState),
     task_doc: model!(TextDocument),
@@ -112,7 +101,7 @@ pub(crate) fn add_task_from_input(
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn global_shortcuts(
     key: event!(Key),
     state: model!(WorkbenchState),
@@ -183,7 +172,7 @@ pub(crate) fn global_shortcuts(
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn on_keymap_action(
     ev: event!(KeymapTriggered),
     state: model!(WorkbenchState),
@@ -212,7 +201,7 @@ pub(crate) fn on_keymap_action(
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_toggle_wrap(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, ed)) = editors.into_iter().next() {
         let next = match ed.config.wrap {
@@ -223,7 +212,7 @@ pub(crate) fn code_editor_toggle_wrap(editors: query!(Entity, CodeEditor), comma
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_cycle_lines(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, ed)) = editors.into_iter().next() {
         let next = match ed.config.gutter.line_numbers {
@@ -235,35 +224,35 @@ pub(crate) fn code_editor_cycle_lines(editors: query!(Entity, CodeEditor), comma
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_undo(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, _)) = editors.into_iter().next() {
         commands.code_editor(entity, CodeEditorCommand::Undo);
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_redo(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, _)) = editors.into_iter().next() {
         commands.code_editor(entity, CodeEditorCommand::Redo);
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_comment(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, _)) = editors.into_iter().next() {
         commands.code_editor(entity, CodeEditorCommand::ToggleLineComment);
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn code_editor_save(editors: query!(Entity, CodeEditor), commands: commands!()) {
     if let Some((entity, _)) = editors.into_iter().next() {
         commands.code_editor(entity, CodeEditorCommand::MarkSaved);
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn on_editor_changed(
     ev: event!(CodeEditorChanged),
     state: model!(WorkbenchState),
@@ -288,7 +277,7 @@ pub(crate) fn on_editor_changed(
     state.record_analysis(&src, analysis, cursor_byte, Some(ev.revision), true, false);
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn on_editor_cursor_moved(
     _ev: event!(CodeEditorCursorMoved),
     state: model!(WorkbenchState),
@@ -303,7 +292,7 @@ pub(crate) fn on_editor_cursor_moved(
     state.update_cursor_hover(&src, cursor_byte);
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn trigger_manual_completion(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
@@ -328,7 +317,7 @@ pub(crate) fn trigger_manual_completion(
     commands.focus(entity);
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn toggle_lsp_hover(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
@@ -352,7 +341,7 @@ pub(crate) fn toggle_lsp_hover(
     state.toggle_popover();
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn accept_completion_at(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
@@ -372,7 +361,7 @@ pub(crate) fn accept_completion_at(
     }
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn editor_completion_key(
     ev: event!(Key),
     state: model!(WorkbenchState),
@@ -451,7 +440,7 @@ pub(crate) fn editor_completion_key(
     false
 }
 
-#[event]
+#[crate::event]
 pub(crate) fn quit_app(commands: commands!()) {
     commands.request_exit();
 }

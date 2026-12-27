@@ -1,13 +1,13 @@
 //! 60 FPS `Canvas` telemetry waveform, donut gauges, latency histogram, and emblem animations.
 
-use mirui::core::model::ModelHandle;
-use mirui::ecs::DeltaTimeMs;
-use mirui::prelude::*;
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::Canvas;
+use crate::core::model::ModelHandle;
+use crate::ecs::DeltaTimeMs;
+use crate::prelude::*;
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::Canvas;
 
-use crate::data::{HISTOGRAM_BINS, WAVE_SAMPLES, WAVE_WINDOW_SEC};
-use crate::state::WorkbenchState;
+use super::data::{HISTOGRAM_BINS, WAVE_SAMPLES, WAVE_WINDOW_SEC};
+use super::state::WorkbenchState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChartKind {
@@ -17,7 +17,7 @@ pub(crate) enum ChartKind {
     Emblem,
 }
 
-#[component]
+#[crate::component]
 #[derive(Clone, Copy)]
 pub(crate) struct ChartStage {
     kind: ChartKind,
@@ -33,12 +33,12 @@ impl ChartStage {
     }
 }
 
-#[system(order = Animation)]
+#[crate::system(order = Animation)]
 pub(crate) fn tick_telemetry(dt: res!(DeltaTimeMs), state: model!(WorkbenchState)) {
     state.advance_telemetry(dt.0);
 }
 
-#[system(order = Animation)]
+#[crate::system(order = Animation)]
 pub(crate) fn paint_charts(
     state: model!(WorkbenchState),
     stages: query!(mut Canvas, mut ChartStage),
@@ -81,17 +81,20 @@ pub(crate) fn paint_charts(
             if pulse.amplitude > 0.1 {
                 let dt = (t - pulse.time_sec) as f32;
                 if dt.abs() < 2.2 {
-                    spike += pulse.amplitude * (-dt * dt * 3.8).exp();
+                    spike += pulse.amplitude * libm::expf(-dt * dt * 3.8);
                 }
             }
         }
         let cpu = (48.0
-            + 20.0 * (tf * 1.15).sin()
-            + 11.0 * (tf * 2.6 + 0.7).cos()
-            + 5.0 * (tf * 4.3).sin()
+            + 20.0 * libm::sinf(tf * 1.15)
+            + 11.0 * libm::cosf(tf * 2.6 + 0.7)
+            + 5.0 * libm::sinf(tf * 4.3)
             + spike)
             .clamp(6.0, 98.0);
-        let net = (32.0 + 18.0 * (tf * 0.85 + 1.4).sin() + 10.0 * (tf * 2.1).cos() + spike * 0.42)
+        let net = (32.0
+            + 18.0 * libm::sinf(tf * 0.85 + 1.4)
+            + 10.0 * libm::cosf(tf * 2.1)
+            + spike * 0.42)
             .clamp(4.0, 95.0);
         (cpu, net)
     };
@@ -110,7 +113,7 @@ pub(crate) fn paint_charts(
             ChartKind::Waveform => {
                 if show_grid {
                     // Clean dotted tick grid (15 light lines for fast 60 FPS even in debug builds).
-                    let grid_col = Color::rgba(96, 104, 132, 130);
+                    let grid_col = ColorToken::Outline;
                     for y in [28, 52, 76] {
                         for col in 0..5 {
                             let x = 14 + col * 62;
@@ -183,7 +186,7 @@ pub(crate) fn paint_charts(
             ChartKind::Donuts => {
                 let cpu_sweep = (cpu_smooth * 3.6).clamp(8.0, 359.0);
                 let mem_sweep = (mem_smooth * 3.6).clamp(8.0, 359.0);
-                let pulse_r = 9.5 + 2.2 * (wall_t as f32 * 4.2).sin();
+                let pulse_r = 9.5 + 2.2 * libm::sinf(wall_t as f32 * 4.2);
                 let cpu_color = if alert {
                     ColorToken::Error
                 } else {
@@ -240,7 +243,7 @@ pub(crate) fn paint_charts(
             }
             ChartKind::Emblem => {
                 let theta = wall_t as f32 * 2.1;
-                let tilt = 36.0 + 8.0 * (theta * 0.5).sin();
+                let tilt = 36.0 + 8.0 * libm::sinf(theta * 0.5);
                 canvas.line(
                     12,
                     Fixed::from_f32(50.0 + tilt),
@@ -252,7 +255,7 @@ pub(crate) fn paint_charts(
                 canvas.fill_circle(120, 50, 36, ColorToken::Primary);
                 canvas.stroke_circle(120, 50, 36, 5, ColorToken::Focus);
                 // Orbiting moon gliding smoothly along the tilted ring at 60 FPS.
-                let phase = theta.cos();
+                let phase = libm::cosf(theta);
                 let mx = 120.0 + phase * 96.0;
                 let my = 50.0 - phase * tilt;
                 canvas.fill_circle(

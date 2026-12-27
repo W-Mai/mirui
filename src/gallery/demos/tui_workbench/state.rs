@@ -1,14 +1,18 @@
 //! Reactive `WorkbenchState`, `TaskItem`, `LogEntry`, and continuous telemetry simulation.
 
-use std::borrow::Cow;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
-use mirui::core::model::ModelList;
-use mirui::prelude::*;
-use mirui::ui::theme::Theme;
+use alloc::borrow::Cow;
 
-use crate::analyzer::{CompletionCandidate, RustAnalysis, analyze_rust_source, byte_to_line_col};
-use crate::completion::{compute_completions, inspect_at_cursor};
-use crate::data::{
+use crate::core::model::ModelList;
+use crate::prelude::*;
+use crate::ui::theme::Theme;
+
+use super::analyzer::{CompletionCandidate, RustAnalysis, analyze_rust_source, byte_to_line_col};
+use super::completion::{compute_completions, inspect_at_cursor};
+use super::data::{
     DEMO_SERVICES, DEMO_TREE_NAMES, HISTOGRAM_BINS, MAX_LOGS, MAX_SPIKES, MAX_TASKS,
     SAMPLE_RUST_SOURCE, ShowcaseTree, WAVE_SAMPLES, WAVE_WINDOW_SEC,
 };
@@ -19,7 +23,7 @@ pub(crate) struct SpikePulse {
     pub(crate) amplitude: f32,
 }
 
-#[model]
+#[crate::model]
 #[derive(Default)]
 pub(crate) struct TaskItem {
     pub(crate) title: String,
@@ -27,14 +31,14 @@ pub(crate) struct TaskItem {
     pub(crate) done: bool,
 }
 
-#[model]
+#[crate::model]
 impl TaskItem {
     pub(crate) fn set_done(&mut self, done: bool) {
         self.done = done;
     }
 }
 
-#[model]
+#[crate::model]
 #[derive(Default)]
 pub(crate) struct LogEntry {
     pub(crate) seq: u32,
@@ -42,10 +46,10 @@ pub(crate) struct LogEntry {
     pub(crate) message: String,
 }
 
-#[model]
+#[crate::model]
 impl LogEntry {}
 
-#[model]
+#[crate::model]
 pub(crate) struct WorkbenchState {
     #[observe]
     pub(crate) active_tab: u8,
@@ -239,7 +243,7 @@ impl WorkbenchState {
             cpu_peak: 72,
             alert_active: false,
             fps_display: target_fps.min(999) as u16,
-            status: String::from("LIVE"),
+            status: String::from("RUN"),
             last_log: String::from("1-3:Tabs | R:Pause | S:Spike | P:Palette | T:Theme"),
             sim_time_sec: 4.5,
             wall_time_sec: 0.0,
@@ -277,19 +281,22 @@ impl WorkbenchState {
             if pulse.amplitude > 0.1 {
                 let dt = (t - pulse.time_sec) as f32;
                 if dt.abs() < 2.2 {
-                    spike += pulse.amplitude * (-dt * dt * 3.8).exp();
+                    spike += pulse.amplitude * libm::expf(-dt * dt * 3.8);
                 }
             }
         }
         let cpu = (48.0
-            + 20.0 * (tf * 1.15).sin()
-            + 11.0 * (tf * 2.6 + 0.7).cos()
-            + 5.0 * (tf * 4.3).sin()
+            + 20.0 * libm::sinf(tf * 1.15)
+            + 11.0 * libm::cosf(tf * 2.6 + 0.7)
+            + 5.0 * libm::sinf(tf * 4.3)
             + spike)
             .clamp(6.0, 98.0);
-        let net = (32.0 + 18.0 * (tf * 0.85 + 1.4).sin() + 10.0 * (tf * 2.1).cos() + spike * 0.42)
+        let net = (32.0
+            + 18.0 * libm::sinf(tf * 0.85 + 1.4)
+            + 10.0 * libm::cosf(tf * 2.1)
+            + spike * 0.42)
             .clamp(4.0, 95.0);
-        let mem = (44.0 + 12.0 * (tf * 0.35 + 0.4).sin() + spike * 0.25).clamp(12.0, 96.0);
+        let mem = (44.0 + 12.0 * libm::sinf(tf * 0.35 + 0.4) + spike * 0.25).clamp(12.0, 96.0);
         (cpu, net, mem)
     }
 
@@ -315,9 +322,13 @@ impl WorkbenchState {
         let ease = if snap {
             1.0
         } else {
-            1.0 - (-dt_sec * 14.0).exp()
+            1.0 - libm::expf(-dt_sec * 14.0)
         };
-        let bias_decay = if snap { 1.0 } else { (-dt_sec * 0.45).exp() };
+        let bias_decay = if snap {
+            1.0
+        } else {
+            libm::expf(-dt_sec * 0.45)
+        };
 
         self.cpu_smooth += (cpu_f - self.cpu_smooth) * ease;
         self.mem_smooth += (mem_f - self.mem_smooth) * ease;
@@ -330,8 +341,9 @@ impl WorkbenchState {
             if self.core_override_bias[i].abs() < 0.2 {
                 self.core_override_bias[i] = 0.0;
             }
-            let target = (cpu_f + 14.0 * (tf * 1.4 + offset).sin() + self.core_override_bias[i])
-                .clamp(4.0, 99.0);
+            let target =
+                (cpu_f + 14.0 * libm::sinf(tf * 1.4 + offset) + self.core_override_bias[i])
+                    .clamp(4.0, 99.0);
             *load_f += (target - *load_f) * ease;
             next_cores[i] = load_f.round() as u8;
         }
@@ -343,8 +355,8 @@ impl WorkbenchState {
         let center = 1.6 + (self.cpu_smooth / 100.0) * 4.2;
         for (i, bin_f) in self.latency_bins_f.iter_mut().enumerate() {
             let d = (i as f32) - center;
-            let bell = (-0.55 * d * d).exp();
-            let wobble = 0.85 + 0.15 * (tf * 1.7 + i as f32 * 0.9).sin();
+            let bell = libm::expf(-0.55 * d * d);
+            let wobble = 0.85 + 0.15 * libm::sinf(tf * 1.7 + i as f32 * 0.9);
             let target = ((bell * 92.0 * wobble) + 6.0).clamp(6.0, 98.0);
             *bin_f += (target - *bin_f) * ease;
         }
@@ -406,7 +418,7 @@ impl WorkbenchState {
     }
 }
 
-#[model]
+#[crate::model]
 impl WorkbenchState {
     #[observe]
     pub(crate) fn tasks_done(&self) -> usize {
@@ -702,7 +714,7 @@ impl WorkbenchState {
         if self.live_stream != live {
             self.live_stream = live;
             self.status = if live {
-                String::from("LIVE")
+                String::from("RUN")
             } else {
                 String::from("PAUSED")
             };
@@ -837,7 +849,7 @@ impl WorkbenchState {
     }
 
     pub(crate) fn next_theme(&mut self) {
-        self.theme_idx = (self.theme_idx + 1) % 3;
+        self.theme_idx = (self.theme_idx + 1) % 4;
         let name = self.theme_label();
         self.push_log_inner("THEME", format!("Theme -> {name}"));
     }
@@ -845,8 +857,9 @@ impl WorkbenchState {
     #[observe]
     pub(crate) fn theme_label(&self) -> String {
         String::from(match self.theme_idx {
-            0 => "Dark (TrueColor)",
-            1 => "ANSI 16",
+            0 => "Dark",
+            1 => "Light",
+            2 => "ANSI 16",
             _ => "Monochrome",
         })
     }
@@ -854,7 +867,8 @@ impl WorkbenchState {
     pub(crate) fn active_theme(&self) -> Theme {
         match self.theme_idx {
             0 => Theme::dark(),
-            1 => Theme::ansi16(),
+            1 => Theme::light(),
+            2 => Theme::ansi16(),
             _ => Theme::monochrome(),
         }
     }

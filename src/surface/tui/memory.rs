@@ -208,6 +208,15 @@ impl<I, F> MemoryTuiSurface<I, F> {
         }
     }
 
+    /// Switch terminal colour quantization tier (`Auto` / `TrueColor` / `Ansi256` / `Ansi16` /
+    /// `Monochrome`) and invalidate the front buffer so the next render emits a full redraw.
+    pub fn set_color(&mut self, color: TuiColor) {
+        if self.options.color != color {
+            self.options.color = color;
+            self.grid.invalidate_front();
+        }
+    }
+
     /// Read-only view of the last committed frame's cell grid.
     #[inline]
     pub const fn grid(&self) -> CellGrid<'_> {

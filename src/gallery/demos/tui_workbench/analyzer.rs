@@ -1,10 +1,14 @@
 //! Lightweight live Rust tokenizer, symbol extractor, diagnostics, and diff gutter markers.
 
-use std::collections::HashMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
-use mirui::prelude::*;
+use alloc::collections::BTreeMap as HashMap;
 
-use crate::data::SAMPLE_RUST_SOURCE;
+use crate::prelude::*;
+
+use super::data::SAMPLE_RUST_SOURCE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MiniTokKind {

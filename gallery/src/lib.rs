@@ -20,6 +20,8 @@ pub mod prelude {
 #[doc(hidden)]
 pub mod backend_parity;
 
+pub mod tui_vt_input;
+
 pub use mirui;
 
 #[cfg(any(feature = "web-canvas", feature = "snapshot"))]
@@ -273,6 +275,11 @@ register_demos! {
     ("continuum_compact",     "Continuum Compact",     "Play",        continuum_compact, source = demo_sources::CONTINUUM, preferred_size = mirui_continuum::COMPACT_VIEWPORT),
     ("page_studio",          "Page Studio",          "Showcase",    page_studio, source = demo_sources::PAGE_STUDIO, builder = app_builder),
     ("kinetic_console",      "Kinetic Console",      "Showcase",    kinetic_console, source = demo_sources::KINETIC_CONSOLE),
+
+    ("tui_workbench",        "TUI Workbench",        "TUI",         tui_workbench, source = demo_sources::TUI_WORKBENCH, preferred_size = mirui::gallery::demos::tui_workbench::VIEWPORT),
+    ("tui_ops",              "TUI Ops Studio",       "TUI",         tui_ops, source = demo_sources::WORKBENCH, preferred_size = mirui::gallery::demos::tui_ops::VIEWPORT),
+    ("tui_agent",            "TUI Agent CLI",        "TUI",         tui_agent, source = demo_sources::TUI_AGENT, preferred_size = mirui::gallery::demos::tui_agent::VIEWPORT),
+    ("tui_editor",           "TUI Code Studio",      "TUI",         tui_editor, source = demo_sources::TUI_EDITOR, preferred_size = mirui::gallery::demos::tui_editor::VIEWPORT),
 
     ("signal_scope",         "Signal Scope",         "Product",     signal_scope, source = demo_sources::SIGNAL_SCOPE),
     ("nearby",               "Nearby",               "Product",     nearby, source = demo_sources::NEARBY, builder = app_builder),

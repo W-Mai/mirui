@@ -1,8 +1,8 @@
 //! Static assets, demo seed tables, and `ShowcaseTree` source for `tui_showcase`.
 
-use mirui::prelude::*;
-use mirui::render::texture::{ColorFormat, Texture};
-use mirui::ui::widgets::{ImageSource, TextAlign};
+use crate::prelude::*;
+use crate::render::texture::{ColorFormat, Texture};
+use crate::ui::widgets::{ImageSource, TextAlign};
 
 pub(crate) const SAMPLE_RUST_SOURCE: &str = r#"//! Built-in virtualized CodeEditor (GUI + TUI + no_std)
 pub fn render_frame(grid: &mut Grid, aspect: Fixed) -> usize {

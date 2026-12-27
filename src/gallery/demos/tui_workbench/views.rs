@@ -1,30 +1,33 @@
 //! Top-level workbench chrome (`Header`, `TabBar`, `TabContent` deck, status bar) and tab views.
 
+use alloc::format;
+
 mod editor;
 mod overlay;
 mod tasks;
 mod telemetry;
 
-use mirui::input::event::focus::Focusable;
-use mirui::prelude::*;
-use mirui::ui::layout::AlignItems;
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::{ParagraphStyle, TabContent, TextDocument};
+use crate::input::event::focus::Focusable;
+use crate::prelude::*;
+use crate::ui::layout::AlignItems;
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::{ParagraphStyle, TabContent, TextDocument};
 
-use crate::state::WorkbenchState;
+use super::state::WorkbenchState;
 use editor::editor_tab;
 pub(crate) use overlay::command_palette_overlay;
 use tasks::tasks_logs_tab;
 use telemetry::telemetry_tab;
 
-#[compose]
+#[crate::compose]
 pub(crate) fn workbench_main(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
     code_doc: model!(TextDocument),
     task_doc: model!(TextDocument),
 ) {
-    ui! {
+    //~focus-start
+    crate::ui! {
         Column (grow: Fixed::ONE) {
             // Persistent Top Header Bar.
             Row (
@@ -47,15 +50,15 @@ pub(crate) fn workbench_main(
                 Text (
                     ${
                         format!(
-                            "CPU:{:>2}% MEM:{:>2}% NET:{:>2}% | CJK:你好 | Emoji:👍🏽 🚀", state
-                            .cpu_pct(), state.mem_pct(), state.net_pct(),
+                            "CPU:{:>2}%  MEM:{:>2}%  NET:{:>2}%", state.cpu_pct(), state.mem_pct(), state
+                            .net_pct(),
                         )
                     },
                     text_color: ColorToken::OnSurface
                 )
                 Spacer ()
                 Text (
-                    ${ state.theme_label() },
+                    "1-3 Tabs | p Palette | t Theme",
                     text_color: ColorToken::OnSurfaceVariant
                 )
             }
@@ -162,4 +165,5 @@ pub(crate) fn workbench_main(
             }
         }
     };
+    //~focus-end
 }

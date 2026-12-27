@@ -885,6 +885,43 @@ split_demo_sources! {
             "shell.rs",
         ]
     },
+    TUI_WORKBENCH => {
+        demo: "tui_workbench",
+        marker: "fn workbench_main",
+        parts: [
+            "analyzer.rs",
+            "charts.rs",
+            "completion.rs",
+            "data.rs",
+            "events.rs",
+            "state.rs",
+            "views.rs",
+            "views/editor.rs",
+            "views/overlay.rs",
+            "views/tasks.rs",
+            "views/telemetry.rs",
+        ]
+    },
+    TUI_AGENT => {
+        demo: "tui_agent",
+        marker: "fn agent_view",
+        parts: [
+            "data.rs",
+            "state.rs",
+            "events.rs",
+            "composition.rs",
+        ]
+    },
+    TUI_EDITOR => {
+        demo: "tui_editor",
+        marker: "fn studio_view",
+        parts: [
+            "data.rs",
+            "state.rs",
+            "events.rs",
+            "composition.rs",
+        ]
+    },
 }
 
 #[cfg(test)]

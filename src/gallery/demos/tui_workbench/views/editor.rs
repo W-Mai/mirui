@@ -1,27 +1,29 @@
 //! Tab 2: Live interactive `CodeEditor` with Rust mini-analyzer, TreeView explorer, and quick `TextInput`.
 
-use mirui::input::event::focus::Focusable;
-use mirui::prelude::*;
-use mirui::ui::layout::AlignItems;
-use mirui::ui::text_input::TextInputCaret;
-use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::lazy_list::CreateCell;
-use mirui::ui::widgets::{ListItem, TabKey, TabSize, TextDocument, TextEditing};
+use alloc::format;
 
-use crate::analyzer::analyze_rust_source;
-use crate::charts::{ChartKind, ChartStage};
-use crate::data::{SAMPLE_RUST_SOURCE, emblem_image_source};
-use crate::events::{
+use crate::input::event::focus::Focusable;
+use crate::prelude::*;
+use crate::ui::layout::AlignItems;
+use crate::ui::text_input::TextInputCaret;
+use crate::ui::theme::ColorToken;
+use crate::ui::widgets::lazy_list::CreateCell;
+use crate::ui::widgets::{ListItem, TabKey, TabSize, TextDocument, TextEditing};
+
+use super::super::analyzer::analyze_rust_source;
+use super::super::charts::{ChartKind, ChartStage};
+use super::super::data::{SAMPLE_RUST_SOURCE, emblem_image_source};
+use super::super::events::{
     CodeInput, code_editor_comment, code_editor_cycle_lines, code_editor_redo, code_editor_save,
     code_editor_toggle_wrap, code_editor_undo, editor_completion_key, on_editor_changed,
     on_editor_cursor_moved, toggle_caret, toggle_lsp_hover, toggle_tab_key,
     trigger_manual_completion,
 };
-use crate::state::WorkbenchState;
+use super::super::state::WorkbenchState;
 
-#[compose]
+#[crate::compose]
 fn tree_explorer_row(item: model!(ListItem), state: model!(WorkbenchState)) -> Entity {
-    ui! {
+    crate::ui! {
         Row (
             height: 1,
             bg_color: ${ if item.is_active() { ColorToken::SurfaceVariant } else { ColorToken::Surface } }
@@ -70,14 +72,14 @@ fn tree_explorer_row(item: model!(ListItem), state: model!(WorkbenchState)) -> E
     }
 }
 
-#[event]
+#[crate::event]
 fn make_tree_explorer_row(state: model!(WorkbenchState), event: event!(CreateCell)) -> Entity {
-    ui! {
+    crate::ui! {
         tree_explorer_row (event.item.clone(), state.clone())
     }
 }
 
-#[compose]
+#[crate::compose]
 pub(crate) fn editor_tab(
     state: model!(WorkbenchState),
     source_doc: model!(TextDocument),
@@ -93,7 +95,7 @@ pub(crate) fn editor_tab(
 
     let initial_analysis = analyze_rust_source(SAMPLE_RUST_SOURCE);
 
-    ui! {
+    crate::ui! {
         Row (grow: Fixed::ONE, gap: 1) {
             Column (
                 grow: Fixed::ONE,

@@ -1,12 +1,16 @@
 //! Context-aware autocomplete (`.` members, `::` paths, live buffer symbols) and hover inspector.
 
-use mirui::prelude::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
-use crate::analyzer::{
+use crate::prelude::*;
+
+use super::analyzer::{
     CompletionCandidate, CompletionResult, RustAnalysis, byte_to_line_col, clamp_char_boundary,
     is_ident_continue,
 };
-use crate::data::MAX_COMPLETIONS;
+use super::data::MAX_COMPLETIONS;
 
 fn fuzzy_rank(candidate: &str, prefix: &str) -> Option<u8> {
     if prefix.is_empty() {
