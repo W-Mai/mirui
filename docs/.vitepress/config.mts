@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { manualNavigation } from './lib/handbook.mjs';
 import { manualDev } from './lib/manual-dev.mjs';
 import { indexPages } from './lib/page-index.mjs';
 import { versionBase } from './lib/versions.mjs';
@@ -19,18 +20,6 @@ if (!crateVersion || (version !== 'dev' && version !== crateVersion)) {
   throw new Error(`Documentation version ${version} does not match the crate version (${crateVersion}).`);
 }
 const api = version === 'dev' ? 'https://docs.rs/mirui' : `https://docs.rs/mirui/${version}/mirui/`;
-function navigation(zh: boolean) {
-  const prefix = zh ? '/zh' : '/en';
-  return [
-    { text: zh ? '主站' : 'Gallery', link: 'https://mirui.rs/', noIcon: true },
-    { text: zh ? '文档' : 'Docs', link: `${prefix}/`, activeMatch: '^/(?:en|zh)/(?:index\\.html)?$' },
-    { text: zh ? '教程' : 'Tutorial', link: `${prefix}/learn/`, activeMatch: '^/(?:en|zh)/learn/(?!recipes)' },
-    { text: zh ? '常用写法' : 'Patterns', link: `${prefix}/learn/recipes`, activeMatch: '^/(?:en|zh)/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!index\\.|learn/).+' },
-    { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
-    { text: 'API', link: api },
-  ];
-}
 export default defineConfig({
   base,
   title: 'Mirui',
@@ -60,7 +49,7 @@ export default defineConfig({
       lang: 'en',
       link: '/en/',
       themeConfig: {
-        nav: navigation(false),
+        nav: manualNavigation(false, api),
       },
     },
     zh: {
@@ -68,7 +57,7 @@ export default defineConfig({
       lang: 'zh-CN',
       link: '/zh/',
       themeConfig: {
-        nav: navigation(true),
+        nav: manualNavigation(true, api),
         outline: { level: [2, 3], label: '本节内容' },
         docFooter: { prev: '上一节', next: '下一节' },
         editLink: { pattern: `${repository}/blob/${source}/docs/:path`, text: '查看本页源码' },
@@ -82,7 +71,7 @@ export default defineConfig({
     siteTitle: false,
     i18nRouting: false,
     outline: { level: [2, 3], label: 'On this page' },
-    nav: navigation(false),
+    nav: manualNavigation(false, api),
     socialLinks: [{ icon: 'github', link: repository }],
     search: {
       provider: 'local',

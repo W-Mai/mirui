@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { handbook, twoDigits } from '../lib/handbook.mjs';
+import GuideTopics from './manual/GuideTopics.vue';
 import WorkbenchComparison from './manual/WorkbenchComparison.vue';
 import ManualBook from './manual/ManualBook.vue';
 import ManualMarks from './manual/ManualMarks.vue';
@@ -87,7 +88,7 @@ const featured = [
       <header class="section-head">
         <h2 id="guides">{{ zh ? '快速查阅' : 'Quick reference' }}</h2>
         <button :aria-expanded="expanded" aria-controls="guide-list" @click="expanded = !expanded">
-          {{ expanded ? (zh ? '收起目录' : 'Show less') : zh ? '全部指南' : 'All guides' }}
+          {{ expanded ? (zh ? '收起目录' : 'Show less') : zh ? '展开全部' : 'Show all' }}
           <svg
             width="15"
             height="15"
@@ -100,27 +101,7 @@ const featured = [
           </svg>
         </button>
       </header>
-      <div id="guide-list" class="topics">
-        <div v-for="chapter in chapters" :key="chapter.number" class="topic">
-          <h3>
-            <span>{{ twoDigits(chapter.number) }}</span
-            >{{ chapter.title }}
-          </h3>
-          <a v-for="page in chapter.pages.slice(0, 3)" :key="page.path" :href="withBase(page.href)">
-            <span>{{ expanded ? page.title : page.short }}</span>
-            <code v-if="expanded">{{ page.code }}</code
-            ><ArrowIcon v-else />
-          </a>
-          <div class="nav-fold" :inert="!expanded || undefined">
-            <div class="nav-clip">
-              <a v-for="page in chapter.pages.slice(3)" :key="page.path" :href="withBase(page.href)">
-                <span>{{ page.title }}</span>
-                <code>{{ page.code }}</code>
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
+      <GuideTopics :chapters="chapters" :expanded="expanded" />
       <div class="features">
         <a v-for="[path, tag, en, cn] in featured" :key="path" :href="guide(path + '.html')">
           <code>{{ tag }}</code

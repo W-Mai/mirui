@@ -44,6 +44,29 @@
   height: 2px;
   background: currentColor;
 }
+#app .VPNavBarMenuLink:not(.vp-external-link-icon) + .vp-external-link-icon {
+  margin-left: 12px;
+}
+#app .VPNavBarMenuLink:not(.vp-external-link-icon) + .vp-external-link-icon::before {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 8px) auto auto -7px;
+  width: 1px;
+  height: 16px;
+  background: var(--site-rule);
+}
+#app .VPNavScreenMenuLink:not(.vp-external-link-icon) + .vp-external-link-icon {
+  margin-top: 14px;
+}
+/* VitePress only marks the active link in the desktop copy of the same menu. */
+.VPNav:has(.VPNavBarMenuLink.active:nth-of-type(1)) .VPNavScreenMenuLink:nth-of-type(1),
+.VPNav:has(.VPNavBarMenuLink.active:nth-of-type(2)) .VPNavScreenMenuLink:nth-of-type(2),
+.VPNav:has(.VPNavBarMenuLink.active:nth-of-type(3)) .VPNavScreenMenuLink:nth-of-type(3),
+.VPNav:has(.VPNavBarMenuLink.active:nth-of-type(4)) .VPNavScreenMenuLink:nth-of-type(4),
+.VPNav:has(.VPNavBarMenuLink.active:nth-of-type(5)) .VPNavScreenMenuLink:nth-of-type(5) {
+  color: var(--vp-c-brand-1);
+  font-weight: 650;
+}
 .manual-tools { display: flex; align-items: center; gap: 4px; position: relative; }
 .manual-tools .theme-toggle { display: grid; place-items: center; }
 .VPNav .manual-tools .theme-toggle span {
@@ -170,7 +193,6 @@ html:not(.dark) .theme-toggle .dark-only, .dark .theme-toggle .light-only {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-#app:has(.manual-home) .VPNavBar { --reading-gutter: max(4.5vw, calc((100vw - 1420px) / 2)); }
 #app:has(.manual-paper) .manual-tools .site-action { color: var(--site-ink); }
 #app:has(.manual-paper) .manual-tools .site-action:hover { color: var(--nav-accent); }
 #app:has(.manual-paper) .manual-current-version { background: none; border: none; font: 550 12px/1.2 var(--font-mono); }
@@ -184,7 +206,7 @@ html:not(.dark) .theme-toggle .dark-only, .dark .theme-toggle .light-only {
   #app .VPNavBar .DocSearch-Button { width: 174px; }
 }
 @media(min-width:768px) and (max-width:1179px) {
-  #app .VPNavBar, #app:has(.manual-home) .VPNavBar { --reading-gutter: 2.2vw; }
+  #app .VPNavBar { --reading-gutter: 2.2vw; }
   #app .VPNavBar .wrapper > .container { gap: 14px; }
   #app .VPNavBarMenuLink { padding-inline: 7px; font-size: 13px; }
   #app .VPNavBarMenuLink.active::after { inset-inline: 7px; }
@@ -196,8 +218,13 @@ html:not(.dark) .theme-toggle .dark-only, .dark .theme-toggle .light-only {
 @media(max-width:950px) {
   #app .VPNavBar .manual-current-version { display: none; }
 }
+@media(min-width:768px) and (max-width:839px) {
+  #app .VPNavBar .menu { gap: 0; }
+  #app .VPNavBarMenuLink { padding-inline: 4px; }
+  #app .VPNavBarMenuLink.active::after { inset-inline: 4px; }
+}
 @media(max-width:767px) {
-  #app .VPNavBar, #app:has(.manual-home) .VPNavBar { --reading-gutter: 3.7vw; }
+  #app .VPNavBar { --reading-gutter: 3.7vw; }
 }
 
 body:has(.manual-paper) :is(.VPLocalSearchBox,.VPNavScreen) {

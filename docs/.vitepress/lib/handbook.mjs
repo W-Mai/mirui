@@ -105,7 +105,13 @@ const sections = [
     },
     pages: [
       page('vector-drawing', 'Vector drawing and icons', '矢量绘制与图标', 'path!', '矢量与图标'),
-      page('effects-3d', 'Effects, blur, and 3D', '视觉特效与 3D 变换', 'Transform3D', '特效与三维变换'),
+      page(
+        'effects-3d',
+        'Effects, blur, and 3D',
+        '视觉特效与 3D 变换',
+        'Transform3D',
+        '特效与三维变换',
+      ),
       page('sprite-stack', '2.5D Sprite Stack', '2.5D 堆叠精灵扩展', 'SolidStack', '堆叠精灵'),
       page('resources', 'Resources', '静态与托管资源池', 'Handle<T>', '资源管理'),
       page('shared-textures', 'Shared textures', '跨线程纹理移交', 'sync', '共享纹理'),
@@ -178,7 +184,13 @@ const sections = [
       page('tuning/esp32/', 'ESP32 family', 'ESP32 系列', 'ESP-IDF', 'ESP32'),
       page('tuning/esp32/esp32-c3', 'ESP32-C3', 'ESP32-C3', 'RISC-V', 'ESP32-C3 调优指南'),
       page('tuning/esp32/esp32-s3', 'ESP32-S3', 'ESP32-S3', 'Xtensa', 'ESP32-S3 调优指南'),
-      page('tuning/linux-rtos', 'Embedded Linux & RTOS', '嵌入式 Linux 与 RTOS', 'DRM', 'Linux 与 RTOS'),
+      page(
+        'tuning/linux-rtos',
+        'Embedded Linux & RTOS',
+        '嵌入式 Linux 与 RTOS',
+        'DRM',
+        'Linux 与 RTOS',
+      ),
       page('timing-diagnostics', 'Timing diagnostics', '帧耗时剖析与追踪', 'perf', '帧耗时诊断'),
       page(
         'logging-features',
@@ -207,6 +219,29 @@ const sections = [
 ];
 
 export const twoDigits = (n) => String(n).padStart(2, '0');
+
+// VitePress matches the normalized page path, without the version or extension.
+// The primary navigation always opens a page. Section links stay in the page.
+export function manualNavigation(zh, api) {
+  const root = zh ? '/zh/' : '/en/';
+  return [
+    { text: zh ? '文档首页' : 'Docs home', link: root, activeMatch: '^/(?:en|zh)/$' },
+    {
+      text: zh ? '教程' : 'Tutorial',
+      link: root + 'learn/',
+      activeMatch: '^/(?:en|zh)/learn/(?!recipes)',
+    },
+    { text: zh ? '指南' : 'Guides', link: root + 'guides/', activeMatch: '^/(?:en|zh)/(?!learn/).+' },
+    {
+      text: zh ? '常用写法' : 'Patterns',
+      link: root + 'learn/recipes',
+      activeMatch: '^/(?:en|zh)/learn/recipes$',
+    },
+    { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
+    { text: 'API', link: api },
+    { text: zh ? '主站' : 'Gallery', link: 'https://mirui.rs/' },
+  ];
+}
 
 // The handbook is in reading order, with each directory immediately before its descendants.
 export function sidebarEntries(pages, zh) {
@@ -238,11 +273,20 @@ export function sidebarEntries(pages, zh) {
   return root.children;
 }
 
-export function handbook(zh) {
+export function handbook(zh, query = '') {
   const local = (pair) => pair[zh ? 1 : 0];
   const prefix = zh ? '/zh/' : '/en/';
   const href = (path) => prefix + (path.endsWith('/') ? path : path + '.html');
-  return sections.map(({ tab, title, label, summary, pages, feature }, index) => ({
+  const words = query.toLowerCase().match(/\S+/g);
+  // Search both titles so changing the language keeps the same results.
+  function matchingPages(title, pages) {
+    if (!words) return pages;
+    return pages.filter(({ path, en, zh, short, code }) => {
+      const text = [...title, path, en, zh, short, code].join(' ').toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }
+  const chapters = sections.map(({ tab, title, label, summary, pages, feature }, index) => ({
     number: index + 1,
     tab: local(tab),
     title: local(title),
@@ -255,7 +299,7 @@ export function handbook(zh) {
       description: local(feature.description),
       action: local(feature.action),
     },
-    pages: pages.map((item) => ({
+    pages: matchingPages(title, pages).map((item) => ({
       chapter: index + 1,
       path: item.path,
       href: href(item.path),
@@ -264,4 +308,5 @@ export function handbook(zh) {
       code: item.code,
     })),
   }));
+  return words ? chapters.filter((chapter) => chapter.pages.length) : chapters;
 }

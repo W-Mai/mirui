@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
-import { handbook, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
+import { handbook, manualNavigation, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
 import { handheldPose, shell } from '../.vitepress/theme/manual/handheld-geometry.js';
 import { orthographic } from '../.vitepress/theme/manual/projection.js';
 import { wireProjection } from '../.vitepress/theme/manual/turn-geometry.js';
@@ -14,7 +14,7 @@ for (const locale of ['en', 'zh']) {
     const expected = files
       .filter((file) => file.endsWith('.md') && file !== 'index.md')
       .map((file) => `/${locale}/` + file.replace(/\/index\.md$/, '/').replace(/\.md$/, '.html'));
-    expect(links.sort()).toEqual(expected.sort());
+    expect([...links, `/${locale}/guides/`].sort()).toEqual(expected.sort());
     for (const chapter of chapters) {
       expect(links).toContain(chapter.feature.href);
       expect(chapter.pages.length).toBeGreaterThan(0);
@@ -24,6 +24,33 @@ for (const locale of ['en', 'zh']) {
         expect(page.chapter).toBe(chapter.number);
       }
     }
+  });
+
+  test(`the ${locale} header opens pages and selects exactly one section for every article`, () => {
+    const zh = locale === 'zh';
+    const api = 'https://docs.rs/mirui';
+    const nav = manualNavigation(zh, api);
+    const root = '/' + locale + '/';
+    const pages = [root, root + 'learn/', root + 'guides/', root + 'learn/recipes', '/playground/'];
+    expect(nav.map((item) => item.link)).toEqual([...pages, api, 'https://mirui.rs/']);
+    const active = (path) =>
+      nav.filter((item) => item.activeMatch && new RegExp(item.activeMatch).test(path));
+    for (const path of pages) expect(active(path).map((item) => item.link)).toEqual([path]);
+    for (const chapter of handbook(zh)) {
+      for (const page of chapter.pages) {
+        expect(active(root + page.path)).toHaveLength(1);
+      }
+    }
+  });
+
+  test(`the ${locale} guide index searches both languages without changing chapter numbers`, () => {
+    const zh = locale === 'zh';
+    const results = handbook(zh, '  终端  Backends CROSSterm ');
+    expect(results).toHaveLength(1);
+    expect(results[0].number).toBe(5);
+    expect(results[0].pages.map((page) => page.href)).toEqual([`/${locale}/tui-backend.html`]);
+    expect(handbook(zh, 'no-such-topic')).toEqual([]);
+    expect(handbook(zh, '  ')).toEqual(handbook(zh));
   });
 }
 
