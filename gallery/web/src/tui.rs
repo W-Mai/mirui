@@ -10,6 +10,7 @@ use core::cell::RefCell;
 
 use gallery::mirui::app::App;
 use gallery::mirui::core::i18n::{I18n, Locale};
+use gallery::mirui::gallery::demos::workbench::{self, WorkbenchSession};
 use gallery::mirui::input::event::input::InputEvent;
 use gallery::mirui::render::backends::tui::TuiRendererFactory;
 use gallery::mirui::surface::framebuf::InputSource;
@@ -133,6 +134,47 @@ pub fn tui_start(
     color_mode: &str,
     graphics_mode: &str,
 ) -> String {
+    start_terminal(slug, cols, rows, dark, color_mode, graphics_mode, None)
+}
+
+/// Start both native views of the manual's split workbench in this frame.
+#[wasm_bindgen]
+pub fn workbench_compare_start(cols: u16, rows: u16, dark: bool) -> String {
+    let session = WorkbenchSession::new();
+    if !super::replace_canvas(|backend| {
+        backend.set_logical_size(Some(workbench::VIEWPORT));
+        let mut app =
+            gallery::demo_app_with_renderer("workbench", backend, gallery::configured_factory());
+        let root = app.spawn_root().id();
+        session.setup_app(&mut app, root);
+        app.set_root(root);
+        super::apply_locale(&app);
+        super::apply_appearance(&mut app);
+        app.prepare_text_layout().expect("prepare workbench layout");
+        app
+    }) {
+        return String::new();
+    }
+    start_terminal(
+        "tui_ops",
+        cols,
+        rows,
+        dark,
+        "truecolor",
+        "halfblock",
+        Some(&session),
+    )
+}
+
+fn start_terminal(
+    slug: &str,
+    cols: u16,
+    rows: u16,
+    dark: bool,
+    color_mode: &str,
+    graphics_mode: &str,
+    comparison: Option<&WorkbenchSession>,
+) -> String {
     // Always clear any prior TUI session first so an unknown slug or error can
     // never leave a previous demo ticking or responding to stale resize events.
     TUI_SESSION.with(|slot| {
@@ -157,7 +199,13 @@ pub fn tui_start(
         .build();
 
     let mut app = gallery::demo_app(slug, surface);
-    let Some(root) = gallery::setup_demo(slug, &mut app) else {
+    let root = if let Some(session) = comparison {
+        let root = app.spawn_root().id();
+        session.setup_app(&mut app, root);
+        root
+    } else if let Some(root) = gallery::setup_demo(slug, &mut app) {
+        root
+    } else {
         return String::new();
     };
     app.set_root(root);

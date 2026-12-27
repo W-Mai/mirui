@@ -121,11 +121,11 @@ const featured = [
           <p v-if="zh">
             同一份
             <code>ui!</code>
-            布局，分别运行在桌面和终端。拖动分隔线对比两边的布局，点进任一侧就能操作服务树、表格和命令面板。
+            界面，桌面和终端共用一组实时数据。试试在一侧勾选服务，再到另一侧批量操作。拖动分隔线就能对比两边的布局。
           </p>
           <p v-else>
-            One <code>ui!</code> tree runs on both backends. Drag the divider to compare layouts, then
-            try the service tree, table and command palette on either side.
+            One <code>ui!</code> tree runs on both backends with shared live data. Select services on
+            one side and run a batch action on the other. Drag the divider to compare layouts.
           </p>
           <div class="actions">
             <a class="solid" :href="guide('tui-backend.html')"

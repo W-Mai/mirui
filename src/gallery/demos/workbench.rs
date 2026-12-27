@@ -16,6 +16,7 @@ mod runtime;
 mod state;
 
 pub use runtime::setup_app;
+pub use state::session::WorkbenchSession;
 
 /// Preferred desktop showcase viewport.
 pub const VIEWPORT: (u16, u16) = (680, 440);

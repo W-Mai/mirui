@@ -171,8 +171,6 @@
           host.classList.add('workbench');
           canvas.hidden = false;
           canvas.setAttribute('aria-label', 'GUI · Ops Workbench');
-          api.switch_demo('workbench');
-          api.set_canvas_logical_size(680, 440);
           api.set_theme(settings.theme);
           splitView();
         }
@@ -190,7 +188,11 @@
         });
         terminal.setPreset('fit');
         ({ cols, rows } = terminal.size());
-        terminal.write(api.tui_start(settings.demo, cols, rows, dark, 'truecolor', 'halfblock'));
+        terminal.write(
+          compare
+            ? api.workbench_compare_start(cols, rows, dark)
+            : api.tui_start(settings.demo, cols, rows, dark, 'truecolor', 'halfblock'),
+        );
         if (!api.tui_is_active()) throw new Error('Cannot start terminal');
         fit();
         preferences.observe(frame, { attributeFilter: ['data-theme', 'data-lang', 'data-split'] });

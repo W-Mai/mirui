@@ -315,21 +315,26 @@ pub fn switch_demo(slug: &str) {
     if demo.category == "TUI" {
         return;
     }
+    replace_canvas(|backend| build_app_for(demo, backend));
+}
+
+fn replace_canvas(build: impl FnOnce(gallery::ActiveSurface) -> WebApp) -> bool {
     let cell = APP.with(|slot| slot.borrow().clone());
-    let Some(cell) = cell else { return };
+    let Some(cell) = cell else { return false };
     let parked = APP_PARKED.with(|slot| slot.borrow_mut().take());
     let paused = parked.is_some();
     let Some(old) = parked.or_else(|| cell.borrow_mut().take()) else {
-        return;
+        return false;
     };
     let mut backend = old.into_backend();
     backend.reset_size_control();
-    let app = build_app_for(demo, backend);
+    let app = build(backend);
     if paused {
         APP_PARKED.with(|slot| *slot.borrow_mut() = Some(app));
     } else {
         *cell.borrow_mut() = Some(app);
     }
+    true
 }
 
 #[wasm_bindgen]

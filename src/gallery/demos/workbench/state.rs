@@ -1,5 +1,7 @@
 //! Reactive model state and non-observed frame clock for the Ops Workbench demo.
 
+pub(super) mod session;
+
 use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,8 +21,21 @@ use super::data::{
 #[derive(Default)]
 pub(super) struct WorkbenchClock {
     pub(super) fallback_ms: u32,
-    pub(super) last_telemetry_ms: u32,
-    pub(super) initialized: bool,
+    last_telemetry_ms: Option<u32>,
+}
+
+impl WorkbenchClock {
+    pub(super) fn sample_due(&mut self, now_ms: u32, streaming: bool) -> bool {
+        let last = self.last_telemetry_ms.get_or_insert(now_ms);
+        // Two native views may present a frame in either order. Ignore a
+        // slightly older timestamp while still handling the u32 clock wrap.
+        if streaming && (650..=i32::MAX as u32).contains(&now_ms.wrapping_sub(*last)) {
+            *last = now_ms;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[crate::model]
@@ -252,6 +267,10 @@ impl WorkbenchDemoState {
 
 #[crate::model]
 impl WorkbenchDemoState {
+    pub(super) fn synchronize(&mut self, view: &mut session::SessionView, now_ms: u32) {
+        view.synchronize(self, now_ms);
+    }
+
     pub(super) fn toggle_streaming(&mut self, now_ms: u32) {
         self.streaming = !self.streaming;
         if self.streaming {

@@ -16,7 +16,7 @@ use super::data::{
 };
 use super::state::{WorkbenchClock, WorkbenchDemoState};
 
-fn current_ms(clock: Option<&MonoClock>, fallback: Option<&WorkbenchClock>) -> u32 {
+pub(super) fn current_ms(clock: Option<&MonoClock>, fallback: Option<&WorkbenchClock>) -> u32 {
     if let Some(c) = clock {
         let ms = c.now_ms();
         if ms > 0 || fallback.is_none() {
@@ -37,15 +37,9 @@ pub(super) fn tick_workbench(
     tick.fallback_ms = tick.fallback_ms.wrapping_add(dt_ms);
     let now_ms = current_ms(clock.as_deref(), Some(&tick));
 
-    if !tick.initialized {
-        tick.initialized = true;
-        tick.last_telemetry_ms = now_ms;
-    }
-
     state.expire_toasts(now_ms);
 
-    if state.streaming() && now_ms.wrapping_sub(tick.last_telemetry_ms) >= 650 {
-        tick.last_telemetry_ms = now_ms;
+    if tick.sample_due(now_ms, state.streaming()) {
         state.tick_telemetry();
     }
 }

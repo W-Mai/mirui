@@ -103,7 +103,7 @@ pub(super) struct ServiceSpec {
     pub(super) version: &'static str,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ServiceLive {
     pub(super) health: ServiceHealth,
     pub(super) prev_health: ServiceHealth,

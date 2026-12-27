@@ -718,6 +718,7 @@ split_demo_sources! {
         parts: [
             "data.rs",
             "state.rs",
+            "state/session.rs",
             "events.rs",
             "composition.rs",
             "runtime.rs",

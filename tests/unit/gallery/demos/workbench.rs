@@ -90,6 +90,269 @@ fn mount_workbench(
     app
 }
 
+#[cfg(feature = "tui")]
+fn mount_linked<B: crate::app::DefaultRenderer>(
+    surface: B,
+    session: &WorkbenchSession,
+) -> App<B, B::Factory> {
+    let mut app = App::new(surface);
+    app.add_resource(MonoClock::manual(100_000_000));
+    let root = app.spawn_root().id();
+    session.setup_app(&mut app, root);
+    app.set_root(root);
+    app.try_step().unwrap();
+    app
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn workbench_shares_the_inspector_selection_and_batch_actions_between_native_views() {
+    let session = WorkbenchSession::new();
+    let mut gui = mount_linked(App::headless(680, 440).into_backend(), &session);
+    let mut tui = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let tree = gui.find_by_id("wb_tree").unwrap();
+    let table = gui.find_by_id("wb_table").unwrap();
+    let cells = tui.find_by_id("wb_table").unwrap();
+    let explorer = tui.find_by_id("wb_tree").unwrap();
+    let rect = gui.rect_of(table).unwrap();
+    click_point(
+        &mut gui,
+        rect.x + Fixed::from_int(20),
+        rect.y + Fixed::from_int(73),
+    );
+    gui.try_step().unwrap();
+    let rect = gui.rect_of(tree).unwrap();
+    click_point(
+        &mut gui,
+        rect.x + Fixed::from_int(62),
+        rect.y + Fixed::from_int(4 * 26 + 13),
+    );
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    assert_eq!(
+        tui.world
+            .get::<ListSelection>(cells)
+            .unwrap()
+            .selected_keys(),
+        &[ListKey::Index(1)]
+    );
+    assert_eq!(
+        tui.world.get::<ListSelection>(explorer).unwrap().active(),
+        Some(ListKey::Index(4))
+    );
+    let text = tui.backend.to_plain_text();
+    assert!(
+        text.contains("1 selected") && text.contains("* ap-gateway"),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line.contains("billing-svc") && line.contains("Core /")),
+        "{text}"
+    );
+
+    click_entity(&mut tui, "wb_batch_mute");
+    tui.try_step().unwrap();
+    gui.try_step().unwrap();
+    assert!(tui.backend.to_plain_text().contains("MUTE"));
+    click_entity(&mut gui, "wb_batch_mute");
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    assert!(!tui.backend.to_plain_text().contains("MUTE"));
+    click_entity(&mut tui, "wb_batch_clear");
+    tui.try_step().unwrap();
+    gui.try_step().unwrap();
+    assert!(!is_visible(&gui, "wb_batch_strip"));
+    assert_eq!(
+        gui.world
+            .get::<ListSelection>(table)
+            .unwrap()
+            .selected_count(),
+        0
+    );
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn workbench_tracks_selected_services_when_the_health_order_changes() {
+    let session = WorkbenchSession::new();
+    let mut gui = mount_linked(App::headless(680, 440).into_backend(), &session);
+    let mut tui = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let table = gui.find_by_id("wb_table").unwrap();
+    let rect = gui.rect_of(table).unwrap();
+    click_point(
+        &mut gui,
+        rect.x + Fixed::from_int(255),
+        rect.y + Fixed::from_int(12),
+    );
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    let cells = tui.find_by_id("wb_table").unwrap();
+    assert_eq!(
+        tui.world.get::<Table>(cells).unwrap().sort.unwrap().column,
+        2
+    );
+    click_point(
+        &mut gui,
+        rect.x + Fixed::from_int(20),
+        rect.y + Fixed::from_int(43),
+    );
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    let name = tui
+        .backend
+        .to_plain_text()
+        .lines()
+        .find_map(|line| {
+            line.split_once("* ")
+                .and_then(|(_, row)| row.split_whitespace().next())
+        })
+        .unwrap()
+        .to_owned();
+    click_entity(&mut tui, "wb_batch_mute");
+    tui.try_step().unwrap();
+    gui.try_step().unwrap();
+    let selected = gui
+        .world
+        .get::<ListSelection>(table)
+        .unwrap()
+        .selected_keys();
+    assert_eq!(selected.len(), 1);
+    assert_ne!(selected[0], ListKey::Index(0));
+    click_entity(&mut gui, "wb_batch_mute");
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    let text = tui.backend.to_plain_text();
+    assert!(
+        text.contains(&alloc::format!("* {name}")) && !text.contains("MUTE"),
+        "{text}"
+    );
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn workbench_keeps_palette_focus_local_and_applies_filters_to_both_tables() {
+    let session = WorkbenchSession::new();
+    let mut gui = mount_linked(App::headless(680, 440).into_backend(), &session);
+    let mut tui = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let table = gui.find_by_id("wb_table").unwrap();
+    click_entity(&mut gui, "wb_palette_btn");
+    gui.try_step().unwrap();
+    let input = gui.find_by_id("wb_palette_input").unwrap();
+    assert!(focus_entity(&mut gui.world, input));
+    gui.send_input(InputEvent::TextCommitted(
+        crate::input::event::input::TextCommitted::new("us-east"),
+    ));
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    assert!(is_visible(&gui, "wb_palette_modal"));
+    assert!(!is_visible(&tui, "wb_palette_modal"));
+    press_key(&mut gui, PhysicalKey::Enter, KeyModifiers::default());
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    let text = tui.backend.to_plain_text();
+    assert!(text.contains("Services / us-east (12)"), "{text}");
+    assert_eq!(gui.world.get::<Table>(table).unwrap().items.len(), 12);
+    click_entity(&mut tui, "wb_filter_btn");
+    tui.try_step().unwrap();
+    click_entity(&mut tui, "wb_filter_reset");
+    tui.try_step().unwrap();
+    gui.try_step().unwrap();
+    assert_eq!(
+        gui.world.get::<Table>(table).unwrap().items.len() as usize,
+        SERVICE_COUNT
+    );
+    assert!(tui.backend.to_plain_text().contains("Services (36)"));
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn workbench_samples_once_across_views_and_shares_pause_and_resume() {
+    let session = WorkbenchSession::new();
+    let mut first = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let mut second = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let metrics = |s: &str| {
+        s.lines()
+            .filter(|row| row.contains("ms") && row.contains('%'))
+            .map(|row| row.split_once('│').unwrap().1)
+            .collect::<alloc::vec::Vec<_>>()
+            .join("\n")
+    };
+    let before = metrics(&first.backend.to_plain_text());
+    // Only the first view renders the intermediate samples.
+    for _ in 0..4 {
+        first.advance_clock_ns(650_000_000).try_step().unwrap();
+    }
+    second.advance_clock_ns(4 * 650_000_000).try_step().unwrap();
+    let sampled = metrics(&first.backend.to_plain_text());
+    assert_ne!(before, sampled);
+    assert_eq!(sampled, metrics(&second.backend.to_plain_text()));
+    click_entity(&mut first, "wb_stream_btn");
+    first.try_step().unwrap();
+    second.advance_clock_ns(1_300_000_000).try_step().unwrap();
+    assert!(second.backend.to_plain_text().contains("Paused"));
+    assert_eq!(sampled, metrics(&second.backend.to_plain_text()));
+    click_entity(&mut second, "wb_stream_btn");
+    second.try_step().unwrap();
+    first.advance_clock_ns(1_300_000_000).try_step().unwrap();
+    assert!(first.backend.to_plain_text().contains("Syncing"));
+    assert_eq!(
+        metrics(&first.backend.to_plain_text()),
+        metrics(&second.backend.to_plain_text())
+    );
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn workbench_shares_drafts_and_logged_notes_only_inside_one_session() {
+    let session = WorkbenchSession::new();
+    let mut gui = mount_linked(App::headless(680, 440).into_backend(), &session);
+    let mut tui = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    let mut independent = mount_workbench(680, 440);
+    let note = gui.find_by_id("wb_note_input").unwrap();
+    let terminal_note = tui.find_by_id("wb_note_input").unwrap();
+    assert!(focus_entity(&mut tui.world, terminal_note));
+    tui.send_input(InputEvent::TextCommitted(
+        crate::input::event::input::TextCommitted::new("check latency"),
+    ));
+    tui.try_step().unwrap();
+    gui.try_step().unwrap();
+    assert!(
+        gui.world
+            .get::<TextEditing>(note)
+            .unwrap()
+            .read_str(|s| s == "check latency")
+    );
+    click_entity(&mut gui, "wb_note_log_btn");
+    gui.try_step().unwrap();
+    tui.try_step().unwrap();
+    assert!(
+        tui.world
+            .get::<TextEditing>(terminal_note)
+            .unwrap()
+            .is_empty()
+    );
+    let text = tui.backend.to_plain_text();
+    assert!(
+        text.contains("1 notes") && text.contains("Note logged to"),
+        "{text}"
+    );
+    let mut joined = mount_linked(crate::surface::MemoryTuiSurface::new(100, 30), &session);
+    assert!(joined.backend.to_plain_text().contains("1 notes"));
+    joined.advance_clock_ns(6_000_000_000).try_step().unwrap();
+    tui.try_step().unwrap();
+    assert!(!tui.backend.to_plain_text().contains("Note logged to"));
+    independent.try_step().unwrap();
+    let other = independent.find_by_id("wb_note_input").unwrap();
+    assert!(
+        independent
+            .world
+            .get::<TextEditing>(other)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[test]
 fn workbench_layouts_fit_across_all_viewports_and_themes() {
     for (w, h) in [(320, 568), (480, 320), (680, 440), (1024, 640)] {

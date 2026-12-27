@@ -13,6 +13,7 @@ use crate::ui::widgets::TextDocument;
 
 use super::composition::{overlay_layer, workbench_view};
 use super::events::{on_workbench_keymap, tick_workbench};
+use super::state::session::{WorkbenchSession, sync_workbench};
 use super::state::{WorkbenchClock, WorkbenchDemoState};
 
 /// Mount the flagship cross-backend Ops Workbench Studio into `app` under `parent`.
@@ -21,6 +22,25 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
+    install(app, parent, None);
+}
+
+impl WorkbenchSession {
+    /// Mount another native view of this session. Each app registers its own models and input state.
+    pub fn setup_app<B: Surface, F: RendererFactory<B>>(
+        &self,
+        app: &mut App<B, F>,
+        parent: Entity,
+    ) {
+        install(app, parent, Some(self));
+    }
+}
+
+fn install<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    parent: Entity,
+    session: Option<&WorkbenchSession>,
+) {
     crate::gallery::showcase_theme::install(app);
     let tui_fonts = app.factory.default_fonts();
     let cell_native = tui_fonts
@@ -39,7 +59,12 @@ where
     let palette_doc = app.add_model(TextDocument::new()).finish();
 
     app.add_resource(WorkbenchClock::default());
-    app.add_system(tick_workbench::system(state.clone()));
+    if let Some(session) = session {
+        app.add_resource(session.view());
+        app.add_system(sync_workbench::system(state.clone(), note_doc.clone()));
+    } else {
+        app.add_system(tick_workbench::system(state.clone()));
+    }
 
     app.add_plugin(
         KeymapPlugin::new()
