@@ -15,6 +15,17 @@
         height: max(100vh, 420px);
         transform-origin: 0 0;
       }
+      #terminal.workbench {
+        width: 680px;
+        height: 440px;
+      }
+      #mirui {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        outline-offset: -2px;
+      }
       .xterm-viewport {
         overflow: hidden !important;
       }
@@ -25,18 +36,25 @@
   </head>
   <body>
     <div id="terminal"></div>
-    <canvas id="mirui" width="480" height="320" hidden></canvas>
+    <canvas id="mirui" width="480" height="320" tabindex="0" hidden></canvas>
     <script type="module">
       // Gallery also initializes a canvas, input listeners and its own frame loop.
       // Keep their lifetime inside this frame so closing it releases all three.
       const frame = window.frameElement;
       const host = document.getElementById('terminal');
+      const canvas = document.getElementById('mirui');
       const settings = frame.dataset;
+      const compare = settings.split !== undefined;
       let cols, rows, terminal, api, animation, observer, dark;
       let visible = false;
 
       function report(state) {
         const detail = { state, cols, rows, demo: settings.demo };
+        if (compare && terminal) {
+          const { cellW, cellH } = terminal.cellMetrics();
+          detail.width = Math.round(cellW * cols);
+          detail.height = Math.round(cellH * rows);
+        }
         frame.dispatchEvent(new CustomEvent('session', { detail }));
       }
 
@@ -44,6 +62,7 @@
         observer?.disconnect();
         preferences.disconnect();
         cancelAnimationFrame(animation);
+        if (compare) api?.canvas_set_paused(true);
         api?.tui_stop();
         terminal?.dispose();
         terminal = null;
@@ -55,8 +74,9 @@
         if (cols !== grid.cols || rows !== grid.rows) {
           ({ cols, rows } = grid);
           terminal.write(api.tui_resize(cols, rows));
-          report('running');
         }
+        report('running');
+        if (compare) return;
         // xterm rounds down to whole cells. Use the remaining pixels on both axes.
         const { cellW, cellH } = terminal.cellMetrics();
         const x = innerWidth / (cellW * cols);
@@ -77,7 +97,42 @@
 
       function resume() {
         cancelAnimationFrame(animation);
+        if (compare && terminal) api.canvas_set_paused(!visible || document.hidden);
         tick();
+      }
+
+      // Clip the actual canvas, so input on the uncovered side reaches xterm.
+      function splitView() {
+        const split = Number(settings.split);
+        canvas.style.clipPath = `inset(0 ${100 - split}% 0 0)`;
+        canvas.inert = split === 0;
+        host.inert = split === 100;
+      }
+
+      if (compare) {
+        // Scrolling past the example still scrolls the manual. Once a pane has
+        // focus its own tree and table can consume the wheel.
+        addEventListener(
+          'wheel',
+          (event) => {
+            const active = document.activeElement;
+            const focused = event.target === canvas ? active === canvas : host.contains(active);
+            if (document.hasFocus() && focused) return;
+            event.stopPropagation();
+            if (event.ctrlKey || !event.cancelable) return;
+            event.preventDefault();
+            const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? parent.innerHeight : 1;
+            parent.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
+          },
+          { capture: true, passive: false },
+        );
+        addEventListener(
+          'keydown',
+          (event) => {
+            if (event.key === 'Tab') event.stopPropagation();
+          },
+          true,
+        );
       }
 
       // Change both the emulator palette and the truecolor cells in the running app.
@@ -86,6 +141,7 @@
         const next = settings.theme === 'dark';
         if (dark !== next) {
           dark = next;
+          if (compare) api.set_theme(settings.theme);
           terminal.setTheme(dark);
           terminal.write(api.tui_set_theme(dark));
         }
@@ -93,6 +149,7 @@
           document.documentElement.lang = settings.lang;
           api.set_locale(settings.lang);
         }
+        if (compare) splitView();
       });
 
       async function start() {
@@ -110,6 +167,15 @@
         document.documentElement.lang = settings.lang;
         api.set_locale(settings.lang);
         dark = settings.theme === 'dark';
+        if (compare) {
+          host.classList.add('workbench');
+          canvas.hidden = false;
+          canvas.setAttribute('aria-label', 'GUI · Ops Workbench');
+          api.switch_demo('workbench');
+          api.set_canvas_logical_size(680, 440);
+          api.set_theme(settings.theme);
+          splitView();
+        }
         terminal = window.miruiTuiTerminal.create(host, {
           dark,
           preset: 'fit',
@@ -127,7 +193,7 @@
         terminal.write(api.tui_start(settings.demo, cols, rows, dark, 'truecolor', 'halfblock'));
         if (!api.tui_is_active()) throw new Error('Cannot start terminal');
         fit();
-        preferences.observe(frame, { attributeFilter: ['data-theme', 'data-lang'] });
+        preferences.observe(frame, { attributeFilter: ['data-theme', 'data-lang', 'data-split'] });
         observer = new IntersectionObserver(([entry]) => {
           visible = entry.isIntersecting;
           resume();
@@ -139,7 +205,6 @@
         });
         document.addEventListener('visibilitychange', resume);
         host.addEventListener('pointerdown', () => terminal?.focus());
-        report('running');
       }
 
       addEventListener('pagehide', (event) => {

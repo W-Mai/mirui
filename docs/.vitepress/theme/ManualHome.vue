@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { handbook, twoDigits } from '../lib/handbook.mjs';
-import { useGallery } from './manual/use-gallery';
+import WorkbenchComparison from './manual/WorkbenchComparison.vue';
 import ManualBook from './manual/ManualBook.vue';
 import ManualMarks from './manual/ManualMarks.vue';
 import ArrowIcon from './manual/ArrowIcon.vue';
@@ -10,7 +10,7 @@ import FrameCutaway from './FrameCutaway.vue';
 import ReadingNotice from './ReadingNotice.vue';
 import './manual/paper.css';
 
-const { lang, theme, isDark } = useData();
+const { lang, theme } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
 const chapters = computed(() => handbook(zh.value));
 const lessons = computed(() =>
@@ -20,18 +20,6 @@ const lessons = computed(() =>
 );
 const guide = (path) => withBase((zh.value ? '/zh/' : '/en/') + path);
 const expanded = ref(false);
-const split = ref(48);
-const sliding = ref(false);
-
-function compareTo(value) {
-  sliding.value = true;
-  split.value = value;
-}
-
-const gallery = useGallery();
-const previews = computed(() => '/demo-previews/' + (isDark.value ? 'dark' : 'light') + '/');
-const missingImage = ref(false);
-const compare = computed(() => gallery.value && !missingImage.value);
 const featured = [
   ['state-management', 'Model · style!', 'State & style sheets', '状态与样式表'],
   ['navigation', 'Spring · FollowBounds', 'Motion & page stacks', '动效与页面流转'],
@@ -150,59 +138,24 @@ const featured = [
           <div class="eyebrow">WORKBENCH</div>
           <h2>{{ zh ? '把工作台搬进终端' : 'A terminal workbench' }}</h2>
           <p v-if="zh">
-            服务树、表格和命令面板共用同一棵 <code>ui!</code> 组件树。<template v-if="compare"
-              >拖动分隔线，对比桌面像素和终端字符格里的布局。</template
-            >
+            同一份
+            <code>ui!</code>
+            布局，分别运行在桌面和终端。拖动分隔线对比两边的布局，点进任一侧就能操作服务树、表格和命令面板。
           </p>
           <p v-else>
-            The service tree, table and command palette share one <code>ui!</code> tree.<template
-              v-if="compare"
-            >
-              Drag the divider to compare desktop pixels with terminal cells.</template
-            >
+            One <code>ui!</code> tree runs on both backends. Drag the divider to compare layouts, then
+            try the service tree, table and command palette on either side.
           </p>
           <div class="actions">
             <a class="solid" :href="guide('tui-backend.html')"
               >{{ zh ? '终端后端指南' : 'Terminal guide' }}<ArrowIcon
             /></a>
-            <a class="external" href="https://mirui.rs/?demo=tui_ops"
-              >{{ zh ? '运行示例' : 'Run demo' }} <ArrowIcon
+            <a class="external" href="https://mirui.rs/?demo=tui_ops" target="_blank" rel="noopener"
+              >{{ zh ? '在主站打开' : 'Open in Gallery' }} <ArrowIcon
             /></a>
           </div>
         </div>
-        <div v-if="compare" class="comparison">
-          <div class="controls">
-            <button @click="compareTo(100)">GUI</button>
-            <span>Ops Workbench</span>
-            <button @click="compareTo(0)">TUI</button>
-          </div>
-          <div class="compare" :class="{ sliding }" :style="{ '--split': split + '%' }">
-            <img
-              :src="previews + 'tui_ops.webp'"
-              loading="lazy"
-              alt="TUI"
-              @error="missingImage = true"
-            />
-            <img
-              :src="previews + 'workbench.webp'"
-              loading="lazy"
-              alt="GUI"
-              @error="missingImage = true"
-            />
-            <div class="handle" aria-hidden="true"><span>↔</span></div>
-            <input
-              v-model.number="split"
-              @input="sliding = false"
-              :aria-label="zh ? '显示图形界面的比例' : 'GUI percentage'"
-              type="range"
-              min="0"
-              max="100"
-            />
-          </div>
-        </div>
-        <div v-else class="workbench-plate">
-          <img src="./manual/art/plate-5.svg" alt="" />
-        </div>
+        <WorkbenchComparison />
       </div>
     </section>
 
