@@ -1,18 +1,14 @@
 <script setup>
 import { computed, onMounted } from 'vue';
 import { useData, withBase } from 'vitepress';
+import { preferredLanguage } from '../lib/preferences.mjs';
 
 const { theme } = useData();
 const enHref = computed(() => withBase('/en/'));
 const zhHref = computed(() => withBase('/zh/'));
 
 onMounted(() => {
-  let lang = '';
-  try {
-    lang = localStorage.getItem('mirui-language') || '';
-  } catch {}
-  const zh = lang === 'zh'
-    || (lang !== 'en' && typeof navigator !== 'undefined' && /^zh\b/i.test(navigator.language || ''));
+  const zh = preferredLanguage(window) === 'zh';
   const target = (zh ? zhHref.value : enHref.value) + window.location.search + window.location.hash;
   window.location.replace(target);
 });

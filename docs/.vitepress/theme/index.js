@@ -5,6 +5,7 @@ import VersionBar from './VersionBar.vue';
 import ManualReader from './manual/ManualReader.vue';
 import LocaleRedirect from './LocaleRedirect.vue';
 import { installReadingMotion } from './reading-motion';
+import { setupPreferences } from './site-preferences';
 import lightMark from '../../assets/logo-light.svg?url';
 import darkMark from '../../assets/logo-dark.svg?url';
 import '../../../gallery/web/site-chrome.css';
@@ -16,6 +17,7 @@ import './navigation.css';
 
 export default {
   extends: DefaultTheme,
+  setup: setupPreferences,
   enhanceApp({ app, router }) {
     app.provide(workspaceSettings, reactive({ mode: 'split', split: 50, width: '', height: '' }));
     if (!import.meta.env.SSR) installReadingMotion(router);

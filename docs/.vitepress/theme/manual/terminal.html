@@ -12,7 +12,7 @@
       /* Preserve the dashboard's columns on phones. Scale the measured grid as a whole. */
       #terminal {
         width: max(100vw, 650px);
-        height: clamp(420px, 60vw, 585px);
+        height: max(100vh, 420px);
         transform-origin: 0 0;
       }
       .xterm-viewport {
@@ -50,7 +50,7 @@
       }
 
       function fit() {
-        if (!terminal || !innerWidth) return;
+        if (!terminal || !innerWidth || !innerHeight) return;
         const grid = terminal.size();
         if (cols !== grid.cols || rows !== grid.rows) {
           ({ cols, rows } = grid);
@@ -59,9 +59,9 @@
         }
         // xterm rounds down to whole cells. Use the remaining pixels on both axes.
         const { cellW, cellH } = terminal.cellMetrics();
-        const scale = innerWidth / (cellW * cols);
-        host.style.transform = 'scale(' + scale + ')';
-        frame.style.height = Math.ceil(rows * cellH * scale) + 'px';
+        const x = innerWidth / (cellW * cols);
+        const y = innerHeight / (cellH * rows);
+        host.style.transform = `scale(${x}, ${y})`;
       }
 
       function tick() {

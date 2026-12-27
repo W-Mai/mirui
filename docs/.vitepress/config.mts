@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { manualDev } from './lib/manual-dev.mjs';
 import { indexPages } from './lib/page-index.mjs';
 import { versionBase } from './lib/versions.mjs';
+import { paintTheme, preferredLanguage } from './lib/preferences.mjs';
 
 const docs = fileURLToPath(new URL('..', import.meta.url));
 const root = resolve(docs, '..');
@@ -33,7 +34,8 @@ function navigation(zh: boolean) {
 export default defineConfig({
   base,
   title: 'Mirui',
-  appearance: { storageKey: 'mirui-theme' },
+  // The shared site preference owns both the first paint and subsequent changes.
+  appearance: false,
   description: 'Build responsive Rust interfaces for small screens, desktop, and the web.',
   srcExclude: ['**/node_modules/**', 'examples/**', 'public/**'],
   outDir: process.env.MIRUI_DOCS_OUT_DIR || '.vitepress/dist',
@@ -45,7 +47,7 @@ export default defineConfig({
   },
   head: [
     ['link', { rel: 'icon', href: `${base}play/favicon.svg`, type: 'image/svg+xml' }],
-    ['script', {}, '(()=>{try{const s=localStorage.getItem("mirui-theme");const p=window.matchMedia("(prefers-color-scheme: dark)").matches;const d=s==="dark"?true:s==="light"?false:p;document.documentElement.classList.toggle("dark",d);if(s==="dark"||s==="light"){localStorage.setItem("vitepress-theme-appearance",s)}}catch{}const syncMiruiTheme=()=>{document.documentElement.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light"};syncMiruiTheme();new MutationObserver(syncMiruiTheme).observe(document.documentElement,{attributes:true,attributeFilter:["class"]})})();'],
+    ['script', {}, `(${paintTheme})(window)`],
   ],
   locales: {
     root: {
@@ -192,7 +194,7 @@ export default defineConfig({
         ['meta', { name: 'robots', content: 'noindex' }],
         ['meta', { 'http-equiv': 'refresh', content: `0; url=${base}en/` }],
         ['link', { rel: 'canonical', href: `https://mirui.rs${base}en/` }],
-        ['script', {}, `(()=>{const b=${JSON.stringify(base)};let l='';try{l=localStorage.getItem('mirui-language')||''}catch{}const z=l==='zh'||(l!=='en'&&typeof navigator!=='undefined'&&/^zh\\b/i.test(navigator.language||''));location.replace((z?b+'zh/':b+'en/')+location.search+location.hash)})();`],
+        ['script', {}, `location.replace(${JSON.stringify(base)}+(${preferredLanguage})(window)+'/'+location.search+location.hash)`],
       ];
     }
     if (version === 'dev') return [['meta', { name: 'robots', content: 'noindex' }]];

@@ -152,6 +152,9 @@ function update({ detail }) {
   box-shadow: none;
 }
 .stage {
+  /* Reserve the fitted viewport before Wasm loads and during reader layout changes. */
+  height: min(65cqw, clamp(420px, 60cqw, 585px));
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   display: grid;
   place-items: center;
@@ -161,7 +164,7 @@ function update({ detail }) {
 }
 .stage > :is(iframe, a, button) {
   width: 100%;
-  height: min(64cqw, 585px);
+  height: 100%;
   border: 0;
 }
 .stage > :is(a, button) {
@@ -172,14 +175,8 @@ function update({ detail }) {
 .stage .loading {
   opacity: 0;
 }
-.stage span {
-  grid-area: 1 / 1;
-  display: grid;
-  place-items: center;
-  height: min(64cqw, 585px);
-}
+.stage span,
 .stage iframe {
-  display: block;
   grid-area: 1 / 1;
 }
 .caption {

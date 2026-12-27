@@ -12,6 +12,11 @@ export function manualDev(directory) {
       server.middlewares.use((req, res, next) => {
         if (!['GET', 'HEAD'].includes(req.method)) return next();
         const path = req.url.split('?')[0];
+        // The dev shell requests its icon before VitePress has set the page head.
+        if (path === '/favicon.ico') {
+          res.writeHead(302, { Location: `${server.config.base}play/favicon.svg` });
+          return res.end();
+        }
         if (path === '/docs/gallery.json') {
           res.setHeader('Content-Type', 'application/json');
           return res.end(JSON.stringify(terminalAssets(directory)));

@@ -26,7 +26,7 @@ export function hasEnLocale(pages) {
   return Boolean(pages && Object.hasOwn(pages, 'en'));
 }
 
-export function chapterTarget(index, current, language, hash = '') {
+export function chapterTarget(index, current, language, hash = '', search = '') {
   const pages = index.pages;
   const key = pageKey(current).replace(/^(?:en|zh)(?:\/|$)/, '');
   const enPrefix = hasEnLocale(pages) ? 'en/' : '';
@@ -37,9 +37,11 @@ export function chapterTarget(index, current, language, hash = '') {
     if (Object.hasOwn(pages, path + '.html')) return path + '.html';
   };
   let reason = '';
-  let destination = key === 'playground' && Object.hasOwn(pages, 'playground')
-    ? 'playground'
-    : findPage(localized(key));
+  // A Studio fragment is an encoded project, not an anchor in the static page index.
+  if (key === 'playground' && Object.hasOwn(pages, 'playground')) {
+    return versionBase(index.version) + 'playground/' + search + hash;
+  }
+  let destination = findPage(localized(key));
   if (destination === undefined) {
     reason = 'page';
     const english = language === 'zh' ? findPage(pageKey(enPrefix + key)) : undefined;
@@ -75,6 +77,10 @@ export function chapterTarget(index, current, language, hash = '') {
     else if (!reason) reason = 'anchor';
   }
   const file = destination && (destination.endsWith('.html') ? destination : destination + '/');
-  const query = reason ? `?reading=${reason}` : '';
+  const params = new URLSearchParams(search);
+  params.delete('reading');
+  params.delete('lang');
+  if (reason) params.set('reading', reason);
+  const query = params.size ? '?' + params : '';
   return versionBase(index.version) + file + query + fragment;
 }

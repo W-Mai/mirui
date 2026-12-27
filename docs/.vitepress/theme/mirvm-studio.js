@@ -169,19 +169,7 @@ pub fn canvas_preview() -> Entity {
   },
 ];
 
-function detectInitialLang() {
-  if (typeof window === 'undefined') return 'en';
-  try {
-    const saved = window.localStorage.getItem(LANG_KEY);
-    if (saved === 'zh' || saved === 'en') return saved;
-  } catch {
-    // ignore storage errors
-  }
-  const nav = (typeof navigator !== 'undefined' && navigator.language) || '';
-  return nav.toLowerCase().startsWith('zh') ? 'zh' : 'en';
-}
-
-export const studioLang = ref(detectInitialLang());
+export const studioLang = ref('en');
 
 export function setStudioLang(next) {
   const normalized = next === 'zh' ? 'zh' : 'en';
@@ -195,14 +183,15 @@ export function setStudioLang(next) {
   }
 }
 
-export function syncStudioLangFromStorage() {
-  studioLang.value = detectInitialLang();
-}
-
 function getStorage(customStorage) {
   if (customStorage) return customStorage;
-  if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
-  return null;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    // The storage getter itself can throw when site data is disabled.
+    return null;
+  }
 }
 
 function readJson(storage, key, fallback) {

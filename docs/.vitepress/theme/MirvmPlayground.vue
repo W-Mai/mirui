@@ -68,8 +68,6 @@ import {
   saveLastStudioSession,
   savePresetDraft,
   saveStudioPrefs,
-  studioLang,
-  syncStudioLangFromStorage,
   updateStudioProject,
 } from './mirvm-studio';
 
@@ -86,30 +84,9 @@ const liveLink = computed(() => props.liveLink || miruiLiveLink);
 const { lang, isDark } = useData();
 const isStudio = computed(() => props.mode === 'studio');
 const isCompact = computed(() => props.mode === 'compact');
+// The shared Studio URL has English static HTML. Hydrate it before applying the saved locale.
 const mounted = ref(false);
-const zh = computed(() => (isStudio.value ? mounted.value && studioLang.value === 'zh' : lang.value === 'zh-CN'));
-
-function readDocumentDark() {
-  if (typeof document === 'undefined') return Boolean(isDark.value);
-  const el = document.documentElement;
-  if (el.classList.contains('dark')) return true;
-  if (el.dataset.theme === 'dark') return true;
-  if (el.dataset.theme === 'light') return false;
-  return Boolean(isDark.value);
-}
-
-const effectiveDark = ref(readDocumentDark());
-let themeObserver;
-
-function syncEffectiveDark() {
-  const next = readDocumentDark();
-  if (effectiveDark.value !== next) {
-    effectiveDark.value = next;
-  } else {
-    // Re-assert editor theme in case hydration finished after initial CodeMirror mount
-    cmEditor?.setDark(next);
-  }
-}
+const zh = computed(() => (!isStudio.value || mounted.value) && lang.value === 'zh-CN');
 
 const sourceByName = Object.fromEntries(
   Object.entries({
@@ -1521,14 +1498,14 @@ function renderSourceThumbnailDataUrl(payload, theme) {
     packed = wasmModule.MirvmPlayground.render_project_thumbnail(
       JSON.stringify(payload.files),
       theme || 'minimal',
-      effectiveDark.value,
+      isDark.value,
     );
   } else {
     if (typeof wasmModule.MirvmPlayground.render_source_thumbnail !== 'function') return null;
     packed = wasmModule.MirvmPlayground.render_source_thumbnail(
       String(payload || ''),
       theme || 'minimal',
-      effectiveDark.value,
+      isDark.value,
     );
   }
   return packedRgbaToDataUrl(packed);
@@ -1979,7 +1956,7 @@ async function boot() {
       && filesEqual(files.value, presetFilesOf(defaultBootPreset));
     if (!useInitial) {
       if (typeof playground.prepare_project_switch === 'function') {
-        playground.prepare_project_switch(effectiveDark.value);
+        playground.prepare_project_switch(isDark.value);
       }
       compileNow(false, true, false);
       if (report.value.previews?.length) {
@@ -2122,7 +2099,7 @@ function switchProjectRuntime() {
   lastModelTreeJson = '';
   lastModelStateJson = '';
   if (typeof playground.prepare_project_switch === 'function') {
-    playground.prepare_project_switch(effectiveDark.value);
+    playground.prepare_project_switch(isDark.value);
   }
   compileNow(false, true, true);
   if (report.value.ok && report.value.previews?.length) {
@@ -2839,11 +2816,7 @@ function onGlobalKeydown(e) {
   }
 }
 
-watch(isDark, () => {
-  syncEffectiveDark();
-});
-
-watch(effectiveDark, dark => {
+watch(isDark, dark => {
   cmEditor?.setDark(dark);
   if (!prefsHydrated.value) return;
   setPreviewTheme(dark);
@@ -2915,7 +2888,6 @@ onMounted(() => {
       playground.set_model_field(delta.slot, delta.field_idx, String(delta.value));
       pollRuntimeTelemetry();
     });
-    syncStudioLangFromStorage();
     studioProjects.value = loadStudioProjects();
     presetDrafts.value = loadPresetDrafts();
   }
@@ -3031,16 +3003,15 @@ onMounted(() => {
     drawerOpen.value = true;
   }
 
-  effectiveDark.value = readDocumentDark();
   previewDark.value = savedPreviewTheme.value
     ? savedPreviewTheme.value === 'dark'
-    : effectiveDark.value;
+    : isDark.value;
   if (cmHost.value) {
     cmEditor = createMirvmEditor({
       parent: cmHost.value,
       doc: source.value,
       fileKey: activeFile.value,
-      dark: effectiveDark.value,
+      dark: isDark.value,
       getCatalog: () => apiCatalog.value,
       getLivePalette: () => livePalette.value,
       onChange: (val, fileKey) => {
@@ -3074,15 +3045,7 @@ onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown);
   window.addEventListener('pointerdown', onGlobalPointerDown);
   window.addEventListener('resize', onWindowResize);
-  if (typeof MutationObserver !== 'undefined') {
-    themeObserver = new MutationObserver(() => syncEffectiveDark());
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'data-theme'],
-    });
-  }
   nextTick(() => {
-    syncEffectiveDark();
     prefsHydrated.value = true;
   });
 
@@ -3106,7 +3069,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   bootObserver?.disconnect();
-  themeObserver?.disconnect();
   expandAnim?.cancel();
   setExpanded(false, false);
   clearTimeout(toastTimer);
@@ -3290,7 +3252,7 @@ onBeforeUnmount(() => {
               :link="liveLink"
               @toggle-sync="toggleLiveSync"
             />
-            <slot name="toolbar-extra" :dark="effectiveDark" :zh="zh" />
+            <slot name="toolbar-extra" :dark="isDark" :zh="zh" />
             <button
               v-if="isStudio"
               type="button"
@@ -4437,7 +4399,7 @@ onBeforeUnmount(() => {
       :ready="status === 'ready'"
       :is-studio="isStudio"
       :zh="zh"
-      :dark="effectiveDark"
+      :dark="isDark"
       :presets="PRESETS"
       :categories="PRESET_CATEGORIES"
       :starters="STUDIO_STARTERS"
@@ -4469,7 +4431,7 @@ onBeforeUnmount(() => {
         :initial-target="colorPicker.initialTarget || 'literal'"
         :allow-target-switch="Boolean(colorPicker.allowTargetSwitch)"
         :tokens="activeColorTokens"
-        :dark="effectiveDark"
+        :dark="isDark"
         :top="colorPicker.top"
         :left="colorPicker.left"
         :zh="zh"

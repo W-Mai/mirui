@@ -48,6 +48,21 @@ test('matching pages and anchors remain selected for both legacy and symmetric s
   expect(chapterTarget(symmetricIndex, 'playground/', 'en')).toBe('/docs/0.62.0/playground/');
 });
 
+test('language changes retain page options and replace obsolete fallback notices', () => {
+  const search = '?tab=examples&lang=en&reading=page';
+  expect(chapterTarget(symmetricIndex, 'en/learn/window.html', 'zh', '#run-it', search))
+    .toBe('/docs/0.62.0/zh/learn/window.html?tab=examples#run-it');
+  expect(chapterTarget(symmetricIndex, 'en/learn/window.html', 'zh', '#old-anchor', search))
+    .toBe('/docs/0.62.0/zh/learn/window.html?tab=examples&reading=anchor');
+  expect(chapterTarget(symmetricIndex, 'en/learn/missing.html', 'zh', '#run-it', search))
+    .toBe('/docs/0.62.0/zh/learn/?tab=examples&reading=page');
+});
+
+test('version changes keep the Playground preset and encoded project fragment intact', () => {
+  const target = chapterTarget(symmetricIndex, 'playground/', 'zh', '#project.a%2Bb%2Fc%3D', '?preset=counter');
+  expect(target).toBe('/docs/0.62.0/playground/?preset=counter#project.a%2Bb%2Fc%3D');
+});
+
 test('tutorial links keep the task list section across heading and locale changes', () => {
   const snapshot = {
     version: 'dev',
