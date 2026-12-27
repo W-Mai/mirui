@@ -209,19 +209,31 @@ const sections = [
 export const twoDigits = (n) => String(n).padStart(2, '0');
 
 // The handbook is in reading order, with each directory immediately before its descendants.
-export function sidebarEntries(pages) {
+export function sidebarEntries(pages, zh) {
   const root = { path: '', children: [] };
   const ancestors = [root];
+  const overview = zh ? '概览' : 'Overview';
   for (const page of pages) {
     while (!page.path.startsWith(ancestors.at(-1).path)) ancestors.pop();
-    const entry = { ...page, depth: ancestors.length - 1 };
-    ancestors.at(-1).children.push(entry);
-    if (page.path.endsWith('/')) {
-      // The version index also records these IDs as URL fragments.
-      entry.panelId = page.path.replaceAll('/', '-') + 'pages';
-      entry.children = [];
-      ancestors.push(entry);
+    const depth = ancestors.length - 1;
+    const siblings = ancestors.at(-1).children;
+    if (!page.path.endsWith('/')) {
+      siblings.push({ ...page, depth });
+      continue;
     }
+    // The whole heading toggles the folder. Its index is still the first page in reading order.
+    const { path, title, short } = page;
+    const folder = {
+      path,
+      title,
+      short,
+      depth,
+      // The version index also records these IDs as URL fragments.
+      panelId: path.replaceAll('/', '-') + 'pages',
+      children: [{ ...page, depth: depth + 1, short: overview, title: title + ' · ' + overview }],
+    };
+    siblings.push(folder);
+    ancestors.push(folder);
   }
   return root.children;
 }

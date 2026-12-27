@@ -21,7 +21,7 @@ const storage = 'mirui-sidebar-sections';
 const saved = ref({});
 const interactive = ref(false);
 const sections = computed(() =>
-  props.chapters.map((chapter) => ({ ...chapter, entries: sidebarEntries(chapter.pages) })),
+  props.chapters.map((chapter) => ({ ...chapter, entries: sidebarEntries(chapter.pages, props.zh) })),
 );
 
 // A fold above the pressed heading can move it up as its own links open.

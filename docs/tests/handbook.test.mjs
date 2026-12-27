@@ -25,33 +25,41 @@ for (const locale of ['en', 'zh']) {
   });
 }
 
-test('the sidebar preserves reading order and gives each directory a unique fragment-safe ID', () => {
-  const panels = new Set();
-  for (const { pages } of handbook(false)) {
-    const paths = [];
-    const directories = pages.filter((page) => page.path.endsWith('/'));
-    function visit(entries, parents) {
-      for (const entry of entries) {
-        paths.push(entry.path);
-        expect(entry.depth).toBe(parents.length);
-        expect(parents).toEqual(
-          directories
-            .map((page) => page.path)
-            .filter((path) => entry.path !== path && entry.path.startsWith(path)),
-        );
-        if (entry.path.endsWith('/')) {
-          expect(entry.panelId).toMatch(/^[a-z][a-z0-9-]+$/);
-          expect(panels.has(entry.panelId)).toBe(false);
-          panels.add(entry.panelId);
-          expect(entry.children.length).toBeGreaterThan(0);
-          visit(entry.children, [...parents, entry.path]);
+for (const zh of [false, true]) {
+  test(`the ${zh ? 'zh' : 'en'} sidebar keeps each directory's page first under its disclosure`, () => {
+    const panels = new Set();
+    for (const { pages } of handbook(zh)) {
+      const links = [];
+      const directories = pages.filter((page) => page.path.endsWith('/'));
+      function visit(entries, parents) {
+        for (const entry of entries) {
+          expect(entry.depth).toBe(parents.length);
+          expect(parents).toEqual(
+            directories
+              .map((page) => page.path)
+              .filter(
+                (path) => entry.path.startsWith(path) && (!entry.children || path !== entry.path),
+              ),
+          );
+          if (entry.children) {
+            expect(entry.href).toBeUndefined();
+            expect(entry.panelId).toMatch(/^[a-z][a-z0-9-]+$/);
+            expect(panels.has(entry.panelId)).toBe(false);
+            panels.add(entry.panelId);
+            expect(entry.children[0].path).toBe(entry.path);
+            expect(entry.children[0].short).toBe(zh ? '概览' : 'Overview');
+            expect(entry.children.length).toBeGreaterThan(1);
+            visit(entry.children, [...parents, entry.path]);
+          } else {
+            links.push(entry.href);
+          }
         }
       }
+      visit(sidebarEntries(pages, zh), []);
+      expect(links).toEqual(pages.map((page) => page.href));
     }
-    visit(sidebarEntries(pages), []);
-    expect(paths).toEqual(pages.map((page) => page.path));
-  }
-});
+  });
+}
 
 test('each chapter has a printed reverse and an illustration for its article outline', async () => {
   const art = await readdir(new URL('../.vitepress/theme/manual/art/', import.meta.url));

@@ -253,32 +253,28 @@
   color: var(--manual-red);
   font: 620 13px var(--mono);
 }
-.chapter-toggle svg {
+.chapter-list button[aria-expanded] svg:last-child {
   margin-left: auto;
 }
-.chapter-list button[aria-expanded='true'] svg {
+.chapter-list button[aria-expanded='true'] svg:last-child {
   transform: rotate(90deg);
 }
 .chapter-group > .nav-fold > .nav-clip > .chapter-pages {
   padding-bottom: 6px;
 }
-.chapter-list.interactive button[aria-expanded] svg {
+.chapter-list.interactive button[aria-expanded] svg:last-child {
   transition: transform var(--fold);
 }
 .nav-row {
   display: flex;
   position: relative;
   border-radius: 4px;
-}
-.nav-row,
-.nav-row button {
   transition:
     background-color var(--feedback),
     color var(--feedback),
     box-shadow var(--feedback);
 }
-.nav-row:hover,
-.nav-row button:hover {
+.nav-row:hover {
   background: color-mix(in srgb, var(--brand-line) 8%, transparent);
 }
 .nav-row:has([aria-current]) {
@@ -286,21 +282,22 @@
   color: #fff;
   box-shadow: 0 2px 5px #132d9a19;
 }
-.nav-row a {
+.nav-row > :is(a, button) {
   display: flex;
   align-items: center;
   flex: 1;
   position: relative;
+  text-align: left;
   font-weight: 530;
   font-size: 13.5px;
   min-height: clamp(30px, 3.6svh, 39px);
   padding: 5px 3px 5px calc(29px + var(--depth) * 12px);
   line-height: 1.42;
 }
-.nav-row a[aria-current] {
+.nav-row [aria-current] {
   font-weight: 610;
 }
-.nav-row a svg {
+.nav-row svg:first-child {
   position: absolute;
   left: 7px;
   width: 16px;
@@ -311,21 +308,19 @@
     opacity var(--feedback),
     translate var(--manual-motion);
 }
-.nav-row a:is([aria-current], :focus-visible) svg {
+.nav-row :is([aria-current], :focus-visible) svg:first-child {
   opacity: 1;
   translate: 0;
 }
 @media (hover: hover) {
-  .nav-row a:hover svg {
+  .nav-row:hover svg:first-child {
     opacity: 1;
     translate: 0;
   }
 }
 .nav-row button {
-  width: 32px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
+  gap: 6px;
+  padding-right: 9px;
 }
 
 /* Reading controls */
@@ -719,7 +714,7 @@
   .chapter-nav {
     --pad: 18px;
   }
-  .nav-row a {
+  .nav-row > :is(a, button) {
     font-size: 13px;
   }
   .outline-title {
@@ -936,7 +931,7 @@ html:has(.manual-drawer[open]) {
   min-height: 44px;
   font-size: 16px;
 }
-.manual-drawer .nav-row a {
+.manual-drawer .nav-row > :is(a, button) {
   min-height: 40px;
   font-size: 15px;
 }

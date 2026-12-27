@@ -40,21 +40,18 @@ watch(
       <div v-if="rendered" class="chapter-pages">
         <template v-for="entry in entries" :key="entry.path">
           <div class="nav-row" :style="{ '--depth': entry.depth }">
-            <a
-              :href="withBase(entry.href)"
-              :title="entry.title"
-              :aria-current="entry.path === current ? 'page' : undefined"
-              @click="emit('close')"
-            >
-              <ArrowIcon />{{ entry.short }}
-            </a>
             <button
               v-if="entry.children"
+              type="button"
               :aria-label="entry.title"
               :aria-controls="entry.panelId"
               :aria-expanded="expanded(entry.path)"
+              :aria-current="
+                !expanded(entry.path) && current.startsWith(entry.path) ? 'location' : undefined
+              "
               @click="emit('toggle', entry.path)"
             >
+              <ArrowIcon />{{ entry.short }}
               <svg
                 viewBox="0 0 16 16"
                 width="14"
@@ -66,6 +63,15 @@ watch(
                 <path d="m6 4 4 4-4 4" />
               </svg>
             </button>
+            <a
+              v-else
+              :href="withBase(entry.href)"
+              :title="entry.title"
+              :aria-current="entry.path === current ? 'page' : undefined"
+              @click="emit('close')"
+            >
+              <ArrowIcon />{{ entry.short }}
+            </a>
           </div>
           <SidebarPages
             v-if="entry.children"
