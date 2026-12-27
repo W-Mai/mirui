@@ -190,6 +190,15 @@ impl<'a> FramePaintContext<'a> {
         }
     }
 
+    #[inline]
+    pub(crate) const fn render_span_name(&self) -> &'static str {
+        if self.always_clear {
+            "frame.render"
+        } else {
+            "frame.render_region"
+        }
+    }
+
     /// Paint a single physical region (such as one band strip) into `renderer`.
     fn paint_single_region(
         &mut self,
@@ -463,7 +472,8 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
     paint: &mut FramePaintContext<'_>,
 ) -> Result<PresentTimings, PresentError> {
     {
-        crate::trace_span!("frame.render");
+        let _render_span = crate::core::perf::is_enabled()
+            .then(|| crate::core::perf::enter(paint.render_span_name()));
         let mut renderer = match factory.try_make(flush.backend_mut(), viewport) {
             Ok(renderer) => renderer,
             Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
@@ -622,6 +632,8 @@ pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
                 let slot = band.slot;
                 let format = band.format;
                 let pixels = band.into_pixels_mut();
+                let _render_span = crate::core::perf::is_enabled()
+                    .then(|| crate::core::perf::enter(paint.render_span_name()));
                 let mut renderer = match maker.make_band(pixels, strip, format, viewport) {
                     Ok(renderer) => renderer,
                     Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
@@ -645,7 +657,10 @@ pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
         }
     }
     let render_end_ns = render_end_ns.or_else(|| sample_clock(clock_ns));
-    let flush_result = flush.finish();
+    let flush_result = {
+        crate::trace_span!("frame.flush");
+        flush.finish()
+    };
     let flush_end_ns = sample_clock(clock_ns);
     if let Err(error) = flush_result {
         return Err(PresentError::flush(error, render_end_ns, flush_end_ns));

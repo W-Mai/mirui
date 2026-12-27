@@ -999,7 +999,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         };
 
         if !self.dirty_plan.is_empty() || prep.full_redraw {
-            let render_span = crate::core::perf::enter("frame.render_region");
             let requests = match render_system::prepare_paint_requests(&self.world) {
                 Ok(requests) => requests,
                 Err(error) => {
@@ -1074,7 +1073,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     &mut paint_ctx,
                 )
             };
-            drop(render_span);
 
             let timings = match present_result {
                 Ok(timings) => timings,
