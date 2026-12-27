@@ -29,6 +29,9 @@ where
     if tui_fonts.is_none() {
         app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
     }
+    if !cell_native {
+        crate::gallery::brand::install(app);
+    }
     app.compose(parent, crate::gallery::demos::clock::ensure_clock());
 
     let state = app.add_model(WorkbenchDemoState::new(0)).finish();
@@ -90,7 +93,7 @@ where
                     KeyStroke::key(PhysicalKey::KeyC),
                 ),
                 "workbench.ctx",
-                "RowMenu",
+                "Actions",
             ))
             .bind(KeyBinding::scoped(
                 "palette",

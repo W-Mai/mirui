@@ -480,19 +480,19 @@ pub(super) const SERVICE_SPECS: [ServiceSpec; SERVICE_COUNT] = [
 
 pub(super) const SERVICE_COLUMNS_GUI: &[TableColumn] = &[
     TableColumn::const_fill("Service", Fixed::ONE)
-        .with_min_width_fixed(Fixed::from_int(114))
+        .with_min_width_fixed(Fixed::from_int(120))
         .sortable(),
-    TableColumn::const_percent("Region", Fixed::from_int(18))
-        .with_min_width_fixed(Fixed::from_int(56))
+    TableColumn::const_percent("Region", Fixed::from_int(17))
+        .with_min_width_fixed(Fixed::from_int(64))
         .sortable(),
-    TableColumn::const_px("State", Fixed::from_int(44)).sortable(),
-    TableColumn::const_px("CPU", Fixed::from_int(40))
+    TableColumn::const_px("State", Fixed::from_int(58)).sortable(),
+    TableColumn::const_px("CPU", Fixed::from_int(46))
         .with_align(TextAlign::End)
         .sortable(),
-    TableColumn::const_px("P99", Fixed::from_int(46))
+    TableColumn::const_px("P99", Fixed::from_int(54))
         .with_align(TextAlign::End)
         .sortable(),
-    TableColumn::const_px("Act", Fixed::from_int(28)).with_align(TextAlign::Center),
+    TableColumn::const_px("Act", Fixed::from_int(30)).with_align(TextAlign::Center),
 ];
 
 pub(super) const SERVICE_COLUMNS_TUI: &[TableColumn] = &[
@@ -737,10 +737,10 @@ pub(super) struct TableTitleDisplay {
 impl core::fmt::Display for TableTitleDisplay {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match (self.region, self.health) {
-            (Some(r), HealthFilter::All) => write!(f, "Services · {} ({})", r.label(), self.count),
+            (Some(r), HealthFilter::All) => write!(f, "Services / {} ({})", r.label(), self.count),
             (None, HealthFilter::All) => write!(f, "Services ({})", self.count),
-            (Some(r), h) => write!(f, "{} · {} ({})", r.label(), h.label(), self.count),
-            (None, h) => write!(f, "Services · {} ({})", h.label(), self.count),
+            (Some(r), h) => write!(f, "{} / {} ({})", r.label(), h.label(), self.count),
+            (None, h) => write!(f, "Services / {} ({})", h.label(), self.count),
         }
     }
 }
@@ -755,16 +755,22 @@ impl core::fmt::Display for InspectorSubDisplay {
         match self.target {
             InspectedTarget::Service(idx) => {
                 let s = SERVICE_SPECS[idx];
-                write!(f, "{} · {}", s.tier, s.version)
+                write!(f, "{} / {}", s.tier, s.version)
             }
             InspectedTarget::Cluster(id) => match TREE_NODES.get(id.0 as usize).copied() {
                 Some(TreeNodeKind::Cluster {
                     region: Some(r), ..
-                }) => write!(f, "region · {}", r.label()),
-                _ => write!(f, "global fleet"),
+                }) => write!(f, "Region {}", r.label()),
+                _ => write!(f, "Global Fleet"),
             },
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FleetCounts {
+    pub(super) healthy: u32,
+    pub(super) alerts: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

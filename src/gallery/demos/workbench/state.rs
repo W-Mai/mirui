@@ -9,10 +9,10 @@ use crate::ui::theme::ColorToken;
 use crate::ui::widgets::TreeNavAction;
 
 use super::data::{
-    FleetTree, HealthFilter, InspectedTarget, InspectorSubDisplay, MAX_TOASTS, MetricDisplay,
-    MetricKind, PALETTE_COMMAND_COUNT, PALETTE_COMMANDS, PaletteAction, Region, SERVICE_COUNT,
-    SERVICE_SPECS, ServiceHealth, ServiceLive, ServiceSpec, TREE_NODE_COUNT, TREE_NODES,
-    TableTitleDisplay, TreeNodeKind, tree_node_label,
+    FleetCounts, FleetTree, HealthFilter, InspectedTarget, InspectorSubDisplay, MAX_TOASTS,
+    MetricDisplay, MetricKind, PALETTE_COMMAND_COUNT, PALETTE_COMMANDS, PaletteAction, Region,
+    SERVICE_COUNT, SERVICE_SPECS, ServiceHealth, ServiceLive, ServiceSpec, TREE_NODE_COUNT,
+    TREE_NODES, TableTitleDisplay, TreeNodeKind, tree_node_label,
 };
 
 /// Lightweight non-observed frame clock tracker avoiding steady-state reactive churn.
@@ -117,7 +117,7 @@ impl WorkbenchDemoState {
         palette_filter.filter("", PALETTE_COMMANDS.iter().map(|c| c.title));
 
         let mut toasts = ToastQueue::new(MAX_TOASTS);
-        toasts.push(ToastTone::Success, "Cluster telemetry live", now_ms, 5500);
+        toasts.push(ToastTone::Success, "Connected to prod-mesh", now_ms, 5500);
 
         let mut state = Self {
             streaming: true,
@@ -755,6 +755,16 @@ impl WorkbenchDemoState {
         (row, Cow::Borrowed(tree_node_label(row.id)))
     }
 
+    pub(super) fn tree_row_health_color(&self, visible_idx: u32) -> Option<ColorToken> {
+        let row = self.projection.get(visible_idx as usize)?;
+        match TREE_NODES.get(row.id.0 as usize).copied() {
+            Some(TreeNodeKind::Service { service_idx }) => {
+                self.services.get(service_idx).map(|s| s.health.color())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn service_row_data(&self, visible_idx: u32) -> Option<(ServiceSpec, ServiceLive)> {
         let &idx = self.service_order.get(visible_idx as usize)?;
         Some((SERVICE_SPECS[idx], self.services[idx]))
@@ -766,10 +776,74 @@ impl WorkbenchDemoState {
             .map_or(0, |&idx| self.services[idx].cpu)
     }
 
+    pub(super) fn service_cpu_color(&self, visible_idx: u32) -> ColorToken {
+        let cpu = self.service_cpu(visible_idx);
+        if cpu >= 90 {
+            ColorToken::Error
+        } else if cpu >= 80 {
+            ColorToken::Tertiary
+        } else {
+            ColorToken::OnSurface
+        }
+    }
+
     pub(super) fn service_p99(&self, visible_idx: u32) -> u16 {
         self.service_order
             .get(visible_idx as usize)
             .map_or(0, |&idx| self.services[idx].p99_ms)
+    }
+
+    pub(super) fn metric_value_color(&self, slot: u8) -> ColorToken {
+        match (self.inspected, slot) {
+            (InspectedTarget::Service(idx), 0) => {
+                let cpu = self.services[idx].cpu;
+                if cpu >= 90 {
+                    ColorToken::Error
+                } else if cpu >= 80 {
+                    ColorToken::Tertiary
+                } else {
+                    ColorToken::OnSurface
+                }
+            }
+            (InspectedTarget::Service(idx), 1) => {
+                if self.services[idx].p99_ms >= 80 {
+                    ColorToken::Error
+                } else if self.services[idx].p99_ms >= 40 {
+                    ColorToken::Tertiary
+                } else {
+                    ColorToken::OnSurface
+                }
+            }
+            (InspectedTarget::Cluster(_), 1) => {
+                if self.metric_display(1).value > 0 {
+                    ColorToken::Tertiary
+                } else {
+                    ColorToken::Success
+                }
+            }
+            _ => ColorToken::OnSurface,
+        }
+    }
+
+    pub(super) fn fleet_counts(&self) -> FleetCounts {
+        let mut healthy = 0u32;
+        let mut alerts = 0u32;
+        for live in &self.services {
+            match live.health {
+                ServiceHealth::Run => healthy += 1,
+                ServiceHealth::Warn | ServiceHealth::Degraded => alerts += 1,
+                ServiceHealth::Muted | ServiceHealth::Idle => {}
+            }
+        }
+        FleetCounts { healthy, alerts }
+    }
+
+    pub(super) fn last_note_preview(&self) -> Cow<'static, str> {
+        if self.last_note_text.is_empty() {
+            Cow::Borrowed("")
+        } else {
+            Cow::Owned(self.last_note_text.clone())
+        }
     }
 
     pub(super) fn table_title_display(&self) -> TableTitleDisplay {
@@ -787,7 +861,7 @@ impl WorkbenchDemoState {
             (InspectedTarget::Service(_), _) => Cow::Borrowed("RPS"),
             (InspectedTarget::Cluster(_), 0) => Cow::Borrowed("Nodes"),
             (InspectedTarget::Cluster(_), 1) => Cow::Borrowed("Alerts"),
-            (InspectedTarget::Cluster(_), _) => Cow::Borrowed("Avg%"),
+            (InspectedTarget::Cluster(_), _) => Cow::Borrowed("Avg CPU"),
         }
     }
 

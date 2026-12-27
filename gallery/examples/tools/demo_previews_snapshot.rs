@@ -481,7 +481,15 @@ fn main() {
         if selected.as_ref().is_some_and(|slug| slug != demo.slug) {
             continue;
         }
-        let viewport = if demo.slug == "chord_prompter" && env::var_os("CHORD_VIEWPORT").is_some() {
+        let viewport = if let Ok(value) = env::var("DEMO_VIEWPORT") {
+            let (width, height) = value.split_once('x').expect("DEMO_VIEWPORT WIDTHxHEIGHT");
+            let size = (
+                width.parse().expect("viewport width"),
+                height.parse().expect("viewport height"),
+            );
+            assert!(size.0 > 0 && size.1 > 0, "viewport must be nonzero");
+            size
+        } else if demo.slug == "chord_prompter" && env::var_os("CHORD_VIEWPORT").is_some() {
             let value = env::var("CHORD_VIEWPORT").unwrap();
             let (width, height) = value.split_once('x').expect("Chord viewport WIDTHxHEIGHT");
             (
