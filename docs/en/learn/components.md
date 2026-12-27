@@ -25,7 +25,7 @@ Tap either pill—both badges flip between `.pill.on` and `.pill.off` through th
 
 ---
 
-## 2. In the task list: reusable filter tabs and completed row styles {#app}
+## 2. In the task list: reusable filter tabs and completed row styles {#task-list}
 
 Back in the task list, we extract `filter_button` in `interface.rs` and register the `task`, `task.complete`, and `filter` classes in `lib.rs`. When a task is checked off, `task_row` attaches `"task.complete"` and dims its label automatically:
 

@@ -7,7 +7,7 @@ aside: false
 
 None of the code in `model.rs`, `interface.rs`, or `motion.rs` needs to change for the browser—only the host entry point swaps `SdlSurface` for `WebCanvasSurface`.
 
-## Compare the Web and desktop entry points {#app}
+## Compare the Web and desktop entry points {#task-list}
 
 Click the **`desktop.rs`** tab in the top bar to compare `web.rs` and `desktop.rs`: both prepare their surface and storage backend, then call the same `install(&mut app, chapter, reduced, storage)`:
 

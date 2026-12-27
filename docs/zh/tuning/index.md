@@ -56,10 +56,10 @@
    - 涉及 UI 写法、布局、绘制命令、资产或脏区策略 → 补进[UI、布局与渲染优化](ui-and-rendering.md)；
    - 涉及编译 profile、链接段、Cache、总线带宽、DMA 或 SIMD → 补进[编译、内存与总线优化](build-and-memory.md)。
 2. **新增已有家族下的新芯片型号**（例如 `ESP32-S2`、`ESP32-C6`、`ESP32-P4`，或未来把 `ARM Cortex-M` 拆分为 `STM32H7` / `RP2350`）
-   - 在对应芯片家族目录（如 `docs/{zh,en}/tuning/esp32/`）中成对新增三级页面 `<chip>.md`（如 `esp32-p4.md`），并在该家族总览页（`esp32/index.md`）与 `docs/.vitepress/config.mts` 三级侧边栏中登记；
+   - 在对应芯片家族目录（如 `docs/{zh,en}/tuning/esp32/`）中成对新增三级页面 `<chip>.md`（如 `esp32-p4.md`），并在该家族总览页（`esp32/index.md`）与 `docs/.vitepress/lib/handbook.mjs` 的手册目录中登记；
    - 若只是同一芯片下的具体商业开发板（如 Waveshare / M5Stack 屏板），直接在该芯片三级页底部追加 `### <开发板型号>` 小节记录专属引脚、时序或屏驱差异。
 3. **新增全新芯片家族**（例如 `WCH CH32`、`Bouffalo Lab`、`Allwinner` 等独立生态）
-   - 初期内容精简时在 `docs/{zh,en}/tuning/` 下成对新增二级页 `<family>.md`；当家族内出现多个具体芯片型号时，升级为 `<family>/index.md`（二级总览）+ `<family>/<chip>.md`（三级芯片页），并同步更新本页总表、`docs/.vitepress/config.mts` 与 `docs/.vitepress/lib/page-index.mjs`。
+   - 初期内容精简时在 `docs/{zh,en}/tuning/` 下成对新增二级页 `<family>.md`；当家族内出现多个具体芯片型号时，升级为 `<family>/index.md`（二级总览）+ `<family>/<chip>.md`（三级芯片页），并同步更新本页总表、`docs/.vitepress/lib/handbook.mjs` 与 `docs/.vitepress/lib/page-index.mjs`。
 4. **完整可编译烧录的板级工程**
    - 统一维护在外部示例仓 [`W-Mai/mirui-examples`](https://github.com/W-Mai/mirui-examples)（或社区板级模板仓），本专栏只收录可复用的调优配置、链接片段与实测对比表，并附链接指向对应工程。
 

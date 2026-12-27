@@ -25,7 +25,7 @@ aside: false
 
 ---
 
-## 2. 带入任务清单：封装筛选按钮与完成行褪色 {#app}
+## 2. 带入任务清单：封装筛选按钮与完成行褪色 {#task-list}
 
 回到任务清单：我们把 `Open` 和 `Done` 提炼成 `filter_button` 组件，并在 `lib.rs` 里注册 `task`、`task.complete` 和 `filter` 三个样式类。当某一行被勾选时，`interface.rs` 里的 `task_row` 自动挂上 `"task.complete"`，文字随之变为柔和的次要墨色：
 

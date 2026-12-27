@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="70" viewBox="0 0 1000 70" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="rim" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0%" stop-color="#120d08"/>
+      <stop offset="45%" stop-color="#3d3328"/>
+      <stop offset="85%" stop-color="#faf0d8"/>
+      <stop offset="100%" stop-color="#fffdf5"/>
+    </linearGradient>
+    <radialGradient id="dark" cx=".56" cy=".78" r=".74">
+      <stop stop-color="#362921"/>
+      <stop offset=".7" stop-color="#150f0c"/>
+      <stop offset="1" stop-color="#090705"/>
+    </radialGradient>
+    <g id="unit">
+      <circle r="7.8" fill="url(#rim)" opacity=".55"/>
+      <circle r="7.03" fill="url(#dark)"/>
+    </g>
+  </defs>
+  <use href="#unit" transform="translate(95 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(196.25 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(297.5 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(398.75 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(500 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(601.25 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(702.5 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(803.75 37.95) scale(1.65)"/>
+  <use href="#unit" transform="translate(905 37.95) scale(1.65)"/>
+</svg>

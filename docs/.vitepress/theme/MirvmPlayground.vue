@@ -86,7 +86,8 @@ const liveLink = computed(() => props.liveLink || miruiLiveLink);
 const { lang, isDark } = useData();
 const isStudio = computed(() => props.mode === 'studio');
 const isCompact = computed(() => props.mode === 'compact');
-const zh = computed(() => (isStudio.value ? studioLang.value === 'zh' : lang.value === 'zh-CN'));
+const mounted = ref(false);
+const zh = computed(() => (isStudio.value ? mounted.value && studioLang.value === 'zh' : lang.value === 'zh-CN'));
 
 function readDocumentDark() {
   if (typeof document === 'undefined') return Boolean(isDark.value);
@@ -590,7 +591,8 @@ const renamingProjectId = ref(null);
 const renameDraft = ref('');
 const dragOverFile = ref(false);
 const studioDock = ref('right'); // 'right' (3-col IDE) | 'bottom' (2-col)
-const viewportWide = ref(typeof window === 'undefined' ? true : window.innerWidth >= 1120);
+// Hydrate the same controls as the server before applying device preferences.
+const viewportWide = ref(true);
 const inspectorWidth = ref(340);
 
 // Preset command picker state
@@ -624,7 +626,7 @@ const userResized = ref(false);
 const shareToast = ref('');
 const activePreviewIdx = ref(0);
 const apiCatalog = ref(null);
-const previewDark = ref(isDark.value);
+const previewDark = ref(false);
 const savedPreviewTheme = ref(null); // 'dark' | 'light' | null (explicit persisted choice)
 const savedThemeId = ref(null); // string | null
 const prefsHydrated = ref(false);
@@ -2904,6 +2906,7 @@ function triggerBootOnce() {
 let unsubLiveModelDelta = null;
 
 onMounted(() => {
+  mounted.value = true;
   if (isStudio.value) {
     liveLink.value.init();
     unsubLiveModelDelta = liveLink.value.onModelDelta((delta) => {
@@ -3008,6 +3011,7 @@ onMounted(() => {
   if (!isCompact.value) {
     const prefs = loadStudioPrefs();
     if (isStudio.value) {
+      if (!viewportWide.value && prefs.drawerOpen === undefined) drawerOpen.value = false;
       if (prefs.studioDock) studioDock.value = prefs.studioDock;
       if (typeof prefs.drawerOpen === 'boolean') drawerOpen.value = prefs.drawerOpen;
       if (prefs.drawerTab && !queryTab) drawerTab.value = prefs.drawerTab;
@@ -4709,7 +4713,7 @@ html.mv-lock-scroll {
   top: calc(100% + 6px);
   left: 0;
   z-index: 60;
-  width: 310px;
+  width: min(310px, 100cqw - 20px);
   max-height: 410px;
   display: flex;
   flex-direction: column;
@@ -5773,10 +5777,42 @@ html.mv-lock-scroll {
 .mv-unavail-sub { max-width: 300px; font-size: 12px; color: var(--site-muted); text-align: center; }
 .mv-xray-wire { position: absolute; pointer-events: none; border: 1px solid rgba(56, 189, 248, 0.34); box-sizing: border-box; }
 
-@media (max-width: 900px) {
-  .mv-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, auto) minmax(340px, 1fr); height: auto; }
+/* Size the embedded editor against the space left by the two reading columns. */
+@container (max-width: 830px) {
+  .mv-studio .mv-panes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(350px, 1fr) minmax(345px, 1fr);
+    height: max(700px, 80svh);
+    min-height: 700px;
+  }
+  .mv-studio.mv-mode-compact .mv-panes { height: 700px; }
   .mv-stage-pane { grid-row: 1; border-bottom: 1px solid var(--site-rule-strong); }
-  .mv-left-pane { grid-row: 2; min-height: 360px; }
+  .mv-left-pane { grid-row: 2; }
   .mv-divider, .mv-editor-hint { display: none; }
+  .mv-studio:not(.mv-mode-compact) .mv-topbar { height: auto; padding: 8px; flex-wrap: wrap; gap: 6px; }
+  .mv-studio:not(.mv-mode-compact) .mv-topbar-left { flex-basis: 100%; }
+  .mv-topbar-right { max-width: 100%; flex-wrap: wrap; }
+  .mv-preset-current { max-width: min(130px, 31cqw); }
+  .mv-code-tabs { min-width: 0; }
+  .mv-topbar-right .mv-btn { padding-inline: 6px; }
+  .mv-topbar-right .mv-btn.mv-icon-btn { padding-inline: 0; }
+}
+@container (max-width: 510px) {
+  .mv-studio.mv-mode-compact .mv-topbar { height: auto; flex-wrap: wrap; gap: 5px; padding: 7px 8px; }
+  .mv-studio.mv-mode-compact .mv-topbar-left { flex-basis: 100%; }
+  .mv-compact-pills { flex: 1; justify-content: space-between; }
+  .mv-compact-pill { padding: 0 5px; }
+  .mv-studio.mv-mode-compact .mv-topbar-right { margin-left: auto; }
+  .mv-reload-run kbd { display: none; }
+  .mv-topbar-right { gap: 4px; }
+  .mv-studio:not(.mv-mode-studio,.mv-mode-compact) .mv-topbar-right { flex: 1 1 100%; justify-content: space-between; }
+  .mv-studio:not(.mv-mode-studio) .mv-reload-run { padding-inline: 7px; }
+  .mv-studio:not(.mv-mode-studio,.mv-mode-compact) .mv-studio-link span[aria-hidden] { display: none; }
+  .mv-studio.mv-mode-studio .mv-reload-group { margin-left: auto; }
+  .mv-studio.mv-mode-studio .mv-topbar-right { flex: 1 1 100%; }
+}
+@media (max-width: 830px) {
+  .mv-studio.mv-mode-studio { height: auto; min-height: calc(100dvh - var(--vp-nav-height)); }
+  .mv-studio.mv-mode-studio .mv-panes { flex: 1 auto; }
 }
 </style>

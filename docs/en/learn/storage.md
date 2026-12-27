@@ -25,7 +25,7 @@ Increment the counter, pause briefly for autosave, then click **`Relaunch ↻`**
 
 ---
 
-## 2. In the task list: autosave and startup restoration {#app}
+## 2. In the task list: autosave and startup restoration {#task-list}
 
 Now we annotate `Task` and `Tasks` in `model.rs` and install `PersistencePlugin` **before** `app.add_model(...)` in `lib.rs`:
 

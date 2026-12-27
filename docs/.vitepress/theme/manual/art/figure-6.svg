@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="manual-etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="currentColor" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="manual-points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="currentColor" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M2 9H14M8 3V15 M206 145H218M212 139V151M206 9H218M212 3V15M2 145H14M8 139V151" stroke-width="1" opacity=".68"/>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#manual-points)" stroke="none"/>
+  <g transform="matrix(1 -.1 .03 1 2 9)">
+    <circle cx="97" cy="81" r="61" fill="url(#manual-etch)" stroke-width="1.55"/>
+    <circle cx="104" cy="76" r="61" fill="var(--paper)" stroke-width="2.5"/>
+    <circle cx="104" cy="76" r="54" fill="var(--paper)" stroke-width="1.55"/>
+    <path d="M65 107A48 48 0 1 1 143 107" fill="none" stroke-width="1.6"/>
+    <g transform="rotate(-128 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(-119.45 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-110.9 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-102.35 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(-93.8 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-85.25 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-76.69999999999999 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(-68.14999999999999 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-59.599999999999994 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-51.05 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(-42.5 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-33.94999999999999 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-25.39999999999999 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(-16.849999999999994 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(-8.299999999999983 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(0.25 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(8.800000000000011 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(17.350000000000023 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(25.900000000000006 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(34.45000000000002 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(43 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(51.55000000000001 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(60.10000000000002 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(68.65 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(77.20000000000002 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(85.75000000000003 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(94.30000000000001 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(102.85000000000002 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <g transform="rotate(111.40000000000003 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(119.95000000000002 104 76)">
+      <path d="M104 29v4" fill="none" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(128.5 104 76)">
+      <path d="M104 29v9" fill="none" stroke-width="2.1"/>
+    </g>
+    <path d="M126 40A42 42 0 0 1 146 76" fill="none" stroke-width="7" stroke="var(--stock)"/>
+    <path d="M90 91L100 72 139 46 108 81Z" fill="var(--stock)" stroke-width="2"/>
+    <circle cx="104" cy="76" r="7" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="104" cy="76" r="3" fill="var(--paper)" stroke-width="1.55"/>
+    <text x="89" y="113" font-family="M,monospace" font-weight="700" font-size="15" fill="currentColor" stroke="none">FPS</text>
+  </g>
+  <path d="M165 50H186V97H202M39 91H20V58H40" fill="none" stroke-width="1" stroke-dasharray="3 3"/>
+  <circle cx="202" cy="97" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+  <circle cx="40" cy="58" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+</svg>

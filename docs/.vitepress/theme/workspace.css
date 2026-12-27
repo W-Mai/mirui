@@ -1,9 +1,3 @@
-/* Keep prose and the live workbench aligned to the same full column. */
-.tutorial-page .VPDoc .container,
-.tutorial-page .VPDoc .content-container,
-.tutorial-page .VPDoc:not(.has-sidebar) .content { max-width: 1120px; }
-.tutorial-page .VPDoc .content { min-width: 0; width: 100%; }
-
 :root {
   --syn-kw: #b3261e;
   --syn-str: #0a7d4f;

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="manual-etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="currentColor" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="manual-points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="currentColor" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M2 9H14M8 3V15 M206 145H218M212 139V151M206 9H218M212 3V15M2 145H14M8 139V151" stroke-width="1" opacity=".68"/>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#manual-points)" stroke="none"/>
+  <g transform="matrix(.96 -.25 0 1 36 55)">
+    <rect x="4" y="5" width="128" height="83" rx="3" fill="url(#manual-etch)" stroke-width="1.6"/>
+    <rect x="0" y="0" width="128" height="83" rx="3" fill="var(--paper)" stroke-width="2"/>
+    <rect x="7" y="7" width="114" height="69" rx="1" fill="url(#manual-points)" stroke-width="1.6"/>
+    <circle cx="88" cy="28" r="11" fill="var(--stock)" stroke-width="1.55"/>
+    <path d="M7 76L38 30 60 60 72 43 98 76Z" fill="url(#manual-etch)" stroke-width="2"/>
+    <path d="M52 76L91 54 99 58 121 44V76Z" fill="var(--paper)" stroke-width="2"/>
+  </g>
+  <path d="M47 130Q135 152 191 33" fill="none" stroke-width="2.5"/>
+  <path d="M47 130L138 151 191 33" fill="none" stroke-width="1.2"/>
+  <circle cx="138" cy="151" r="2" fill="currentColor" stroke-width="1.55"/>
+  <rect x="42" y="125" width="9" height="9" rx="1" fill="var(--stock)" stroke-width="1.6"/>
+  <rect x="186" y="28" width="9" height="9" rx="1" fill="var(--stock)" stroke-width="1.6"/>
+</svg>

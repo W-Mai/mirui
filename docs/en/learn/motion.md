@@ -113,7 +113,7 @@ Tap rapidly across `MCU`, `Desktop`, and `Web`—watch the blue outline reverse 
 
 ---
 
-## 2. In the task list: retargetable progress tween + filter spring {#app}
+## 2. In the task list: retargetable progress tween + filter spring {#task-list}
 
 The task list uses a `FollowBounds` ring in `filters` (`interface.rs`) and a header `Progress` view driven by `aim_progress` and `#[animate]` (`motion.rs`).
 

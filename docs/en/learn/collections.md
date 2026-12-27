@@ -25,7 +25,7 @@ Type a short note and press Return (or tap `+ Add`), then remove any row in the 
 
 ---
 
-## 2. In the task list: adding, removing, and filtering tasks {#app}
+## 2. In the task list: adding, removing, and filtering tasks {#task-list}
 
 Now we wire `TextInput`, `Remove` buttons, and the `All / Open / Done` filter bar into the task list.
 

@@ -25,7 +25,7 @@ aside: false
 
 ---
 
-## 2. 带入任务清单：新增、删除与三态筛选 {#app}
+## 2. 带入任务清单：新增、删除与三态筛选 {#task-list}
 
 现在把 `TextInput`、`Remove` 按钮和 `All / Open / Done` 筛选栏装进任务清单。
 

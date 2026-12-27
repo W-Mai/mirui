@@ -25,7 +25,7 @@ Tap the button on the right: the button label, background color, and tap counter
 
 ---
 
-## 2. In the task list: syncing rows and the header count {#app}
+## 2. In the task list: syncing rows and the header count {#task-list}
 
 Now bring the same pattern into the task list. In `model.rs` we mark `done` with `#[observe]` and add a derived `completed()` query on `Tasks`; in `interface.rs` each row wraps its content in `Button ... on Tap { task.toggle(); }`.
 

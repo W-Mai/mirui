@@ -23,7 +23,7 @@ Drag the grip at the bottom-right corner to resize the viewport and see the two 
 
 ---
 
-## 2. In the task list: the first screen {#app}
+## 2. In the task list: the first screen {#task-list}
 
 In chapter 1 we mount a dark `Task list` header block with two static rows underneath. Click the **`desktop.rs`** tab or toggle the **eye button** to see how `SdlSurface` creates the native window and calls `install`:
 

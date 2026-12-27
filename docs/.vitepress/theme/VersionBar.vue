@@ -9,14 +9,14 @@ const { theme, lang, isDark } = useData();
 const route = useRoute();
 const router = useRouter();
 const isPlaygroundRoute = computed(() => /\/playground(?:\/|\/index\.html)?$/.test(route.path));
-const chinese = computed(() => (isPlaygroundRoute.value ? studioLang.value === 'zh' : lang.value === 'zh-CN'));
+const mounted = ref(false);
+const chinese = computed(() => (isPlaygroundRoute.value ? mounted.value && studioLang.value === 'zh' : lang.value === 'zh-CN'));
 const currentVersion = computed(() => theme.value.version);
 const currentLanguage = computed(() => chinese.value ? 'zh' : 'en');
 const versions = ref([]);
 const selectedVersion = ref('');
 const pending = ref(false);
 const error = ref(false);
-const mounted = ref(false);
 
 onMounted(async () => {
   mounted.value = true;
@@ -35,9 +35,7 @@ onMounted(async () => {
       document.documentElement.dataset.theme = storedTheme;
     }
   } catch {}
-  if (currentVersion.value === 'dev' && /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(window.location.hostname)) {
-    return;
-  }
+  if (import.meta.env.DEV) return;
   try {
     const response = await fetch('/docs/versions.json');
     if (!response.ok) return;
@@ -80,6 +78,14 @@ async function navigate(version, language) {
   pending.value = true;
   error.value = false;
   try {
+    // The page index is generated at build time. Local authoring serves
+    // matching language trees directly from Markdown.
+    if (import.meta.env.DEV && version === currentVersion.value) {
+      const localized = page.replace(/^(?:en|zh)\//, language + '/');
+      try { localStorage.setItem('mirui-language', language); } catch {}
+      await router.go(versionBase(version) + localized + hash);
+      return;
+    }
     const cacheTag = version === currentVersion.value && theme.value.source
       ? `?v=${encodeURIComponent(theme.value.source)}`
       : '';
@@ -121,7 +127,7 @@ async function navigate(version, language) {
         @change="selectedVersion = $event.target.value; navigate(selectedVersion, currentLanguage)"
       >
         <option v-for="version in choices" :key="version" :value="version">
-          {{ version === 'dev' ? (chinese ? '开发版' : 'Development') : version }}
+          {{ version === 'dev' ? (chinese ? '开发版' : 'Dev') : version }}
         </option>
       </select>
       <span aria-hidden="true">⌄</span>

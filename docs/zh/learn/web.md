@@ -7,7 +7,7 @@ aside: false
 
 前面写的 `model.rs`、`interface.rs`、`motion.rs` 不需要做任何修改——换一个浏览器宿主入口，同一个任务清单就能从桌面窗口编译进 `<canvas>`。
 
-## Web 宿主与桌面宿主对比 {#app}
+## Web 宿主与桌面宿主对比 {#task-list}
 
 点一下顶部文件栏里的 **`desktop.rs`** 标签，对比 `web.rs` 与 `desktop.rs`：除了把 `SdlSurface` 换成 `WebCanvasSurface`、把 `FileStorage` 换成 `LocalStorageStorage`，中间调用的都是同一个 `install(&mut app, chapter, reduced, storage)`：
 

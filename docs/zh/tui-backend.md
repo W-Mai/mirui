@@ -1,6 +1,19 @@
 # 终端（TUI）后端 {#tui-backend}
 
+<script setup>
+import TerminalExample from '../.vitepress/theme/manual/TerminalExample.vue';
+</script>
+
+用 `ui!` 写表格、编辑器和命令面板。mirui 把组件画到字符格上，处理键盘和鼠标输入，并且只向终端发送变化的内容。
+
+<details>
+<summary>后端接口与支持的控件</summary>
+
 `mirui` 将终端作为一等 [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) 后端实现。应用作者照常使用高层 `ui!`、`#[model]`、`#[system]`、`Canvas`、`TextInput`、`CodeEditor`、`Scroll` + `Scrollbar`、`Table`、`SplitPane`、`Popover`、`TreeProjection`、`Spinner`、`Divider`、`TabBar`、`HelpBar` 与 `AppLayer::Top` 模态层编写界面——无需直接操作 `World` 或手拼 ANSI 转义序列。
+
+</details>
+
+<TerminalExample />
 
 ## Feature 与 Surface {#features-and-surfaces}
 

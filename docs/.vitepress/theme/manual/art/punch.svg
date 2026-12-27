@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="705.64" viewBox="0 0 40 705.64" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="rim" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0%" stop-color="#120d08"/>
+      <stop offset="45%" stop-color="#3d3328"/>
+      <stop offset="85%" stop-color="#faf0d8"/>
+      <stop offset="100%" stop-color="#fffdf5"/>
+    </linearGradient>
+    <radialGradient id="dark" cx=".56" cy=".78" r=".74">
+      <stop stop-color="#362921"/>
+      <stop offset=".7" stop-color="#150f0c"/>
+      <stop offset="1" stop-color="#090705"/>
+    </radialGradient>
+    <g id="unit">
+      <circle r="7.8" fill="url(#rim)" opacity=".55"/>
+      <circle r="7.03" fill="url(#dark)"/>
+    </g>
+  </defs>
+  <use href="#unit" transform="translate(23 37.54)"/>
+  <use href="#unit" transform="translate(23 86.045)"/>
+  <use href="#unit" transform="translate(23 134.549)"/>
+  <use href="#unit" transform="translate(23 183.054)"/>
+  <use href="#unit" transform="translate(23 231.558)"/>
+  <use href="#unit" transform="translate(23 280.063)"/>
+  <use href="#unit" transform="translate(23 328.568)"/>
+  <use href="#unit" transform="translate(23 377.072)"/>
+  <use href="#unit" transform="translate(23 425.577)"/>
+  <use href="#unit" transform="translate(23 474.082)"/>
+  <use href="#unit" transform="translate(23 522.586)"/>
+  <use href="#unit" transform="translate(23 571.091)"/>
+  <use href="#unit" transform="translate(23 619.595)"/>
+  <use href="#unit" transform="translate(23 668.1)"/>
+</svg>

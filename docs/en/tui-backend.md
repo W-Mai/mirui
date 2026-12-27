@@ -1,6 +1,19 @@
 # Terminal (TUI) backend {#tui-backend}
 
+<script setup>
+import TerminalExample from '../.vitepress/theme/manual/TerminalExample.vue';
+</script>
+
+Build tables, editors and command palettes with `ui!`. Mirui draws widgets on a character grid, handles keyboard and mouse input, and sends only the changes to the terminal.
+
+<details>
+<summary>Backend interfaces and supported widgets</summary>
+
 `mirui` treats the terminal as a first-class [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) backend. Applications author standard `ui!`, `#[model]`, `#[system]`, `Canvas`, `TextInput`, `CodeEditor`, `Scroll` + `Scrollbar`, `Table`, `SplitPane`, `Popover`, `TreeProjection`, `Spinner`, `Divider`, `TabBar`, `HelpBar`, and `AppLayer::Top` modals once—without touching raw `World` or terminal escape codes.
+
+</details>
+
+<TerminalExample />
 
 ## Features and surfaces {#features-and-surfaces}
 

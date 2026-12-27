@@ -56,10 +56,10 @@ To keep these guides easy to navigate as hardware coverage grows, place new entr
    - UI authoring, layout, draw commands, assets, or dirty regions → add to [UI, Layout & Rendering](ui-and-rendering.md);
    - Build profiles, linker sections, caches, bus bandwidth, DMA, or SIMD → add to [Build, Memory & Bus](build-and-memory.md).
 2. **New SoC within an existing chip family** (for example `ESP32-S2`, `ESP32-C6`, `ESP32-P4`, or splitting `ARM Cortex-M` into `STM32H7` / `RP2350`)
-   - Add a paired level-3 page `<chip>.md` under that family's folder (for example `docs/{zh,en}/tuning/esp32/esp32-p4.md`), and register it in the family overview (`esp32/index.md`) and `docs/.vitepress/config.mts`;
+   - Add a paired level-3 page `<chip>.md` under that family's folder (for example `docs/{zh,en}/tuning/esp32/esp32-p4.md`), and register it in the family overview (`esp32/index.md`) and `docs/.vitepress/lib/handbook.mjs`;
    - For a specific commercial dev board using an already-documented SoC (such as a Waveshare or M5Stack display kit), append a `### <Board Model>` subsection inside that chip's level-3 page.
 3. **Entirely new chip family** (for example `WCH CH32`, `Bouffalo Lab`, or `Allwinner`)
-   - Start with a paired level-2 page `docs/{zh,en}/tuning/<family>.md`; once multiple SoCs accumulate, promote it to `<family>/index.md` (level-2 overview) plus `<family>/<chip>.md` (level-3 SoC pages), and update this table, `docs/.vitepress/config.mts`, and `docs/.vitepress/lib/page-index.mjs`.
+   - Start with a paired level-2 page `docs/{zh,en}/tuning/<family>.md`; once multiple SoCs accumulate, promote it to `<family>/index.md` (level-2 overview) plus `<family>/<chip>.md` (level-3 SoC pages), and update this table, `docs/.vitepress/lib/handbook.mjs`, and `docs/.vitepress/lib/page-index.mjs`.
 4. **Full flashable board bring-up firmware**
    - Keep complete board projects in [`W-Mai/mirui-examples`](https://github.com/W-Mai/mirui-examples) (or community board templates); keep reusable tuning recipes, linker fragments, and benchmark tables here, linked to those examples.
 

@@ -1,172 +1,81 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useData, useRoute } from 'vitepress';
+import { nextTick, onMounted, ref, watch } from 'vue';
+import { twoDigits } from '../lib/handbook.mjs';
 
-const { lang, frontmatter } = useData();
-const route = useRoute();
-const zh = computed(() => lang.value === 'zh-CN');
-const isDocPage = computed(() => frontmatter.value.aside !== false && frontmatter.value.layout !== 'home');
-
-const pinned = ref(false);
-const drawerOpen = ref(false);
-const headings = ref([]);
-const activeId = ref('');
-let scrollRaf = 0;
-
-function syncRootClass() {
-  if (typeof document === 'undefined') return;
-  document.documentElement.classList.toggle('outline-pinned', pinned.value);
-}
-
-function collectHeadings() {
-  if (typeof document === 'undefined' || !isDocPage.value) {
-    headings.value = [];
-    activeId.value = '';
-    return;
-  }
-  const nodes = document.querySelectorAll('.VPDoc .vp-doc :is(h2, h3)[id]');
-  const items = [];
-  for (const el of nodes) {
-    const clone = el.cloneNode(true);
-    for (const anchor of clone.querySelectorAll('.header-anchor')) anchor.remove();
-    const title = (clone.textContent || '').trim();
-    if (!title) continue;
-    items.push({
-      id: el.id,
-      title,
-      level: el.tagName === 'H3' ? 3 : 2,
-    });
-  }
-  headings.value = items;
-  updateActiveHeading();
-}
-
-function updateActiveHeading() {
-  if (!headings.value.length || typeof window === 'undefined') {
-    activeId.value = '';
-    return;
-  }
-  const threshold = 116;
-  let current = headings.value[0].id;
-  for (const item of headings.value) {
-    const el = document.getElementById(item.id);
-    if (!el) continue;
-    const top = el.getBoundingClientRect().top;
-    if (top <= threshold) current = item.id;
-    else break;
-  }
-  activeId.value = current;
-}
-
-function onScroll() {
-  if (scrollRaf) return;
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0;
-    updateActiveHeading();
-  });
-}
-
-function togglePin() {
-  pinned.value = !pinned.value;
-  if (pinned.value) drawerOpen.value = false;
-  try {
-    localStorage.setItem('mirui-outline-pinned', pinned.value ? '1' : '0');
-  } catch {}
-  syncRootClass();
-}
-
-function jumpTo(id) {
-  activeId.value = id;
-  if (!pinned.value) drawerOpen.value = false;
-}
-
-const activeItem = computed(() => headings.value.find(h => h.id === activeId.value) || headings.value[0]);
-const activeIndex = computed(() => {
-  const idx = headings.value.findIndex(h => h.id === activeId.value);
-  return idx >= 0 ? idx + 1 : 1;
+const props = defineProps({
+  zh: Boolean,
+  active: Number,
+  headings: Array,
+  progress: Number,
+  drawer: Boolean,
+  pinned: Boolean,
 });
+const emit = defineEmits(['close', 'top', 'pin']);
+const list = ref();
 
-onMounted(() => {
-  try {
-    pinned.value = localStorage.getItem('mirui-outline-pinned') === '1';
-  } catch {}
-  syncRootClass();
-  nextTick(collectHeadings);
-  window.addEventListener('scroll', onScroll, { passive: true });
-});
-
-watch(() => [route.path, lang.value], () => {
-  drawerOpen.value = false;
-  nextTick(() => {
-    collectHeadings();
-    setTimeout(collectHeadings, 120);
-  });
-});
-
-onBeforeUnmount(() => {
-  if (scrollRaf) cancelAnimationFrame(scrollRaf);
-  window.removeEventListener('scroll', onScroll);
-});
+async function follow() {
+  await nextTick();
+  const link = list.value?.querySelector('[aria-current]');
+  if (!link) return;
+  const box = list.value.getBoundingClientRect();
+  const row = link.getBoundingClientRect();
+  if (row.top < box.top || row.bottom > box.bottom) {
+    list.value.scrollTop += row.top - box.top - box.height * 0.4;
+  }
+}
+watch(() => [props.active, props.headings, props.drawer], follow);
+onMounted(follow);
 </script>
 
 <template>
-  <div v-if="isDocPage && headings.length > 0" class="outline-controller" :class="{ open: drawerOpen, pinned }">
-    <div class="outline-pill-group">
+  <nav class="page-outline" aria-labelledby="doc-outline-aria-label">
+    <div class="outline-title">
+      <strong id="doc-outline-aria-label">{{ zh ? '本页目录' : 'On this page' }}</strong>
+      <span>{{ progress }}%</span>
       <button
-        type="button"
-        class="outline-pill-btn"
-        :aria-expanded="drawerOpen || pinned"
-        :title="zh ? '展开或收起本页目录' : 'Toggle page table of contents'"
-        @click="pinned ? togglePin() : (drawerOpen = !drawerOpen)"
-      >
-        <span class="outline-pill-iris" aria-hidden="true"></span>
-        <span class="outline-pill-kicker">{{ zh ? '本页目录' : 'On this page' }}</span>
-        <span class="outline-pill-count">{{ activeIndex }}/{{ headings.length }}</span>
-        <span v-if="activeItem" class="outline-pill-current">{{ activeItem.title }}</span>
-      </button>
-      <button
-        type="button"
-        class="outline-pin-btn"
-        :class="{ active: pinned }"
+        class="pin"
         :aria-pressed="pinned"
-        :title="pinned ? (zh ? '收起右侧常驻目录（释放宽屏空间）' : 'Collapse docked outline for wider reading space') : (zh ? '在右侧固定常驻目录' : 'Dock outline panel on the right')"
-        @click="togglePin"
+        @click="emit('pin')"
+        :aria-label="
+          pinned ? (zh ? '收起常驻目录' : 'Unpin outline') : zh ? '固定本页目录' : 'Pin outline'
+        "
+        :title="pinned ? (zh ? '收起常驻目录' : 'Unpin outline') : zh ? '固定本页目录' : 'Pin outline'"
       >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/>
-          <line x1="10.5" y1="3" x2="10.5" y2="13" stroke="currentColor" stroke-width="1.3"/>
+        <svg
+          viewBox="0 0 16 16"
+          width="15"
+          height="15"
+          fill="none"
+          stroke="currentColor"
+          aria-hidden="true"
+        >
+          <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+          <path d="M10.5 3V13" />
         </svg>
       </button>
-    </div>
-
-    <Transition name="outline-pop">
-      <nav
-        v-if="drawerOpen && !pinned"
-        class="outline-floating-panel"
-        :aria-label="zh ? '本页小节导航' : 'Page sections'"
-        @mouseleave="drawerOpen = false"
+      <button
+        v-if="drawer"
+        class="dismiss"
+        :aria-label="zh ? '关闭本页目录' : 'Close outline'"
+        @click="emit('close')"
       >
-        <header class="outline-panel-head">
-          <span>{{ zh ? '本页目录' : 'ON THIS PAGE' }}</span>
-          <button
-            type="button"
-            class="outline-dock-action"
-            @click="togglePin"
-          >{{ zh ? '固定到右侧 ⇥' : 'Dock right ⇥' }}</button>
-        </header>
-        <ul class="outline-panel-list">
-          <li
-            v-for="item in headings"
-            :key="item.id"
-            :class="[`level-${item.level}`, { active: item.id === activeId }]"
-          >
-            <a :href="`#${item.id}`" @click="jumpTo(item.id)">
-              <i v-if="item.id === activeId" class="outline-item-iris" aria-hidden="true"></i>
-              <span>{{ item.title }}</span>
-            </a>
-          </li>
-        </ul>
-      </nav>
-    </Transition>
-  </div>
+        ×
+      </button>
+    </div>
+    <div class="meter"><i :style="{ width: progress + '%' }"></i></div>
+    <div ref="list" class="outline-list">
+      <a
+        v-for="(item, i) in headings"
+        :key="item.id"
+        :href="'#' + item.id"
+        :class="{ nested: item.nested }"
+        :aria-current="i === active ? 'location' : undefined"
+        @click="emit('close')"
+      >
+        <small>{{ twoDigits(i + 1) }}</small
+        >{{ item.label }}
+      </a>
+    </div>
+    <button class="to-top" @click="emit('top')">↑ &nbsp;{{ zh ? '回到页首' : 'Back to top' }}</button>
+  </nav>
 </template>

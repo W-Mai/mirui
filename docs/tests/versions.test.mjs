@@ -48,6 +48,24 @@ test('matching pages and anchors remain selected for both legacy and symmetric s
   expect(chapterTarget(symmetricIndex, 'playground/', 'en')).toBe('/docs/0.62.0/playground/');
 });
 
+test('tutorial links keep the task list section across heading and locale changes', () => {
+  const snapshot = {
+    version: 'dev',
+    pages: {
+      en: [],
+      'en/learn/window.html': ['app'],
+      'zh/learn/window.html': ['app', 'task-list'],
+      'zh/learn/recipes.html': ['app'],
+    },
+  };
+  expect(chapterTarget(snapshot, 'en/learn/window.html', 'zh', '#app'))
+    .toBe('/docs/dev/zh/learn/window.html#task-list');
+  expect(chapterTarget(snapshot, 'zh/learn/window.html', 'en', '#task-list'))
+    .toBe('/docs/dev/en/learn/window.html#app');
+  expect(chapterTarget(snapshot, 'en/learn/recipes.html', 'zh', '#task-list'))
+    .toBe('/docs/dev/zh/learn/recipes.html?reading=anchor');
+});
+
 test('version and language fallbacks stay within the requested version', () => {
   expect(chapterTarget(legacyIndex, 'zh/learn/styles.html', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');
   expect(chapterTarget(legacyIndex, 'learn/styles', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');

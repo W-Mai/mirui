@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="manual-etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="currentColor" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="manual-points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="currentColor" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M2 9H14M8 3V15 M206 145H218M212 139V151M206 9H218M212 3V15M2 145H14M8 139V151" stroke-width="1" opacity=".68"/>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#manual-points)" stroke="none"/>
+  <g transform="matrix(.88 -.328 .68 .46 21 86)">
+    <rect x="0" y="6" width="138" height="84" rx="7" fill="url(#manual-etch)" stroke-width="2.4"/>
+    <rect x="0" y="0" width="138" height="84" rx="7" fill="var(--paper)" stroke-width="2.6"/>
+    <circle cx="10" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="10" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="17.3" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="17.3" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="24.6" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="24.6" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="31.9" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="31.9" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="39.2" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="39.2" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="46.5" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="46.5" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="53.8" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="53.8" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="61.1" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="61.1" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="68.4" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="68.4" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="75.7" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="75.7" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="83" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="83" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="90.3" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="90.3" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="97.6" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="97.6" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="104.89999999999999" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="104.89999999999999" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="112.2" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="112.2" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="119.5" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="119.5" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="126.8" cy="6" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <circle cx="126.8" cy="78" r="2.1" fill="currentColor" stroke-width="1.55"/>
+    <rect x="-4" y="26" width="25" height="33" rx="1" fill="url(#manual-etch)" stroke-width="1.6"/>
+    <rect x="-7" y="23" width="25" height="33" rx="1" fill="var(--paper)" stroke-width="1.6"/>
+    <rect x="-7" y="28" width="6" height="23" rx="1" fill="currentColor" stroke-width="1.6"/>
+    <circle cx="30" cy="20" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+    <rect x="25" y="42" width="15" height="17" rx="1" fill="var(--paper)" stroke-width="1.6"/>
+    <circle cx="32" cy="50" r="5" fill="var(--stock)" stroke-width="1.55"/>
+    <path d="M114 17l0 46" fill="none" stroke-width="1.4"/>
+    <path d="M118 17l0 46" fill="none" stroke-width="1.4"/>
+    <path d="M122 17l0 46" fill="none" stroke-width="1.4"/>
+    <path d="M126 17l0 46" fill="none" stroke-width="1.4"/>
+    <rect x="51" y="18" width="48" height="48" rx="2" fill="currentColor" stroke-width="1.6"/>
+    <rect x="52" y="12" width="48" height="48" rx="3" fill="url(#manual-etch)" stroke-width="1.6"/>
+    <rect x="55" y="15" width="42" height="42" rx="2" fill="var(--paper)" stroke-width="1.6"/>
+    <path d="M56 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M60.2 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M64.4 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M68.6 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M72.8 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M77 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M81.2 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M85.4 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M89.6 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M93.80000000000001 7l0 5" fill="none" stroke-width="1.7"/>
+    <path d="M56 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M60.2 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M64.4 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M68.6 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M72.8 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M77 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M81.2 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M85.4 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M89.6 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M93.80000000000001 60l0 7" fill="none" stroke-width="1.7"/>
+    <path d="M46 16h6M100 16h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 20.3h6M100 20.3h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 24.6h6M100 24.6h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 28.9h6M100 28.9h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 33.2h6M100 33.2h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 37.5h6M100 37.5h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 41.8h6M100 41.8h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 46.099999999999994h6M100 46.099999999999994h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 50.4h6M100 50.4h7" fill="none" stroke-width="1.6"/>
+    <path d="M46 54.699999999999996h6M100 54.699999999999996h7" fill="none" stroke-width="1.6"/>
+    <path d="M72 20L89 34 76 28 69 38H63ZM79 53L68 41 78 46 85 36H91Z" fill="currentColor" stroke-width="1.6"/>
+    <circle cx="78" cy="35" r="3.1" fill="var(--stock)" stroke-width="1.55"/>
+  </g>
+</svg>

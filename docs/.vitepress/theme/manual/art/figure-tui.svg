@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="manual-etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="currentColor" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="manual-points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="currentColor" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M2 9H14M8 3V15 M206 145H218M212 139V151M206 9H218M212 3V15M2 145H14M8 139V151" stroke-width="1" opacity=".68"/>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#manual-points)" stroke="none"/>
+  <path d="M51 29L102 7 198 30 149 57Z" fill="url(#manual-points)" stroke-width="2"/>
+  <g transform="matrix(.72 -.4 0 1 148 54)">
+    <rect x="0" y="0" width="68" height="89" rx="4" fill="url(#manual-etch)" stroke-width="2"/>
+    <rect x="8" y="9" width="53" height="69" rx="4" fill="var(--paper)" stroke-width="1.6"/>
+    <path d="M19 22l0 28" fill="none" stroke-width="2.4"/>
+    <path d="M25 22l0 28" fill="none" stroke-width="2.4"/>
+    <path d="M31 22l0 28" fill="none" stroke-width="2.4"/>
+    <path d="M37 22l0 28" fill="none" stroke-width="2.4"/>
+    <path d="M43 22l0 28" fill="none" stroke-width="2.4"/>
+    <path d="M49 22l0 28" fill="none" stroke-width="2.4"/>
+    <rect x="15" y="55" width="38" height="11" rx="1" fill="currentColor" stroke-width="1.6"/>
+  </g>
+  <g transform="matrix(.94 .238 0 1 49 28)">
+    <rect x="0" y="0" width="105" height="90" rx="6" fill="var(--paper)" stroke-width="2"/>
+    <rect x="7" y="7" width="91" height="62" rx="6" fill="url(#manual-etch)" stroke-width="1.6"/>
+    <rect x="12" y="11" width="82" height="54" rx="5" fill="currentColor" stroke-width="1.6"/>
+    <path d="M22 25L30 31 22 37M35 39H48" fill="none" stroke-width="3" stroke="var(--paper)"/>
+    <rect x="51" y="29" width="7" height="11" rx="0" fill="var(--stock)" stroke-width="0"/>
+    <path d="M12 78H43M12 82H43" fill="none" stroke-width="1.6"/>
+    <rect x="71" y="76" width="14" height="6" rx="1" fill="currentColor" stroke-width="1.6"/>
+    <circle cx="94" cy="79" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+  </g>
+  <g transform="matrix(.91 .23 -.81 .41 45 112)">
+    <rect x="0" y="5" width="103" height="37" rx="7" fill="url(#manual-etch)" stroke-width="2.4"/>
+    <rect x="0" y="0" width="103" height="37" rx="7" fill="var(--paper)" stroke-width="2.6"/>
+    <rect x="7" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="15.1" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="23.2" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="31.299999999999997" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="39.4" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="47.5" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="55.599999999999994" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="63.699999999999996" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="71.8" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="79.89999999999999" y="5" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="88" y="5" width="6" height="6" rx="1" fill="var(--stock)" stroke-width="1.15"/>
+    <rect x="7" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="15.1" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="23.2" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="31.299999999999997" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="39.4" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="47.5" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="55.599999999999994" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="63.699999999999996" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="71.8" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="79.89999999999999" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="88" y="14" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="7" y="23" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="15.1" y="23" width="6" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+    <rect x="23.2" y="23" width="65" height="6" rx="1" fill="var(--paper)" stroke-width="1.15"/>
+  </g>
+</svg>

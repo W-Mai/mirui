@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
+import { terminalAssets } from '../.vitepress/lib/gallery-assets.mjs';
 import { assembleSite, packageSnapshot, releaseNames, unpackSnapshot } from '../scripts/snapshots.mjs';
 
 const source = 'a'.repeat(40);
@@ -49,6 +50,36 @@ async function gallery(root, name) {
   await writeFile(join(path, 'sitemap.xml'), '<urlset><url><loc>https://mirui.rs/</loc></url></urlset>');
   return path;
 }
+
+test('the manual resolves a complete terminal bundle from the deployed gallery', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'docs-terminal-test-'));
+  try {
+    const site = await gallery(root, 'site');
+    const dev = await fixture(root, 'dev');
+    const module = '/gallery-web-34acef.js';
+    const wasm = '/gallery-web-012def_bg.wasm';
+    expect(terminalAssets(site)).toBeNull();
+    const html = [
+      '<link rel="modulepreload" href="/other.js">',
+      `<link rel="modulepreload" href="${module}" crossorigin>`,
+      `<link rel="preload" href="${wasm}" as="fetch">`,
+    ].join('\n');
+    await writeFile(join(site, 'index.html'), html);
+    await mkdir(join(site, 'tui-terminal'));
+    for (const file of [module, wasm, '/tui-terminal/tui-terminal.js']) {
+      await writeFile(join(site, file), 'fixture');
+    }
+    expect(terminalAssets(site)).toBeNull();
+    await writeFile(join(site, 'tui-terminal/tui-terminal.css'), 'fixture');
+    await assembleSite(site, dev, []);
+    expect(JSON.parse(await readFile(join(site, 'docs/gallery.json'), 'utf8'))).toEqual({ module, wasm });
+    expect(await readFile(join(site, 'index.html'), 'utf8')).toBe(html);
+    await rm(join(site, wasm));
+    expect(terminalAssets(site)).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('release identity, archive hash and valid Wasm are required', async () => {
   const root = await mkdtemp(join(tmpdir(), 'docs-snapshot-test-'));

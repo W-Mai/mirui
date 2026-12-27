@@ -64,6 +64,13 @@ export function chapterTarget(index, current, language, hash = '') {
     } catch {
       // Malformed fragments fall back to their literal value.
     }
+    // The task list heading used #app in earlier tutorial snapshots.
+    const lesson = /^learn\/(window|state|collections|components|motion|storage|web)(?:\.html)?$/.test(key);
+    if (lesson && pages[destination]?.includes('app')) {
+      if (id === 'app' || id === 'task-list') {
+        id = pages[destination].includes('task-list') ? 'task-list' : 'app';
+      }
+    }
     if (pages[destination]?.includes(id)) fragment = '#' + encodeURIComponent(id);
     else if (!reason) reason = 'anchor';
   }

@@ -1,6 +1,13 @@
-/* The desktop sidebar and the reading header share the same left margin. */
+/* The manual provides its own index, outline and page-top controls. */
+#app:has(.manual-paper) .VPLocalNav { display: none; }
+@media (max-width: 959px) {
+  #app:has(.manual-paper) .VPNav { position: fixed; }
+  #app:has(.manual-paper) .VPContent { padding-top: var(--vp-nav-height); }
+}
+
 #app .VPNavBar {
-  --reading-gutter: max(32px, calc((100vw - var(--vp-layout-max-width) + 64px) / 2));
+  --reading-gutter: max(3.5vw, calc((100vw - 1500px) / 2));
+  --nav-accent: var(--site-ink);
   border-bottom: 1px solid var(--site-rule);
   background: color-mix(in srgb, var(--site-bg) 82%, transparent);
   backdrop-filter: saturate(1.3) blur(16px);
@@ -15,16 +22,7 @@
   position: static; width: auto; height: auto; padding: 0; background: transparent;
 }
 #app .VPNavBarTitle .title { border: 0; gap: 10px; }
-.manual-brand { width: 77px; height: 26px; }
-.manual-brand-section {
-  padding: 2px 7px;
-  border: 1px solid var(--site-rule-strong);
-  border-radius: 6px;
-  background: var(--site-panel-2);
-  box-shadow: inset 0 1px 0 var(--rim-top);
-  color: var(--site-muted);
-  font: 550 12px/1.3 var(--font-mono);
-}
+.manual-brand { width: 83px; height: 28px; }
 .VPNav .dark-only, .dark .VPNav .light-only { display: none; }
 .dark .VPNav .dark-only { display: block; }
 #app .VPNavBar .content { padding: 0; min-width: 0; }
@@ -34,21 +32,17 @@
 #app .VPNavBar .menu { order: -1; margin-right: auto; gap: 2px; }
 #app .VPNavBarMenuLink {
   position: relative;
-  height: 36px; padding-inline: 12px; border-radius: 8px; line-height: 1;
+  height: var(--vp-nav-height); padding-inline: 13px; line-height: 1;
   color: var(--site-muted); transition: color 150ms ease, background-color 150ms ease;
 }
-#app .VPNavBarMenuLink:is(:hover,:focus-visible) { color: var(--site-ink); background: var(--site-hover); }
-#app .VPNavBarMenuLink.active { color: var(--site-ink); font-weight: 600; }
+#app .VPNavBarMenuLink:is(:hover,:focus-visible) { color: var(--nav-accent); }
+#app .VPNavBarMenuLink.active { color: var(--nav-accent); font-weight: 600; }
 #app .VPNavBarMenuLink.active::after {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: 2px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 50%;
-  background: var(--site-blue);
+  inset: auto 13px -1px;
+  height: 2px;
+  background: currentColor;
 }
 .manual-tools { display: flex; align-items: center; gap: 4px; position: relative; }
 .manual-tools .motion-toggle[aria-pressed="false"] { opacity: .55; }
@@ -71,7 +65,7 @@
   height: 36px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 5px;
   background: transparent;
 }
 #app .VPNavBar .DocSearch-Button:is(:hover,:focus-visible) {
@@ -114,7 +108,7 @@
 }
 
 .site-motion-off { --manual-duration: 0s !important; }
-.site-motion-off :is(.VPNavScreen, .VPNavScreen .container, .VPSidebar, .outline-marker, .site-cta, .frame-links a, .device-grip, .frame-dimensions) { transition: none; }
+.site-motion-off :is(.VPNavScreen, .VPNavScreen .container, .site-cta, .device-grip, .frame-dimensions) { transition: none; }
 @media (max-width: 767px) {
   #app .VPNavBar { --reading-gutter: 16px; }
   #app .VPNavBar .wrapper > .container { gap: 8px; }
@@ -122,10 +116,83 @@
 }
 @media (max-width: 420px) {
   #app .VPNavBar { --reading-gutter: 12px; }
-  .manual-brand-section { display: none; }
+  .manual-brand { width: 71px; height: 24px; }
   .manual-tools, #app .VPNavBar .content-body { gap: 0; }
   .manual-tools .site-action { padding-inline: 5px; min-width: 30px; }
   .manual-version-picker select.site-action { padding-right: 17px; }
   .manual-version-picker select { max-width: 66px; text-overflow: ellipsis; }
   .manual-current-version { max-width: 58px; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* Use the same desk surface on the cover and inside the manual. */
+#app:has(.manual-paper) .VPNav {
+  --site-ink: var(--ink);
+  --site-muted: var(--mut);
+  --site-panel: var(--paper);
+  --site-panel-2: var(--soft);
+  --site-rule: var(--edge);
+  --vp-c-text-1: var(--site-ink);
+  --vp-c-text-2: var(--site-muted);
+  --vp-c-bg: var(--site-panel);
+}
+#app:has(.manual-paper) .VPNavBar {
+  --nav-accent: var(--manual-accent);
+  background: var(--bg);
+  border-color: var(--edge);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#app:has(.manual-home) .VPNavBar { --reading-gutter: max(4.5vw, calc((100vw - 1420px) / 2)); }
+#app:has(.manual-paper) .manual-brand.light-only { filter: brightness(.64) saturate(1.3); }
+#app:has(.manual-paper) .manual-tools .site-action { color: var(--site-ink); }
+#app:has(.manual-paper) .manual-tools .site-action:hover { color: var(--nav-accent); }
+#app:has(.manual-paper) .manual-current-version { background: none; border: none; font: 550 12px/1.2 var(--font-mono); }
+#app:has(.manual-paper) .VPNavBar .DocSearch-Button { box-shadow: none; }
+#app:has(.manual-paper) .VPNavBar .DocSearch-Button-Key { border-color: var(--site-rule); background: var(--site-panel-2); }
+#app:has(.manual-paper) .VPNavBar .DocSearch-Button-Keys { margin-left: auto; }
+#app:has(.manual-paper) .VPNavBar .VPSocialLink { color: var(--site-ink); }
+#app:has(.manual-paper) .VPNavBar .VPSocialLink:hover { color: var(--nav-accent); }
+@media(min-width:1200px) {
+  #app .VPNavBar .wrapper > .container { gap: clamp(28px,3vw,56px); }
+  #app .VPNavBar .DocSearch-Button { width: 174px; }
+}
+@media(min-width:768px) and (max-width:1179px) {
+  #app .VPNavBar, #app:has(.manual-home) .VPNavBar { --reading-gutter: 2.2vw; }
+  #app .VPNavBar .wrapper > .container { gap: 14px; }
+  #app .VPNavBarMenuLink { padding-inline: 7px; font-size: 13px; }
+  #app .VPNavBarMenuLink.active::after { inset-inline: 7px; }
+  .manual-brand { width: 72px; }
+  .manual-tools { gap: 0; }
+  .manual-tools .site-action { padding-inline: 6px; min-width: 28px; }
+  .manual-tools .manual-version-picker select { padding-right: 18px; max-width: 75px; text-overflow: ellipsis; }
+}
+@media(max-width:950px) {
+  #app .VPNavBar .manual-current-version { display: none; }
+}
+@media(max-width:767px) {
+  #app .VPNavBar, #app:has(.manual-home) .VPNavBar { --reading-gutter: 3.7vw; }
+}
+
+body:has(.manual-paper) :is(.VPLocalSearchBox,.VPNavScreen) {
+  --vp-c-brand-1: var(--manual-accent);
+  --vp-c-text-1: var(--ink);
+  --vp-c-text-2: var(--mut);
+  --vp-c-divider: var(--edge);
+  --vp-nav-screen-bg-color: var(--paper);
+  --vp-local-search-bg: var(--vp-nav-screen-bg-color);
+  --vp-local-search-result-border: var(--vp-c-divider);
+  --vp-local-search-result-selected-border: var(--vp-c-brand-1);
+  --vp-local-search-result-selected-bg: var(--soft);
+  --vp-local-search-result-bg: var(--vp-local-search-bg);
+  --vp-local-search-highlight-bg: var(--vp-c-brand-1);
+  --vp-local-search-highlight-text: var(--vp-local-search-bg);
+  --vp-c-bg-soft: var(--soft);
+  --vp-backdrop-bg-color: #080d1780;
+}
+body:has(.manual-paper) .VPLocalSearchBox .result {
+  line-height: 1.6;
+  padding: 10px 14px;
+  border-width: 1px;
+  border-radius: 4px;
+}
+body:has(.manual-paper) .VPLocalSearchBox .result .titles { row-gap: 4px; }

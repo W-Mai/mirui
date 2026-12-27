@@ -18,6 +18,8 @@ const modes = [['code', 'Code', '代码'], ['split', 'Split', '分栏'], ['previ
 const settings = inject(workspaceSettings);
 const { mode, split } = toRefs(settings);
 const workspace = ref();
+// Reserve the final height before the browser positions a linked heading.
+const previewStyle = computed(() => props.height ? { '--preview-height': props.height } : undefined);
 const group = useId();
 const canvas = ref();
 const panes = ref();
@@ -256,8 +258,7 @@ watch(() => [props.chapter, props.recipe], () => {
 
 onMounted(() => {
   const style = workspace.value.style;
-  if (props.height) style.setProperty('--preview-height', props.height);
-  else if (settings.width || settings.height) {
+  if (!props.height) {
     if (settings.width) style.setProperty('--preview-width', settings.width);
     if (settings.height) style.setProperty('--preview-height', settings.height);
   }
@@ -278,7 +279,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="workspace" class="lesson-workspace" :data-mode="mode" :aria-label="zh ? '代码与实时画布' : 'Live code and canvas'">
+  <section ref="workspace" class="lesson-workspace" :style="previewStyle" :data-mode="mode" :aria-label="zh ? '代码与实时画布' : 'Live code and canvas'">
     <header class="lesson-tools">
       <div class="lesson-meta">
         <span class="lesson-badge">{{ label || (recipe ? (zh ? '最小演示' : 'CONCEPT') : (zh ? `第 ${chapter} / 7 章` : `0${chapter} / 07`)) }}</span>

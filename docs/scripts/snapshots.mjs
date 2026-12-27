@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { terminalAssets } from '../.vitepress/lib/gallery-assets.mjs';
 import { compareReleases, hasEnLocale, isRelease, versionBase } from '../.vitepress/lib/versions.mjs';
 
 const origin = 'https://mirui.rs';
@@ -529,6 +530,7 @@ export async function assembleSite(site, dev, releases) {
       : `${versionBase(stable)}${stableEnPrefix}`;
 
     const manifest = { latest, releases: versions, development: 'dev' };
+    await writeFile(join(snapshot, 'gallery.json'), JSON.stringify(terminalAssets(site)) + '\n');
     await writeFile(join(snapshot, 'versions.json'), JSON.stringify(manifest) + '\n');
     const { llmsSource } = await generateDocsAliasStubs(snapshot, {
       latest,

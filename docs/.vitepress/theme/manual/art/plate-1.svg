@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <style>:root { --paper: #ffded8; --spot: #f65921; --ink: #2a171d; } @media (prefers-color-scheme: dark) { :root { --paper: #40272e; --spot: #ff9254; --ink: #ffedf0; } }</style>
+  <defs>
+    <pattern id="etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="var(--ink)" stroke-width="1.25"/>
+    </pattern>
+    <pattern id="points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="var(--ink)" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#points)" stroke="none"/>
+  <g transform="matrix(.95 -.22 0 1 70 32)">
+    <rect x="2" y="4" width="122" height="77" rx="5" fill="url(#etch)" stroke-width="1.25"/>
+    <rect x="0" y="0" width="122" height="77" rx="5" fill="var(--paper)" stroke-width="1.55"/>
+    <path d="M0 16H122" fill="none" stroke-width="1.25"/>
+    <circle cx="9" cy="8" r="2.7" fill="var(--spot)" stroke-width="1.55"/>
+    <circle cx="18" cy="8" r="2.7" fill="var(--paper)" stroke-width="1.55"/>
+    <circle cx="27" cy="8" r="2.7" fill="var(--paper)" stroke-width="1.55"/>
+    <path d="M94 8H114" fill="none" stroke-width="1.25"/>
+    <rect x="8" y="23" width="105" height="42" rx="1" fill="var(--spot)" stroke-width="1.25"/>
+  </g>
+  <g transform="matrix(.95 -.22 0 1 32 62)">
+    <rect x="2" y="4" width="122" height="77" rx="5" fill="url(#etch)" stroke-width="1.25"/>
+    <rect x="0" y="0" width="122" height="77" rx="5" fill="var(--paper)" stroke-width="1.55"/>
+    <path d="M0 16H122" fill="none" stroke-width="1.25"/>
+    <circle cx="9" cy="8" r="2.7" fill="var(--spot)" stroke-width="1.55"/>
+    <circle cx="18" cy="8" r="2.7" fill="var(--paper)" stroke-width="1.55"/>
+    <circle cx="27" cy="8" r="2.7" fill="var(--paper)" stroke-width="1.55"/>
+    <path d="M94 8H114" fill="none" stroke-width="1.25"/>
+    <g transform="translate(11 25)">
+      <rect x="0" y="0" width="10" height="10" rx="1.6" fill="var(--spot)" stroke-width="1.25"/>
+      <path d="M2 5L4 8 8 2" fill="none" stroke-width="1.25"/>
+      <path d="M16 5h48" fill="none" stroke-width="2.2"/>
+    </g>
+    <g transform="translate(11 41)">
+      <rect x="0" y="0" width="10" height="10" rx="1.6" fill="var(--paper)" stroke-width="1.25"/>
+      <path d="M16 5h57" fill="none" stroke-width="2.2"/>
+    </g>
+    <g transform="translate(11 57)">
+      <rect x="0" y="0" width="10" height="10" rx="1.6" fill="var(--paper)" stroke-width="1.25"/>
+      <path d="M16 5h66" fill="none" stroke-width="2.2"/>
+    </g>
+  </g>
+  <g transform="translate(127 89) scale(1.35)">
+    <path d="M0 0L21 19 12 20 9 29Z" fill="var(--ink)" stroke-width="1.55"/>
+    <path d="M-2 -3L19 16 10 17 7 26Z" fill="var(--spot)" stroke-width="1.7"/>
+  </g>
+  <g stroke-width=".75">
+    <path d="M14 30H23L66 49" fill="none"/>
+    <circle cx="66" cy="49" r="2" fill="var(--spot)" stroke-width="1"/>
+    <text x="14" y="26" font-size="6.5" text-anchor="start" font-family="Menlo, monospace" font-weight="bold" stroke="none" fill="var(--ink)">Window</text>
+  </g>
+  <g stroke-width=".75">
+    <path d="M199 127H190L148 115" fill="none"/>
+    <circle cx="148" cy="115" r="2" fill="var(--spot)" stroke-width="1"/>
+    <text x="199" y="123" font-size="6.5" text-anchor="end" font-family="Menlo, monospace" font-weight="bold" stroke="none" fill="var(--ink)">Text</text>
+  </g>
+  <g transform="translate(152 16)" stroke-width=".63">
+    <path d="M0 0l3 -3"/>
+    <path d="M2 0l3 -3"/>
+    <path d="M4 0l3 -3"/>
+    <path d="M6 0l3 -3"/>
+    <path d="M8 0l3 -3"/>
+    <path d="M10 0l3 -3"/>
+    <path d="M12 0l3 -3"/>
+    <path d="M14 0l3 -3"/>
+    <path d="M16 0l3 -3"/>
+  </g>
+</svg>

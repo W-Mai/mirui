@@ -25,7 +25,7 @@ aside: false
 
 ---
 
-## 2. 带入任务清单：自动保存与启动恢复 {#app}
+## 2. 带入任务清单：自动保存与启动恢复 {#task-list}
 
 现在把持久化加进任务清单。在 `model.rs` 里给 `Task` 和 `Tasks` 的业务字段标上 `#[persist]`，并在 `lib.rs` 里确保 **`PersistencePlugin` 在 `app.add_model(...)` 之前安装**：
 

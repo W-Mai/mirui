@@ -1,0 +1,385 @@
+.reading-column .vp-doc {
+  font: 420 var(--size, 16px)/1.91 var(--font);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.manual-reader .vp-doc > div > h1,
+.manual-reader .vp-doc .course-intro h1 {
+  font-size: clamp(33px, calc(2.3vw + 10 * var(--unit)), 51px);
+  line-height: 1.26;
+  font-weight: 755;
+  letter-spacing: -0.046em;
+  margin: 32px 0 22px;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.manual-reader .vp-doc :is(h1, h2, h3, h4) {
+  scroll-margin-top: 8px;
+}
+.manual-reader .vp-doc :is(h1, h2, h3) a.header-anchor {
+  color: var(--manual-accent);
+  font-weight: 550;
+}
+.manual-reader .vp-doc > div > p,
+.manual-reader .vp-doc > div > ul,
+.manual-reader .vp-doc > div > ol,
+.manual-reader .vp-doc > div > blockquote > p {
+  line-height: 1.95;
+  font-size: var(--size);
+  margin: 15px 0;
+  letter-spacing: 0.004em;
+}
+.manual-reader .vp-doc > div > h1 + p {
+  font-size: calc(var(--size) + 1px);
+  line-height: 1.87;
+  color: var(--text);
+  font-weight: 450;
+}
+.manual-reader .vp-doc > div > h2 {
+  font-size: calc(24 * var(--unit));
+  line-height: 1.5;
+  color: var(--ink);
+  font-weight: 690;
+  letter-spacing: -0.028em;
+  padding: 24px 0 0;
+  margin: 41px 0 15px;
+  border-top: 1px solid var(--edge);
+  position: relative;
+}
+.manual-reader .vp-doc > div > h2:before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 35px;
+  height: 3px;
+  background: var(--stock);
+}
+.manual-reader .vp-doc > div > h3 {
+  font-size: calc(19 * var(--unit));
+  line-height: 1.5;
+  font-weight: 650;
+  color: var(--ink);
+  margin-top: 30px;
+}
+.manual-reader .vp-doc > div > h4 {
+  font-size: calc(16.5 * var(--unit));
+  line-height: 1.58;
+}
+.manual-reader .vp-doc :where(p, li, td, th, h2, h3, h4) :not(pre) > code,
+.manual-reader .vp-doc :is(p, li, td, th, h2, h3, h4) > code {
+  padding: 0.09em 0.28em;
+  font-family: var(--mono);
+  font-size: 0.88em;
+  color: var(--manual-accent);
+  border-radius: 3px;
+  background: var(--soft);
+  border: 0;
+  font-weight: 510;
+}
+.manual-reader .vp-doc :is(h2, h3) > code {
+  color: var(--ink);
+  font-weight: 600;
+}
+.manual-reader .vp-doc :is(li, p, td, th) > a {
+  color: var(--manual-accent);
+  font-weight: 520;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--manual-accent) 50%, transparent);
+  text-decoration-thickness: 1px;
+}
+.manual-reader .vp-doc li::marker {
+  color: var(--manual-accent);
+}
+.manual-reader .vp-doc li + li {
+  margin-top: 6px;
+}
+.manual-reader .vp-doc li {
+  line-height: 1.9;
+}
+.manual-reader .vp-doc > div > table,
+.manual-reader .vp-doc > div > div.custom-block table {
+  margin: 24px 0 30px;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  border-collapse: collapse;
+  font-size: calc(14 * var(--unit));
+  scrollbar-width: thin;
+}
+.manual-reader .vp-doc > div > table :is(th, td) {
+  border: none;
+  border-bottom: 1px solid var(--edge);
+  font-size: inherit;
+  padding: 11px 14px;
+  line-height: 1.68;
+  text-align: left;
+  background: none;
+  white-space: normal;
+  min-width: 9.3em;
+}
+.manual-reader .vp-doc > div > table tr {
+  background: none;
+  border: 0;
+}
+.manual-reader .vp-doc > div > table th {
+  background: var(--soft);
+  font-weight: 640;
+  color: var(--ink);
+  border-top: 1.6px solid var(--ink);
+  border-bottom-color: #8887;
+}
+.manual-reader .vp-doc > div > table td {
+  vertical-align: top;
+}
+.manual-reader .vp-doc > div > table th:last-child,
+.manual-reader .vp-doc > div > table td:last-child {
+  width: 100%;
+}
+.manual-reader .vp-doc > div > table th:first-child,
+.manual-reader .vp-doc > div > table td:first-child {
+  min-width: min(17vw, 210px);
+  width: 26%;
+}
+.manual-reader .vp-doc > div > table tbody tr:hover {
+  background: color-mix(in srgb, var(--soft) 70%, transparent);
+}
+.manual-reader .vp-doc > div > blockquote,
+.manual-reader .vp-doc .custom-block {
+  background: var(--soft);
+  color: var(--text);
+  border: 0;
+  border-left: 3px solid var(--stock);
+  border-radius: 0 4px 4px 0;
+  padding: 14px 20px;
+  margin: 25px 0;
+  font-size: 0.96em;
+}
+.manual-reader .vp-doc .custom-block :is(p, li) {
+  line-height: 1.82;
+}
+.manual-reader .vp-doc div[class*='language-']:not(.vp-code-group) {
+  margin: 23px 0 27px;
+  background: var(--vp-code-block-bg);
+  border: 1px solid var(--edge);
+  box-shadow: none;
+  border-radius: 6px;
+  position: relative;
+}
+.manual-reader .vp-doc div[class*='language-'] .lang {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: static !important;
+  opacity: 1 !important;
+  color: var(--text);
+  font: 580 12px var(--mono);
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--soft);
+  min-height: 39px;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+.manual-reader .vp-doc div[class*='language-'] .lang:before {
+  content: '';
+  background: repeating-linear-gradient(-55deg, var(--manual-accent) 0 2px, transparent 2px 4px);
+  width: 19px;
+  height: 11px;
+}
+.manual-reader .vp-doc div[class*='language-'] > button.copy {
+  width: 31px;
+  height: 30px;
+  top: 4px;
+  right: 8px;
+  opacity: 1;
+  background-color: transparent;
+  border: none;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-image: var(--vp-icon-copy);
+}
+.manual-reader .vp-doc div[class*='language-'] > button.copy:hover {
+  background-color: #8882;
+}
+.manual-reader .vp-doc div[class*='language-'] > button.copy.copied {
+  background-image: var(--vp-icon-copied);
+}
+.manual-reader .vp-doc div[class*='language-'] pre {
+  padding: 16px 0 19px;
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre;
+  line-height: 1.72;
+  margin: 0;
+}
+.manual-reader .vp-doc div[class*='language-'] code {
+  font: 450 calc(13.5 * var(--unit))/1.78 var(--mono);
+  padding: 0 18px;
+  counter-reset: ln;
+}
+.manual-reader .vp-doc div[class*='language-']:not(.line-numbers-mode) pre .line:before {
+  content: counter(ln);
+  counter-increment: ln;
+  display: inline-block;
+  min-width: 2ch;
+  text-align: right;
+  font-size: 0.87em;
+  color: var(--mut);
+  margin-right: 18px;
+  opacity: 0.76;
+  user-select: none;
+}
+.manual-reader .vp-doc div[class*='language-'] pre .line {
+  white-space: pre;
+}
+.manual-reader .lesson-workspace {
+  --preview-height: clamp(288px, 43svh, 443px);
+  --site-panel-2: var(--soft);
+  --diff-add-bg: #e3813f14;
+  --diff-add-ln: var(--manual-accent);
+  border-radius: 6px;
+  box-shadow: 0 2px 5px #111a2709;
+  border: 1px solid var(--edge);
+  background: var(--code-bg);
+  --site-hover: var(--soft);
+}
+.manual-reader .lesson-workspace .lesson-tools {
+  gap: 8px;
+  padding: 9px 12px;
+}
+.manual-reader .lesson-workspace .lesson-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 5px 9px;
+  line-height: 1.3;
+}
+.manual-reader .lesson-workspace .lesson-tab {
+  font: 500 12px var(--mono);
+}
+.manual-reader .lesson-workspace .lesson-tab.has-focus:before {
+  background: var(--stock);
+}
+.manual-reader .lesson-workspace .lesson-icon-btn.on {
+  border-color: var(--stock);
+  background: color-mix(in srgb, var(--stock) 10%, var(--paper));
+}
+.manual-reader .lesson-workspace .lesson-icon-btn,
+.manual-reader .lesson-workspace .lesson-modes,
+.manual-reader .lesson-workspace .lesson-modes:before {
+  border-radius: 4px;
+}
+.manual-reader .lesson-workspace .lesson-icon-btn {
+  padding-inline: 8px;
+  font-size: 12px;
+}
+.manual-reader .lesson-workspace .lesson-preview {
+  background:
+    radial-gradient(circle, #77839959 0.7px, transparent 0.95px) center / 13px 13px,
+    var(--soft);
+}
+.manual-reader .lesson-workspace .code-rows {
+  font: 450 calc(12.5 * var(--unit))/1.8 var(--mono);
+}
+.manual-reader .lesson-workspace .lesson-divider:before,
+.manual-reader .lesson-workspace .lesson-divider:after {
+  background: var(--stock);
+}
+.manual-reader .lesson-workspace .lesson-divider {
+  cursor: col-resize;
+}
+.manual-reader .lesson-footer {
+  background: var(--soft);
+}
+.manual-reader .vp-doc .course-cover {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.manual-reader .vp-doc .course-art {
+  background: none;
+  border: 0;
+}
+
+.manual-reader .vp-doc .course-intro {
+  padding-left: 0;
+}
+.manual-reader .vp-doc .course-actions .site-cta.primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.manual-reader .vp-doc .course .course-cover .course-intro h1 {
+  margin-top: 4px;
+}
+.manual-reader .vp-doc .course :is(.site-cta, .course-chapter) {
+  border-radius: 5px;
+}
+.manual-reader .vp-doc > div > details:not(.custom-block) {
+  margin: 14px 0 22px;
+}
+.manual-reader .vp-doc > div > details > summary {
+  color: var(--manual-accent);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.manual-reader .vp-doc > div > p {
+  font-weight: 415;
+}
+.manual-reader .vp-doc > div > table {
+  width: 100%;
+  font-size: calc(14 * var(--unit));
+}
+.manual-reader .vp-doc > div > table code {
+  overflow-wrap: anywhere;
+}
+.manual-reader .vp-doc .lesson-workspace {
+  overflow-wrap: normal;
+}
+@media (max-width: 1160px) {
+  .manual-reader:not(.wide, .focused, .unpinned) .vp-doc > div > h1 {
+    margin-top: 0;
+    padding-top: 30px;
+    min-height: 80px;
+    padding-right: 109px;
+    margin-bottom: 16px;
+    font-size: 34px;
+  }
+}
+@media (max-width: 640px) {
+  .manual-reader:not(.wide, .focused, .unpinned) .vp-doc > div > h1 {
+    min-height: 65px;
+    font-size: clamp(26px, 5.7vw, 33px);
+    padding-top: 22px;
+    padding-right: 79px;
+    margin-bottom: 14px;
+  }
+  .manual-reader .vp-doc > div > h1 {
+    font-size: 28px;
+  }
+  .manual-reader .vp-doc > div > h2 {
+    font-size: calc(21 * var(--unit));
+  }
+  .manual-reader .vp-doc > div > table :is(th, td) {
+    min-width: 8.5em;
+    padding: 9px 10px;
+  }
+  .manual-reader .vp-doc div[class*='language-'] code {
+    padding-inline: 12px;
+  }
+  .manual-reader .vp-doc div[class*='language-']:not(.line-numbers-mode) pre .line:before {
+    margin-right: 10px;
+  }
+}

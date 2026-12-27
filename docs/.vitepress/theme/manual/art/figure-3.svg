@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="manual-etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V4" stroke="currentColor" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="manual-points" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="currentColor" stroke="none"/>
+    </pattern>
+  </defs>
+  <path d="M2 9H14M8 3V15 M206 145H218M212 139V151M206 9H218M212 3V15M2 145H14M8 139V151" stroke-width="1" opacity=".68"/>
+  <path d="M25 105L110 74 202 105 117 142Z" fill="url(#manual-points)" stroke="none"/>
+  <g transform="matrix(.88 -.328 .68 .46 38 94)">
+    <rect x="0" y="6" width="112" height="67" rx="7" fill="url(#manual-etch)" stroke-width="2.4"/>
+    <rect x="0" y="0" width="112" height="67" rx="7" fill="var(--paper)" stroke-width="2.6"/>
+    <rect x="13" y="8" width="86" height="51" rx="24" fill="url(#manual-etch)" stroke-width="2.3"/>
+    <rect x="19" y="12" width="74" height="43" rx="22" fill="currentColor" stroke-width="1.6"/>
+  </g>
+  <g transform="matrix(.88 -.328 .68 .46 38 78)">
+    <circle cx="66" cy="33" r="23" fill="url(#manual-etch)" stroke-width="2.4"/>
+  </g>
+  <g transform="translate(117 54) scale(1 .63)">
+    <path d="M-26 0V25A26 23 0 0 0 26 25V0" fill="var(--stock)" stroke-width="2"/>
+    <circle cx="0" cy="0" r="26" fill="var(--stock)" stroke-width="2.7"/>
+    <circle cx="0" cy="0" r="19" fill="none" stroke-width="1.55"/>
+    <path d="M-4 0H4M0 -5V5" fill="currentColor" stroke-width="2.7"/>
+  </g>
+  <path d="M44 75H19V28H66 M151 92H192V128H159" fill="none" stroke-width="1.7"/>
+  <circle cx="66" cy="28" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+  <circle cx="159" cy="128" r="4.2" fill="var(--stock)" stroke-width="1.55"/>
+  <circle cx="44" cy="75" r="3" fill="var(--paper)" stroke-width="1.55"/>
+  <circle cx="151" cy="92" r="3" fill="var(--paper)" stroke-width="1.55"/>
+  <text x="23" y="20" font-family="M,monospace" font-weight="700" font-size="10" fill="currentColor" stroke="none">OFF</text>
+  <text x="179" y="119" font-family="M,monospace" font-weight="700" font-size="10" fill="currentColor" stroke="none">ON</text>
+</svg>
