@@ -168,10 +168,10 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 
 <!-- showcase:start -->
 <p align="center">
-  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-en.svg" width="100%" alt="Built with mirui — HachimoDock, Howff, Cardputer Zero Pixel Flight, ATK-DNESP32S3, mirui-live, P0NIC, Reflow, The Other Knock, PALINODE, ICU" /></a>
+  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-en.svg" width="100%" alt="Built with mirui — HachimoDock, Howff, Cardputer Zero Pixel Flight, ATK-DNESP32S3, AIGO-RS, ESP32-S3 Five-UI, ESP32-S3 1.85C, mirui-live, P0NIC, Reflow, The Other Knock, PALINODE, ICU" /></a>
 </p>
 <p align="center">
-  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock</a> · <a href="https://github.com/W-Mai/howff">Howff</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC</a> · <a href="https://github.com/W-Mai/reflow">Reflow</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock</a> · <a href="https://github.com/W-Mai/palinode">PALINODE</a> · <a href="https://github.com/W-Mai/icu">ICU</a></sub>
+  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock</a> · <a href="https://github.com/W-Mai/howff">Howff</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3</a> · <a href="https://github.com/PushTracer/aigo-rs">AIGO-RS</a> · <a href="https://github.com/izumkineno/esp32s3-five-ui-comparison">ESP32-S3 Five-UI</a> · <a href="https://github.com/izumkineno/esp32-ws-driver-mirui">ESP32-S3 1.85C</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC</a> · <a href="https://github.com/W-Mai/reflow">Reflow</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock</a> · <a href="https://github.com/W-Mai/palinode">PALINODE</a> · <a href="https://github.com/W-Mai/icu">ICU</a></sub>
 </p>
 <!-- showcase:end -->
 

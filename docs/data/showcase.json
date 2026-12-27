@@ -20,14 +20,23 @@
         "将 mirui sprite-stack 编为 RISC-V 静态库接入 WAMR 渲染 2.5D/3D。"
       ],
       "tags": [
-        { "label": "mirui-sprite-stack", "color": "#00a38c" },
-        { "label": "ESP32-P4 · no_std", "color": "#ff6700" },
-        { "label": "WAMR · RGB565", "color": "#2479c4" }
+        {
+          "label": "mirui-sprite-stack",
+          "color": "#00a38c"
+        },
+        {
+          "label": "ESP32-P4 · no_std",
+          "color": "#ff6700"
+        },
+        {
+          "label": "WAMR · RGB565",
+          "color": "#2479c4"
+        }
       ],
       "github": {
-        "stars": 1167,
-        "forks": 150,
-        "updatedAt": "2026-12-17T06:00:00Z"
+        "stars": 1190,
+        "forks": 154,
+        "updatedAt": "2026-12-27T16:24:31Z"
       }
     },
     {
@@ -50,14 +59,23 @@
         "支持手柄焦点、MIRX 字体、主题切换、存档管理与拼音搜索。"
       ],
       "tags": [
-        { "label": "R36S · ArkOS", "color": "#42664c" },
-        { "label": "MIRX · audio", "color": "#ad573b" },
-        { "label": "Wi-Fi Direct", "color": "#c68c3d" }
+        {
+          "label": "R36S · ArkOS",
+          "color": "#42664c"
+        },
+        {
+          "label": "MIRX · audio",
+          "color": "#ad573b"
+        },
+        {
+          "label": "Wi-Fi Direct",
+          "color": "#c68c3d"
+        }
       ],
       "github": {
-        "stars": 8,
+        "stars": 9,
         "forks": 1,
-        "updatedAt": "2026-12-17T06:00:00Z"
+        "updatedAt": "2026-12-27T16:24:31Z"
       }
     },
     {
@@ -80,9 +98,18 @@
         "基于 mirui Linux DRM 单缓冲与 sprite-stack 渲染，支持三视角与音效。"
       ],
       "tags": [
-        { "label": "mirui-sprite-stack", "color": "#00a38c" },
-        { "label": "linux-drm · 320×170", "color": "#2f95d6" },
-        { "label": "Cardputer Zero", "color": "#f59e0b" }
+        {
+          "label": "mirui-sprite-stack",
+          "color": "#00a38c"
+        },
+        {
+          "label": "linux-drm · 320×170",
+          "color": "#2f95d6"
+        },
+        {
+          "label": "Cardputer Zero",
+          "color": "#f59e0b"
+        }
       ],
       "github": {
         "stars": 1,
@@ -110,14 +137,140 @@
         "驱动 ST7789V 320×240 SPI 屏与 ES8388 音频，含天气/BTC 仪表盘。"
       ],
       "tags": [
-        { "label": "ESP32-S3 · no_std", "color": "#e5a422" },
-        { "label": "ST7789V · 320×240", "color": "#2f95d6" },
-        { "label": "ES8388 · Wi-Fi", "color": "#00a38c" }
+        {
+          "label": "ESP32-S3 · no_std",
+          "color": "#e5a422"
+        },
+        {
+          "label": "ST7789V · 320×240",
+          "color": "#2f95d6"
+        },
+        {
+          "label": "ES8388 · Wi-Fi",
+          "color": "#00a38c"
+        }
       ],
       "github": {
         "stars": 2,
         "forks": 0,
         "updatedAt": "2026-12-17T06:00:00Z"
+      }
+    },
+    {
+      "id": "aigo-rs",
+      "repo": "PushTracer/aigo-rs",
+      "url": "https://github.com/PushTracer/aigo-rs",
+      "name": "AIGO-RS",
+      "nameZh": "水冷屏控制台",
+      "accent": "#00c8ff",
+      "logo": {
+        "file": "docs/assets/showcase/aigo-rs-mark.png",
+        "source": "assets/icon.png"
+      },
+      "summaryEn": [
+        "Native Rust + mirui control center for AIGO / Byyeetek AIO LCDs.",
+        "4K desktop UI, 30 FPS video streaming & sandboxed mirvm .mirx."
+      ],
+      "summaryZh": [
+        "面向爱国者 R360 / Byyeetek 水冷屏的轻量原生 Rust 控制台。",
+        "4K 桌面界面、30 FPS 视频推流与沙箱化 mirvm .mirx 动态主题。"
+      ],
+      "tags": [
+        {
+          "label": "mirui · mirvm",
+          "color": "#00c8ff"
+        },
+        {
+          "label": "Windows · 4K UI",
+          "color": "#00a38c"
+        },
+        {
+          "label": "USB HID · 320×320",
+          "color": "#38bdf8"
+        }
+      ],
+      "github": {
+        "stars": 2,
+        "forks": 0,
+        "updatedAt": "2026-12-28T00:00:00Z"
+      }
+    },
+    {
+      "id": "esp32s3-five-ui-comparison",
+      "repo": "izumkineno/esp32s3-five-ui-comparison",
+      "url": "https://github.com/izumkineno/esp32s3-five-ui-comparison",
+      "name": "ESP32-S3 Five-UI",
+      "nameZh": "五框架帧率对比",
+      "accent": "#3b82f6",
+      "logo": {
+        "file": "docs/assets/showcase/esp32s3-five-ui-comparison-mark.png",
+        "source": "docs/assets/preview-ring.png"
+      },
+      "summaryEn": [
+        "ESP32-S3 360×360 QSPI benchmark across 4 UI stacks & 5 builds.",
+        "Compares mirui-core, mirui-retained & peer stacks with IRAM tiers."
+      ],
+      "summaryZh": [
+        "ESP32-S3 360×360 圆屏上四框架五形态固件的实机帧性能对比。",
+        "同板评测 mirui-core、mirui 保留树与其他嵌入式框架及 IRAM 优化。"
+      ],
+      "tags": [
+        {
+          "label": "ESP32-S3 · QSPI",
+          "color": "#3b82f6"
+        },
+        {
+          "label": "5-Stack Bench",
+          "color": "#00a38c"
+        },
+        {
+          "label": "IRAM · 360×360",
+          "color": "#f59e0b"
+        }
+      ],
+      "github": {
+        "stars": 1,
+        "forks": 0,
+        "updatedAt": "2026-12-28T00:00:00Z"
+      }
+    },
+    {
+      "id": "esp32-ws-driver-mirui",
+      "repo": "izumkineno/esp32-ws-driver-mirui",
+      "url": "https://github.com/izumkineno/esp32-ws-driver-mirui",
+      "name": "ESP32-S3 1.85C",
+      "nameZh": "Doro 桌钟固件",
+      "accent": "#ec4899",
+      "logo": {
+        "file": "docs/assets/showcase/esp32-ws-driver-mirui-mark.png",
+        "source": "assets/doro/doro-classic.png"
+      },
+      "summaryEn": [
+        "Standalone Rust mirui firmware for Waveshare ESP32-S3 1.85C.",
+        "Interactive Doro clock, 11 tool pages, MP3, BLE, Wi-Fi & SD."
+      ],
+      "summaryZh": [
+        "微雪 ESP32-S3 1.85C 圆形触控屏（360×360）独立 Rust 固件。",
+        "含互动 Doro 桌钟、11 项系统工具、MP3 播放、Wi-Fi、BLE 与 SD 卡。"
+      ],
+      "tags": [
+        {
+          "label": "ESP32-S3 · no_std",
+          "color": "#ec4899"
+        },
+        {
+          "label": "ST77916 · 360×360",
+          "color": "#6366f1"
+        },
+        {
+          "label": "Audio · BLE",
+          "color": "#00a38c"
+        }
+      ],
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "updatedAt": "2026-12-28T00:00:00Z"
       }
     },
     {
@@ -140,9 +293,18 @@
         "支持 Web Serial / WebHID / BLE 直连、2D X-Ray 与 3D 分层透视。"
       ],
       "tags": [
-        { "label": "mirvm · mircc", "color": "#6f82ff" },
-        { "label": "ESP32-C3 · no_std", "color": "#10b981" },
-        { "label": "WebSerial · BLE", "color": "#2f95d6" }
+        {
+          "label": "mirvm · mircc",
+          "color": "#6f82ff"
+        },
+        {
+          "label": "ESP32-C3 · no_std",
+          "color": "#10b981"
+        },
+        {
+          "label": "WebSerial · BLE",
+          "color": "#2f95d6"
+        }
       ],
       "github": {
         "stars": 0,
@@ -170,9 +332,18 @@
         "同时提供桌面 SDL2 绿色包与 WebAssembly 浏览器直玩体验。"
       ],
       "tags": [
-        { "label": "mirui-sprite-stack", "color": "#00a38c" },
-        { "label": "SDL2 · WASM", "color": "#ff3a48" },
-        { "label": "Audio · MIRX", "color": "#f59e0b" }
+        {
+          "label": "mirui-sprite-stack",
+          "color": "#00a38c"
+        },
+        {
+          "label": "SDL2 · WASM",
+          "color": "#ff3a48"
+        },
+        {
+          "label": "Audio · MIRX",
+          "color": "#f59e0b"
+        }
       ],
       "github": {
         "stars": 1,
@@ -200,9 +371,18 @@
         "内置 14 种乐器与可编辑 .mirx 曲谱，支持浏览器直玩与 Rust SDK。"
       ],
       "tags": [
-        { "label": "mirui · mirvm", "color": "#6366f1" },
-        { "label": "WebAudio · MIRX", "color": "#38bdf8" },
-        { "label": "WASM · Desktop", "color": "#ec4899" }
+        {
+          "label": "mirui · mirvm",
+          "color": "#6366f1"
+        },
+        {
+          "label": "WebAudio · MIRX",
+          "color": "#38bdf8"
+        },
+        {
+          "label": "WASM · Desktop",
+          "color": "#ec4899"
+        }
       ],
       "github": {
         "stars": 0,
@@ -230,9 +410,18 @@
         "基于 mirui、MIRX 与音频引擎，支持 SDL-GPU 桌面与网页直玩。"
       ],
       "tags": [
-        { "label": "mirui · MIRX", "color": "#e11d48" },
-        { "label": "SDL-GPU · WASM", "color": "#64748b" },
-        { "label": "Audio · Story", "color": "#f59e0b" }
+        {
+          "label": "mirui · MIRX",
+          "color": "#e11d48"
+        },
+        {
+          "label": "SDL-GPU · WASM",
+          "color": "#64748b"
+        },
+        {
+          "label": "Audio · Story",
+          "color": "#f59e0b"
+        }
       ],
       "github": {
         "stars": 0,
@@ -260,9 +449,18 @@
         "纯 Rust + mirui 与 MIRX 渲染驱动，提供浏览器在线体验与桌面版。"
       ],
       "tags": [
-        { "label": "mirui · MIRX", "color": "#be123c" },
-        { "label": "Generative Art", "color": "#8b5cf6" },
-        { "label": "WASM · Audio", "color": "#00a38c" }
+        {
+          "label": "mirui · MIRX",
+          "color": "#be123c"
+        },
+        {
+          "label": "Generative Art",
+          "color": "#8b5cf6"
+        },
+        {
+          "label": "WASM · Audio",
+          "color": "#00a38c"
+        }
       ],
       "github": {
         "stars": 0,
@@ -290,9 +488,18 @@
         "接入 mirui 与 mirx 编解码，支持 CLI 与网页端导出嵌入式图像。"
       ],
       "tags": [
-        { "label": "mirui · MIRX", "color": "#1e3a8a" },
-        { "label": "Asset Pipeline", "color": "#00a38c" },
-        { "label": "CLI · WASM", "color": "#2f95d6" }
+        {
+          "label": "mirui · MIRX",
+          "color": "#1e3a8a"
+        },
+        {
+          "label": "Asset Pipeline",
+          "color": "#00a38c"
+        },
+        {
+          "label": "CLI · WASM",
+          "color": "#2f95d6"
+        }
       ],
       "github": {
         "stars": 19,

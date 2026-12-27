@@ -65,7 +65,7 @@
     <g transform="translate(344 20)">
       <rect class="star-bg" width="54" height="22" rx="11" stroke-width="1"/>
       <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
-      <text class="star-t" x="23" y="14.7">8</text>
+      <text class="star-t" x="23" y="14.7">9</text>
     </g>
     <text class="ext" x="419" y="36" text-anchor="end">↗</text>
     <text class="copy" x="20" y="84">R36S handheld game launcher &amp; Wi-Fi Direct nearby netplay UI.</text>
