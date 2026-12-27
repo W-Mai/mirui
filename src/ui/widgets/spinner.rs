@@ -292,12 +292,15 @@ fn spinner_render(
 
         // GUI rotating arc indicator.
         let two = Fixed::from_int(2);
+        let min_side = rect.w.min(rect.h);
         let thickness = if spinner.thickness > Fixed::ZERO {
             spinner.thickness
         } else {
-            (lh / Fixed::from_int(8)).round().max(two)
+            let basis = min_side.min(lh);
+            (basis / Fixed::from_int(7))
+                .max(Fixed::from_f32(1.5))
+                .min(Fixed::from_int(3))
         };
-        let min_side = rect.w.min(rect.h);
         let radius = ((min_side - thickness) / two).max(Fixed::ONE);
         let center = Point::new(rect.x + rect.w / two, rect.y + rect.h / two);
 

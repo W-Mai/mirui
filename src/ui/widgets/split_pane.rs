@@ -921,18 +921,93 @@ fn split_pane_render(
             }
         }
 
-        // GUI (or fallback): render solid handle bar.
-        paint.draw_clipped(
-            &DrawCommand::Fill {
-                area: handle_rect,
-                transform: paint.transform(),
-                quad: paint.quad_for(handle_rect),
-                color,
-                radius: Fixed::ZERO,
-                opa: if active { 255 } else { 200 },
-            },
-            clip,
-        );
+        // GUI (or fallback): render a crisp 1px centered hairline at rest inside the
+        // full grab zone, expanding into a 2px accent rail + centered micro-grip pill
+        // when hovered or dragged.
+        let one = Fixed::ONE;
+        let two = Fixed::from_int(2);
+        match split.orientation {
+            SplitDirection::Horizontal => {
+                let line_w = if active { two } else { one }.min(handle_rect.w);
+                let line_x = handle_rect.x + ((handle_rect.w - line_w) / two).floor();
+                let rail = Rect::new(line_x, handle_rect.y, line_w, handle_rect.h);
+                paint.draw_clipped(
+                    &DrawCommand::Fill {
+                        area: rail,
+                        transform: paint.transform(),
+                        quad: paint.quad_for(rail),
+                        color,
+                        radius: Fixed::ZERO,
+                        opa: if active { 235 } else { 255 },
+                    },
+                    clip,
+                );
+                if active
+                    && handle_rect.w >= Fixed::from_int(3)
+                    && handle_rect.h >= Fixed::from_int(16)
+                {
+                    let grip_w = handle_rect.w.min(Fixed::from_int(4));
+                    let grip_h = Fixed::from_int(28).min(handle_rect.h / two);
+                    let grip = Rect::new(
+                        handle_rect.x + ((handle_rect.w - grip_w) / two).floor(),
+                        handle_rect.y + ((handle_rect.h - grip_h) / two).floor(),
+                        grip_w,
+                        grip_h,
+                    );
+                    paint.draw_clipped(
+                        &DrawCommand::Fill {
+                            area: grip,
+                            transform: paint.transform(),
+                            quad: paint.quad_for(grip),
+                            color,
+                            radius: grip_w / two,
+                            opa: 255,
+                        },
+                        clip,
+                    );
+                }
+            }
+            SplitDirection::Vertical => {
+                let line_h = if active { two } else { one }.min(handle_rect.h);
+                let line_y = handle_rect.y + ((handle_rect.h - line_h) / two).floor();
+                let rail = Rect::new(handle_rect.x, line_y, handle_rect.w, line_h);
+                paint.draw_clipped(
+                    &DrawCommand::Fill {
+                        area: rail,
+                        transform: paint.transform(),
+                        quad: paint.quad_for(rail),
+                        color,
+                        radius: Fixed::ZERO,
+                        opa: if active { 235 } else { 255 },
+                    },
+                    clip,
+                );
+                if active
+                    && handle_rect.h >= Fixed::from_int(3)
+                    && handle_rect.w >= Fixed::from_int(16)
+                {
+                    let grip_h = handle_rect.h.min(Fixed::from_int(4));
+                    let grip_w = Fixed::from_int(28).min(handle_rect.w / two);
+                    let grip = Rect::new(
+                        handle_rect.x + ((handle_rect.w - grip_w) / two).floor(),
+                        handle_rect.y + ((handle_rect.h - grip_h) / two).floor(),
+                        grip_w,
+                        grip_h,
+                    );
+                    paint.draw_clipped(
+                        &DrawCommand::Fill {
+                            area: grip,
+                            transform: paint.transform(),
+                            quad: paint.quad_for(grip),
+                            color,
+                            radius: grip_h / two,
+                            opa: 255,
+                        },
+                        clip,
+                    );
+                }
+            }
+        }
     });
 }
 

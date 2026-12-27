@@ -9,7 +9,7 @@ use crate::render::command::DrawCommand;
 use crate::render::font::{Font, FontManager};
 use crate::render::text_style::GlyphStyle;
 use crate::text::{FlowPoint, GlyphId, PositionedGlyph};
-use crate::types::{Dimension, Fixed, Point, fixed::to_textflow};
+use crate::types::{Dimension, Fixed, Point, Rect, fixed::to_textflow};
 use crate::ui::theme::{ColorToken, Theme, ThemedColor};
 use crate::ui::view::PaintCtx;
 
@@ -154,21 +154,22 @@ impl<
 
 const MAX_RUN_GLYPHS: usize = 128;
 
-fn draw_stack_text(
-    paint: &mut PaintCtx<'_>,
-    font: &Font,
-    text: &str,
-    pos: Point,
-    color: crate::types::Color,
-    clip: crate::types::Rect,
-    is_tui: bool,
-) -> Fixed {
+struct MeasuredRun {
+    glyphs: [PositionedGlyph; MAX_RUN_GLYPHS],
+    len: usize,
+    width: Fixed,
+}
+
+fn measure_stack_text(font: &Font, text: &str, is_tui: bool) -> MeasuredRun {
     let blank = PositionedGlyph::new(GlyphId::new(0), FlowPoint { x: 0, y: 0 });
-    let mut glyphs = [blank; MAX_RUN_GLYPHS];
-    let mut len = 0usize;
+    let mut out = MeasuredRun {
+        glyphs: [blank; MAX_RUN_GLYPHS],
+        len: 0,
+        width: Fixed::ZERO,
+    };
     let mut pen_x = Fixed::ZERO;
     for ch in text.chars() {
-        if len >= MAX_RUN_GLYPHS {
+        if out.len >= MAX_RUN_GLYPHS {
             break;
         }
         let adv = if is_tui {
@@ -181,23 +182,37 @@ fn draw_stack_text(
             Fixed::ZERO
         };
         if let Some(id) = font.map_char(ch) {
-            glyphs[len] = PositionedGlyph::new(
+            out.glyphs[out.len] = PositionedGlyph::new(
                 id,
                 FlowPoint {
                     x: to_textflow(pen_x),
                     y: 0,
                 },
             );
-            len += 1;
+            out.len += 1;
         }
         pen_x += adv;
     }
-    if len > 0 {
+    out.width = pen_x;
+    out
+}
+
+fn draw_stack_text(
+    paint: &mut PaintCtx<'_>,
+    font: &Font,
+    text: &str,
+    pos: Point,
+    color: crate::types::Color,
+    clip: Rect,
+    is_tui: bool,
+) -> Fixed {
+    let run = measure_stack_text(font, text, is_tui);
+    if run.len > 0 {
         paint.draw_clipped(
             &DrawCommand::GlyphRun {
                 pos,
                 transform: paint.transform(),
-                glyphs: &glyphs[..len],
+                glyphs: &run.glyphs[..run.len],
                 font,
                 color,
                 style: GlyphStyle::PLAIN,
@@ -206,7 +221,31 @@ fn draw_stack_text(
             clip,
         );
     }
-    pen_x
+    run.width
+}
+
+/// Format a single GUI keycap token (uppercasing single ASCII letters and trailing letters
+/// after `+`, e.g. `"Ctrl+k"` -> `"Ctrl+K"`, `"g"` -> `"G"`, while keeping `"Esc"` / `"Space"`).
+fn format_gui_keycap<'a>(token: &'a str, out: &'a mut [u8; 48]) -> &'a str {
+    let mut len = 0usize;
+    let bytes = token.as_bytes();
+    if bytes.len() == 1 && bytes[0].is_ascii_lowercase() {
+        out[0] = bytes[0].to_ascii_uppercase();
+        return core::str::from_utf8(&out[..1]).unwrap_or(token);
+    }
+    for (idx, &b) in bytes.iter().enumerate() {
+        if len >= out.len() {
+            break;
+        }
+        let is_trailing_key = idx + 1 == bytes.len() && idx > 0 && bytes[idx - 1] == b'+';
+        out[len] = if is_trailing_key && b.is_ascii_lowercase() {
+            b.to_ascii_uppercase()
+        } else {
+            b
+        };
+        len += 1;
+    }
+    core::str::from_utf8(&out[..len]).unwrap_or(token)
 }
 
 fn apply_layout_style(world: &World, entity: Entity, layout: &mut crate::ui::layout::LayoutStyle) {
@@ -233,7 +272,12 @@ fn apply_leaf_intrinsic(
     }
     let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
     let bw2 = style.border_inset() * Fixed::from_int(2);
-    node.set_intrinsic_height(lh.max(Fixed::ONE) + bw2);
+    let ih = if lh <= Fixed::ONE {
+        Fixed::ONE
+    } else {
+        (lh + Fixed::from_int(6)).round()
+    };
+    node.set_intrinsic_height(ih + bw2);
 }
 
 #[crate::view(
@@ -264,6 +308,13 @@ fn help_bar_render(
         let is_tui = lh <= Fixed::ONE;
         let key_color = bar.key_color.resolve_in(&theme, paint.state());
         let label_color = bar.label_color.resolve_in(&theme, paint.state());
+        let cap_tint = theme.resolve(ColorToken::OnSurface);
+        let cap_border = theme.resolve(ColorToken::Outline);
+        let cap_fg = if matches!(bar.key_color, ThemedColor::Token(ColorToken::Primary)) {
+            theme.resolve(ColorToken::OnSurface)
+        } else {
+            key_color
+        };
 
         let text_y = if is_tui {
             rect.y.round()
@@ -280,58 +331,160 @@ fn help_bar_render(
                 if *x >= max_x || drawn >= limit {
                     return false;
                 }
-                if drawn > 0 {
-                    let sep_w = draw_stack_text(
+                if is_tui {
+                    if drawn > 0 {
+                        let sep_w = draw_stack_text(
+                            paint,
+                            font,
+                            bar.separator,
+                            Point::new(*x, text_y),
+                            label_color,
+                            clip,
+                            true,
+                        );
+                        *x += sep_w;
+                    }
+                    if *x >= max_x {
+                        return false;
+                    }
+                    let kw = draw_stack_text(
                         paint,
                         font,
-                        bar.separator,
+                        key_text,
+                        Point::new(*x, text_y),
+                        key_color,
+                        clip,
+                        true,
+                    );
+                    *x += kw;
+                    let sp = draw_stack_text(
+                        paint,
+                        font,
+                        " ",
                         Point::new(*x, text_y),
                         label_color,
                         clip,
-                        is_tui,
+                        true,
                     );
-                    *x += sep_w;
+                    *x += sp;
+                    let lw = draw_stack_text(
+                        paint,
+                        font,
+                        label_text,
+                        Point::new(*x, text_y),
+                        label_color,
+                        clip,
+                        true,
+                    );
+                    *x += lw;
+                    drawn += 1;
+                    return true;
+                }
+
+                // GUI rendering: crisp bordered keycap badges + comfortable rhythm.
+                if drawn > 0 {
+                    *x += Fixed::from_int(14);
                 }
                 if *x >= max_x {
                     return false;
                 }
-                let kw = draw_stack_text(
-                    paint,
-                    font,
-                    key_text,
-                    Point::new(*x, text_y),
-                    key_color,
-                    clip,
-                    is_tui,
-                );
-                *x += kw;
-                let sp = draw_stack_text(
-                    paint,
-                    font,
-                    " ",
-                    Point::new(*x, text_y),
-                    label_color,
-                    clip,
-                    is_tui,
-                );
-                *x += sp;
-                let lw = draw_stack_text(
-                    paint,
-                    font,
-                    label_text,
-                    Point::new(*x, text_y),
-                    label_color,
-                    clip,
-                    is_tui,
-                );
-                *x += lw;
+
+                let cap_pad_x = Fixed::from_int(5);
+                let cap_h = (lh + Fixed::from_int(4)).min(rect.h).max(lh);
+                let cap_y = rect.y + ((rect.h - cap_h) / Fixed::from_int(2)).floor();
+                let cap_radius = Fixed::from_int(4);
+                let cap_text_y = cap_y + ((cap_h - lh) / Fixed::from_int(2)).max(Fixed::ZERO);
+
+                for (cap_idx, token) in key_text.split_whitespace().enumerate() {
+                    if cap_idx > 0 {
+                        *x += Fixed::from_int(3);
+                    }
+                    if *x >= max_x {
+                        return false;
+                    }
+                    let mut fmt_buf = [0u8; 48];
+                    let formatted = format_gui_keycap(token, &mut fmt_buf);
+                    let run = measure_stack_text(font, formatted, false);
+                    let cap_w = (run.width + cap_pad_x * Fixed::from_int(2))
+                        .round()
+                        .max(cap_h);
+                    if *x + cap_w > max_x && drawn > 0 {
+                        return false;
+                    }
+                    let cap_rect = Rect::new(*x, cap_y, cap_w, cap_h);
+                    paint.draw_clipped(
+                        &DrawCommand::Fill {
+                            area: cap_rect,
+                            transform: paint.transform(),
+                            quad: paint.quad_for(cap_rect),
+                            color: cap_tint,
+                            radius: cap_radius,
+                            opa: 14,
+                        },
+                        clip,
+                    );
+                    paint.draw_clipped(
+                        &DrawCommand::Border {
+                            area: cap_rect,
+                            transform: paint.transform(),
+                            quad: paint.quad_for(cap_rect),
+                            color: cap_border,
+                            width: Fixed::ONE,
+                            radius: cap_radius,
+                            opa: 215,
+                        },
+                        clip,
+                    );
+                    if run.len > 0 {
+                        let gx = *x + ((cap_w - run.width) / Fixed::from_int(2)).max(Fixed::ZERO);
+                        paint.draw_clipped(
+                            &DrawCommand::GlyphRun {
+                                pos: Point::new(gx, cap_text_y),
+                                transform: paint.transform(),
+                                glyphs: &run.glyphs[..run.len],
+                                font,
+                                color: cap_fg,
+                                style: GlyphStyle::PLAIN,
+                                opa: 255,
+                            },
+                            clip,
+                        );
+                    }
+                    *x += cap_w;
+                }
+
+                if !label_text.is_empty() {
+                    *x += Fixed::from_int(6);
+                    if *x < max_x {
+                        let lw = draw_stack_text(
+                            paint,
+                            font,
+                            label_text,
+                            Point::new(*x, text_y),
+                            label_color,
+                            clip,
+                            false,
+                        );
+                        *x += lw;
+                    }
+                }
                 drawn += 1;
                 true
             };
 
         if let Some(km) = keymap.as_deref() {
             let mut chord_buf = [0u8; 48];
+            let dedup_actions = km.pending().is_empty();
+            let mut seen_actions: [&str; 16] = [""; 16];
+            let mut seen_len = 0usize;
             for binding in km.active_bindings() {
+                if dedup_actions && seen_actions[..seen_len].contains(&binding.action) {
+                    continue;
+                }
+                if dedup_actions && seen_len < seen_actions.len() {
+                    seen_actions[seen_len] = binding.action;
+                    seen_len += 1;
+                }
                 let chord_str = binding.chord.format_label(&mut chord_buf);
                 if !emit_pair(&mut *paint, chord_str, binding.label, &mut cursor_x) {
                     break;

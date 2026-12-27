@@ -324,7 +324,7 @@ impl Default for Table {
             header_height: Fixed::ZERO,
             sort: None,
             header_bg: ThemedColor::Token(ColorToken::SurfaceVariant),
-            header_text_color: ThemedColor::Token(ColorToken::OnSurface),
+            header_text_color: ThemedColor::Token(ColorToken::OnSurfaceVariant),
             header_border_color: ThemedColor::Token(ColorToken::Outline),
             visible_start: 0,
         }
@@ -396,9 +396,7 @@ impl Table {
         if lh <= Fixed::ONE {
             Fixed::ONE
         } else {
-            ((lh * Fixed::from_int(3)) / Fixed::from_int(2))
-                .round()
-                .max(lh + Fixed::from_int(4))
+            (lh + Fixed::from_int(14)).round().max(Fixed::from_int(28))
         }
     }
 
@@ -410,9 +408,7 @@ impl Table {
         if lh <= Fixed::ONE {
             Fixed::ONE
         } else {
-            ((lh * Fixed::from_int(3)) / Fixed::from_int(2))
-                .round()
-                .max(lh + Fixed::from_int(4))
+            (lh + Fixed::from_int(12)).round().max(Fixed::from_int(26))
         }
     }
 }
@@ -616,21 +612,54 @@ fn resolved_column_gap(style: Option<&Style>, line_height: Fixed) -> Fixed {
     }
 }
 
+fn resolved_horizontal_inset(style: Option<&Style>, line_height: Fixed) -> (Fixed, Fixed) {
+    let default_pad = if line_height <= Fixed::ONE {
+        Fixed::ZERO
+    } else {
+        Fixed::from_int(12)
+    };
+    let resolve_edge = |dim: Dimension| -> Fixed {
+        match dim {
+            Dimension::Auto => default_pad,
+            Dimension::Px(v) => v.max(Fixed::ZERO),
+            Dimension::Em(em) => (em * line_height.max(Fixed::ONE)).max(Fixed::ZERO),
+            _ => default_pad,
+        }
+    };
+    match style {
+        Some(s) => (
+            resolve_edge(s.layout.padding.left),
+            resolve_edge(s.layout.padding.right),
+        ),
+        None => (default_pad, default_pad),
+    }
+}
+
 fn apply_row_column_widths(
     world: &mut World,
     row_entity: Entity,
     widths: &[Fixed],
     column_gap: Fixed,
+    pad_l: Fixed,
+    pad_r: Fixed,
 ) -> bool {
     let mut changed = false;
     let gap_dim = Dimension::Px(column_gap.max(Fixed::ZERO));
-    if world
-        .get::<Style>(row_entity)
-        .is_some_and(|s| s.layout.direction != FlexDirection::Row || s.layout.column_gap != gap_dim)
-        && let Some(style) = world.get_mut::<Style>(row_entity)
+    let target_pad = crate::ui::layout::Padding {
+        top: Dimension::ZERO,
+        right: Dimension::Px(pad_r),
+        bottom: Dimension::ZERO,
+        left: Dimension::Px(pad_l),
+    };
+    if world.get::<Style>(row_entity).is_some_and(|s| {
+        s.layout.direction != FlexDirection::Row
+            || s.layout.column_gap != gap_dim
+            || s.layout.padding != target_pad
+    }) && let Some(style) = world.get_mut::<Style>(row_entity)
     {
         style.layout.direction = FlexDirection::Row;
         style.layout.column_gap = gap_dim;
+        style.layout.padding = target_pad;
         changed = true;
     }
     let child_count = world
@@ -718,7 +747,7 @@ fn update_table(
     targets: &mut Vec<usize>,
     widths_scratch: &mut Vec<Fixed>,
 ) -> bool {
-    let (items, row_h, header_h, column_gap, viewport_rect, total_width) = {
+    let (items, row_h, header_h, column_gap, pad_l, pad_r, viewport_rect, total_width) = {
         let Some(table) = world.get::<Table>(entity) else {
             return false;
         };
@@ -729,22 +758,27 @@ fn update_table(
         let header_h = table.resolved_header_height(lh);
         let row_h = table.resolved_row_height(lh);
         let column_gap = resolved_column_gap(style, lh);
+        let (pad_l, pad_r) = resolved_horizontal_inset(style, lh);
         let viewport_rect = world
             .get::<ComputedRect>(entity)
             .map_or(Rect::ZERO, |rect| {
                 crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect.0, style)
             });
-        let total_width = resolve_columns(
+        let cols_avail_w = (viewport_rect.w - pad_l - pad_r).max(Fixed::ZERO);
+        let cols_width = resolve_columns(
             table.columns.as_ref(),
-            viewport_rect.w,
+            cols_avail_w,
             column_gap,
             widths_scratch,
         );
+        let total_width = cols_width + pad_l + pad_r;
         (
             table.items.clone(),
             row_h,
             header_h,
             column_gap,
+            pad_l,
+            pad_r,
             viewport_rect,
             total_width,
         )
@@ -981,7 +1015,7 @@ fn update_table(
             world.insert(cell, Dirty);
             changed = true;
         }
-        changed |= apply_row_column_widths(world, cell, widths_scratch, column_gap);
+        changed |= apply_row_column_widths(world, cell, widths_scratch, column_gap, pad_l, pad_r);
     }
 
     if world
@@ -1209,7 +1243,10 @@ fn table_header_render(
             return;
         };
         let gap = resolved_column_gap(Some(paint.style()), lh);
-        let mut col_x = pad.x - scroll_x;
+        let (pad_l, _pad_r) = resolved_horizontal_inset(Some(paint.style()), lh);
+        let active_fg = theme.resolve(ColorToken::OnSurface);
+        let sort_accent = theme.resolve(ColorToken::Primary);
+        let mut col_x = pad.x + pad_l - scroll_x;
         let text_y = if is_tui_cell {
             pad.y + ((header_h - Fixed::ONE).max(Fixed::ZERO) / Fixed::from_int(2)).round()
         } else {
@@ -1227,33 +1264,135 @@ fn table_header_render(
                     h: header_h,
                 };
                 if let Some(col_clip) = header_clip.intersect(&col_rect) {
-                    let suffix = match table.sort {
-                        Some(sort) if sort.column == i && sort.descending => " ▼",
-                        Some(sort) if sort.column == i => " ▲",
-                        _ => "",
+                    let active_sort = table.sort.filter(|sort| sort.column == i);
+                    let (suffix, gui_sort_dir) = if is_tui_cell {
+                        let s = match active_sort {
+                            Some(sort) if sort.descending => " ▼",
+                            Some(_) => " ▲",
+                            None => "",
+                        };
+                        (s, None)
+                    } else {
+                        ("", active_sort.map(|s| s.descending))
                     };
-                    let run = shape_header_text(font, col.title.as_ref(), suffix, col_w);
+                    let chevron_w = Fixed::from_int(7);
+                    let chevron_gap = Fixed::from_int(5);
+                    let indicator_reserve = if gui_sort_dir.is_some() {
+                        chevron_gap + chevron_w
+                    } else {
+                        Fixed::ZERO
+                    };
+                    let max_text_w = (col_w - indicator_reserve).max(Fixed::ZERO);
+                    let run = shape_header_text(font, col.title.as_ref(), suffix, max_text_w);
                     if run.len > 0 {
+                        let total_w = run.width + indicator_reserve;
                         let tx = match col.align {
                             TextAlign::Start | TextAlign::Justify => col_x,
                             TextAlign::Center => {
-                                col_x + ((col_w - run.width) / Fixed::from_int(2)).max(Fixed::ZERO)
+                                col_x + ((col_w - total_w) / Fixed::from_int(2)).max(Fixed::ZERO)
                             }
-                            TextAlign::End => col_x + (col_w - run.width).max(Fixed::ZERO),
+                            TextAlign::End => col_x + (col_w - total_w).max(Fixed::ZERO),
                         };
                         let tx = if is_tui_cell { tx.round() } else { tx };
+                        let title_color = if !is_tui_cell && active_sort.is_some() {
+                            active_fg
+                        } else {
+                            fg
+                        };
                         paint.draw_clipped(
                             &DrawCommand::GlyphRun {
                                 pos: Point::new(tx, text_y),
                                 transform: paint.transform(),
                                 glyphs: &run.glyphs[..run.len],
                                 font,
-                                color: fg,
+                                color: title_color,
                                 style: GlyphStyle::PLAIN,
                                 opa: 255,
                             },
                             col_clip,
                         );
+                        if let Some(descending) = gui_sort_dir {
+                            use crate::render::paint::Paint;
+                            use crate::render::path::{Path, PathCmd};
+                            use crate::render::raster::FillRule;
+                            use crate::types::Transform;
+
+                            // Sleek 7x5 open-angle vector sort chevrons (zero heap alloc).
+                            const ASC_CMDS: [PathCmd; 7] = [
+                                PathCmd::MoveTo(Point {
+                                    x: Fixed::from_bits(128),
+                                    y: Fixed::from_bits(3 * 256 + 192),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(3 * 256 + 128),
+                                    y: Fixed::from_bits(128),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(6 * 256 + 128),
+                                    y: Fixed::from_bits(3 * 256 + 192),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(5 * 256 + 192),
+                                    y: Fixed::from_bits(4 * 256 + 128),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(3 * 256 + 128),
+                                    y: Fixed::from_bits(2 * 256),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(256 + 64),
+                                    y: Fixed::from_bits(4 * 256 + 128),
+                                }),
+                                PathCmd::Close,
+                            ];
+                            const DESC_CMDS: [PathCmd; 7] = [
+                                PathCmd::MoveTo(Point {
+                                    x: Fixed::from_bits(128),
+                                    y: Fixed::from_bits(256 + 64),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(256 + 64),
+                                    y: Fixed::from_bits(128),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(3 * 256 + 128),
+                                    y: Fixed::from_bits(3 * 256),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(5 * 256 + 192),
+                                    y: Fixed::from_bits(128),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(6 * 256 + 128),
+                                    y: Fixed::from_bits(256 + 64),
+                                }),
+                                PathCmd::LineTo(Point {
+                                    x: Fixed::from_bits(3 * 256 + 128),
+                                    y: Fixed::from_bits(4 * 256 + 128),
+                                }),
+                                PathCmd::Close,
+                            ];
+                            static ASC_PATH: Path = Path::from_static(&ASC_CMDS);
+                            static DESC_PATH: Path = Path::from_static(&DESC_CMDS);
+
+                            let cx = tx + run.width + chevron_gap;
+                            let cy = pad.y
+                                + ((header_h - Fixed::from_int(5)) / Fixed::from_int(2)).floor();
+                            let sort_path = if descending { &DESC_PATH } else { &ASC_PATH };
+                            let fill_paint = Paint::Color(sort_accent);
+                            paint.draw_clipped(
+                                &DrawCommand::FillPath {
+                                    path: sort_path,
+                                    transform: paint
+                                        .transform()
+                                        .compose(&Transform::translate(cx, cy)),
+                                    paint: &fill_paint,
+                                    opa: 235,
+                                    fill_rule: FillRule::NonZero,
+                                },
+                                col_clip,
+                            );
+                        }
                     }
                 }
             }
@@ -1311,10 +1450,12 @@ fn table_header_tap(
     let scroll_x = scroll_of(node).map_or(Fixed::ZERO, |o| o.x);
     let content_x = local_x + scroll_x;
     let gap = resolved_column_gap(style, lh);
-    let mut col_x = Fixed::ZERO;
+    let (pad_l, _pad_r) = resolved_horizontal_inset(style, lh);
+    let mut col_x = pad_l;
     if let Some(resolved) = resolved {
         for (i, &w) in resolved.widths.iter().enumerate() {
-            if content_x >= col_x && content_x < col_x + w {
+            let hit_start = if i == 0 { Fixed::ZERO } else { col_x };
+            if content_x >= hit_start && content_x < col_x + w {
                 if table.columns.get(i).is_some_and(|c| c.sortable) {
                     let descending = match table.sort {
                         Some(prev) if prev.column == i => !prev.descending,

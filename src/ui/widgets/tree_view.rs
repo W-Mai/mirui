@@ -548,6 +548,25 @@ impl<
     }
 }
 
+fn apply_guides_layout_style(
+    world: &World,
+    entity: Entity,
+    layout: &mut crate::ui::layout::LayoutStyle,
+) {
+    if !world.has::<TreeGuides>(entity) {
+        return;
+    }
+    // Stretch vertically across the full row height so continuous vertical indent guides
+    // never crack inside vertically centered Rows, while keeping intrinsic height floor for
+    // Auto-sized Rows.
+    if layout.height == crate::types::Dimension::Auto {
+        layout.height = crate::types::Dimension::FULL;
+        if layout.min_height == crate::types::Dimension::Auto {
+            layout.min_height = crate::types::Dimension::Content;
+        }
+    }
+}
+
 fn apply_guides_intrinsic(
     world: &World,
     entity: Entity,
@@ -641,13 +660,20 @@ fn tree_guides_render(
             }
         }
 
-        // GUI rendering: subtle 1px vertical/branch guide lines + disclosure indicator.
+        // GUI rendering: continuous full-height 1px vertical indent guides aligned directly
+        // beneath each ancestor's disclosure chevron + sleek geometric disclosure chevron.
         let step = g.resolved_indent(lh);
         let mid_y = rect.y + (rect.h / Fixed::from_int(2)).floor();
         let d = usize::from(g.depth);
         if d > 0 {
-            for level in 0..(d - 1) {
-                if level < 64 && ((g.guides_mask >> level) & 1) != 0 {
+            let (rail_color, rail_opa) = match g.color {
+                ThemedColor::Token(_) => (theme.resolve(ColorToken::Outline), 185),
+                _ => (color, 130),
+            };
+            for level in 0..d {
+                let draw_rail =
+                    level == d - 1 || (level < 64 && ((g.guides_mask >> level) & 1) != 0);
+                if draw_rail {
                     let gx = rect.x + step * level as i32 + (step / Fixed::from_int(2)).floor();
                     let bar = Rect::new(gx, rect.y, Fixed::ONE, rect.h);
                     paint.draw_clipped(
@@ -655,86 +681,75 @@ fn tree_guides_render(
                             area: bar,
                             transform: paint.transform(),
                             quad: paint.quad_for(bar),
-                            color,
+                            color: rail_color,
                             radius: Fixed::ZERO,
-                            opa: 110,
+                            opa: rail_opa,
                         },
                         clip,
                     );
                 }
             }
-            // Branch stem at `d - 1`.
-            let gx = rect.x + step * (d - 1) as i32 + (step / Fixed::from_int(2)).floor();
-            let stem_h = if g.is_last {
-                (mid_y - rect.y + Fixed::ONE).max(Fixed::ONE)
-            } else {
-                rect.h
-            };
-            let vbar = Rect::new(gx, rect.y, Fixed::ONE, stem_h);
-            paint.draw_clipped(
-                &DrawCommand::Fill {
-                    area: vbar,
-                    transform: paint.transform(),
-                    quad: paint.quad_for(vbar),
-                    color,
-                    radius: Fixed::ZERO,
-                    opa: 140,
-                },
-                clip,
-            );
-            let hbar = Rect::new(
-                gx,
-                mid_y,
-                (step / Fixed::from_int(2)).max(Fixed::ONE),
-                Fixed::ONE,
-            );
-            paint.draw_clipped(
-                &DrawCommand::Fill {
-                    area: hbar,
-                    transform: paint.transform(),
-                    quad: paint.quad_for(hbar),
-                    color,
-                    radius: Fixed::ZERO,
-                    opa: 140,
-                },
-                clip,
-            );
         }
 
-        // Crisp zero-alloc vector disclosure chevron (▾ expanded / ▸ collapsed) at the end of indent.
+        // Crisp zero-alloc open-angle vector disclosure chevron (⌄ expanded / › collapsed).
         if g.has_children {
             use crate::render::paint::Paint;
             use crate::render::path::{Path, PathCmd};
             use crate::render::raster::FillRule;
             use crate::types::Transform;
 
-            const EXPANDED_CMDS: [PathCmd; 4] = [
+            // 9x9 sleek geometric chevrons (open V stroke silhouette, zero heap alloc).
+            const EXPANDED_CMDS: [PathCmd; 7] = [
                 PathCmd::MoveTo(Point {
-                    x: Fixed::from_int(0),
-                    y: Fixed::from_int(1),
+                    x: Fixed::from_bits(256 + 64),
+                    y: Fixed::from_bits(2 * 256 + 192),
                 }),
                 PathCmd::LineTo(Point {
-                    x: Fixed::from_int(7),
-                    y: Fixed::from_int(1),
+                    x: Fixed::from_bits(2 * 256),
+                    y: Fixed::from_bits(2 * 256),
                 }),
                 PathCmd::LineTo(Point {
-                    x: Fixed::from_bits(3 * 256 + 128),
-                    y: Fixed::from_int(6),
+                    x: Fixed::from_bits(4 * 256 + 128),
+                    y: Fixed::from_bits(4 * 256 + 192),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(7 * 256),
+                    y: Fixed::from_bits(2 * 256),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(7 * 256 + 192),
+                    y: Fixed::from_bits(2 * 256 + 192),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(4 * 256 + 128),
+                    y: Fixed::from_bits(6 * 256 + 64),
                 }),
                 PathCmd::Close,
             ];
-            const COLLAPSED_CMDS: [PathCmd; 4] = [
+            const COLLAPSED_CMDS: [PathCmd; 7] = [
                 PathCmd::MoveTo(Point {
-                    x: Fixed::from_int(1),
-                    y: Fixed::from_int(0),
+                    x: Fixed::from_bits(2 * 256 + 192),
+                    y: Fixed::from_bits(256 + 64),
                 }),
                 PathCmd::LineTo(Point {
-                    x: Fixed::from_int(6),
-                    y: Fixed::from_bits(3 * 256 + 128),
+                    x: Fixed::from_bits(6 * 256 + 64),
+                    y: Fixed::from_bits(4 * 256 + 128),
                 }),
                 PathCmd::LineTo(Point {
-                    x: Fixed::from_int(1),
-                    y: Fixed::from_int(7),
+                    x: Fixed::from_bits(2 * 256 + 192),
+                    y: Fixed::from_bits(7 * 256 + 192),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(2 * 256),
+                    y: Fixed::from_bits(7 * 256),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(4 * 256 + 192),
+                    y: Fixed::from_bits(4 * 256 + 128),
+                }),
+                PathCmd::LineTo(Point {
+                    x: Fixed::from_bits(2 * 256),
+                    y: Fixed::from_bits(2 * 256),
                 }),
                 PathCmd::Close,
             ];
@@ -743,10 +758,10 @@ fn tree_guides_render(
 
             let dx = rect.x
                 + step * d as i32
-                + ((step - Fixed::from_int(7)) / Fixed::from_int(2))
+                + ((step - Fixed::from_int(9)) / Fixed::from_int(2))
                     .max(Fixed::ZERO)
                     .floor();
-            let dy = mid_y - Fixed::from_bits(3 * 256 + 128);
+            let dy = mid_y - Fixed::from_bits(4 * 256 + 128);
             let chevron_path = if g.expanded {
                 &EXPANDED_PATH
             } else {
@@ -758,7 +773,7 @@ fn tree_guides_render(
                     path: chevron_path,
                     transform: paint.transform().compose(&Transform::translate(dx, dy)),
                     paint: &fill_paint,
-                    opa: 220,
+                    opa: 230,
                     fill_rule: FillRule::NonZero,
                 },
                 clip,
@@ -769,5 +784,7 @@ fn tree_guides_render(
 
 pub(crate) use tree_guides_render::declaration as guides_view_declaration;
 pub fn view() -> crate::ui::View {
-    tree_guides_render::view().with_leaf_intrinsic(apply_guides_intrinsic, true)
+    tree_guides_render::view()
+        .with_layout_style(apply_guides_layout_style)
+        .with_leaf_intrinsic(apply_guides_intrinsic, true)
 }

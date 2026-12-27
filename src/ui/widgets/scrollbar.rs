@@ -821,9 +821,11 @@ fn paint_axis(
         }
     }
 
-    let radius = match axis {
-        ScrollbarAxis::Vertical => geom.track.w / Fixed::from_int(2),
-        ScrollbarAxis::Horizontal => geom.track.h / Fixed::from_int(2),
+    let active = geom.hovered || geom.dragging;
+    let two = Fixed::from_int(2);
+    let track_radius = match axis {
+        ScrollbarAxis::Vertical => geom.track.w / two,
+        ScrollbarAxis::Horizontal => geom.track.h / two,
     };
     if let Some(track_token) = bar.track_color {
         let track_color = track_token.resolve_in(theme, widget_state);
@@ -832,17 +834,50 @@ fn paint_axis(
             transform: paint.transform(),
             quad: paint.quad_for(geom.track),
             color: track_color,
-            radius,
-            opa: 255,
+            radius: track_radius,
+            opa: 75,
         });
     }
+    let thumb_area = match axis {
+        ScrollbarAxis::Vertical if geom.track.w >= Fixed::from_int(5) => {
+            let inset_y = if geom.thumb.h >= Fixed::from_int(10) {
+                Fixed::ONE
+            } else {
+                Fixed::ZERO
+            };
+            Rect {
+                x: geom.thumb.x + Fixed::ONE,
+                y: geom.thumb.y + inset_y,
+                w: (geom.thumb.w - two).max(two),
+                h: (geom.thumb.h - inset_y * two).max(two),
+            }
+        }
+        ScrollbarAxis::Horizontal if geom.track.h >= Fixed::from_int(5) => {
+            let inset_x = if geom.thumb.w >= Fixed::from_int(10) {
+                Fixed::ONE
+            } else {
+                Fixed::ZERO
+            };
+            Rect {
+                x: geom.thumb.x + inset_x,
+                y: geom.thumb.y + Fixed::ONE,
+                w: (geom.thumb.w - inset_x * two).max(two),
+                h: (geom.thumb.h - two).max(two),
+            }
+        }
+        _ => geom.thumb,
+    };
+    let thumb_radius = match axis {
+        ScrollbarAxis::Vertical => thumb_area.w / two,
+        ScrollbarAxis::Horizontal => thumb_area.h / two,
+    };
     paint.draw(&DrawCommand::Fill {
-        area: geom.thumb,
+        area: thumb_area,
         transform: paint.transform(),
-        quad: paint.quad_for(geom.thumb),
+        quad: paint.quad_for(thumb_area),
         color: thumb_color,
-        radius,
-        opa: 255,
+        radius: thumb_radius,
+        opa: if active { 235 } else { 155 },
     });
 }
 
