@@ -653,12 +653,16 @@ onBeforeUnmount(() => {
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
 }
-.site-motion-off .frame-cutaway * {
-  transition: none;
+.site-motion-off .frame-cutaway *,
+.site-motion-off .callouts a::before,
+.site-motion-off .callouts a::after {
+  transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .frame-cutaway * {
-    transition: none;
+  .frame-cutaway *,
+  .callouts a::before,
+  .callouts a::after {
+    transition: none !important;
   }
 }
 @container (max-width: 410px) {

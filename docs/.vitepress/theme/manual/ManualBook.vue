@@ -47,14 +47,12 @@ const bindLabel = computed(() =>
                 <span>DEVELOPER’S MANUAL</span><span>{{ zh ? '简体中文' : 'ENGLISH' }}</span>
               </div>
             </div>
-            <button
-              class="etching"
+            <Handheld
+              :active="left === 0 && right === 0"
               :aria-label="bindLabel"
               :aria-pressed="closed"
               @click="closed = !closed"
-            >
-              <Handheld />
-            </button>
+            />
             <div class="imprint">
               <button class="bind" @click="closed = !closed">
                 <span class="miniIcon" aria-hidden="true">{{ closed ? '+' : '−' }}</span
@@ -114,7 +112,9 @@ const bindLabel = computed(() =>
               </button>
               <span v-else class="headlink">{{ zh ? '中文文档' : 'ENGLISH' }}</span>
               <span>/ {{ tab.label }}</span>
-              <span class="smallBrand">{{ theme.version === 'dev' ? 'DEV' : 'v' + theme.version }}</span>
+              <span class="smallBrand">{{
+                theme.version === 'dev' ? 'DEV' : 'v' + theme.version
+              }}</span>
             </header>
             <div class="leafContent">
               <div class="leafHeading">

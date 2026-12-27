@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { handbook, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
-import { front, lift, project, shell } from '../.vitepress/theme/manual/handheld-geometry.js';
+import { handheldPose, shell } from '../.vitepress/theme/manual/handheld-geometry.js';
 import { orthographic } from '../.vitepress/theme/manual/projection.js';
 import { wireProjection } from '../.vitepress/theme/manual/turn-geometry.js';
 
@@ -77,7 +77,7 @@ test('frame edges descend vertically while the pointer stays upright on the tilt
   for (const [x, y] of [
     [1, 0],
     [0, 1],
-    [4, 3],
+    [28, 3],
   ]) {
     const [px, py] = plane.project(xx * x + yx * y, xy * x + yy * y);
     expect(px).toBeCloseTo(x, 10);
@@ -88,26 +88,63 @@ test('frame edges descend vertically while the pointer stays upright on the tilt
   expect(y).toBeCloseTo(0.84, 10);
 });
 
-test('the handheld keys lift straight up and the front panel meets the deck', () => {
-  const [a, b] = project(1, 0);
-  const [c, d] = project(0, 1);
-  // Rotating before foreshortening keeps the major axis of each round key horizontal.
-  expect(a * b + c * d).toBeCloseTo(0, 10);
-  for (const rise of [-2.6, 1.6, 4, 12]) {
-    const [x, y] = project(...lift(rise));
-    expect(x).toBeCloseTo(0, 10);
-    expect(y).toBeCloseTo(-rise, 10);
-  }
+const transformValues = (value) =>
+  value
+    .slice(value.indexOf('(') + 1, -1)
+    .split(/[ ,]+/)
+    .map(Number);
 
-  const [xx, xy, yx, yy, x0, y0] = front.slice(7, -1).split(/[ ,]+/).map(Number);
+test('the handheld controls and front panel follow the deck at each viewing angle', () => {
   const { width, height, rx } = shell.outline;
-  for (const along of [rx, width / 2, width - rx]) {
-    for (const depth of [0, 14]) {
-      const [x, y] = project(along, height, depth);
-      expect(xx * along + yx * depth + x0).toBeCloseTo(x, 10);
-      expect(xy * along + yy * depth + y0).toBeCloseTo(y, 10);
+  for (const h of [-1, 0, 1])
+    for (const v of [-1, 0, 1]) {
+      const pose = handheldPose(h, v);
+      const [a, b, c, d] = transformValues(pose.deck);
+      expect(a * b + c * d).toBeCloseTo(0, 10);
+      for (const [offset, rise] of [
+        [pose.chipBase, -2.6],
+        [pose.optionKey, 1.6],
+        [pose.keys.rise, 4],
+      ]) {
+        const [x, y] = transformValues(offset);
+        expect(a * x + c * y).toBeCloseTo(0, 10);
+        expect(b * x + d * y).toBeCloseTo(-rise, 10);
+      }
+      const [xx, xy, yx, yy, x0, y0] = transformValues(pose.front);
+      for (const along of [rx, width / 2, width - rx]) {
+        for (const depth of [0, 14]) {
+          expect(xx * along + yx * depth + x0).toBeCloseTo(a * along + c * height, 10);
+          expect(xy * along + yy * depth + y0).toBeCloseTo(b * along + d * height + depth, 10);
+        }
+      }
     }
-  }
+});
+
+test('the handheld rotates about a fixed center with parallax between the shells', () => {
+  const { width, height } = shell.outline;
+  const middle = parseFloat(shell.offsets['--back']) / 2;
+  const scale = Math.hypot(0.94, 0.5);
+  const depth = Math.sqrt(1 - 0.6 ** 2);
+  for (const h of [-1, 0, 1])
+    for (const v of [-1, 0, 1]) {
+      const pose = handheldPose(h, v);
+      const [a, b, c, d] = transformValues(pose.deck);
+      const [ux, uy, zx, zy, x0, y0] = transformValues(pose.orbit);
+      const mx = (a * width + c * height) / 2;
+      const my = (b * width + d * height) / 2 + middle;
+      expect(ux * mx + zx * my + x0).toBeCloseTo(244.62, 8);
+      expect(uy * mx + zy * my + y0).toBeCloseTo(190.412, 8);
+      if (h) expect(zx * h).toBeLessThan(-0.08);
+      else expect(zx).toBeCloseTo(0, 10);
+      if (v && !h) expect((1 - zy) * v).toBeGreaterThan(0.06);
+      // The two screen axes of a rigid 3D rotation stay orthonormal.
+      const axis = (u, z) => [(u * a + z * b) / scale, (u * c + z * d) / scale, z * depth];
+      const x = axis(ux, zx),
+        y = axis(uy, zy);
+      expect(Math.hypot(...x)).toBeCloseTo(1, 10);
+      expect(Math.hypot(...y)).toBeCloseTo(1, 10);
+      expect(x.reduce((sum, n, i) => sum + n * y[i], 0)).toBeCloseTo(0, 10);
+    }
 });
 
 for (const [layout, mobile, start, end] of [
