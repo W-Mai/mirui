@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { handbook, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
 import { front, lift, project, shell } from '../.vitepress/theme/manual/handheld-geometry.js';
+import { orthographic } from '../.vitepress/theme/manual/projection.js';
 import { wireProjection } from '../.vitepress/theme/manual/turn-geometry.js';
 
 for (const locale of ['en', 'zh']) {
@@ -68,6 +69,23 @@ test('each chapter has a printed reverse and an illustration for its article out
     expect(art).toContain(`plate-${number}.svg`);
     expect(art).toContain(`figure-${number}.svg`);
   }
+});
+
+test('frame edges descend vertically while the pointer stays upright on the tilted checkbox', () => {
+  const plane = orthographic(1, 0.45, 0.6);
+  const [xx, xy, yx, yy] = plane.inverse.slice(7, -1).split(',').map(Number);
+  for (const [x, y] of [
+    [1, 0],
+    [0, 1],
+    [4, 3],
+  ]) {
+    const [px, py] = plane.project(xx * x + yx * y, xy * x + yy * y);
+    expect(px).toBeCloseTo(x, 10);
+    expect(py).toBeCloseTo(y, 10);
+  }
+  const [x, y] = plane.project(...plane.lift(-0.84));
+  expect(x).toBeCloseTo(0, 10);
+  expect(y).toBeCloseTo(0.84, 10);
 });
 
 test('the handheld keys lift straight up and the front panel meets the deck', () => {

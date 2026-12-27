@@ -1,24 +1,13 @@
-// Rotate the deck before foreshortening its vertical axis. All distances here
-// are SVG units. Positive depth runs straight down the page, along the screws.
+import { orthographic } from './projection.js';
+
 const a = 0.94;
 const b = 0.5;
-const tilt = 0.6;
-const scale = Math.hypot(a, b);
-
-export function project(x, y, depth = 0) {
-  return [a * x + b * y, (a * y - b * x) * tilt + depth];
-}
-
-// Inverse of the deck transform for a vertical lift inside a projected group.
-export function lift(rise) {
-  const offset = rise / (tilt * scale * scale);
-  return [b * offset, -a * offset];
-}
+const { project, lift, matrix: deck, scale, tilt } = orthographic(a, b, 0.6);
+export { project, lift, deck };
 
 const outline = { width: 396, height: 166, rx: 24 };
 const board = { x: 4, y: 4, width: 388, height: 158, rx: 15 };
 const edge = project(1, 0);
-export const deck = `matrix(${edge} ${project(0, 1)} 0 0)`;
 export const front = `matrix(${edge} 0 1 ${project(0, outline.height)})`;
 
 // Follow the visible rim between the two vertical tangents of a rounded slab.

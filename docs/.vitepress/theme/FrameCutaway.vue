@@ -3,6 +3,45 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { loadTutorial } from './tutorial-runtime';
 import { pageMotion } from './reading-motion';
+import { orthographic } from './manual/projection';
+
+// All four layers share the same top face, edge tangencies and vertical shadow axis.
+const plane = orthographic(1, 0.45, 0.6);
+const width = 54,
+  height = 27.5,
+  radius = 2.8;
+const cx = 41,
+  cy = 16.7;
+const unit = (n) => n + 'cqw';
+const drop = (depth) => plane.lift(-depth).map(unit).join(' ');
+const origin = (x, y) => ({ left: unit(cx + x), top: unit(cy + y) });
+const [right, side] = plane.project(width / 2 - radius, height / 2 - radius);
+const [near, bottom] = plane.project(radius - width / 2, height / 2 - radius);
+const rx = radius * plane.scale;
+const ry = rx * plane.tilt;
+const pillars = [
+  origin(-right - rx, -side),
+  origin(right + rx, side),
+  origin(near, bottom + ry),
+  origin(-near, -bottom - ry),
+];
+const [pinX, pinY] = plane.project(width / 2, 0);
+const drawing = {
+  '--plane': plane.matrix,
+  '--upright': plane.inverse,
+  '--front': `matrix(1,0,${plane.lift(-1)},0,0)`,
+  '--width': unit(width),
+  '--height': unit(height),
+  '--radius': unit(radius),
+  '--left': unit(cx - width / 2),
+  '--top': unit(cy - height / 2),
+  '--pin-x': unit(cx + pinX),
+  '--pin-y': unit(cy + pinY),
+  '--rim': drop(0.28),
+  '--edge-depth': drop(0.84),
+  '--base-depth': drop(1.22),
+  '--shadow': drop(2.3),
+};
 
 const { lang } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
@@ -94,12 +133,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="frame-cutaway">
-    <div class="explosion" :class="{ checked }">
+    <div class="explosion" :class="{ checked }" :style="drawing">
       <div id="mirui-section-shadow" class="cloud"></div>
-      <div class="pillar p1"></div>
-      <div class="pillar p2"></div>
-      <div class="pillar p3"></div>
-      <div class="pillar p4"></div>
+      <div v-for="(point, i) in pillars" :key="i" class="pillar" :style="point"></div>
       <div id="mirui-section-plate" class="slab base" :class="{ on: active === 3 }" aria-hidden="true">
         <div class="pads"></div>
         <div class="lcd">
@@ -143,36 +179,39 @@ onBeforeUnmount(() => {
             class="task"
             :class="{ first: i === 0, done: i === 1 }"
           >
-            <i aria-hidden="true"
-              ><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="m3 8 3 3 7-7" /></svg></i
-            >{{ task }}
+            <i aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="m3 8 3 3 7-7" />
+              </svg>
+              <span v-if="i === 0" class="clicker">
+                <svg viewBox="0 0 32 36">
+                  <path
+                    d="M28 3 4 19 15 20 20 31Z"
+                    stroke="white"
+                    stroke-width="2"
+                    stroke-linejoin="round"
+                    fill="var(--hot)"
+                  />
+                </svg>
+              </span>
+            </i>
+            {{ task }}
           </div>
         </div>
-      </div>
-      <button
-        class="hit-area"
-        :aria-label="zh ? '切换第一项任务' : 'Toggle the first task'"
-        :aria-pressed="checked"
-        :disabled="pending"
-        @click="toggle"
-      ></button>
-      <div class="clicker" aria-hidden="true">
-        <svg viewBox="0 0 32 36">
-          <path
-            d="M4 3 28 19 17 20 12 31Z"
-            stroke="white"
-            stroke-width="2"
-            stroke-linejoin="round"
-            fill="var(--hot)"
-          />
-        </svg>
+        <button
+          class="hit-area"
+          :aria-label="zh ? '切换第一项任务' : 'Toggle the first task'"
+          :aria-pressed="checked"
+          :disabled="pending"
+          @click="toggle"
+        ></button>
       </div>
       <nav class="callouts" :aria-label="zh ? '单帧四层章节' : 'Frame layers'">
         <a
           v-for="(level, index) in levels"
           :key="level.href"
           :href="localeHref(level.href)"
+          :style="{ '--level': index }"
           :class="{ on: active === index }"
           :title="level.detail"
           @mouseenter="highlight(index)"
@@ -218,9 +257,30 @@ onBeforeUnmount(() => {
 .explosion {
   position: relative;
   width: 100%;
-  height: 66cqw;
+  height: 68cqw;
   isolation: isolate;
-  --steel: #b4c3eb;
+  --step: 11.6cqw;
+  --rise: -1.25cqw;
+  --lift: 0.38s cubic-bezier(0.23, 0.9, 0.26, 1);
+  --labels: 82cqw;
+  --surface: linear-gradient(115deg, #fff, #f6f8ff 52%, #e5edff);
+  --circuit: linear-gradient(115deg, #fffffff5, #e1e9ffeb 50%, #b5caffd9);
+  --grid: linear-gradient(122deg, #edf4ffef, #c9daffe0 48%, #dbe6ffd9);
+  --rim-color: #edf3ff;
+  --side-color: #93a9e2;
+  --check: white;
+  --chip: #3455f5;
+  --tracks: #5470d0;
+}
+.dark .explosion {
+  --surface: linear-gradient(120deg, #293759, #1d2947 60%, #152243);
+  --circuit: linear-gradient(120deg, #23335be8, #1e2a4fed 50%, #172245ea);
+  --grid: linear-gradient(120deg, #192b51ec, #213869ce 48%, #172448e3);
+  --rim-color: #526caf;
+  --side-color: #0d1838;
+  --check: #15203d;
+  --chip: #4262ff;
+  --tracks: #88a3ff;
 }
 .cloud {
   position: absolute;
@@ -232,38 +292,32 @@ onBeforeUnmount(() => {
   transform: rotate(-9deg);
   filter: blur(9px);
 }
-.slab,
-.hit-area {
-  position: absolute;
-  left: 15%;
-  width: 54%;
-  height: 42%;
-  transform: matrix(0.92, -0.24, 0.74, 0.62, 0, 0);
-  border-radius: 2.8cqw;
-  transition:
-    translate 0.42s cubic-bezier(0.23, 0.9, 0.26, 1),
-    filter 0.35s;
-}
 .slab {
-  filter: saturate(0.16) sepia(0.25);
+  position: absolute;
+  left: var(--left);
+  top: calc(var(--top) + var(--level) * var(--step));
+  width: var(--width);
+  height: var(--height);
+  transform: var(--plane);
+  border-radius: var(--radius);
+  transition:
+    translate var(--lift),
+    filter 0.35s;
   box-shadow:
-    inset 0 0 0 1px #fff9,
-    0 0.2cqw 0 #b3c0e0,
-    0 0.65cqw 0 #dfe7ff,
-    0 0.9cqw 0 #9fadcd,
-    0 1.8cqw 3cqw #12295b28;
+    inset 0 0 0 1px #ffffff58,
+    var(--rim) var(--rim-color),
+    var(--edge-depth) var(--side-color),
+    var(--shadow) 3.5cqw #12295b3a;
 }
 .base {
-  filter: grayscale(1);
-  top: 57%;
-  background: linear-gradient(137deg, #456bff, #284af2 45%, #1833ba);
-  border: 1px solid #4767fe;
+  --level: 3;
+  background: linear-gradient(137deg, #334c8c, #223c85 45%, #122970);
+  border: 1px solid #516ec2;
   box-shadow:
     inset 0 0 1px 1px #caddff80,
-    0 0.5cqw 0 #133acb,
-    0 1cqw 0 #163098,
-    0 1.22cqw 0 #263d7d,
-    0 3.6cqw 4.6cqw #1a32a63d;
+    var(--rim) #4568c0,
+    var(--base-depth) #10214b,
+    var(--shadow) 4cqw #1a32a63d;
 }
 .pads {
   position: absolute;
@@ -277,7 +331,7 @@ onBeforeUnmount(() => {
   inset: 11% 7% 14%;
   border-radius: 1.4cqw;
   border: 1px solid #fff6;
-  background: #162fa4;
+  background: #0d1d4c;
   box-shadow: inset 0 0.5cqw 1.5cqw #10299a;
 }
 .pix {
@@ -298,34 +352,31 @@ onBeforeUnmount(() => {
 }
 .port {
   position: absolute;
-  height: 5%;
+  height: 0.78cqw;
   width: 21%;
   left: 59%;
-  bottom: -8%;
-  border-radius: 0.6cqw;
-  background: linear-gradient(#131e59, #3446a0);
-  box-shadow: 0 1px #a6cfff90;
+  top: 100%;
+  transform-origin: 0 0;
+  transform: var(--front);
+  border-radius: 0.26cqw;
+  background: #080e25;
+  box-shadow: inset 0 0 0 0.14cqw #8ba8ff;
 }
 .serial {
   position: absolute;
   bottom: 4%;
   right: 13%;
   color: #fbfdff;
-  background: #2a44dc;
+  background: #203577;
   font: 500 1.18cqw var(--mono);
   letter-spacing: 0.09em;
   padding: 0 0.62cqw;
 }
 .wire {
-  top: 39%;
-  background: linear-gradient(122deg, #e6f3ffd6, #a0c4ffb8 48%, #b1c9ffab);
+  --level: 2;
+  background: var(--grid);
   border: 1px solid #799aff;
   backdrop-filter: blur(3px);
-  box-shadow:
-    inset 0 0 0 1px #fffd,
-    0 0.2cqw 0 #bcccf5,
-    0 0.5cqw 0 #6f97e6,
-    0 2cqw 3.5cqw #12379532;
 }
 .wGrid {
   position: absolute;
@@ -360,12 +411,11 @@ onBeforeUnmount(() => {
   width: 80%;
 }
 .logic {
-  filter: sepia(0.35) saturate(0.25);
-  top: 21%;
-  background: linear-gradient(115deg, #fffffff5, #e1e9ffcf 50%, #acbff4ce);
+  --level: 1;
+  background: var(--circuit);
   border: 1px solid #96adeb;
   backdrop-filter: blur(4px);
-  color: #5874e6;
+  color: var(--tracks);
 }
 .core {
   width: 22%;
@@ -376,8 +426,8 @@ onBeforeUnmount(() => {
   border-radius: 1.3cqw;
   background: linear-gradient(140deg, #6388ff, #2b51ee);
   box-shadow:
-    0 0.7cqw #2547c0,
-    0 1cqw 1.8cqw #11387f66;
+    var(--edge-depth) #2547c0,
+    var(--shadow) 1.8cqw #11387f55;
   display: grid;
   place-items: center;
 }
@@ -386,32 +436,25 @@ onBeforeUnmount(() => {
   fill: white;
 }
 .charge {
-  stroke: #3853fa;
+  stroke: var(--tracks);
 }
 .screen {
-  top: 2.8%;
-  background: linear-gradient(115deg, #fff, #f6f8ff 52%, #e5edff);
-  box-shadow:
-    inset 0 0 0 0.3cqw #fffffff5,
-    0 0.15cqw 0 #a8b4d4,
-    0 0.3cqw #e4ebfc,
-    0 0.62cqw #c7d1ec,
-    0 1cqw #aab9dc,
-    0 1.12cqw #8594bf,
-    0 2.8cqw 4.5cqw #243b8655;
-  outline: 1px solid #a5b6d8;
-  color: #162036;
+  --level: 0;
+  background: var(--surface);
+  outline: 1px solid var(--side-color);
+  color: var(--ink);
 }
 .inner {
   position: absolute;
   inset: 6% 4%;
-  border: 1px solid #d5ddf2;
+  border: 1px solid var(--cover-rule);
   border-radius: 1.9cqw;
-  background: linear-gradient(160deg, #fff, #edf2ff);
+  background: var(--surface);
   padding: 1.55cqw 3.3cqw;
 }
 .inner strong {
-  font: 690 3.25cqw var(--font);
+  display: block;
+  font: 690 3.25cqw/1.28 var(--font);
   letter-spacing: -0.06em;
 }
 .readout {
@@ -419,12 +462,12 @@ onBeforeUnmount(() => {
   right: 7%;
   top: 9%;
   font: 600 2.05cqw var(--mono);
-  color: #2a4ae9;
+  color: var(--manual-accent);
 }
 .loadbar {
   height: 0.8cqw;
   margin: 1.25cqw 0;
-  background: #dce3fb;
+  background: var(--cover-rule);
   border-radius: 3cqw;
   overflow: hidden;
 }
@@ -432,7 +475,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 33.33%;
   height: 100%;
-  background: #355afa;
+  background: var(--chip);
   transition: width 0.36s;
 }
 .task {
@@ -442,107 +485,112 @@ onBeforeUnmount(() => {
   font: 540 2.12cqw/1.98 var(--font);
 }
 .task i {
+  position: relative;
   width: 2.65cqw;
   height: 2.65cqw;
   border: 1px solid #9aaac8;
-  background: white;
+  background: var(--check);
   color: transparent;
   border-radius: 0.64cqw;
 }
 .task.done,
 .checked .first {
-  color: #7986a3;
+  color: var(--mut);
   text-decoration: line-through;
 }
 .done i,
 .checked .first i {
   color: white;
-  background: #3359f6;
-  border-color: #3359f6;
+  background: var(--chip);
+  border-color: var(--chip);
 }
 .first i {
   box-shadow: 0 0 0 0.85cqw #ff603319;
   border-color: #f35031;
 }
 .hit-area {
-  top: 2.8%;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
   z-index: 3;
 }
 .clicker {
   position: absolute;
-  width: 6.6%;
-  left: 26%;
-  top: 31%;
-  filter: drop-shadow(0 3px 3px #60210045);
+  left: 25%;
+  top: 70%;
+  width: 5.4cqw;
+  transform-origin: 0 0;
+  transform: var(--upright);
   pointer-events: none;
-  transition: translate 0.3s;
   z-index: 4;
 }
-.hit-area:hover ~ .clicker {
-  translate: -3px -4px;
+.clicker svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 0.4cqw 0.5cqw #13215452);
+  translate: -87.5% -8.333%;
+  transform-origin: 87.5% 8.333%;
+  transition: scale 0.2s;
+}
+.screen:has(.hit-area:hover) .clicker svg {
+  scale: 0.91;
+}
+.screen.on .clicker svg {
+  scale: 0.76;
 }
 .pillar {
-  height: 55%;
-  width: 1px;
   position: absolute;
+  width: 1px;
+  height: calc(3 * var(--step));
   border-left: 1px dashed #889aec9c;
+  transition:
+    translate var(--lift),
+    height var(--lift);
+  pointer-events: none;
 }
-.p1 {
-  left: 8%;
-  top: 20%;
+.explosion:has(.base.on) .pillar {
+  height: calc(3 * var(--step) + var(--rise));
 }
-.p2 {
-  left: 56%;
-  top: 3%;
-}
-.p3 {
-  left: 27%;
-  top: 44%;
-}
-.p4 {
-  left: 76%;
-  top: 26%;
+.explosion:has(.screen.on) .pillar {
+  translate: 0 var(--rise);
+  height: calc(3 * var(--step) - var(--rise));
 }
 .callouts a {
   position: absolute;
-  left: 83%;
-  top: 12%;
-  font-size: clamp(11px, 2.07cqw, 14px);
+  left: var(--labels);
+  top: calc(var(--pin-y) + var(--level) * var(--step) - 0.8em);
+  font-size: clamp(10px, 2.07cqw, 14px);
   white-space: nowrap;
   color: var(--mut);
-  line-height: 1.65;
-}
-.callouts a:nth-child(2) {
-  top: 30%;
-}
-.callouts a:nth-child(3) {
-  top: 48%;
-}
-.callouts a:nth-child(4) {
-  top: 66%;
+  line-height: 1.6;
 }
 .callouts b {
   display: block;
   color: var(--ink);
-  font: 550 clamp(11px, 2.24cqw, 15px) var(--mono);
+  font: 550 clamp(11px, 2.24cqw, 15px)/1.55 var(--mono);
 }
-.callouts a:before {
-  filter: grayscale(0.83);
+.callouts a:before,
+.callouts a:after {
   position: absolute;
   content: '';
-  right: calc(100% + 1.8cqw);
-  top: 1.55cqw;
-  width: 13cqw;
+  pointer-events: none;
+  left: calc(var(--pin-x) - var(--labels));
+  top: 0.8em;
+  transition:
+    translate var(--lift),
+    background-color 0.2s;
+}
+.callouts a:before {
+  width: calc(var(--labels) - var(--pin-x) - 1.6cqw);
   height: 1px;
   background: linear-gradient(90deg, #6288ff, #869ee86e);
 }
 .callouts a:after {
-  position: absolute;
-  content: '';
-  right: calc(100% + 14.4cqw);
-  top: 1.08cqw;
-  width: 1cqw;
-  height: 1cqw;
+  width: 1.05cqw;
+  height: 1.05cqw;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: #4367f9;
   box-shadow: 0 0 0 0.5cqw #ffffffb3;
@@ -556,9 +604,13 @@ onBeforeUnmount(() => {
 .callouts a:hover b {
   color: var(--manual-accent);
 }
+.callouts a.on:before,
+.callouts a.on:after,
 .slab.on {
-  translate: 0 -1.45cqw;
-  filter: saturate(0.6) sepia(0.15) brightness(1.04);
+  translate: 0 var(--rise);
+}
+.slab.on {
+  filter: saturate(1.1) brightness(1.04);
 }
 .checked .bitmap {
   width: 72%;
@@ -609,13 +661,9 @@ onBeforeUnmount(() => {
     transition: none;
   }
 }
-@media (max-width: 840px) {
-  .callouts a {
-    font-size: 10px;
-    left: 82%;
-  }
-  .callouts b {
-    font-size: 11px;
+@container (max-width: 410px) {
+  .explosion {
+    --labels: 77cqw;
   }
 }
 </style>
