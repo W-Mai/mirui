@@ -355,6 +355,20 @@ fn typed_pointer_delivery_animates_both_sides_and_dirty_paint_matches_full_paint
     }
     app.render_dirty().unwrap();
     assert_eq!(model.scene().progress, Fixed::ZERO);
+    let dirty_night_focused = app
+        .backend
+        .framebuffer()
+        .read_pixels()
+        .unwrap()
+        .bytes()
+        .to_vec();
+    app.render().unwrap();
+    assert_eq!(
+        dirty_night_focused,
+        app.backend.framebuffer().read_pixels().unwrap().bytes()
+    );
+    assert!(app.blur());
+    app.render_dirty().unwrap();
     assert_eq!(
         initial,
         app.backend.framebuffer().read_pixels().unwrap().bytes()

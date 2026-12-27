@@ -471,7 +471,11 @@ pub(crate) fn inward_border_ring_commands(
 }
 
 #[cfg_attr(
-    not(any(feature = "sdl-gpu", feature = "web-canvas", test)),
+    not(any(
+        feature = "sdl-gpu",
+        all(feature = "web-canvas", target_arch = "wasm32"),
+        test
+    )),
     allow(dead_code)
 )]
 #[inline]
@@ -489,7 +493,11 @@ fn quad_signed_area2(q: &[Point; 4]) -> i128 {
 /// Build an exact strictly-inward quad border ring for `FillRule::EvenOdd` rendering
 /// without heap allocation.
 #[cfg_attr(
-    not(any(feature = "sdl-gpu", feature = "web-canvas", test)),
+    not(any(
+        feature = "sdl-gpu",
+        all(feature = "web-canvas", target_arch = "wasm32"),
+        test
+    )),
     allow(dead_code)
 )]
 pub(crate) fn inward_quad_border_ring_commands(
