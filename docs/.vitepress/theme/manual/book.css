@@ -282,11 +282,13 @@
 }
 .manual-book .etching .caseback {
   --stock: var(--base-case);
+  translate: 0 var(--back);
   color: var(--hatch);
   stroke: currentColor;
 }
 .manual-book .etching .mother {
   --stock: var(--pcb);
+  translate: 0 88px;
 }
 .manual-book .etching .face {
   --stock: var(--lcd);
@@ -307,32 +309,34 @@
 }
 .manual-book .etching svg,
 .manual-book .etching .mother,
-.manual-book .etching .caseback,
-.manual-book .etching .projections,
-.manual-book .etching .tactile {
+.manual-book .etching .caseback {
   transition:
     transform 0.74s cubic-bezier(0.35, 0.02, 0.12, 1),
-    opacity 0.42s;
+    translate 0.74s cubic-bezier(0.35, 0.02, 0.12, 1);
 }
 .manual-book .etching .tactile {
-  translate: 0 -10px;
+  translate: 0 -8px;
   transition: translate 0.44s;
 }
 .manual-book .etching[aria-pressed='true'] .tactile {
   translate: 0 0;
 }
+.manual-book .etching .projections {
+  transition: opacity 0.18s 0.49s;
+}
 .manual-book .etching[aria-pressed='true'] .projections {
   opacity: 0;
+  transition: opacity 0.08s;
 }
 
 .manual-book .etching[aria-pressed='true'] .mother {
-  transform: translateY(-79px);
+  translate: 0 var(--board);
 }
 .manual-book .etching[aria-pressed='false']:hover .tactile {
-  translate: 0 -15px;
+  translate: 0 -12px;
 }
 .manual-book .etching[aria-pressed='true'] .caseback {
-  transform: translateY(-145px);
+  translate: 0 var(--seam);
 }
 .manual-book .etching[aria-pressed='true'] svg {
   transform: translateY(19%) scale(1.04);

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { handbook, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
+import { front, lift, project, shell } from '../.vitepress/theme/manual/handheld-geometry.js';
 import { wireProjection } from '../.vitepress/theme/manual/turn-geometry.js';
 
 for (const locale of ['en', 'zh']) {
@@ -66,6 +67,28 @@ test('each chapter has a printed reverse and an illustration for its article out
   for (const { number } of handbook(false)) {
     expect(art).toContain(`plate-${number}.svg`);
     expect(art).toContain(`figure-${number}.svg`);
+  }
+});
+
+test('the handheld keys lift straight up and the front panel meets the deck', () => {
+  const [a, b] = project(1, 0);
+  const [c, d] = project(0, 1);
+  // Rotating before foreshortening keeps the major axis of each round key horizontal.
+  expect(a * b + c * d).toBeCloseTo(0, 10);
+  for (const rise of [-2.6, 1.6, 4, 12]) {
+    const [x, y] = project(...lift(rise));
+    expect(x).toBeCloseTo(0, 10);
+    expect(y).toBeCloseTo(-rise, 10);
+  }
+
+  const [xx, xy, yx, yy, x0, y0] = front.slice(7, -1).split(/[ ,]+/).map(Number);
+  const { width, height, rx } = shell.outline;
+  for (const along of [rx, width / 2, width - rx]) {
+    for (const depth of [0, 14]) {
+      const [x, y] = project(along, height, depth);
+      expect(xx * along + yx * depth + x0).toBeCloseTo(x, 10);
+      expect(xy * along + yy * depth + y0).toBeCloseTo(y, 10);
+    }
   }
 });
 

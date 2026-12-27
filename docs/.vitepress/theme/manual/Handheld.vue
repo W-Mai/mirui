@@ -1,5 +1,24 @@
+<script setup>
+import { deck, front, guides, keys, lift, mounts, shell } from './handheld-geometry.js';
+
+const origin = 'translate(17 124)';
+const chipBase = `translate(${lift(-2.6)})`;
+const optionKey = `translate(${lift(1.6)})`;
+const buttons = [
+  { label: 'A', x: 22, fill: 'var(--manual-red)', ink: 'var(--lcd)' },
+  { label: 'B', x: -22, fill: 'var(--stock)', ink: 'currentColor' },
+];
+const callouts = [
+  { label: 'A', x: 16, y: 49, line: 'M78 105V49H16' },
+  { label: 'B', x: 470, y: 128, line: 'M453 171H470V128' },
+  { label: 'C', x: 377, y: 353, line: 'M286 330V353H377' },
+  { label: 'D', x: 44, y: 353, line: 'M46 329H17V353H44' },
+];
+</script>
+
 <template>
   <svg
+    :style="shell.offsets"
     viewBox="0 -6 490 398"
     fill="none"
     stroke="currentColor"
@@ -30,29 +49,55 @@
       <pattern id="manual-blacklines" width="2.4" height="2.4" patternUnits="userSpaceOnUse">
         <path d="M0 0V4" stroke-width="2.4" />
       </pattern>
+      <pattern
+        id="manual-side"
+        width="3.4"
+        height="3.4"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(-32)"
+      >
+        <rect width="3.4" height="3.4" stroke="none" fill="var(--base-case)" />
+        <path d="M1 0V3.4" stroke-width=".94" stroke-opacity=".5" stroke="var(--cover-line)" />
+      </pattern>
+      <rect id="manual-shell" v-bind="shell.outline" stroke-width="2.2" />
+      <g id="manual-mounts">
+        <g v-for="[x, y] in mounts" :key="x + '-' + y" :transform="'translate(' + x + ' ' + y + ')'">
+          <circle r="4" fill="var(--stock)" />
+          <path d="M-2 2l4 -4" />
+        </g>
+      </g>
+      <path id="manual-cross" :d="keys.cross" />
       <clipPath id="manual-gameField">
         <rect x="104" y="24" width="187" height="117" rx="2" />
       </clipPath>
     </defs>
-    <g class="projections" stroke-dasharray="3.5 4.5" stroke-width="1">
-      <path d="M42.13 135.724v159" fill="none" />
-      <path d="M360.69 31.83v159" fill="none" />
-      <path d="M127.93 208.06v159" fill="none" />
-      <path d="M446.49 104.166v159" fill="none" />
+    <g class="projections" :transform="origin" stroke-dasharray="3.5 4.5" stroke-width="1">
+      <path :d="guides" />
     </g>
-    <g class="caseback">
-      <g transform="matrix(.88 -.287 .65 .548 17 282)">
-        <rect
-          x="0"
-          y="17"
-          width="396"
-          height="166"
-          rx="24"
-          fill="url(#manual-blacklines)"
-          stroke-width="2.3"
-        />
-        <path d="M0 103v-90l396 -1v83" fill="url(#manual-blacklines)" stroke-width="1.9" />
-        <rect x="0" y="0" width="396" height="166" rx="24" fill="var(--stock)" stroke-width="2.2" />
+    <g class="caseback" :transform="origin">
+      <path :d="shell.backWall" fill="url(#manual-side)" stroke-width="1.75" />
+      <g :transform="front">
+        <path d="M38 0V14M362 0V14M128 0V14M269 0V14" />
+        <rect x="181" y="2" width="34" height="10" rx="5" fill="var(--stock)" />
+        <rect x="184" y="4.5" width="28" height="5" rx="2.5" fill="currentColor" />
+        <circle cx="156" cy="7" r="4" fill="var(--stock)" />
+        <circle cx="156" cy="7" r="1.8" fill="currentColor" />
+        <g v-for="x in [64, 292]" :key="x">
+          <rect :x="x - 2" y="1.5" width="49.2" height="11" rx="3" fill="var(--stock)" stroke="none" />
+          <rect
+            v-for="i in 9"
+            :key="i"
+            :x="x + (i - 1) * 5.4"
+            y="3.5"
+            width="2"
+            height="7"
+            rx="1"
+            fill="currentColor"
+          />
+        </g>
+      </g>
+      <g :transform="deck">
+        <use href="#manual-shell" fill="var(--stock)" />
         <rect x="7" y="7" width="382" height="152" rx="19" fill="currentColor" />
         <rect x="11" y="13" width="374" height="141" rx="15" fill="url(#manual-thinlines)" />
         <rect x="98" y="42" width="186" height="100" rx="8" fill="url(#manual-hatch)" />
@@ -71,53 +116,16 @@
         <rect x="351.4" y="104" width="2" height="34" rx="1.2" fill="currentColor" />
         <rect x="356.8" y="104" width="2" height="34" rx="1.2" fill="currentColor" />
         <rect x="362.2" y="104" width="2" height="34" rx="1.2" fill="currentColor" />
-        <circle cx="16" cy="17" r="4" fill="var(--stock)" />
-        <path d="M14 19l4 -4" fill="none" />
-        <circle cx="378" cy="17" r="4" fill="var(--stock)" />
-        <path d="M376 19l4 -4" fill="none" />
-        <circle cx="16" cy="149" r="4" fill="var(--stock)" />
-        <path d="M14 151l4 -4" fill="none" />
-        <circle cx="378" cy="149" r="4" fill="var(--stock)" />
-        <path d="M376 151l4 -4" fill="none" />
+        <use href="#manual-mounts" />
         <rect x="116" y="103" width="154" height="23" rx="2" fill="url(#manual-blacklines)" />
-        <path d="M38 166V182M362 166V182M128 166V182M269 166V182" fill="none" />
-        <rect x="181" y="167" width="34" height="12" rx="6" fill="var(--stock)" />
-        <rect x="184" y="169" width="28" height="8" rx="4" fill="currentColor" />
-        <rect x="64" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="69.4" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="74.8" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="80.2" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="85.6" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="91" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="96.4" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="101.8" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="107.2" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="292" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="297.4" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="302.8" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="308.2" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="313.6" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="319" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="324.4" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="329.8" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <rect x="335.2" y="168" width="1.8" height="9" rx="1.2" fill="currentColor" />
-        <circle cx="156" cy="173" r="4" fill="var(--stock)" />
-        <circle cx="156" cy="173" r="1.5" fill="currentColor" />
       </g>
     </g>
-    <g class="mother">
-      <g transform="matrix(.88 -.287 .65 .548 17 212)">
-        <rect x="4" y="10" width="388" height="158" rx="15" fill="currentColor" />
-        <rect x="4" y="4" width="388" height="158" rx="15" fill="var(--stock)" stroke-width="1.8" />
+    <g class="mother" :transform="origin">
+      <path :d="shell.boardWall" fill="currentColor" />
+      <g :transform="deck">
+        <rect v-bind="shell.board" fill="var(--stock)" stroke-width="1.8" />
         <rect x="9" y="9" width="378" height="148" rx="11" fill="none" />
-        <circle cx="16" cy="17" r="4" fill="var(--stock)" />
-        <path d="M14 19l4 -4" fill="none" />
-        <circle cx="378" cy="17" r="4" fill="var(--stock)" />
-        <path d="M376 19l4 -4" fill="none" />
-        <circle cx="16" cy="149" r="4" fill="var(--stock)" />
-        <path d="M14 151l4 -4" fill="none" />
-        <circle cx="378" cy="149" r="4" fill="var(--stock)" />
-        <path d="M376 151l4 -4" fill="none" />
+        <use href="#manual-mounts" />
         <g stroke-width=".95">
           <path d="M170 128v19h75l25 -25h29" fill="none" />
           <circle cx="299" cy="122" r="1.5" fill="currentColor" />
@@ -187,7 +195,7 @@
           <circle cx="35" cy="51" r="1.5" fill="currentColor" />
         </g>
         <g transform="translate(140 78)">
-          <rect x="0" y="5" width="58" height="51" rx="3" fill="currentColor" />
+          <rect :transform="chipBase" width="58" height="51" rx="3" fill="currentColor" />
           <rect x="0" y="0" width="58" height="51" rx="3" fill="var(--stock)" />
           <rect x="4" y="4" width="50" height="43" rx="1" fill="url(#manual-blacklines)" />
           <rect x="4" y="-4" width="2.6" height="6" rx="0" fill="var(--stock)" />
@@ -230,7 +238,7 @@
           <rect x="56" y="44" width="6" height="2.6" rx="0" fill="var(--stock)" />
         </g>
         <g transform="translate(265 94)">
-          <rect x="0" y="5" width="36" height="28" rx="3" fill="currentColor" />
+          <rect :transform="chipBase" width="36" height="28" rx="3" fill="currentColor" />
           <rect x="0" y="0" width="36" height="28" rx="3" fill="var(--stock)" />
           <rect x="4" y="4" width="28" height="20" rx="1" fill="url(#manual-blacklines)" />
           <rect x="4" y="-4" width="2.6" height="6" rx="0" fill="var(--stock)" />
@@ -255,7 +263,7 @@
           <rect x="34" y="19" width="6" height="2.6" rx="0" fill="var(--stock)" />
         </g>
         <g transform="translate(88 115)">
-          <rect x="0" y="5" width="32" height="27" rx="3" fill="currentColor" />
+          <rect :transform="chipBase" width="32" height="27" rx="3" fill="currentColor" />
           <rect x="0" y="0" width="32" height="27" rx="3" fill="var(--stock)" />
           <rect x="4" y="4" width="24" height="19" rx="1" fill="url(#manual-blacklines)" />
           <rect x="4" y="-4" width="2.6" height="6" rx="0" fill="var(--stock)" />
@@ -278,7 +286,7 @@
           <rect x="30" y="19" width="6" height="2.6" rx="0" fill="var(--stock)" />
         </g>
         <g transform="translate(278 27)">
-          <rect x="0" y="5" width="30" height="34" rx="3" fill="currentColor" />
+          <rect :transform="chipBase" width="30" height="34" rx="3" fill="currentColor" />
           <rect x="0" y="0" width="30" height="34" rx="3" fill="var(--stock)" />
           <rect x="4" y="4" width="22" height="26" rx="1" fill="url(#manual-blacklines)" />
           <rect x="4" y="-4" width="2.6" height="6" rx="0" fill="var(--stock)" />
@@ -364,27 +372,11 @@
         <circle cx="349" cy="75" r="6" fill="currentColor" />
       </g>
     </g>
-    <g class="face">
-      <g transform="matrix(.88 -.287 .65 .548 17 124)">
-        <rect
-          x="0"
-          y="10"
-          width="396"
-          height="166"
-          rx="24"
-          fill="url(#manual-blacklines)"
-          stroke-width="2.3"
-        />
-        <path d="M0 96v-90l396 -1v83" fill="url(#manual-blacklines)" stroke-width="1.9" />
-        <rect x="0" y="0" width="396" height="166" rx="24" fill="var(--stock)" stroke-width="2.2" />
-        <circle cx="16" cy="17" r="4" fill="var(--stock)" />
-        <path d="M14 19l4 -4" fill="none" />
-        <circle cx="378" cy="17" r="4" fill="var(--stock)" />
-        <path d="M376 19l4 -4" fill="none" />
-        <circle cx="16" cy="149" r="4" fill="var(--stock)" />
-        <path d="M14 151l4 -4" fill="none" />
-        <circle cx="378" cy="149" r="4" fill="var(--stock)" />
-        <path d="M376 151l4 -4" fill="none" />
+    <g class="face" :transform="origin">
+      <path :d="shell.faceWall" fill="var(--pcb)" stroke-width="1.65" />
+      <g :transform="deck">
+        <use href="#manual-shell" fill="var(--stock)" />
+        <use href="#manual-mounts" />
         <rect x="87" y="11" width="221" height="145" rx="11" fill="currentColor" />
         <rect x="90" y="12" width="215" height="141" rx="9" fill="var(--stock)" />
         <rect x="93" y="15" width="209" height="135" rx="7" fill="url(#manual-thinlines)" />
@@ -416,7 +408,7 @@
             <path d="M225 55l21 -16" fill="none" />
             <path d="M225 58l21 -16" fill="none" />
           </g>
-          <g class="jet" transform="translate(203 83) rotate(33) scale(1.28)">
+          <g class="jet" transform="translate(203 83) rotate(28) scale(1.28)">
             <path d="M-1 14L-6 75 M2 14L8 75" fill="none" stroke="var(--rust)" stroke-width="1.25" />
             <path
               d="M0 -23L4 -15 5 -6 20 4V8L5 5 4 14 10 18 10 21 0 18 -10 21 -10 18 -4 14 -5 5 -20 8 -20 4 -5 -6 -4 -15Z"
@@ -440,67 +432,21 @@
           <circle cx="245" cy="113" r="7" fill="var(--stock)" />
           <path d="M245 102v22M235 113h20" fill="none" />
         </g>
-        <g transform="translate(46 72)">
-          <circle cx="0" cy="0" r="37" fill="url(#manual-thinlines)" />
-          <path d="M-11 -34H11V-11H34V11H11V34H-11V11H-34V-11H-11Z" fill="currentColor" />
-          <g class="tactile">
-            <path
-              d="M-11 -34H11V-11H34V11H11V34H-11V11H-34V-11H-11Z"
-              fill="currentColor"
-              transform="translate(0 5)"
-              stroke-width="2"
-            />
-            <path
-              d="M-11 -34H11V-11H34V11H11V34H-11V11H-34V-11H-11Z"
-              fill="var(--stock)"
-              stroke-width="2.2"
-            />
-            <circle cx="0" cy="0" r="7" fill="url(#manual-hatch)" />
-            <path d="M0 -29l-4 7h8zM-29 0l7 4v-8zM29 0l-7 4v-8zM0 29l4 -7h-8Z" fill="currentColor" />
-          </g>
+        <circle cx="46" cy="72" r="37" fill="url(#manual-thinlines)" />
+        <use href="#manual-cross" transform="translate(46 72)" fill="var(--pcb)" />
+        <g v-for="x in [25, 48]" :key="x" :transform="'translate(' + x + ' 121)'">
+          <rect width="17" height="6" rx="3" fill="currentColor" />
+          <rect :transform="optionKey" width="17" height="6" rx="3" fill="var(--stock)" />
         </g>
-        <rect x="25" y="121" width="17" height="6" rx="3" fill="currentColor" />
-        <rect x="48" y="121" width="17" height="6" rx="3" fill="currentColor" />
-        <rect x="25" y="119" width="17" height="6" rx="3" fill="var(--stock)" />
-        <rect x="48" y="119" width="17" height="6" rx="3" fill="var(--stock)" />
-        <g transform="translate(348 75)">
-          <g transform="rotate(-32)">
-            <rect x="-41" y="-21" width="82" height="42" rx="21" fill="url(#manual-thinlines)" />
-            <circle cx="22" cy="0" r="17" fill="currentColor" />
-            <circle cx="-22" cy="0" r="17" fill="currentColor" />
-            <g transform="translate(22 0)" class="tactile">
-              <circle cx="0" cy="6" r="17" fill="currentColor" />
-              <circle cx="0" cy="0" r="17" fill="var(--manual-red)" stroke="var(--manual-red)" />
-              <circle cx="0" cy="0" r="14" fill="none" stroke="var(--lcd)" />
-              <text
-                x="0"
-                y="5"
-                font-size="14"
-                font-weight="750"
-                text-anchor="middle"
-                fill="var(--lcd)"
-                stroke="none"
-              >
-                A
-              </text>
-            </g>
-            <g transform="translate(-22 0)" class="tactile">
-              <circle cx="0" cy="6" r="17" fill="currentColor" />
-              <circle cx="0" cy="0" r="17" fill="var(--stock)" />
-              <circle cx="0" cy="0" r="14" fill="url(#manual-hatch)" />
-              <text
-                x="0"
-                y="5"
-                font-size="14"
-                font-weight="750"
-                text-anchor="middle"
-                fill="currentColor"
-                stroke="none"
-              >
-                B
-              </text>
-            </g>
-          </g>
+        <g transform="translate(348 75) rotate(-30)">
+          <rect x="-42" y="-21" width="84" height="42" rx="21" fill="url(#manual-thinlines)" />
+          <circle
+            v-for="key in buttons"
+            :key="key.label"
+            :cx="key.x"
+            :r="keys.radius"
+            fill="var(--pcb)"
+          />
         </g>
         <rect x="328" y="121" width="2.1" height="15" rx="1.2" fill="currentColor" />
         <rect x="333.4" y="121" width="2.1" height="15" rx="1.2" fill="currentColor" />
@@ -515,68 +461,61 @@
         </g>
         <circle cx="364" cy="18" r="3" fill="currentColor" />
       </g>
+      <g class="tactile">
+        <g :transform="deck">
+          <g transform="translate(46 72)">
+            <path :d="keys.crossWall" fill="currentColor" stroke-width="2.2" />
+            <g :transform="keys.rise">
+              <use href="#manual-cross" fill="var(--stock)" stroke-width="2.2" />
+              <circle r="7" fill="url(#manual-hatch)" />
+              <path d="M0 -29l-4 7h8zM-29 0l7 4v-8zM29 0l-7 4v-8zM0 29l4 -7h-8Z" fill="currentColor" />
+            </g>
+          </g>
+          <g transform="translate(348 75) rotate(-30)">
+            <g
+              v-for="key in buttons"
+              :key="key.label"
+              :transform="'translate(' + key.x + ' 0) rotate(30)'"
+            >
+              <path :d="keys.buttonWall" fill="currentColor" />
+              <g :transform="keys.rise">
+                <circle
+                  :r="keys.radius"
+                  :fill="key.fill"
+                  :stroke="key.label === 'A' ? key.fill : key.ink"
+                />
+                <circle r="14" :stroke="key.ink" />
+                <text
+                  y="5"
+                  font-size="14"
+                  font-weight="750"
+                  text-anchor="middle"
+                  :fill="key.ink"
+                  stroke="none"
+                >
+                  {{ key.label }}
+                </text>
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
     </g>
     <g class="projections" stroke-width="1.15">
-      <path
-        d="M78 105V49H16 M417 150H459V113 M372 271H456V304 M33 310V354H82"
-        stroke="var(--rust)"
-        fill="none"
-        stroke-dasharray="3 3"
-      />
-      <g transform="translate(16 49)">
-        <circle cx="0" cy="0" r="11" fill="var(--stock)" />
+      <g v-for="note in callouts" :key="note.label">
+        <path :d="note.line" stroke="var(--rust)" stroke-dasharray="3 3" />
+        <circle :cx="note.x" :cy="note.y" r="11" fill="var(--stock)" />
         <text
+          :x="note.x"
+          :y="note.y + 4"
           fill="currentColor"
           font-size="12"
           stroke="none"
           font-family="M"
           font-weight="650"
           text-anchor="middle"
-          y="4"
         >
-          A
-        </text>
-      </g>
-      <g transform="translate(459 113)">
-        <circle cx="0" cy="0" r="11" fill="var(--stock)" />
-        <text
-          fill="currentColor"
-          font-size="12"
-          stroke="none"
-          font-family="M"
-          font-weight="650"
-          text-anchor="middle"
-          y="4"
-        >
-          B
-        </text>
-      </g>
-      <g transform="translate(456 304)">
-        <circle cx="0" cy="0" r="11" fill="var(--stock)" />
-        <text
-          fill="currentColor"
-          font-size="12"
-          stroke="none"
-          font-family="M"
-          font-weight="650"
-          text-anchor="middle"
-          y="4"
-        >
-          C
-        </text>
-      </g>
-      <g transform="translate(82 354)">
-        <circle cx="0" cy="0" r="11" fill="var(--stock)" />
-        <text
-          fill="currentColor"
-          font-size="12"
-          stroke="none"
-          font-family="M"
-          font-weight="650"
-          text-anchor="middle"
-          y="4"
-        >
-          D
+          {{ note.label }}
         </text>
       </g>
     </g>
