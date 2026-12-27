@@ -7,20 +7,19 @@
       html,
       body {
         margin: 0;
-        background: #131416;
         overflow: hidden;
       }
-      body {
-        display: flex;
-        justify-content: center;
-        padding: 12px 0;
-      }
+      /* Preserve the dashboard's columns on phones. Scale the measured grid as a whole. */
       #terminal {
-        flex: none;
-        transform-origin: 50% 0;
+        width: max(100vw, 650px);
+        height: clamp(420px, 60vw, 585px);
+        transform-origin: 0 0;
       }
       .xterm-viewport {
         overflow: hidden !important;
+      }
+      .xterm-screen {
+        margin: 0 !important;
       }
     </style>
   </head>
@@ -32,17 +31,18 @@
       // Keep their lifetime inside this frame so closing it releases all three.
       const frame = window.frameElement;
       const host = document.getElementById('terminal');
-      const cols = innerWidth < 500 ? 80 : 100;
-      const rows = innerWidth < 500 ? 24 : 30;
-      let terminal, api, animation, observer;
+      const settings = frame.dataset;
+      let cols, rows, terminal, api, animation, observer, dark;
       let visible = false;
 
       function report(state) {
-        frame.dispatchEvent(new CustomEvent('session', { detail: { state, cols, rows } }));
+        const detail = { state, cols, rows, demo: settings.demo };
+        frame.dispatchEvent(new CustomEvent('session', { detail }));
       }
 
       function stop() {
         observer?.disconnect();
+        preferences.disconnect();
         cancelAnimationFrame(animation);
         api?.tui_stop();
         terminal?.dispose();
@@ -50,12 +50,18 @@
       }
 
       function fit() {
-        if (!terminal) return;
+        if (!terminal || !innerWidth) return;
+        const grid = terminal.size();
+        if (cols !== grid.cols || rows !== grid.rows) {
+          ({ cols, rows } = grid);
+          terminal.write(api.tui_resize(cols, rows));
+          report('running');
+        }
+        // xterm rounds down to whole cells. Use the remaining pixels on both axes.
         const { cellW, cellH } = terminal.cellMetrics();
-        const scale = Math.min((innerWidth - 16) / (cellW * cols), 1);
-        host.style.width = Math.ceil(cellW * cols) + 'px';
+        const scale = innerWidth / (cellW * cols);
         host.style.transform = 'scale(' + scale + ')';
-        frame.style.height = Math.ceil(cellH * rows * scale + 24) + 'px';
+        frame.style.height = Math.ceil(rows * cellH * scale) + 'px';
       }
 
       function tick() {
@@ -74,45 +80,71 @@
         tick();
       }
 
+      // Change both the emulator palette and the truecolor cells in the running app.
+      const preferences = new MutationObserver(() => {
+        if (!terminal) return;
+        const next = settings.theme === 'dark';
+        if (dark !== next) {
+          dark = next;
+          terminal.setTheme(dark);
+          terminal.write(api.tui_set_theme(dark));
+        }
+        if (settings.lang !== document.documentElement.lang) {
+          document.documentElement.lang = settings.lang;
+          api.set_locale(settings.lang);
+        }
+      });
+
       async function start() {
-        const assets = frame.dataset;
         // WebKit resolves dynamic imports against about:srcdoc in this frame.
         const assetURL = (path) => new URL(path, frame.ownerDocument.baseURI).href;
         const [gallery] = await Promise.all([
-          import(assetURL(assets.module)),
+          import(assetURL(settings.module)),
           import(assetURL('/tui-terminal/tui-terminal.js')),
         ]);
-        await gallery.default({ module_or_path: assetURL(assets.wasm) });
+        await gallery.default({ module_or_path: assetURL(settings.wasm) });
+        if (!frame.isConnected) return;
         api = gallery;
         api.canvas_set_paused(true);
         api.set_audio_muted(true);
+        document.documentElement.lang = settings.lang;
+        api.set_locale(settings.lang);
+        dark = settings.theme === 'dark';
         terminal = window.miruiTuiTerminal.create(host, {
-          cols,
-          rows,
-          dark: true,
-          preset: cols + 'x' + rows,
+          dark,
+          preset: 'fit',
+          onResize() {
+            if (cols) requestAnimationFrame(fit);
+          },
           onData(data) {
             if (!terminal) return;
             api.tui_feed_input(data);
             resume();
           },
         });
-        terminal.setPreset(cols + 'x' + rows);
-        terminal.write(api.tui_start(frame.dataset.demo, cols, rows, true, 'truecolor', 'halfblock'));
+        terminal.setPreset('fit');
+        ({ cols, rows } = terminal.size());
+        terminal.write(api.tui_start(settings.demo, cols, rows, dark, 'truecolor', 'halfblock'));
         if (!api.tui_is_active()) throw new Error('Cannot start terminal');
         fit();
+        preferences.observe(frame, { attributeFilter: ['data-theme', 'data-lang'] });
         observer = new IntersectionObserver(([entry]) => {
           visible = entry.isIntersecting;
           resume();
         });
         observer.observe(host);
-        addEventListener('resize', fit);
+        addEventListener('resize', () => {
+          terminal?.relayout();
+          fit();
+        });
         document.addEventListener('visibilitychange', resume);
+        host.addEventListener('pointerdown', () => terminal?.focus());
         report('running');
-        terminal.focus();
       }
 
-      addEventListener('pagehide', stop, { once: true });
+      addEventListener('pagehide', (event) => {
+        if (!event.persisted) stop();
+      });
       start().catch((error) => {
         console.warn('Unable to start the terminal example', error);
         stop();

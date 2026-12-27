@@ -4,7 +4,7 @@ import { useData } from 'vitepress';
 import { useGallery } from './use-gallery';
 import player from './terminal.html?raw';
 
-const { lang } = useData();
+const { lang, isDark } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
 const demos = [
   ['tui_workbench', 'Telemetry', '遥测'],
@@ -14,20 +14,19 @@ const demos = [
 ];
 const gallery = useGallery();
 const slug = ref(demos[0][0]);
-const state = ref('closed');
-const size = ref('100 × 30');
-const unavailable = ref(false);
-const open = computed(() => ['running', 'loading'].includes(state.value));
+const state = ref('loading');
+const size = ref('');
 const title = computed(() => demos.find(([key]) => key === slug.value)[zh.value ? 2 : 1]);
+const fullExample = computed(() => 'https://mirui.rs/?demo=' + slug.value);
 
 function select(key) {
-  if (slug.value === key) return;
-  unavailable.value = false;
+  if (key === slug.value && (state.value === 'running' || state.value === 'loading')) return;
   slug.value = key;
-  state.value = open.value ? 'loading' : 'closed';
+  state.value = 'loading';
 }
 
 function update({ detail }) {
+  if (detail.demo !== slug.value) return;
   state.value = detail.state;
   size.value = `${detail.cols} × ${detail.rows}`;
 }
@@ -45,50 +44,47 @@ function update({ detail }) {
         {{ zh ? cn : en }}
       </button>
       <button
-        v-if="gallery"
-        class="launch"
-        :class="{ stop: open }"
-        @click="state = open ? 'closed' : 'loading'"
+        v-if="state === 'running'"
+        class="live"
+        :aria-label="zh ? '停止运行' : 'Stop demo'"
+        :title="zh ? '停止运行' : 'Stop demo'"
+        @click="state = 'closed'"
       >
-        {{ open ? (zh ? '退出运行' : 'Stop') : zh ? '在本页运行' : 'Run here' }}
+        LIVE
       </button>
     </div>
     <div class="stage">
-      <div v-if="state !== 'running'" class="preview">
-        <img
-          v-if="gallery && !unavailable"
-          :key="slug"
-          :src="`/demo-previews/dark/${slug}.webp`"
-          :alt="title"
-          @error="unavailable = true"
-        />
-        <a v-else-if="gallery === null || unavailable" :href="'https://mirui.rs/?demo=' + slug"
-          >{{ title }} ↗</a
-        >
-      </div>
+      <a v-if="gallery === null" :href="fullExample">{{ title }} ↗</a>
+      <button v-else-if="state === 'closed' || state === 'failed'" @click="select(slug)">
+        {{ zh ? '重新启动' : 'Restart' }}
+      </button>
       <iframe
-        v-if="open"
+        v-else-if="gallery"
         :key="slug"
         :class="{ loading: state === 'loading' }"
         :data-module="gallery.module"
         :data-wasm="gallery.wasm"
         :data-demo="slug"
+        :data-theme="isDark ? 'dark' : 'light'"
+        :data-lang="zh ? 'zh' : 'en'"
         :title="title"
         :srcdoc="player"
         @session="update"
       ></iframe>
+      <span v-if="state === 'loading' && gallery !== null">{{
+        zh ? '连接终端…' : 'Starting terminal…'
+      }}</span>
     </div>
     <div class="caption">
-      <a :href="'https://mirui.rs/?demo=' + slug" target="_blank" rel="noopener"
-        >{{ zh ? '完整示例' : 'Open Gallery' }} ↗</a
-      >
+      <a :href="fullExample" target="_blank" rel="noopener">{{ zh ? '完整示例' : 'Open Gallery' }} ↗</a>
       <span role="status">
         <template v-if="gallery === null">{{ zh ? '在主站运行' : 'Available in Gallery' }}</template>
         <template v-else-if="state === 'loading'">{{ zh ? '正在载入…' : 'Loading…' }}</template>
         <template v-else-if="state === 'failed'">{{
-          zh ? '终端未就绪，请打开完整示例' : 'Terminal unavailable. Open Gallery to run.'
+          zh ? '终端暂不可用' : 'Terminal unavailable'
         }}</template>
-        <template v-else>{{ state === 'running' ? size : '100 × 30' }}</template>
+        <template v-else-if="state === 'closed'">{{ zh ? '已停止' : 'Stopped' }}</template>
+        <template v-else>{{ size }}</template>
       </span>
     </div>
   </section>
@@ -113,6 +109,9 @@ function update({ detail }) {
   line-height: 1.4;
   min-height: 40px;
 }
+.selector {
+  background: var(--paper);
+}
 .selector button {
   color: var(--ink);
   height: 46px;
@@ -127,71 +126,61 @@ function update({ detail }) {
 .selector button:hover {
   color: var(--manual-accent);
 }
-.selector .launch {
+.selector .live {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--stock);
-  color: #211c16;
-  height: 30px;
-  padding-inline: 12px;
+  min-width: 24px;
+  gap: 7px;
+  font: 580 11px/1 var(--mono);
+  letter-spacing: 0.1em;
   margin-left: auto;
-  font-weight: 630;
+  color: var(--mut);
 }
-.launch::before {
+.live::before {
   content: '';
-  width: 9px;
-  height: 10px;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  width: 7px;
+  height: 7px;
+  background: var(--manual-red);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 3px #ef412719,
+    0 0 8px #ff66355a;
 }
-.stop::before {
-  clip-path: none;
-}
-.selector .launch:hover {
-  color: #17110e;
-  background: #ff7b55;
+.live:is(:hover, :focus-visible)::before {
+  border-radius: 1px;
+  box-shadow: none;
 }
 .stage {
-  position: relative;
-  background: #131416;
-}
-.preview {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   place-items: center;
-  width: min(calc(100% - 24px), 680px);
-  aspect-ratio: 5/3;
-  margin: auto;
+  overflow: hidden;
+  color: var(--mut);
+  font: 500 13px/1.3 var(--mono);
 }
-.preview:has(a) {
-  aspect-ratio: auto;
-  min-height: 88px;
-}
-.preview a {
-  color: #ffe2cc;
-}
-.stage:has(.preview) {
-  padding-block: 12px;
-}
-.preview img {
+.stage > :is(iframe, a, button) {
   width: 100%;
-  height: auto;
-  image-rendering: pixelated;
+  height: min(64cqw, 585px);
+  border: 0;
 }
-.stage iframe {
-  width: 100%;
-  height: 400px;
-  display: block;
-  border: none;
+.stage > :is(a, button) {
+  display: grid;
+  place-items: center;
+  color: var(--manual-accent);
 }
 .stage .loading {
-  position: absolute;
-  inset: 0;
   opacity: 0;
-  pointer-events: none;
+}
+.stage span {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  height: min(64cqw, 585px);
+}
+.stage iframe {
+  display: block;
+  grid-area: 1 / 1;
 }
 .caption {
   justify-content: space-between;
@@ -205,24 +194,28 @@ function update({ detail }) {
 .caption span {
   font: 500 12px var(--mono);
 }
-@container (max-width:510px) {
-  .selector {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0 12px;
-    padding: 6px 12px 12px;
+@container (max-width: 510px) {
+  .selector,
+  .caption {
+    padding-inline: 10px;
+    gap: clamp(6px, 3.2cqw, 14px);
+    font-size: clamp(11px, 3.4cqw, 13.5px);
   }
   .selector button {
-    height: 36px;
+    height: 41px;
   }
-  .selector .launch {
-    grid-column: span 2;
-    width: 100%;
-    height: 36px;
-    margin-top: 8px;
+  .selector .live {
+    font-size: 0;
+    gap: 0;
   }
-  .caption {
-    padding-inline: 12px;
+}
+@container (max-width: 310px) {
+  .selector {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .selector .live {
+    margin-left: 0;
   }
 }
 </style>

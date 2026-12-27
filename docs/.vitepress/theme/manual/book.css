@@ -26,6 +26,7 @@
   outline-offset: 4px;
 }
 .manual-book .imprint a svg {
+  color: var(--brand-line);
   width: 1.32em;
   height: 1.32em;
   transform: rotate(-45deg);
@@ -95,7 +96,7 @@
   position: absolute;
   inset: 0.4% -0.2% -1.3%;
   border-radius: 1.1cqw;
-  background: linear-gradient(90deg, #a52a0a, #742815 49.5%, #626f80 51%, #b6bdc5 60%, #9ca5b1);
+  background: var(--cover-edge);
   box-shadow:
     -1px 1px 1px #13162344,
     2px 3px 3px #151d2944;
@@ -111,7 +112,6 @@
 .manual-book .leaves:before {
   inset: 0 50% 0.3% 0.25%;
   border-radius: 0.6cqw 0 0 0.7cqw;
-  background: repeating-linear-gradient(0deg, #421a0b 0px, #ff783a 1px, #af3d11 2px);
 }
 .manual-book .pair {
   position: relative;
@@ -136,12 +136,10 @@
 }
 .manual-book .cover {
   border-radius: 1cqw 0.24cqw 0.23cqw 0.85cqw;
-  background: var(--stock);
-  color: #181a1e;
   padding-right: 4.45cqw;
   box-shadow:
-    inset 1px 1px 1px #ffbd95,
-    inset 0 -1px 1px #6c27007d;
+    inset 1px 1px 1px var(--cover-shine),
+    inset 0 -1px 1px var(--cover-edge);
 }
 .manual-book .folio {
   background: var(--paper);
@@ -165,13 +163,11 @@
 .manual-book .cover:after {
   background: linear-gradient(
     90deg,
-    #ffbf8833,
-    transparent 42%,
-    #b52e0004 80%,
-    #fff1 91%,
-    #3f180321 97.9%,
-    #35140870 99.75%,
-    #1f140f
+    #ffffff09,
+    transparent 83%,
+    #7494ff0b 95%,
+    #020c223b 99.4%,
+    #0a14289c
   );
 }
 .manual-book .folio:after {
@@ -218,14 +214,12 @@
   line-height: 1;
   letter-spacing: -0.07em;
   font-size: 4.35cqw;
-  font-weight: 850;
+  font-weight: 810;
   margin: 0;
 }
 .manual-book .cover h1 svg {
   width: 52%;
   fill: currentColor;
-  filter: brightness(0);
-  opacity: 0.9;
 }
 .manual-book .cover h1 span {
   padding-top: 1.25cqw;
@@ -239,11 +233,21 @@
   font-size: 1.3cqw;
   letter-spacing: 0.032em;
 }
+.manual-book .captionline span:first-child {
+  color: var(--brand-line);
+}
 .manual-book .captionline span + span {
   font: 650 1.14cqw var(--font);
   letter-spacing: 0.08em;
 }
 .manual-book .etching {
+  --grid-line: #3963eb11;
+  --cover-line: #2549d7;
+  --lcd: #f6faff;
+  --pcb: #c9d8ff;
+  --base-case: #d9e2ff;
+  --hatch: #122eae;
+  isolation: isolate;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -251,13 +255,52 @@
   margin: 1.25cqw 0 1.15cqw;
   flex: 1;
   width: 100%;
-  color: inherit;
+  color: var(--cover-line);
 }
-.manual-book .cover button:hover,
+.dark .manual-book .etching {
+  --grid-line: #859df715;
+  --cover-line: #afc5ff;
+  --lcd: #101b3b;
+  --pcb: #203572;
+  --base-case: #182749;
+  --hatch: #90a8ff;
+}
+.manual-book .etching::before {
+  content: '';
+  position: absolute;
+  inset: 31.2% 7.9% 13.2%;
+  background:
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center / 1.62cqw 1.62cqw,
+    linear-gradient(var(--grid-line) 1px, transparent 1px) center / 1.62cqw 1.62cqw;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse at center, #000 65%, transparent 94%);
+  z-index: -1;
+}
+.manual-book .cover .bind:hover,
 .manual-book .cover a:hover {
   color: inherit;
 }
+.manual-book .etching .caseback {
+  --stock: var(--base-case);
+  color: var(--hatch);
+  stroke: currentColor;
+}
+.manual-book .etching .mother {
+  --stock: var(--pcb);
+}
+.manual-book .etching .face {
+  --stock: var(--lcd);
+}
+.manual-book .etching .projections {
+  --stock: var(--cover-ground);
+  color: var(--manual-red);
+  stroke: currentColor;
+}
+.manual-book .etching .jet {
+  filter: drop-shadow(0 0 3.5px #ff6c2f9c);
+}
 .manual-book .etching > svg {
+  filter: drop-shadow(0 3px 0 #254dca0b);
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -320,14 +363,14 @@
   place-items: center;
   height: 1.85cqw;
   width: 1.85cqw;
-  background: #17191d;
-  color: var(--stock);
+  background: var(--manual-blue);
+  color: #fff;
   border-radius: 50%;
   font: 500 1.6cqw/0.8 var(--mono);
 }
 .manual-book .imprint button:hover .miniIcon {
   background: #fff;
-  color: #231f1c;
+  color: var(--manual-accent);
 }
 .manual-book .imprint a:hover {
   text-decoration: underline;
@@ -351,7 +394,7 @@
   content: '';
   width: 0.85cqw;
   height: 0.85cqw;
-  background: var(--stock);
+  background: var(--manual-red);
   border-radius: 50%;
 }
 .manual-book .leafContent {
@@ -378,7 +421,7 @@
 .manual-book .leafHeading strong {
   font: 650 4.55cqw/1 var(--mono);
   letter-spacing: -0.09em;
-  color: var(--stock);
+  color: var(--manual-red);
 }
 .manual-book .entries {
   flex: 1;
@@ -407,7 +450,7 @@
 }
 .manual-book .entry small {
   font: 570 1.44cqw var(--mono);
-  color: var(--manual-accent);
+  color: var(--manual-red);
   letter-spacing: -0.03em;
   min-width: 2.16cqw;
   font-variant-numeric: tabular-nums;
@@ -420,6 +463,7 @@
 }
 .manual-book .entry svg,
 .manual-book .colophon span svg {
+  color: var(--brand-line);
   flex-shrink: 0;
   height: 1.83cqw;
   width: 1.83cqw;
@@ -500,59 +544,60 @@
     0.1cqw 0.24cqw 0.28cqw #17233233;
   padding-top: 0.25em;
 }
-.manual-book .tabs button[aria-pressed='true'] {
-  background: linear-gradient(90deg, #83380b5e, transparent 40%), var(--stock);
-  color: #181a1e;
+.manual-book .tabs button[aria-pressed='true'],
+.manual-book .slip.on {
+  background: linear-gradient(90deg, #001a7059, transparent 30%), var(--manual-blue);
+  color: #fff;
 }
 
 /* Chapter prints and bookmarks */
 .manual-book [data-ink='1'] {
-  --tint: #ffded8;
-  --print: #2a171d;
+  --tint: #edf2ff;
+  --print: #19318d;
 }
 .dark .manual-book [data-ink='1'] {
-  --tint: #40272e;
-  --print: #ffedf0;
+  --tint: #172849;
+  --print: #bcd0ff;
 }
 .manual-book [data-ink='2'] {
-  --tint: #dce6ff;
-  --print: #19243a;
+  --tint: #e2eaff;
+  --print: #233eae;
 }
 .dark .manual-book [data-ink='2'] {
-  --tint: #232c43;
-  --print: #edf2ff;
+  --tint: #1a2549;
+  --print: #cad5ff;
 }
 .manual-book [data-ink='3'] {
-  --tint: #d6eddf;
-  --print: #102f28;
+  --tint: #e4f3ff;
+  --print: #15459e;
 }
 .dark .manual-book [data-ink='3'] {
-  --tint: #223832;
-  --print: #e1f3de;
+  --tint: #102e47;
+  --print: #b6e1ff;
 }
 .manual-book [data-ink='4'] {
-  --tint: #f3defb;
-  --print: #341c38;
+  --tint: #ffeef1;
+  --print: #852631;
 }
 .dark .manual-book [data-ink='4'] {
-  --tint: #3d293f;
-  --print: #ffeffe;
+  --tint: #351d32;
+  --print: #ffdce1;
 }
 .manual-book [data-ink='5'] {
-  --tint: #d9ebf0;
-  --print: #102c38;
+  --tint: #ebeffb;
+  --print: #233d93;
 }
 .dark .manual-book [data-ink='5'] {
-  --tint: #213339;
-  --print: #e9f8ff;
+  --tint: #182641;
+  --print: #cedbff;
 }
 .manual-book [data-ink='6'] {
-  --tint: #e6e2ff;
-  --print: #241d38;
+  --tint: #eceaff;
+  --print: #3d36a4;
 }
 .dark .manual-book [data-ink='6'] {
-  --tint: #302947;
-  --print: #f2eeff;
+  --tint: #252348;
+  --print: #dbd9ff;
 }
 
 .manual-book .mascot {
@@ -562,6 +607,7 @@
   justify-items: center;
 }
 .manual-book .mascot img {
+  filter: drop-shadow(0 2px 5px #ff622231);
   width: 100%;
   grid-area: 1/1;
   display: block;
@@ -730,12 +776,6 @@
 .manual-book .backFoot button svg {
   transform: rotate(180deg);
 }
-.manual-book .paperblock:not([data-page='0']) .leaves:before {
-  background: var(--paper-cut);
-}
-.manual-book .paperblock:not([data-page='0']) .leaves {
-  background: var(--shade);
-}
 @media (width > 750px) {
   .manual-book .entry {
     position: relative;
@@ -774,10 +814,6 @@
     visibility: hidden;
   }
 
-  .manual-book .slip.on {
-    color: #181a1e;
-    background: var(--stock);
-  }
   .manual-book .slip.backward {
     left: auto;
     right: 99.7%;
@@ -871,6 +907,7 @@
     width: 100%;
   }
   .manual-book .cover {
+    background: linear-gradient(150deg, var(--cover-shine), transparent 44%), var(--cover-ground);
     height: 60cqw;
     display: block;
     border-radius: 2.4cqw 2.4cqw 0 0;
@@ -933,8 +970,12 @@
     width: 4cqw;
     font-size: 3.4cqw;
   }
+  .manual-book .etching::before {
+    inset: 0;
+    background-size: 3.36cqw 3.36cqw;
+  }
   .manual-book .cover:after {
-    background: linear-gradient(0deg, #27160f77, transparent 11%);
+    background: linear-gradient(0deg, #0d17475c, transparent 11%);
   }
   .manual-book .folio:after {
     background: linear-gradient(180deg, #141d2c55, transparent 5%);
@@ -960,11 +1001,9 @@
     margin: 0;
     border-radius: 0.7cqw;
     box-shadow: none;
-    background: var(--paper);
   }
-  .manual-book .tabs button[aria-pressed='true'] {
-    background: var(--stock);
-    color: #181a1e;
+  .manual-book .tabs button[aria-pressed='false'] {
+    background: var(--paper);
   }
   .manual-book .folio .running {
     display: none;

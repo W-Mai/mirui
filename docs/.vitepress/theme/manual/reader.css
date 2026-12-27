@@ -84,23 +84,18 @@
   flex-direction: column;
   position: sticky;
   top: calc(var(--vp-nav-height) + 12px);
-  color: #181a1e;
-  background:
-    linear-gradient(90deg, #ffb27432, transparent 45%, transparent 88%, #96260626 96%, #35150977 100%),
-    var(--stock);
   padding: 0 calc(var(--pad) + 10px) 0 var(--pad);
   border-radius: 10px 3px 3px 10px;
   height: calc(100svh - var(--vp-nav-height) - var(--lift) - 23px);
   box-shadow:
-    inset 1px 1px 2px #ffc6a68c,
-    inset 0 -2px 0 #83260791,
-    0 2px 0 #d84c1b,
-    0 4px 0 #7b2e12,
-    -1px 12px 15px -6px #2b1d1561;
+    inset 1px 1px 2px var(--cover-shine),
+    0 2px 0 var(--cover-edge),
+    0 4px 0 #3648799c,
+    -1px 12px 15px -6px #19244436;
   z-index: 3;
 }
 .chapter-nav::before {
-  opacity: 0.24;
+  opacity: 0.14;
 }
 .chapter-nav > * {
   position: relative;
@@ -149,6 +144,7 @@
   font: 620 14px var(--font);
 }
 .nav-cover a svg {
+  color: var(--brand-line);
   transform: rotate(-135deg);
   width: 18px;
 }
@@ -170,6 +166,7 @@
   letter-spacing: -0.06em;
 }
 .nav-title span {
+  color: var(--manual-red);
   font: 670 11px/1.45 var(--mono);
   letter-spacing: 0.06em;
   border: 1px solid currentColor;
@@ -183,8 +180,10 @@
   flex-shrink: 0;
   font: 600 12px var(--mono);
 }
+.nav-count span {
+  color: var(--brand-line);
+}
 .nav-count svg {
-  filter: brightness(0);
   opacity: 0.84;
 }
 .chapter-list {
@@ -192,16 +191,13 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #24140766 transparent;
+  scrollbar-color: var(--cover-rule) transparent;
   overscroll-behavior: contain;
   margin-right: -9px;
   padding-right: 9px;
 }
 .chapter-group {
-  border-top: 1px solid #41211357;
-}
-.chapter-group:first-child {
-  border-color: #42211599;
+  border-top: 1px solid var(--cover-rule);
 }
 .chapter-toggle {
   display: flex;
@@ -214,7 +210,12 @@
   min-height: clamp(34px, 4.7svh, 50px);
   text-align: left;
 }
+.chapter-toggle[aria-expanded='true'],
+.chapter-toggle:hover {
+  color: var(--brand-line);
+}
 .chapter-toggle span {
+  color: var(--manual-red);
   font: 620 13px var(--mono);
 }
 .chapter-toggle svg {
@@ -236,8 +237,9 @@
   background: #fff2;
 }
 .nav-row:has([aria-current]) {
-  background: #17191d;
-  color: #f8f9fc;
+  background: var(--manual-blue);
+  color: #fff;
+  box-shadow: 0 2px 5px #132d9a19;
 }
 .nav-row a {
   display: flex;
@@ -258,7 +260,6 @@
   left: 7px;
   width: 16px;
   height: 16px;
-  color: var(--stock);
 }
 .nav-row button {
   width: 32px;
@@ -290,7 +291,7 @@
 }
 .reader-path span {
   font: 620 14px/1 var(--mono);
-  color: var(--manual-accent);
+  color: var(--manual-red);
 }
 .reader-path i {
   height: 13px;
@@ -367,7 +368,11 @@
   margin: 27px auto 22px;
   width: 100%;
   max-width: 193px;
-  color: var(--ink);
+  color: var(--brand-line);
+  --stock: var(--rust);
+}
+.chapter-figure [fill='var(--stock)'] {
+  filter: drop-shadow(0 0 2px #ff703c80);
 }
 .chapter-figure svg {
   display: block;
@@ -409,7 +414,7 @@
 .meter i {
   display: block;
   height: 100%;
-  background: var(--stock);
+  background: var(--manual-blue);
 }
 .outline-list {
   min-height: 0;
@@ -452,6 +457,9 @@
 }
 .outline-list a[aria-current] {
   font-weight: 650;
+}
+.outline-list a[aria-current] small {
+  color: var(--manual-red);
 }
 .page-outline .to-top {
   text-align: left;
@@ -622,7 +630,16 @@
     padding-inline: var(--inset);
     border-radius: 7px;
     background: var(--paper);
-    border-top: 6px solid var(--stock);
+  }
+  .reader-sheet::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 7;
+    height: 4px;
+    border-radius: 7px 7px 0 0;
+    pointer-events: none;
+    background: linear-gradient(90deg, var(--manual-blue) 92%, var(--manual-red) 92%);
   }
   .reader-desk > .chapter-nav {
     display: none;

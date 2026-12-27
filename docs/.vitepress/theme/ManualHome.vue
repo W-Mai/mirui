@@ -10,7 +10,7 @@ import FrameCutaway from './FrameCutaway.vue';
 import ReadingNotice from './ReadingNotice.vue';
 import './manual/paper.css';
 
-const { lang, theme } = useData();
+const { lang, theme, isDark } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
 const chapters = computed(() => handbook(zh.value));
 const lessons = computed(() =>
@@ -22,6 +22,7 @@ const guide = (path) => withBase((zh.value ? '/zh/' : '/en/') + path);
 const expanded = ref(false);
 const split = ref(48);
 const gallery = useGallery();
+const previews = computed(() => '/demo-previews/' + (isDark.value ? 'dark' : 'light') + '/');
 const missingImage = ref(false);
 const compare = computed(() => gallery.value && !missingImage.value);
 const featured = [
@@ -167,13 +168,13 @@ const featured = [
           </div>
           <div class="compare" :style="{ '--split': split + '%' }">
             <img
-              :src="'/demo-previews/dark/tui_ops.webp'"
+              :src="previews + 'tui_ops.webp'"
               loading="lazy"
               alt="TUI"
               @error="missingImage = true"
             />
             <img
-              :src="'/demo-previews/dark/workbench.webp'"
+              :src="previews + 'workbench.webp'"
               loading="lazy"
               alt="GUI"
               @error="missingImage = true"

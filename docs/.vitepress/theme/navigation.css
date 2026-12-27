@@ -136,14 +136,13 @@
   --vp-c-bg: var(--site-panel);
 }
 #app:has(.manual-paper) .VPNavBar {
-  --nav-accent: var(--manual-accent);
+  --nav-accent: var(--brand-line);
   background: var(--bg);
   border-color: var(--edge);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 #app:has(.manual-home) .VPNavBar { --reading-gutter: max(4.5vw, calc((100vw - 1420px) / 2)); }
-#app:has(.manual-paper) .manual-brand.light-only { filter: brightness(.64) saturate(1.3); }
 #app:has(.manual-paper) .manual-tools .site-action { color: var(--site-ink); }
 #app:has(.manual-paper) .manual-tools .site-action:hover { color: var(--nav-accent); }
 #app:has(.manual-paper) .manual-current-version { background: none; border: none; font: 550 12px/1.2 var(--font-mono); }

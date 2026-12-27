@@ -1,9 +1,9 @@
-/* Keep paper, desk and chrome neutral. Color the cover and printed chapter plates separately. */
+/* The cover and the chapter index use the same stock in both layouts. */
 :is(.manual-paper, body:has(.manual-paper)) {
   color-scheme: light;
-  --ink: #17191d;
-  --text: #31353d;
-  --mut: #535b67;
+  --ink: #151c30;
+  --text: #303847;
+  --mut: #515e76;
   --faint: #606875;
   --edge: #d8dce3;
   --soft: #f0f2f6;
@@ -11,15 +11,23 @@
   --paper: #ffffff;
   --table: #e9ecf1;
   --shade: #b7bfc9;
-  --manual-accent: #b83810;
+  --manual-accent: #2944e0;
+  --manual-blue: #3452ff;
+  --manual-red: var(--logo-see);
+  --rust: #ff6a32;
+  --brand-line: #2244da;
+  --cover-ground: #e5edff;
+  --cover-text: #152351;
+  --cover-shine: #ffffff90;
+  --cover-edge: #7e90bc;
+  --cover-rule: #243d8440;
   --code-paper: #f5f7fa;
-  --stock: #ff5626;
 }
 .dark :is(.manual-paper, body:has(.manual-paper)) {
   color-scheme: dark;
-  --ink: #f5f6f9;
-  --text: #dce0e6;
-  --mut: #b8bec9;
+  --ink: #f4f6fc;
+  --text: #dae0ec;
+  --mut: #b2bdd3;
   --faint: #a8afbc;
   --edge: #3b414a;
   --soft: #272b33;
@@ -27,7 +35,15 @@
   --paper: #1b1e24;
   --table: #0f1115;
   --shade: #07080b;
-  --manual-accent: #ff926c;
+  --manual-accent: #96a6ff;
+  --manual-red: #ff765f;
+  --rust: #ff8754;
+  --brand-line: var(--manual-accent);
+  --cover-ground: #15213e;
+  --cover-text: #f0f5ff;
+  --cover-shine: #2c408b45;
+  --cover-edge: #354473;
+  --cover-rule: #9cb8f348;
   --code-paper: #14171c;
 }
 body:has(.manual-paper) {
@@ -41,6 +57,28 @@ body:has(.manual-paper) {
   font: 400 15px/1.65 var(--font);
 }
 
+.manual-book .cover,
+.manual-reader .chapter-nav {
+  color: var(--cover-text);
+  background:
+    linear-gradient(90deg, transparent 94%, #182c540e 97%, #01143a52),
+    linear-gradient(123deg, var(--cover-shine), transparent 53%), var(--cover-ground);
+}
+.manual-book .running b,
+.manual-reader .nav-cover i {
+  position: relative;
+  color: var(--brand-line);
+}
+.manual-book .running b::after,
+.manual-reader .nav-cover i::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 74%;
+  background: inherit;
+  background-position: right;
+  color: var(--manual-red);
+}
+
 /* Share the desk palette with the editor frame. The canvas and source code
    keep the theme and syntax colors selected inside the editor. */
 .manual-paper .mv-host {
@@ -52,7 +90,7 @@ body:has(.manual-paper) {
   --site-rule: var(--edge);
   --site-rule-strong: color-mix(in srgb, var(--ink) 23%, transparent);
   --site-hover: color-mix(in srgb, var(--ink) 8%, transparent);
-  --site-blue-wash: color-mix(in srgb, var(--stock) 11%, transparent);
+  --site-blue-wash: color-mix(in srgb, var(--manual-blue) 11%, transparent);
   --dot: color-mix(in srgb, var(--ink) 18%, transparent);
   --site-shadow: 0 5px 12px #0c16270b;
 }
@@ -60,15 +98,15 @@ body:has(.manual-paper) {
   border-radius: 5px;
 }
 .manual-paper .mv-host .mv-compact-pill.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+  background: var(--manual-blue);
+  border-color: var(--manual-blue);
+  color: #fff;
 }
 .manual-paper .mv-host :is(.mv-btn.primary, .mv-reload-run) {
-  background: var(--stock);
-  border-color: var(--stock);
-  color: #15171a;
+  background: var(--manual-blue);
+  border-color: var(--manual-blue);
+  color: #fff;
 }
 .manual-paper .mv-host :is(.mv-btn.primary, .mv-reload-run):hover {
-  background: #ff8058;
+  background: #2340dc;
 }

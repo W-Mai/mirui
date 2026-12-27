@@ -53,7 +53,7 @@
   left: 0;
   width: 35px;
   height: 3px;
-  background: var(--stock);
+  background: var(--manual-blue);
 }
 .manual-reader .vp-doc > div > h3 {
   font-size: calc(19 * var(--unit));
@@ -154,7 +154,7 @@
   background: var(--soft);
   color: var(--text);
   border: 0;
-  border-left: 3px solid var(--stock);
+  border-left: 3px solid var(--manual-blue);
   border-radius: 0 4px 4px 0;
   padding: 14px 20px;
   margin: 25px 0;
@@ -242,7 +242,7 @@
 .manual-reader .lesson-workspace {
   --preview-height: clamp(288px, 43svh, 443px);
   --site-panel-2: var(--soft);
-  --diff-add-bg: #e3813f14;
+  --diff-add-bg: color-mix(in srgb, var(--manual-blue) 8%, transparent);
   --diff-add-ln: var(--manual-accent);
   border-radius: 6px;
   box-shadow: 0 2px 5px #111a2709;
@@ -267,11 +267,11 @@
   font: 500 12px var(--mono);
 }
 .manual-reader .lesson-workspace .lesson-tab.has-focus:before {
-  background: var(--stock);
+  background: var(--manual-blue);
 }
 .manual-reader .lesson-workspace .lesson-icon-btn.on {
-  border-color: var(--stock);
-  background: color-mix(in srgb, var(--stock) 10%, var(--paper));
+  border-color: var(--manual-blue);
+  background: color-mix(in srgb, var(--manual-blue) 10%, var(--paper));
 }
 .manual-reader .lesson-workspace .lesson-icon-btn,
 .manual-reader .lesson-workspace .lesson-modes,
@@ -292,7 +292,7 @@
 }
 .manual-reader .lesson-workspace .lesson-divider:before,
 .manual-reader .lesson-workspace .lesson-divider:after {
-  background: var(--stock);
+  background: var(--manual-blue);
 }
 .manual-reader .lesson-workspace .lesson-divider {
   cursor: col-resize;

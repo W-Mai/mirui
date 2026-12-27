@@ -17,7 +17,7 @@ export function manualDev(directory) {
           return res.end(JSON.stringify(terminalAssets(directory)));
         }
         if (
-          !/^\/(?:demo-previews\/dark\/(?:workbench|tui_(?:ops|workbench|editor|agent))\.webp|tui-terminal\/tui-terminal\.(?:css|js)|gallery-web-[a-f0-9]+(?:\.js|_bg\.wasm))$/.test(
+          !/^\/(?:demo-previews\/(?:dark|light)\/(?:workbench|tui_(?:ops|workbench|editor|agent))\.webp|tui-terminal\/tui-terminal\.(?:css|js)|gallery-web-[a-f0-9]+(?:\.js|_bg\.wasm))$/.test(
             path,
           )
         )

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 154" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <style>:root { --paper: #e6e2ff; --spot: #ff843e; --ink: #241d38; } @media (prefers-color-scheme: dark) { :root { --paper: #302947; --spot: #ff995f; --ink: #f2eeff; } }</style>
+  <style>:root { --paper: #eceaff; --spot: #ec4c37; --ink: #3d36a4; } @media (prefers-color-scheme: dark) { :root { --paper: #252348; --spot: #ff8365; --ink: #dbd9ff; } }</style>
   <defs>
     <pattern id="etch" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
       <path d="M0 0V4" stroke="var(--ink)" stroke-width="1.25"/>

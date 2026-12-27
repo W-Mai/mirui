@@ -416,8 +416,8 @@
             <path d="M225 55l21 -16" fill="none" />
             <path d="M225 58l21 -16" fill="none" />
           </g>
-          <g transform="translate(203 83) rotate(33) scale(1.28)">
-            <path d="M-1 14L-6 75 M2 14L8 75" fill="none" stroke-width="1.25" />
+          <g class="jet" transform="translate(203 83) rotate(33) scale(1.28)">
+            <path d="M-1 14L-6 75 M2 14L8 75" fill="none" stroke="var(--rust)" stroke-width="1.25" />
             <path
               d="M0 -23L4 -15 5 -6 20 4V8L5 5 4 14 10 18 10 21 0 18 -10 21 -10 18 -4 14 -5 5 -20 8 -20 4 -5 -6 -4 -15Z"
               fill="currentColor"
@@ -425,7 +425,8 @@
             />
             <path
               d="M0 -23L4 -15 5 -6 20 4V8L5 5 4 14 10 18 10 21 0 18 -10 21 -10 18 -4 14 -5 5 -20 8 -20 4 -5 -6 -4 -15Z"
-              fill="var(--stock)"
+              fill="var(--rust)"
+              stroke="var(--manual-red)"
               stroke-width="1.8"
             />
             <path d="M0 -10L2 -3V10H-2V-3Z" fill="currentColor" />
@@ -469,15 +470,15 @@
             <circle cx="-22" cy="0" r="17" fill="currentColor" />
             <g transform="translate(22 0)" class="tactile">
               <circle cx="0" cy="6" r="17" fill="currentColor" />
-              <circle cx="0" cy="0" r="17" fill="var(--stock)" />
-              <circle cx="0" cy="0" r="14" fill="url(#manual-hatch)" />
+              <circle cx="0" cy="0" r="17" fill="var(--manual-red)" stroke="var(--manual-red)" />
+              <circle cx="0" cy="0" r="14" fill="none" stroke="var(--lcd)" />
               <text
                 x="0"
                 y="5"
                 font-size="14"
                 font-weight="750"
                 text-anchor="middle"
-                fill="currentColor"
+                fill="var(--lcd)"
                 stroke="none"
               >
                 A
@@ -518,6 +519,7 @@
     <g class="projections" stroke-width="1.15">
       <path
         d="M78 105V49H16 M417 150H459V113 M372 271H456V304 M33 310V354H82"
+        stroke="var(--rust)"
         fill="none"
         stroke-dasharray="3 3"
       />
