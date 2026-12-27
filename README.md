@@ -43,7 +43,7 @@ Add `mirui` to `Cargo.toml`:
 
 ```toml
 [dependencies]
-mirui = { version = "0.64", features = ["sdl"] }
+mirui = { version = "0.65", features = ["sdl"] }
 ```
 
 ```rust

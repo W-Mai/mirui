@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.65.0] - 2026-12-28
+
+### Added
+
+- **Headless TUI backend, Crossterm surface & online terminal Gallery (`mirui::surface::tui`, `mirui::render::backends::tui`, `gallery/web`)**:
+  - Added the `#![no_std]` + `alloc` `tui` core (`TerminalFontProvider`, 20-byte `DoubleCellGrid`, `AnsiDiffEncoder`, `TuiRenderer`, `MemoryTuiSurface` with `set_color`, HalfBlock / Braille / Kitty graphics protocols, and inline viewport) alongside the desktop `crossterm` backend (`CrosstermSurface` and PTY input).
+  - Added `VtInputDecoder` (UTF-8, ECMA-48 CSI / SS3 / CSI-u, SGR-1006 mouse, and bounded split bracketed paste), 4 interactive TUI Gallery demos (`tui_workbench`, `tui_ops`, `tui_agent`, `tui_editor`), and a live bundled xterm.js terminal stage in `gallery/web` reusing the unified `.stage` frame, `Fit` full-stage grid sizing, and symmetric GUI/TUI View Transitions.
+- **Built-in virtualized `CodeEditor` & rich text primitives (`mirui::ui::widgets::code_editor`, `mirui::text`, `mirui::render`, `mirx`)**:
+  - Added `CodeEditor` with soft wrap, 8 built-in syntax lexers, 64-line lexer state checkpoints (64× lower RAM on 100k-line files), inline diagnostics, autocomplete popovers, split view, `ScrollConfig.keyboard`, and 100k-line `code_editor` / `code_editor_compact` Gallery demos.
+  - Added pluggable `TextDocument`, `IndexedTextBuffer`, `InlineHistory`, `TabSize`, `TextInputCaret`, `TextStyle`, 7-byte `GlyphStyle`, `TextSpan` (with `UnderlineStyle::Curly` preflight), the symbolic `FontProvider` seam, and `mirx` scene style/overlay support.
+- **Desktop/TUI widgets, keyboard focus & post-children overlay pass (`mirui::ui`, `mirui::input`, `gallery`)**:
+  - Added `KeyboardFocusPlugin`, `Keymap` / `HelpBar`, `Dimension::Em`, `ColorToken::Focus`, `Outline`, CSS border-box inset, post-children overlay rendering, and `PaintPhase::AfterChildren`.
+  - Added `Scrollbar`, `Divider`, `Table`, `ListSelection`, `Popover`, `SplitPane`, `TreeView` (with connected tree guides), `Spinner`, widget recipes, and the flagship cross-backend **Ops Workbench Studio** (`workbench`).
+- **Micro-MCU SRAM band rendering, unified `PixelTransport` & zero-heap fonts (`mirui::surface`, `mirui::render`, `mirui::text`, `mirui::app`)**:
+  - Added unified `PixelTransport`, `BandSurface` strip rendering, `FramebufSurface` DMA, `DoubleBuffered` Age-2, `BandStripIter`, `SwBandRenderer`, and `SwRenderer` `target_origin` with pre-flatten off-band path/stroke culling.
+  - Added `StaticBitmapFont` + `FontProviderStorage` for zero-heap Flash-resident fonts, `TextEngine::SIMPLE` backed by `textflow-rs 0.5`, `SwQuality::CRISP`, `SwRasterizer::with_rects_only`, and `AppBuilder` `ResolveFonts` typestate DCE.
+- **`no_std` benchmark suite, silicon telemetry & formal verification (`benchmarks/mirui-bench`, `xtask`, `proofs/`)**:
+  - Created `mirui-bench` (`#![no_std]`, 24 workloads across Compact/Embedded/Rich tiers, `ScoreCard v1`, `BenchSurface`, `BenchHybridRenderer` wired with `compose_backend!`, `MemoryProfiler`, pure-Rust ELF32 footprint parser, golden PNG & FNV-64 banded hash verification, and same-source `mirvm` parity).
+  - Refreshed real ESP32-S3 and ESP32-C3 silicon captures (SRAM band rendering, `SnapshotTree`, `TextEngine::SIMPLE`, Embedded Crisp) and added 12+ new Kani proofs plus widened Miri coverage across band culling, quad spans, arc cursors, pixel transport, `SnapshotTree`, `mirx` CMAP, raster joins, `LayoutInsets`/`Em`, `IndexedTextBuffer`, `SplitPane`/`Popover`, `DoubleCellGrid`, and `CodeEditor` checkpoints.
+- **Ring-bound bilingual manual, live GUI/TUI split view & community showcase (`docs/`, `README*`, `gallery/web`)**:
+  - Redesigned the bilingual documentation into a ring-bound manual featuring live GUI + terminal split-view workbenches with shared selections/notes/telemetry, orthographic handheld tilt diagrams, bilingual guide index, motion-preference controls, redesigned benchmark telemetry cockpit, and refreshed homepage platform targets.
+  - Expanded the `Built with mirui` showcase to 13 open-source projects, adding `AIGO-RS`, `ESP32-S3 Five-UI`, and `ESP32-S3 1.85C`.
+
+### Changed
+
+- **Breaking** — Unified wall and simulation clocks onto `mirui::core::time` (process wall/profiling clock) and instance-local `ecs::MonoClock::manual()` / `AppBuilder::manual_clock()`, removing `mirui::core::time::mock`.
+- **Breaking** — Enforced `AppBuilder` `ResolveFonts` typestate DCE, flattened retained `LayoutSnapshot` into `SnapshotTree` (64-byte `SnapshotNode`), split `PropertyAnimationPool` into demand-driven field and style drivers, split `SwRasterizer` into 7 static-dispatch ops with lazy-boxed `SwScratch`, updated `mirx` scene style/overlay and prebuilt `.mrvm` schema ABI, and switched internal maps to `FxBuildHasher` (dropping `foldhash`).
+- **Performance, stack & memory footprint (`mirui`, `mirx`, `textflow-rs`)**:
+  - Upgraded to `textflow-rs 0.5.0` with `has_kerning` fast paths, unpinned `FontProvider` vtables, switched paint traversal to an iterative walk (cutting bare-metal peak stack under 5 KiB), added zero-heap `ThemeCatalog` builtins and demand-driven `WidgetTexture` / `TextInput` / input drivers, added affine scanline quad rasterization, Kani-verified 5-bit RGB565 blending, analytic circle-border and 1:1 RGB565 glyph fast paths, fixed-box intrinsic leaf local text relayout, and `mirx` CMAP binary search.
+
+### Fixed
+
+- Fixed Linux `target_os = "linux"` test `cfg` gating for `wayland_clipboard_contracts` (`validate_mime` / `ClipboardResponse::reject`), ensuring Linux Miri verification compiles cleanly.
+- Closed the `frame.render_region` perf span before `frame.flush` inside `present_frame`, restoring strict render-before-flush trace ordering.
+- Hardened stroke join normals, `NonZero` outline fills, and round inner-join cusp clamping; fixed `path.rs` non-wasm `dead_code` cfg gating, field animation driver installation on mount, conservative MCU `CodeEditor` `LineCache` / `ShapeScratch` sizing, `VtInputDecoder` split escape/paste handling, `BandSurface` gating for readback benchmarks, `surface_size_probe` builder wiring, and `xtask release` retry/timeout and tarball trimming.
+
 ## [0.64.0] - 2026-12-23
 
 ### Added
