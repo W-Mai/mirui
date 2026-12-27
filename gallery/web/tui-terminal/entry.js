@@ -1,6 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { applyFixedGridLayout } from './layout.js';
 
 const DARK_THEME = {
   background: '#131416',
@@ -67,16 +68,6 @@ const CAPTURED_NAV_KEYS = new Set([
   'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End', 'PageUp', 'PageDown',
 ]);
-
-function pickFontSize(cols, rows, availWidth, availHeight) {
-  const maxByW = availWidth > 0 && cols > 0
-    ? Math.floor(((availWidth - 28) / (cols * 0.605)) * 2) / 2
-    : 15;
-  const maxByH = availHeight > 0 && rows > 0
-    ? Math.floor(((availHeight - 96) / (rows * 1.18)) * 2) / 2
-    : 15;
-  return Math.max(9.5, Math.min(15.5, maxByW, maxByH));
-}
 
 export function createMiruiTuiTerminal(hostElement, options = {}) {
   let dark = options.dark !== false;
@@ -155,17 +146,7 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     const stageHost = hostElement.closest('#focus-stage-host') || hostElement.parentElement;
     const hostWidth = stageHost?.clientWidth ? stageHost.clientWidth - 40 : 0;
     const hostHeight = stageHost?.clientHeight ? stageHost.clientHeight - 40 : 0;
-    const fontSize = pickFontSize(nextCols, nextRows, hostWidth, hostHeight);
-    if (Math.abs((term.options.fontSize || 13.5) - fontSize) >= 0.25) {
-      term.options.fontSize = fontSize;
-    }
-    if (term.cols !== nextCols || term.rows !== nextRows) {
-      term.resize(nextCols, nextRows);
-    } else {
-      cols = nextCols;
-      rows = nextRows;
-      onResize(cols, rows);
-    }
+    applyFixedGridLayout(term, nextCols, nextRows, hostWidth, hostHeight);
   }
 
   function applyFitPreset() {
@@ -190,6 +171,8 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
   function layout() {
     if (preset === 'fit') {
       applyFitPreset();
+    } else if (preset === 'custom') {
+      applyFixedPreset(term.cols, term.rows);
     } else {
       const parts = preset.split('x');
       const nextCols = Number(parts[0]) || 100;
@@ -237,6 +220,25 @@ export function createMiruiTuiTerminal(hostElement, options = {}) {
     setPreset(nextPreset) {
       preset = nextPreset || '100x30';
       layout();
+    },
+    setCustomSize(nextCols, nextRows) {
+      preset = 'custom';
+      const clampedCols = Math.max(48, Math.min(180, Math.round(nextCols)));
+      const clampedRows = Math.max(16, Math.min(56, Math.round(nextRows)));
+      if (term.cols !== clampedCols || term.rows !== clampedRows) {
+        term.resize(clampedCols, clampedRows);
+      }
+    },
+    cellMetrics() {
+      const screen = hostElement.querySelector('.xterm-screen');
+      const fontSize = term.options.fontSize || 13.5;
+      const cellW = screen && term.cols > 0 && screen.clientWidth > 0
+        ? screen.clientWidth / term.cols
+        : fontSize * 0.605;
+      const cellH = screen && term.rows > 0 && screen.clientHeight > 0
+        ? screen.clientHeight / term.rows
+        : fontSize * 1.18;
+      return { cellW, cellH };
     },
     relayout() {
       layout();

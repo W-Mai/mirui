@@ -1530,12 +1530,14 @@
               <div class="build-copy">
                 <div class="section-kicker" data-i18n="how.kicker">How it works</div>
                 <h2 class="headline"><span data-i18n="build.title1">Build once.</span><br/><span data-i18n-html="build.title2">Route precisely<i class="dot-ui">.</i></span></h2>
-                <p data-i18n="build.body">One retained component tree. Layout runs in Q24.8 fixed point, then each target draws it with the backend it has.</p>
+                <p data-i18n="build.body">One retained component tree. Layout runs in Q24.8 fixed point, then each host draws it with software framebuffers, GPU, Web Canvas, or terminal ANSI cells.</p>
                 <div class="capability-list">
                   <span data-i18n="build.cap1">Q24.8 layout + hit testing</span>
-                  <span data-i18n="build.cap2">no_std + alloc core</span>
-                  <span data-i18n="build.cap3">Dirty-region redraw</span>
-                  <span data-i18n="build.cap4">Software + GPU routes</span>
+                  <span data-i18n="build.cap2">no_std + alloc (64 KB SRAM)</span>
+                  <span data-i18n="build.cap3">BandSurface + dirty redraw</span>
+                  <span data-i18n="build.cap4">GUI + TUI shared tree</span>
+                  <span data-i18n="build.cap5">mircc + mirvm hot-reload</span>
+                  <span data-i18n="build.cap6">Verus + Kani + Miri verified</span>
                 </div>
               </div>
               <div class="build-demo" id="build-demo" tabindex="0" aria-label="How mirui builds a frame; use the arrow keys to change card">
@@ -1608,11 +1610,11 @@ fn counter_panel(counter: model!(Counter)) {
                       <span class="build-route-connector" aria-hidden="true"></span>
                       <div class="build-route-scene"><small>NORMALIZED</small><strong>SCENE</strong><span>COMMANDS</span></div>
                       <span class="build-route-branches" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <div class="build-route-target"><small>BOUNDED</small><strong>SOFTWARE</strong><span>RGB565 · MCU</span></div>
-                      <div class="build-route-target"><small>NATIVE</small><strong>GPU</strong><span>WGPU · SDL</span></div>
-                      <div class="build-route-target"><small>BROWSER</small><strong>WEB</strong><span>CANVAS</span></div>
+                      <div class="build-route-target"><small>BOUNDED</small><strong>SOFTWARE</strong><span>FRAMEBUF / BAND</span></div>
+                      <div class="build-route-target"><small>NATIVE</small><strong>GPU / CPU</strong><span>WGPU / SDL / SOFT</span></div>
+                      <div class="build-route-target"><small>WEB &amp; TTY</small><strong>CANVAS / TUI</strong><span>WASM / CROSSTERM</span></div>
                     </div>
-                    <p class="build-card-note">FRAMEBUF · SDL2 · WGPU · WEB CANVAS · FBDEV / DRM · NUTTX · TUI / CROSSTERM</p>
+                    <p class="build-card-note">FRAMEBUF / BAND / SDL2 / WGPU / SOFTBUFFER / WEB CANVAS / FBDEV / DRM / NUTTX / TUI</p>
                   </article>
                 </div>
 
@@ -1637,7 +1639,7 @@ fn counter_panel(counter: model!(Counter)) {
             <div>
               <div class="section-kicker" data-i18n="targets.kicker">Runtime targets</div>
               <h2 class="section-title"><span data-i18n-html="targets.title">Everywhere<i class="dot-ui">.</i></span></h2>
-              <p class="section-intro" data-i18n="targets.intro">The same component tree on each host. Rows marked Show open that screen in the hero above.</p>
+              <p class="section-intro" data-i18n="targets.intro">One retained ui! tree across every host. Jump straight to a porting guide, starter template, or live preview.</p>
             </div>
           </div>
           <div class="target-table" role="table" aria-label="Supported targets">
@@ -1651,44 +1653,51 @@ fn counter_panel(counter: model!(Counter)) {
             <div class="target-row" role="row">
               <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="5" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="6" height="6" rx=".8" stroke="currentColor" stroke-width="1.2"/><path d="M9 2.5v2.5M12 2.5v2.5M15 2.5v2.5M9 19v2.5M12 19v2.5M15 19v2.5M2.5 9H5M2.5 12H5M2.5 15H5M19 9h2.5M19 12h2.5M19 15h2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>
               <strong role="cell" data-i18n="targets.mcu">MCU</strong>
-              <span class="spec" role="cell" data-i18n="targets.mcuSpec">RISC-V, Arm Cortex-M and other microcontrollers. No FPU needed</span>
-              <code class="backend" role="cell">FramebufSurface · no_std + alloc</code>
-              <span class="target-actions" role="cell"><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/esp32c3" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-show-preset="board" data-i18n="targets.show">Show</button></span>
+              <span class="spec" role="cell" data-i18n="targets.mcuSpec">RISC-V (ESP32-C3), Xtensa (ESP32-S3), Arm Cortex-M (64 KB SRAM, no FPU)</span>
+              <code class="backend" role="cell">FramebufSurface / BandSurface (no_std)</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/porting.html" data-docs-slug="porting.html" data-i18n="targets.guide">Guide</a><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/esp32c3" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-show-preset="board" data-i18n="targets.preview">Hero preview</button></span>
             </div>
             <div class="target-row" role="row">
               <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8.6 6.4 9.4 2.5h5.2l.8 3.9M8.6 17.6l.8 3.9h5.2l.8-3.9" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M12 9v3l2 1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>
               <strong role="cell">NuttX</strong>
-              <span class="spec" role="cell" data-i18n="targets.nuttx">Real-time OS · round 1.28″ 240 × 240</span>
-              <code class="backend" role="cell">NuttX surface</code>
-              <span class="target-actions" role="cell"><button type="button" data-show-preset="watch" data-i18n="targets.show">Show</button></span>
+              <span class="spec" role="cell" data-i18n="targets.nuttx">Real-time OS, round 1.28″ 240 × 240 displays</span>
+              <code class="backend" role="cell">NuttXSurface</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/tuning/linux-rtos.html" data-docs-slug="tuning/linux-rtos.html" data-i18n="targets.guide">Guide</a><button type="button" data-show-preset="watch" data-i18n="targets.preview">Hero preview</button></span>
             </div>
             <div class="target-row" role="row">
-              <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="m7 10 2.5 2L7 14M11.5 15h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-              <strong role="cell">Linux</strong>
-              <span class="spec" role="cell" data-i18n="targets.linux">Embedded Linux without a compositor</span>
-              <code class="backend" role="cell">fbdev · DRM</code>
-              <span class="target-actions" role="cell"></span>
+              <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M3 9h18M7.5 14h4M15 14h1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+              <strong role="cell" data-i18n="targets.linuxTitle">Embedded Linux</strong>
+              <span class="spec" role="cell" data-i18n="targets.linux">Headless Linux without X11 or Wayland compositor</span>
+              <code class="backend" role="cell">LinuxFbSurface / LinuxDrmSurface</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/tuning/linux-rtos.html" data-docs-slug="tuning/linux-rtos.html" data-i18n="targets.guide">Guide</a><a href="/docs/en/backend-targets.html" data-docs-slug="backend-targets.html" data-i18n="targets.backends">Backends</a></span>
             </div>
             <div class="target-row" role="row">
               <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.2h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-              <strong role="cell" data-i18n="targets.mobile">Android · iOS</strong>
-              <span class="spec" role="cell" data-i18n="targets.mobileSpec">Phones and tablets</span>
-              <code class="backend" role="cell">WGPU · bounded software</code>
-              <span class="target-actions" role="cell"><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/android" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-show-preset="phone" data-i18n="targets.show">Show</button></span>
+              <strong role="cell" data-i18n="targets.mobile">Android / iOS</strong>
+              <span class="spec" role="cell" data-i18n="targets.mobileSpec">Phones and tablets with safe areas &amp; multi-touch</span>
+              <code class="backend" role="cell">WgpuSurface / SwRenderer</code>
+              <span class="target-actions" role="cell"><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/android" target="_blank" rel="noopener">Android</a><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/ios" target="_blank" rel="noopener">iOS</a><button type="button" data-show-preset="phone" data-i18n="targets.preview">Hero preview</button></span>
             </div>
             <div class="target-row" role="row">
               <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4" width="19" height="12.5" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M9 20h6M12 16.5V20" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
               <strong role="cell" data-i18n="targets.desktop">Desktop</strong>
-              <span class="spec" role="cell">Linux · macOS · Windows</span>
-              <code class="backend" role="cell">SDL2 CPU / GPU · WGPU</code>
-              <span class="target-actions" role="cell"><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/desktop" target="_blank" rel="noopener" data-i18n="targets.template">Template</a></span>
+              <span class="spec" role="cell" data-i18n="targets.desktopSpec">Linux, macOS, Windows apps &amp; mircc native preview</span>
+              <code class="backend" role="cell">Wgpu / SDL2 / SDL-GPU / Softbuffer</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/quickstart.html" data-docs-slug="quickstart.html" data-i18n="targets.guide">Guide</a><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/desktop" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-open-demo="workbench" data-i18n="targets.tryLive">Try live</button></span>
             </div>
             <div class="target-row" role="row">
               <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4" width="19" height="16" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 8.5h19" stroke="currentColor" stroke-width="1.3"/><circle cx="5.4" cy="6.3" r=".8" fill="currentColor"/><circle cx="7.9" cy="6.3" r=".8" fill="currentColor"/></svg></span>
               <strong role="cell" data-i18n="targets.browser">Browser</strong>
-              <span class="spec" role="cell" data-i18n="targets.browserSpec">WebAssembly. This page is one</span>
-              <code class="backend" role="cell">Web Canvas</code>
-              <span class="target-actions" role="cell"><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/wasm" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-show-preset="browser" data-i18n="targets.show">Show</button></span>
+              <span class="spec" role="cell" data-i18n="targets.browserSpec">WebAssembly with Web Canvas &amp; WebAudio. This page is one</span>
+              <code class="backend" role="cell">WebCanvasSurface (wasm32)</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/learn/web.html" data-docs-slug="learn/web.html" data-i18n="targets.guide">Guide</a><a href="https://github.com/W-Mai/mirui-templates/tree/main/templates/wasm" target="_blank" rel="noopener" data-i18n="targets.template">Template</a><button type="button" data-show-preset="browser" data-i18n="targets.preview">Hero preview</button></span>
+            </div>
+            <div class="target-row" role="row">
+              <span class="target-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="m7.5 10 3 2.25-3 2.25M12.5 14.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <strong role="cell" data-i18n="targets.tui">Terminal (TUI)</strong>
+              <span class="spec" role="cell" data-i18n="targets.tuiSpec">TrueColor / 256 / 16 / Mono TTY, HalfBlock &amp; Braille graphics, 0 B idle diff</span>
+              <code class="backend" role="cell">CrosstermSurface / MemoryTuiSurface</code>
+              <span class="target-actions" role="cell"><a href="/docs/en/tui-backend.html" data-docs-slug="tui-backend.html" data-i18n="targets.guide">Guide</a><button type="button" data-open-demo="tui_workbench" data-i18n="targets.tryTui">Try TUI</button></span>
             </div>
           </div>
         </section>
@@ -2122,7 +2131,10 @@ fn counter_panel(counter: model!(Counter)) {
                 <code>cargo add mirui</code>
                 <button type="button" data-copy-command="cargo add mirui" aria-label="Copy cargo add command" data-i18n="common.copy">Copy</button>
               </div>
-              <a class="start-link" href="https://docs.rs/mirui" target="_blank" rel="noopener"><span data-i18n="start.docs">Read the API docs</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3 2h5v5M8 2 2.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+              <div class="start-links">
+                <a class="start-link" href="/docs/en/quickstart.html" data-docs-slug="quickstart.html"><span data-i18n="start.manual">Read the manual</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3 2h5v5M8 2 2.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                <a class="start-link" href="https://docs.rs/mirui" target="_blank" rel="noopener"><span data-i18n="start.docs">Read the API docs</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3 2h5v5M8 2 2.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+              </div>
             </article>
             <article class="start-card">
               <div class="start-card-head"><h3 data-i18n="start.templateTitle">Start from a template</h3><a href="https://github.com/W-Mai/mirui-templates" target="_blank" rel="noopener">W-Mai/mirui-templates</a></div>
@@ -2249,6 +2261,9 @@ fn counter_panel(counter: model!(Counter)) {
               </div>
               <canvas id="mirui" tabindex="0" data-mirui-size-host="true"></canvas>
               <div class="tui-stage" id="tui-stage" hidden>
+                <div class="tui-viewport" id="tui-viewport">
+                  <div class="tui-xterm-host" id="tui-xterm-host"></div>
+                </div>
                 <div class="tui-chrome" role="toolbar" aria-label="Terminal emulator controls">
                   <div class="tui-chrome-group">
                     <div class="tui-control-group" role="group" aria-label="Terminal size">
@@ -2275,9 +2290,6 @@ fn counter_panel(counter: model!(Counter)) {
                   <div class="tui-telemetry">
                     <span class="tui-metric"><span class="tui-metric-key">ANSI</span><span class="tui-metric-val is-idle" id="tui-diff-bytes">0 B</span></span>
                   </div>
-                </div>
-                <div class="tui-viewport" id="tui-viewport">
-                  <div class="tui-xterm-host" id="tui-xterm-host"></div>
                 </div>
               </div>
               <div class="resize-ring" id="resize-ring" title="Drag to resize"></div>
@@ -2342,7 +2354,7 @@ fn counter_panel(counter: model!(Counter)) {
           en: {
             "nav.play": "Play", "nav.demos": "Demos", "nav.live": "Live", "nav.how": "How it works", "nav.targets": "Targets", "nav.start": "Get started", "nav.playground": "Playground", "nav.docs": "Docs",
             "hero.small": 'Small screens<i class="dot-see">.</i>', "hero.play": 'Big play<i class="dot-ui">.</i>',
-            "hero.smallSub": "One ui! tree, from a 128 × 160 panel to a desktop window.",
+            "hero.smallSub": "One ui! tree, from a 128 × 160 MCU panel to desktop, browser, and terminal.",
             "hero.playSub": "Games written with mirui. Play one right here.",
             "hero.expand": "Expand", "hero.collapse": "Show both",
             "hero.demos": "Browse demos", "hero.start": "Get started",
@@ -2359,7 +2371,7 @@ fn counter_panel(counter: model!(Counter)) {
             "play.intro": "Games for small screens and desktop windows. Each one also builds as a native app.",
             "play.search": "Search demos", "play.empty": "No games match this search.",
             "catalog.kicker": "Demos", "catalog.title": 'Explore<i class="dot-ui">.</i>',
-            "catalog.intro": "Components, rendering, motion, effects, state and scrolling, each with its Rust source.",
+            "catalog.intro": "Components, live terminal TUI, rendering, motion, effects, state and scrolling, each with its Rust source.",
             "catalog.empty": "No demos match this search.", "catalog.count": "{n} demos",
             "live.kicker": "Live module", "live.title": 'Edit live<i class="dot-see">.</i>',
             "live.intro": "Compile #[model], #[compose], #[preview] and retained Canvas 2D to .mirx bytecode in your browser — state stays intact across hot-reloads.",
@@ -2369,25 +2381,27 @@ fn counter_panel(counter: model!(Counter)) {
             "game.loom": "Pixel Loom", "game.lumen": "Lumen Lab", "game.ark": "Folding Ark", "game.atlas": "Atlas Restoration",
             "game.factory": "Module Factory", "game.orbit": "Orbital Mission", "game.circuit": "Logic Circuit", "game.moss": "Moss Study", "game.post": "Pocket Post",
             "how.kicker": "How it works", "build.title1": "Build once.", "build.title2": 'Route precisely<i class="dot-ui">.</i>',
-            "build.body": "One retained component tree. Layout runs in Q24.8 fixed point, then each target draws it with the backend it has.",
-            "build.cap1": "Q24.8 layout + hit testing", "build.cap2": "no_std + alloc core", "build.cap3": "Dirty-region redraw", "build.cap4": "Software + GPU routes",
+            "build.body": "One retained component tree. Layout runs in Q24.8 fixed point, then each host draws it with software framebuffers, GPU, Web Canvas, or terminal ANSI cells.",
+            "build.cap1": "Q24.8 layout + hit testing", "build.cap2": "no_std + alloc (64 KB SRAM)", "build.cap3": "BandSurface + dirty redraw", "build.cap4": "GUI + TUI shared tree", "build.cap5": "mircc + mirvm hot-reload", "build.cap6": "Verus + Kani + Miri verified",
             "build.respondNote": "Drag the screen corner in the hero to watch this kind of rule run.",
-            "build.c0": "Compose", "build.c0d": "ui! macro · #[compose]", "build.c1": "Bind", "build.c1d": "#[model] · $ bindings",
-            "build.c2": "Respond", "build.c2d": "@ layout queries", "build.c3": "Route", "build.c3d": "software · GPU · Web",
+            "build.c0": "Compose", "build.c0d": "ui! macro / #[compose]", "build.c1": "Bind", "build.c1d": "#[model] / $ bindings",
+            "build.c2": "Respond", "build.c2d": "@ layout queries", "build.c3": "Route", "build.c3d": "software / GPU / Web / TUI",
             "targets.kicker": "Runtime targets", "targets.title": 'Everywhere<i class="dot-ui">.</i>',
-            "targets.intro": "The same component tree on each host. Rows marked Show open that screen in the hero above.",
+            "targets.intro": "One retained ui! tree across every host. Jump straight to a porting guide, starter template, or live preview.",
             "targets.colTarget": "Target", "targets.colHost": "Hardware or OS", "targets.colBackend": "mirui backend",
-            "targets.mcu": "MCU", "targets.mcuSpec": "RISC-V, Arm Cortex-M and other microcontrollers. No FPU needed",
-            "targets.nuttx": "Real-time OS · round 1.28″ 240 × 240", "targets.linux": "Embedded Linux without a compositor",
-            "targets.mobile": "Android · iOS", "targets.mobileSpec": "Phones and tablets", "targets.desktop": "Desktop",
-            "targets.browser": "Browser", "targets.browserSpec": "WebAssembly. This page is one",
-            "targets.template": "Template", "targets.show": "Show",
+            "targets.mcu": "MCU", "targets.mcuSpec": "RISC-V (ESP32-C3), Xtensa (ESP32-S3), Arm Cortex-M (64 KB SRAM, no FPU)",
+            "targets.nuttx": "Real-time OS, round 1.28″ 240 × 240 displays", "targets.linuxTitle": "Embedded Linux", "targets.linux": "Headless Linux without X11 or Wayland compositor",
+            "targets.mobile": "Android / iOS", "targets.mobileSpec": "Phones and tablets with safe areas & multi-touch", "targets.desktop": "Desktop",
+            "targets.desktopSpec": "Linux, macOS, Windows apps & mircc native preview",
+            "targets.browser": "Browser", "targets.browserSpec": "WebAssembly with Web Canvas & WebAudio. This page is one",
+            "targets.tui": "Terminal (TUI)", "targets.tuiSpec": "TrueColor / 256 / 16 / Mono TTY, HalfBlock & Braille graphics, 0 B idle diff",
+            "targets.guide": "Guide", "targets.backends": "Backends", "targets.template": "Template", "targets.preview": "Hero preview", "targets.tryLive": "Try live", "targets.tryTui": "Try TUI",
             "showcase.kicker": "Built with mirui", "showcase.title": 'In the wild<i class="dot-ui">.</i>',
             "showcase.intro": "Open-source embedded, desktop, and WebAssembly projects built with mirui.",
             "start.kicker": "Getting started", "start.title1": "Open a terminal.", "start.title2": 'Make it yours<i class="dot-ui">.</i>',
-            "start.intro": "Add mirui to an existing crate, or generate a project for desktop, browser, mobile or an embedded board.",
+            "start.intro": "Add mirui to an existing crate, or generate a project for desktop, browser, terminal, mobile or an embedded board.",
             "start.crateTitle": "Add to a crate", "start.crateBody": "Use the library directly when the runtime and window integration already exist.",
-            "start.docs": "Read the API docs", "start.templateTitle": "Start from a template",
+            "start.manual": "Read the manual", "start.docs": "Read the API docs", "start.templateTitle": "Start from a template",
             "start.templateBody": "Generate one target, or a workspace with desktop, WebAssembly, embedded, Android and iOS apps.",
             "footer.note": "MIT licensed. The live demos on this page are mirui compiled to WebAssembly.",
             "gallery.title": "mirui · gallery", "gallery.tag": "subpixel UI · no_std · wasm",
@@ -2404,13 +2418,13 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.noSource": "No source available for",
             "tui.grid": "Grid", "tui.fit": "Fit", "tui.color": "Color", "tui.mono": "Mono",
             "tui.gfx": "Gfx", "tui.halfblock": "HalfBlock", "tui.braille": "Braille", "tui.off": "Off",
-            "tui.idle": "0 B idle", "tui.cells": "cells",
+            "tui.idle": "0 B idle", "tui.cells": "cells", "tui.reset": "Reset terminal to 100 × 30",
             "tui.openTerminal": "Run in Terminal", "tui.openGui": "Run in GUI"
           },
           zh: {
             "nav.play": "游戏", "nav.demos": "示例", "nav.live": "试写", "nav.how": "工作原理", "nav.targets": "平台", "nav.start": "开始使用", "nav.playground": "Playground", "nav.docs": "文档",
             "hero.small": '小屏幕<i class="dot-see">。</i>', "hero.play": '大游戏<i class="dot-ui">。</i>',
-            "hero.smallSub": "同一棵 ui! 组件树，从 128 × 160 小屏到桌面窗口。",
+            "hero.smallSub": "同一棵 ui! 组件树，从 128 × 160 单片机小屏到桌面、浏览器与终端。",
             "hero.playSub": "用 mirui 写的小游戏，在这里就能玩。",
             "hero.expand": "展开", "hero.collapse": "回到双屏",
             "hero.demos": "浏览 Demo", "hero.start": "开始使用",
@@ -2437,25 +2451,27 @@ fn counter_panel(counter: model!(Counter)) {
             "game.loom": "像素织机", "game.lumen": "光路实验室", "game.ark": "折叠方舟", "game.atlas": "星图修复局",
             "game.factory": "模块工厂", "game.orbit": "轨道任务台", "game.circuit": "逻辑电路台", "game.moss": "微型生态瓶", "game.post": "轨道邮局",
             "how.kicker": "工作原理", "build.title1": "构建一次。", "build.title2": '精确分流<i class="dot-ui">。</i>',
-            "build.body": "一棵常驻的组件树。布局用 Q24.8 定点数计算，再由每个平台用自己的后端绘制。",
-            "build.cap1": "Q24.8 布局与命中测试", "build.cap2": "no_std + alloc 核心", "build.cap3": "只重绘变化的区域", "build.cap4": "软件与 GPU 路由",
+            "build.body": "一棵常驻的组件树。布局用 Q24.8 定点数计算，再由各宿主通过软件帧缓冲、GPU、Web Canvas 或终端 ANSI 单元绘制。",
+            "build.cap1": "Q24.8 定点布局与命中", "build.cap2": "no_std + alloc（64 KB SRAM）", "build.cap3": "条带渲染与脏区重绘", "build.cap4": "GUI 与终端 TUI 同树渲染", "build.cap5": "mircc + mirvm 字节码热重载", "build.cap6": "Verus + Kani + Miri 形式化验证",
             "build.respondNote": "在上面拖动屏幕右下角，就能看到这类规则生效。",
-            "build.c0": "声明", "build.c0d": "ui! 宏 · #[compose]", "build.c1": "绑定", "build.c1d": "#[model] · $ 绑定",
-            "build.c2": "响应", "build.c2d": "@ 布局查询", "build.c3": "分流", "build.c3d": "软件 · GPU · Web",
+            "build.c0": "声明", "build.c0d": "ui! 宏 / #[compose]", "build.c1": "绑定", "build.c1d": "#[model] / $ 绑定",
+            "build.c2": "响应", "build.c2d": "@ 布局查询", "build.c3": "分流", "build.c3d": "软件 / GPU / Web / TUI",
             "targets.kicker": "运行目标", "targets.title": '全平台<i class="dot-ui">。</i>',
-            "targets.intro": "同一棵组件树跑在不同的宿主上。带「查看」的行，会在上方首屏打开对应屏幕。",
+            "targets.intro": "同一棵常驻 ui! 组件树覆盖所有宿主。可直接查看文档指南、脚手架模板，或在首屏与终端中实时体验。",
             "targets.colTarget": "目标", "targets.colHost": "硬件或系统", "targets.colBackend": "mirui 后端",
-            "targets.mcu": "单片机", "targets.mcuSpec": "RISC-V、Arm Cortex-M 等单片机，不需要 FPU",
-            "targets.nuttx": "实时操作系统 · 1.28″ 圆屏 240 × 240", "targets.linux": "没有合成器的嵌入式 Linux",
-            "targets.mobile": "Android · iOS", "targets.mobileSpec": "手机与平板", "targets.desktop": "桌面",
-            "targets.browser": "浏览器", "targets.browserSpec": "WebAssembly，本页就是",
-            "targets.template": "模板", "targets.show": "查看",
+            "targets.mcu": "单片机", "targets.mcuSpec": "RISC-V（ESP32-C3）、Xtensa（ESP32-S3）、Arm Cortex-M（最低 64 KB SRAM，无需 FPU）",
+            "targets.nuttx": "实时操作系统，1.28″ 240 × 240 圆屏", "targets.linuxTitle": "嵌入式 Linux", "targets.linux": "无 X11 / Wayland 合成器的嵌入式 Linux",
+            "targets.mobile": "Android / iOS", "targets.mobileSpec": "手机与平板，支持安全区与多点触控", "targets.desktop": "桌面",
+            "targets.desktopSpec": "Linux、macOS、Windows 原生应用与 mircc 预览",
+            "targets.browser": "浏览器", "targets.browserSpec": "WebAssembly 与 WebAudio，本页即由它驱动",
+            "targets.tui": "终端 TUI", "targets.tuiSpec": "真彩 / 256 / 16 / 单色与半块 / 盲文图形，静态 0 字节 ANSI 增量",
+            "targets.guide": "文档", "targets.backends": "后端参考", "targets.template": "模板", "targets.preview": "首屏预览", "targets.tryLive": "在线体验", "targets.tryTui": "在线终端",
             "showcase.kicker": "社区项目", "showcase.title": '谁在用<i class="dot-ui">。</i>',
             "showcase.intro": "基于 mirui 构建的开源嵌入式、桌面与 WebAssembly 项目。",
             "start.kicker": "开始使用", "start.title1": "打开终端。", "start.title2": '开始构建<i class="dot-ui">。</i>',
-            "start.intro": "把 mirui 加入现有 crate，或者生成桌面、浏览器、移动端与嵌入式开发板工程。",
+            "start.intro": "把 mirui 加入现有 crate，或者生成桌面、浏览器、终端、移动端与嵌入式开发板工程。",
             "start.crateTitle": "加入现有 crate", "start.crateBody": "已经有运行时和窗口集成时，直接把 mirui 作为依赖接入。",
-            "start.docs": "查看 API 文档", "start.templateTitle": "从模板开始",
+            "start.manual": "阅读使用手册", "start.docs": "查看 API 文档", "start.templateTitle": "从模板开始",
             "start.templateBody": "生成单一目标工程，或同时包含桌面、WebAssembly、嵌入式、Android 与 iOS 的 workspace。",
             "footer.note": "MIT 许可。本页的实时 Demo 是编译成 WebAssembly 的 mirui。",
             "gallery.title": "mirui · Gallery", "gallery.tag": "亚像素 UI · no_std · wasm",
@@ -2472,7 +2488,7 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.noSource": "没有可用源码：",
             "tui.grid": "网格", "tui.fit": "自适应", "tui.color": "色彩", "tui.mono": "单色",
             "tui.gfx": "图形", "tui.halfblock": "半块", "tui.braille": "盲文", "tui.off": "关闭",
-            "tui.idle": "0 B 空闲", "tui.cells": "格",
+            "tui.idle": "0 B 空闲", "tui.cells": "格", "tui.reset": "重置终端为 100 × 30",
             "tui.openTerminal": "终端中运行", "tui.openGui": "切换 GUI"
           }
         };
@@ -2504,6 +2520,9 @@ fn counter_panel(counter: model!(Counter)) {
               node.placeholder = value;
               node.setAttribute("aria-label", value);
             }
+          }
+          for (const node of document.querySelectorAll("[data-docs-slug]")) {
+            node.href = `/docs/${next}/${node.dataset.docsSlug}`;
           }
           for (const button of document.querySelectorAll(".language-toggle")) {
             button.textContent = next === "zh" ? "EN" : "中";
@@ -3496,6 +3515,10 @@ fn counter_panel(counter: model!(Counter)) {
         }
 
         function syncAudioControl() {
+          if (siteMode === "focus" && activeDemo?.isTui) {
+            audioBtn.hidden = true;
+            return;
+          }
           let available = false;
           try { available = wasmBindings.audio_available(); } catch (_) {}
           audioBtn.hidden = !available;
@@ -3579,6 +3602,7 @@ fn counter_panel(counter: model!(Counter)) {
             tuiState.cols = stats.cols || tuiState.cols;
             tuiState.rows = stats.rows || tuiState.rows;
             stageSize.textContent = `${tuiState.cols} × ${tuiState.rows} ${window.miruiLanguage.t("tui.cells")}`;
+            resetBtn.title = window.miruiLanguage.t("tui.reset");
             tuiDiffBytes.textContent = formatByteCount(stats.lastBytes || 0);
             tuiDiffBytes.classList.toggle("is-idle", (stats.lastBytes || 0) === 0);
           } catch (_) {}
@@ -3612,6 +3636,10 @@ fn counter_panel(counter: model!(Counter)) {
                 wasmBindings.tui_feed_input(chunk);
                 const out = wasmBindings.tui_tick();
                 if (out) tuiState.term?.write(out);
+                if (typeof wasmBindings.tui_is_active === "function" && !wasmBindings.tui_is_active()) {
+                  openHome(true);
+                  return;
+                }
                 updateTuiTelemetry(true);
               } catch (_) {}
             },
@@ -3647,6 +3675,10 @@ fn counter_panel(counter: model!(Counter)) {
               try {
                 const out = wasmBindings.tui_tick();
                 if (out) tuiState.term?.write(out);
+                if (typeof wasmBindings.tui_is_active === "function" && !wasmBindings.tui_is_active()) {
+                  openHome(true);
+                  return;
+                }
                 updateTuiTelemetry(false);
               } catch (_) {}
             }
@@ -3669,18 +3701,27 @@ fn counter_panel(counter: model!(Counter)) {
         }
 
         function activateTuiStage(slug) {
+          stage.classList.remove("narrow", "host-expanded");
           stage.classList.add("is-tui");
           tuiStage.hidden = false;
+          resetBtn.disabled = false;
+          resetBtn.title = window.miruiLanguage.t("tui.reset");
           syncTuiControlButtons();
           try { wasmBindings.canvas_set_paused(true); } catch (_) {}
+
+          // Stop any previous TUI session before resetting or sizing xterm so stale
+          // resize callbacks or ticks can never leak old demo ANSI frames.
+          stopTuiLoop();
+          tuiState.active = false;
+          tuiState.slug = null;
+          try { wasmBindings.tui_stop(); } catch (_) {}
+
           const term = ensureTuiTerminal();
           if (!term) {
             tuiState.pendingStartSlug = slug;
             return;
           }
           tuiState.pendingStartSlug = null;
-          tuiState.active = true;
-          tuiState.slug = slug;
           term.setTheme(isDark());
           term.resetSession();
           term.setPreset(tuiState.preset);
@@ -3696,20 +3737,35 @@ fn counter_panel(counter: model!(Counter)) {
               tuiState.color,
               tuiState.graphics,
             );
+            const active = typeof wasmBindings.tui_is_active === "function"
+              ? wasmBindings.tui_is_active()
+              : Boolean(firstFrame);
+            if (!active) {
+              return;
+            }
+            tuiState.active = true;
+            tuiState.slug = slug;
             if (firstFrame) term.write(firstFrame);
           } catch (err) {
             console.error("mirui: failed to start TUI demo", slug, err);
+            return;
           }
           updateTuiTelemetry(true);
           startTuiLoop();
           requestAnimationFrame(() => {
+            if (!tuiState.active || tuiState.slug !== slug) return;
             term.relayout();
             term.focus();
           });
         }
 
         window.addEventListener("mirui-tui-terminal-ready", () => {
-          if (tuiState.pendingStartSlug && siteMode === "focus" && activeDemo?.isTui) {
+          if (
+            tuiState.pendingStartSlug
+            && siteMode === "focus"
+            && activeDemo?.isTui
+            && tuiState.pendingStartSlug === activeSlug
+          ) {
             activateTuiStage(tuiState.pendingStartSlug);
           }
         });
@@ -3813,14 +3869,22 @@ fn counter_panel(counter: model!(Counter)) {
         let startY = 0;
         let startW = 0;
         let startH = 0;
+        let tuiDragMetrics = null;
 
         ring.addEventListener("pointerdown", (e) => {
           e.preventDefault();
           resizing = true;
           startX = e.clientX;
           startY = e.clientY;
-          startW = currentSize.displayWidth;
-          startH = currentSize.displayHeight;
+          if (tuiState.active && tuiState.term) {
+            startW = tuiViewport.clientWidth;
+            startH = tuiViewport.clientHeight;
+            tuiDragMetrics = tuiState.term.cellMetrics();
+          } else {
+            startW = currentSize.displayWidth;
+            startH = currentSize.displayHeight;
+            tuiDragMetrics = null;
+          }
           stage.classList.add("resizing");
           ring.setPointerCapture(e.pointerId);
         });
@@ -3832,6 +3896,18 @@ fn counter_panel(counter: model!(Counter)) {
           // the pointer 1:1 while the box stays centered.
           const nextW = startW + (e.clientX - startX) * 2;
           const nextH = startH + (e.clientY - startY) * 2;
+          if (tuiState.active && tuiState.term && tuiDragMetrics) {
+            const cellW = tuiDragMetrics.cellW > 1 ? tuiDragMetrics.cellW : 8;
+            const cellH = tuiDragMetrics.cellH > 1 ? tuiDragMetrics.cellH : 16;
+            const nextCols = Math.max(48, Math.min(180, Math.round((nextW - 24) / cellW)));
+            const nextRows = Math.max(16, Math.min(56, Math.round((nextH - 20) / cellH)));
+            if (tuiState.preset !== "custom") {
+              tuiState.preset = "custom";
+              syncTuiControlButtons();
+            }
+            tuiState.term.setCustomSize(nextCols, nextRows);
+            return;
+          }
           const request = fixedLogicalSize(orientedContract())
             ? { displayWidth: nextW, displayHeight: nextH }
             : { width: nextW, height: nextH };
@@ -3841,10 +3917,12 @@ fn counter_panel(counter: model!(Counter)) {
         function endResize(e) {
           if (!resizing) return;
           resizing = false;
+          tuiDragMetrics = null;
           stage.classList.remove("resizing");
           if (e && ring.hasPointerCapture(e.pointerId)) {
             ring.releasePointerCapture(e.pointerId);
           }
+          if (tuiState.active) tuiState.term?.focus();
         }
         ring.addEventListener("pointerup", endResize);
         ring.addEventListener("pointercancel", endResize);
@@ -3894,6 +3972,13 @@ fn counter_panel(counter: model!(Counter)) {
         }
 
         resetBtn.addEventListener("click", () => {
+          if (tuiState.active && tuiState.term) {
+            tuiState.preset = "100x30";
+            syncTuiControlButtons();
+            tuiState.term.setPreset("100x30");
+            tuiState.term.focus();
+            return;
+          }
           adoptPortraitOrientation();
           animateCanvasSize(resolveCanvasSize());
         });
@@ -4398,7 +4483,6 @@ fn counter_panel(counter: model!(Counter)) {
             stageName.textContent = demo.label;
             focusTitle.textContent = demo.label;
             demoContract = sizeContract(demo);
-            if (siteMode === "focus") activateTuiStage(slug);
             syncAudioControl();
 
             loadSource(slug);
@@ -4457,7 +4541,9 @@ fn counter_panel(counter: model!(Counter)) {
           }
           syncModeSwitchControl();
           if (next === "focus" && activeDemo?.isTui) {
-            activateTuiStage(activeSlug);
+            if (!tuiState.active || tuiState.slug !== activeSlug) {
+              activateTuiStage(activeSlug);
+            }
             return;
           }
           requestAnimationFrame(() => {
@@ -4770,6 +4856,9 @@ fn counter_panel(counter: model!(Counter)) {
         for (const button of document.querySelectorAll("[data-show-preset]")) {
           button.addEventListener("click", () => {
             stopTour();
+            if (window.miruiSplit?.open() === "play") {
+              window.miruiSplit.setOpen("");
+            }
             workbench.scrollIntoView({ behavior: motionEnabled ? "smooth" : "instant", block: "center" });
             window.setTimeout(() => selectPreset(button.dataset.showPreset), motionEnabled ? 450 : 0);
           });
@@ -5406,6 +5495,11 @@ fn counter_panel(counter: model!(Counter)) {
             const strong = document.createElement("strong");
             strong.textContent = demo.label;
             const size = document.createElement("small");
+            if (demo.isTui) {
+              const cols = demo.preferredWidth ?? demo.minWidth ?? 100;
+              const rows = demo.preferredHeight ?? demo.minHeight ?? 30;
+              size.dataset.tuiCells = `${cols} × ${rows}`;
+            }
             size.textContent = demoSizeLabel(demo);
             name.append(strong, size);
             const source = document.createElement("button");
@@ -6075,6 +6169,9 @@ fn counter_panel(counter: model!(Counter)) {
           applyTheme(isDark(), false);
           for (const count of document.querySelectorAll(".catalog-group-head [data-count]")) {
             count.textContent = window.miruiLanguage.t("catalog.count").replace("{n}", count.dataset.count);
+          }
+          for (const size of document.querySelectorAll(".catalog-card [data-tui-cells]")) {
+            size.textContent = `${size.dataset.tuiCells} ${window.miruiLanguage.t("tui.cells")}`;
           }
           for (const row of document.querySelectorAll(".wb-src .cl.arm")) {
             row.title = window.miruiLanguage.t("wb.arm");

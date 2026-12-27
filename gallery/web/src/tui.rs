@@ -133,6 +133,12 @@ pub fn tui_start(
     color_mode: &str,
     graphics_mode: &str,
 ) -> String {
+    // Always clear any prior TUI session first so an unknown slug or error can
+    // never leave a previous demo ticking or responding to stale resize events.
+    TUI_SESSION.with(|slot| {
+        let _ = slot.borrow_mut().take();
+    });
+
     let cols = cols.clamp(40, 240);
     let rows = rows.clamp(12, 80);
     let input_queue = Rc::new(RefCell::new(VecDeque::with_capacity(64)));
@@ -192,6 +198,11 @@ pub fn tui_stop() {
 }
 
 #[wasm_bindgen]
+pub fn tui_is_active() -> bool {
+    TUI_SESSION.with(|slot| slot.borrow().is_some())
+}
+
+#[wasm_bindgen]
 pub fn tui_feed_input(data: &str) {
     if data.is_empty() {
         return;
@@ -211,8 +222,12 @@ pub fn tui_tick() -> String {
         let Some(session) = guard.as_mut() else {
             return String::new();
         };
-        let _ = session.app.try_step();
-        take_captured_frame(session)
+        let outcome = session.app.try_step();
+        let frame = take_captured_frame(session);
+        if matches!(outcome, Ok(gallery::mirui::app::StepOutcome::Quit)) {
+            *guard = None;
+        }
+        frame
     })
 }
 
