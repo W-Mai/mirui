@@ -152,24 +152,18 @@ impl<
     }
 }
 
-const MAX_RUN_GLYPHS: usize = 128;
+const MAX_RUN_GLYPHS: usize = 64;
 
-struct MeasuredRun {
-    glyphs: [PositionedGlyph; MAX_RUN_GLYPHS],
-    len: usize,
-    width: Fixed,
-}
-
-fn measure_stack_text(font: &Font, text: &str, is_tui: bool) -> MeasuredRun {
-    let blank = PositionedGlyph::new(GlyphId::new(0), FlowPoint { x: 0, y: 0 });
-    let mut out = MeasuredRun {
-        glyphs: [blank; MAX_RUN_GLYPHS],
-        len: 0,
-        width: Fixed::ZERO,
-    };
+fn measure_stack_text(
+    font: &Font,
+    text: &str,
+    is_tui: bool,
+    out: &mut [PositionedGlyph; MAX_RUN_GLYPHS],
+) -> (usize, Fixed) {
+    let mut len = 0usize;
     let mut pen_x = Fixed::ZERO;
     for ch in text.chars() {
-        if out.len >= MAX_RUN_GLYPHS {
+        if len >= MAX_RUN_GLYPHS {
             break;
         }
         let adv = if is_tui {
@@ -182,21 +176,21 @@ fn measure_stack_text(font: &Font, text: &str, is_tui: bool) -> MeasuredRun {
             Fixed::ZERO
         };
         if let Some(id) = font.map_char(ch) {
-            out.glyphs[out.len] = PositionedGlyph::new(
+            out[len] = PositionedGlyph::new(
                 id,
                 FlowPoint {
                     x: to_textflow(pen_x),
                     y: 0,
                 },
             );
-            out.len += 1;
+            len += 1;
         }
         pen_x += adv;
     }
-    out.width = pen_x;
-    out
+    (len, pen_x)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_stack_text(
     paint: &mut PaintCtx<'_>,
     font: &Font,
@@ -205,14 +199,15 @@ fn draw_stack_text(
     color: crate::types::Color,
     clip: Rect,
     is_tui: bool,
+    glyphs: &mut [PositionedGlyph; MAX_RUN_GLYPHS],
 ) -> Fixed {
-    let run = measure_stack_text(font, text, is_tui);
-    if run.len > 0 {
+    let (len, width) = measure_stack_text(font, text, is_tui, glyphs);
+    if len > 0 {
         paint.draw_clipped(
             &DrawCommand::GlyphRun {
                 pos,
                 transform: paint.transform(),
-                glyphs: &run.glyphs[..run.len],
+                glyphs: &glyphs[..len],
                 font,
                 color,
                 style: GlyphStyle::PLAIN,
@@ -221,7 +216,7 @@ fn draw_stack_text(
             clip,
         );
     }
-    run.width
+    width
 }
 
 /// Format a single GUI keycap token (uppercasing single ASCII letters and trailing letters
@@ -325,6 +320,8 @@ fn help_bar_render(
         let max_x = rect.x + rect.w;
         let limit = usize::from(bar.max_items.max(1));
         let mut drawn = 0usize;
+        let blank = PositionedGlyph::new(GlyphId::new(0), FlowPoint { x: 0, y: 0 });
+        let mut glyphs = [blank; MAX_RUN_GLYPHS];
 
         let mut emit_pair =
             |paint: &mut PaintCtx<'_>, key_text: &str, label_text: &str, x: &mut Fixed| -> bool {
@@ -341,6 +338,7 @@ fn help_bar_render(
                             label_color,
                             clip,
                             true,
+                            &mut glyphs,
                         );
                         *x += sep_w;
                     }
@@ -355,6 +353,7 @@ fn help_bar_render(
                         key_color,
                         clip,
                         true,
+                        &mut glyphs,
                     );
                     *x += kw;
                     let sp = draw_stack_text(
@@ -365,6 +364,7 @@ fn help_bar_render(
                         label_color,
                         clip,
                         true,
+                        &mut glyphs,
                     );
                     *x += sp;
                     let lw = draw_stack_text(
@@ -375,6 +375,7 @@ fn help_bar_render(
                         label_color,
                         clip,
                         true,
+                        &mut glyphs,
                     );
                     *x += lw;
                     drawn += 1;
@@ -404,8 +405,9 @@ fn help_bar_render(
                     }
                     let mut fmt_buf = [0u8; 48];
                     let formatted = format_gui_keycap(token, &mut fmt_buf);
-                    let run = measure_stack_text(font, formatted, false);
-                    let cap_w = (run.width + cap_pad_x * Fixed::from_int(2))
+                    let (run_len, run_width) =
+                        measure_stack_text(font, formatted, false, &mut glyphs);
+                    let cap_w = (run_width + cap_pad_x * Fixed::from_int(2))
                         .round()
                         .max(cap_h);
                     if *x + cap_w > max_x && drawn > 0 {
@@ -435,13 +437,13 @@ fn help_bar_render(
                         },
                         clip,
                     );
-                    if run.len > 0 {
-                        let gx = *x + ((cap_w - run.width) / Fixed::from_int(2)).max(Fixed::ZERO);
+                    if run_len > 0 {
+                        let gx = *x + ((cap_w - run_width) / Fixed::from_int(2)).max(Fixed::ZERO);
                         paint.draw_clipped(
                             &DrawCommand::GlyphRun {
                                 pos: Point::new(gx, cap_text_y),
                                 transform: paint.transform(),
-                                glyphs: &run.glyphs[..run.len],
+                                glyphs: &glyphs[..run_len],
                                 font,
                                 color: cap_fg,
                                 style: GlyphStyle::PLAIN,
@@ -464,6 +466,7 @@ fn help_bar_render(
                             label_color,
                             clip,
                             false,
+                            &mut glyphs,
                         );
                         *x += lw;
                     }

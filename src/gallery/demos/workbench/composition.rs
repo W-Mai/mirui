@@ -914,89 +914,20 @@ pub(super) fn workbench_view(
                         bg_color: if cell_native { ColorToken::Surface } else { ColorToken::SurfaceVariant },
                         clip_children: true
                     ) {
-                        Row (
-                            height: pane_hdr_h,
-                            padding: hdr_pad,
-                            gap: 8,
-                            align: AlignItems::Center,
-                            bg_color: ColorToken::SurfaceVariant
-                        ) {
-                            Text (
-                                text: ${
-                                    let _ = state.service_rev();
-                                    format_args!("{}", state.table_title_display())
-                                },
-                                capacity: 40,
-                                grow: Fixed::ONE,
-                                font: FontToken::Heading,
-                                font_size: 12,
-                                paragraph: LABEL_START,
-                                text_color: ColorToken::OnSurface
-                            )
-                            if !cell_native {
-                                Row (gap: 8, align: AlignItems::Center) {
-                                    Row (gap: 4, align: AlignItems::Center) {
-                                        View (
-                                            frame: 6,
-                                            border_radius: 3,
-                                            bg_color: ColorToken::Success
-                                        )
-                                        Text (
-                                            text: ${
-                                                let _ = state.service_rev();
-                                                format_args!("{}", state.fleet_counts().healthy)
-                                            },
-                                            capacity: 6,
-                                            font: FontToken::Mono,
-                                            font_size: 10,
-                                            paragraph: LABEL_START,
-                                            text_color: ColorToken::OnSurfaceVariant
-                                        )
-                                    }
-                                    Row (gap: 4, align: AlignItems::Center) {
-                                        View (
-                                            frame: 6,
-                                            border_radius: 3,
-                                            bg_color: ColorToken::Tertiary
-                                        )
-                                        Text (
-                                            text: ${
-                                                let _ = state.service_rev();
-                                                format_args!("{}", state.fleet_counts().alerts)
-                                            },
-                                            capacity: 6,
-                                            font: FontToken::Mono,
-                                            font_size: 10,
-                                            paragraph: LABEL_START,
-                                            text_color: ColorToken::OnSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                            Text (
-                                text: ${ format_args!("{}/{}", state.inner_ratio_pct(), 100 - state.inner_ratio_pct()) },
-                                capacity: 8,
-                                id: "wb_inner_ratio_readout",
-                                font: FontToken::Mono,
-                                font_size: 10,
-                                paragraph: LABEL_END,
-                                text_color: ColorToken::OnSurfaceVariant
-                            )
-                        }
                         if ${ state.selected_count() > 0 } {
-                            Divider (color: ColorToken::Outline)
                             Row (
                                 id: "wb_batch_strip",
-                                height: if cell_native { 1 } else { 30 },
+                                height: pane_hdr_h,
                                 padding: hdr_pad,
                                 gap: if cell_native { 1 } else { 6 },
                                 align: AlignItems::Center,
-                                bg_color: ColorToken::Surface
+                                bg_color: ColorToken::SurfaceVariant
                             ) {
                                 Text (
                                     text: ${ format_args!("{} selected", state.selected_count()) },
                                     capacity: 18,
-                                    font_size: 10,
+                                    font: FontToken::Heading,
+                                    font_size: 11,
                                     paragraph: LABEL_START,
                                     text_color: ColorToken::Primary
                                 )
@@ -1008,7 +939,7 @@ pub(super) fn workbench_view(
                                     padding: small_btn_pad,
                                     border: (ColorToken::Outline, 1),
                                     border_radius: btn_radius,
-                                    normal_color: ColorToken::SurfaceVariant,
+                                    normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
                                     style: StylePreset::CENTER
                                 ) [
@@ -1031,7 +962,7 @@ pub(super) fn workbench_view(
                                     padding: small_btn_pad,
                                     border: (ColorToken::Outline, 1),
                                     border_radius: btn_radius,
-                                    normal_color: ColorToken::SurfaceVariant,
+                                    normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
                                     style: StylePreset::CENTER
                                 ) [
@@ -1054,7 +985,7 @@ pub(super) fn workbench_view(
                                     padding: small_btn_pad,
                                     border: (ColorToken::Outline, 1),
                                     border_radius: btn_radius,
-                                    normal_color: ColorToken::SurfaceVariant,
+                                    normal_color: ColorToken::Surface,
                                     pressed_color: ColorToken::Primary,
                                     style: StylePreset::CENTER
                                 ) [
@@ -1070,6 +1001,76 @@ pub(super) fn workbench_view(
                                         IgnoreHitTest,
                                     ]
                                 } on Tap(on_batch_clear::callback(state.clone()))
+                            }
+                        } else {
+                            Row (
+                                height: pane_hdr_h,
+                                padding: hdr_pad,
+                                gap: 8,
+                                align: AlignItems::Center,
+                                bg_color: ColorToken::SurfaceVariant
+                            ) {
+                                Text (
+                                    text: ${
+                                        let _ = state.service_rev();
+                                        format_args!("{}", state.table_title_display())
+                                    },
+                                    capacity: 40,
+                                    grow: Fixed::ONE,
+                                    font: FontToken::Heading,
+                                    font_size: 12,
+                                    paragraph: LABEL_START,
+                                    text_color: ColorToken::OnSurface
+                                )
+                                if !cell_native {
+                                    Row (gap: 8, align: AlignItems::Center) {
+                                        Row (gap: 4, align: AlignItems::Center) {
+                                            View (
+                                                frame: 6,
+                                                border_radius: 3,
+                                                bg_color: ColorToken::Success
+                                            )
+                                            Text (
+                                                text: ${
+                                                    let _ = state.service_rev();
+                                                    format_args!("{}", state.fleet_counts().healthy)
+                                                },
+                                                capacity: 6,
+                                                font: FontToken::Mono,
+                                                font_size: 10,
+                                                paragraph: LABEL_START,
+                                                text_color: ColorToken::OnSurfaceVariant
+                                            )
+                                        }
+                                        Row (gap: 4, align: AlignItems::Center) {
+                                            View (
+                                                frame: 6,
+                                                border_radius: 3,
+                                                bg_color: ColorToken::Tertiary
+                                            )
+                                            Text (
+                                                text: ${
+                                                    let _ = state.service_rev();
+                                                    format_args!("{}", state.fleet_counts().alerts)
+                                                },
+                                                capacity: 6,
+                                                font: FontToken::Mono,
+                                                font_size: 10,
+                                                paragraph: LABEL_START,
+                                                text_color: ColorToken::OnSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                Text (
+                                    text: ${ format_args!("{}/{}", state.inner_ratio_pct(), 100 - state.inner_ratio_pct()) },
+                                    capacity: 8,
+                                    id: "wb_inner_ratio_readout",
+                                    font: FontToken::Mono,
+                                    font_size: 10,
+                                    paragraph: LABEL_END,
+                                    text_color: ColorToken::OnSurfaceVariant
+                                )
                             }
                         }
                         Divider (color: ColorToken::Outline)
@@ -1360,7 +1361,7 @@ pub(super) fn workbench_view(
                                         )
                                         Text (
                                             ${
-                                                let _ = state.inspector_rev();
+                                                let _ = state.note_count();
                                                 state.last_note_preview()
                                             },
                                             grow: Fixed::ONE,

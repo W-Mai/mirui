@@ -222,13 +222,64 @@ fn table_multi_select_batch_actions_and_context_menu_popover_work() {
         app.world.get::<Table>(table).expect("table").items.len(),
         SERVICE_COUNT
     );
+    let table_rect_before = app.rect_of(table).expect("table rect");
 
-    // Multi-select two rows via Space / ArrowDown / Space.
+    // Clicking row 0 directly must toggle selection on row 0 without shifting the table vertically
+    // AND must update row 0's checkbox fill to Primary!
+    click_point(
+        &mut app,
+        table_rect_before.x + Fixed::from_int(24),
+        table_rect_before.y + Fixed::from_int(28 + 15),
+    );
+    app.try_step().unwrap();
+    assert_eq!(
+        app.rect_of(table),
+        Some(table_rect_before),
+        "Selecting rows must swap the Services header in place with 0px table layout shift"
+    );
+    assert!(
+        app.world
+            .get::<ListSelection>(table)
+            .expect("selection")
+            .is_selected(ListKey::Index(0)),
+        "Clicking row 0 must select row 0"
+    );
+    let row0_entity = app
+        .world
+        .get::<crate::ui::Children>(table)
+        .expect("table rows")
+        .0[0];
+    let row0_col0 = app
+        .world
+        .get::<crate::ui::Children>(row0_entity)
+        .expect("row0 cols")
+        .0[0];
+    let row0_checkbox = app
+        .world
+        .get::<crate::ui::Children>(row0_col0)
+        .expect("col0 children")
+        .0[0];
+    assert_eq!(
+        app.world
+            .get::<crate::ui::Style>(row0_checkbox)
+            .expect("checkbox style")
+            .bg_color,
+        Some(crate::ui::theme::ThemedColor::Token(
+            crate::ui::theme::ColorToken::Primary
+        )),
+        "Selected row 0 checkbox must immediately switch to Primary fill"
+    );
+
+    // Move to row 1 and press Space -> 2 selected, still 0px table shift.
     assert!(focus_entity(&mut app.world, table));
-    press_key(&mut app, PhysicalKey::Space, KeyModifiers::default());
     press_key(&mut app, PhysicalKey::ArrowDown, KeyModifiers::default());
     press_key(&mut app, PhysicalKey::Space, KeyModifiers::default());
     app.try_step().unwrap();
+    assert_eq!(
+        app.rect_of(table),
+        Some(table_rect_before),
+        "Multi-selection must keep 0px table layout shift"
+    );
 
     assert_eq!(
         app.world

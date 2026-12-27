@@ -343,7 +343,9 @@ fn apply_leaf_intrinsic(
 
 pub(crate) use switch_render::declaration as view_declaration;
 pub fn view() -> crate::ui::View {
-    switch_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+    switch_render::view()
+        .with_setup(crate::anim::property::PropertyAnimationPool::install_field_driver)
+        .with_leaf_intrinsic(apply_leaf_intrinsic, true)
 }
 
 #[cfg(test)]
