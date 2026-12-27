@@ -206,6 +206,9 @@ pub fn run_suite(
         if !spec.tier_gate.is_enabled_in_build() {
             continue;
         }
+        if config.band_height.is_some() && !spec.tier_gate.supports_banded() {
+            continue;
+        }
         let ext = if spec.id == "diag_memory_wall" {
             external_mem_wall.take()
         } else {

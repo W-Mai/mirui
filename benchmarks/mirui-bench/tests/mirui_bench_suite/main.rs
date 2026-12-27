@@ -306,8 +306,18 @@ fn banded_suite_matches_full_framebuffer_golden_hashes_zero_lsb() {
 
         let full = run_suite(full_cfg, false, None, Some(&ACCEL), |_| {});
         let band = run_suite(band_cfg, false, None, Some(&ACCEL), |_| {});
-        assert_eq!(full.reports.len(), band.reports.len());
-        for (f, b) in full.reports.iter().zip(band.reports.iter()) {
+        let full_banded_compatible: Vec<_> = full
+            .reports
+            .iter()
+            .filter(|r| {
+                mirui_bench::find_spec(r.id)
+                    .expect("known spec")
+                    .tier_gate
+                    .supports_banded()
+            })
+            .collect();
+        assert_eq!(full_banded_compatible.len(), band.reports.len());
+        for (f, b) in full_banded_compatible.iter().zip(band.reports.iter()) {
             assert_eq!(f.id, b.id);
             assert_eq!(
                 f.fb_hash, b.fb_hash,

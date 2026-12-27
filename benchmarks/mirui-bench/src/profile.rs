@@ -248,6 +248,13 @@ impl BenchTierGate {
             Self::Mirvm => cfg!(feature = "mirvm"),
         }
     }
+
+    /// Whether this workload can execute on a strip-by-strip `BandSurface`
+    /// without requiring full-framebuffer readback (`BackgroundBlur`).
+    #[inline]
+    pub const fn supports_banded(self) -> bool {
+        !matches!(self, Self::Effects | Self::EffectsAndProjective)
+    }
 }
 
 /// Static descriptor for one benchmark in the standard suite.
