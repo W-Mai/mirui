@@ -26,4 +26,6 @@ pub use frame_timing::{
 pub use time::{DeltaTimeMs, FixedTimestep, MonoClock};
 #[cfg(feature = "std")]
 pub use world::EntityComponentInfo;
+#[cfg(feature = "diagnostics")]
+pub use world::StorageStats;
 pub use world::{ComponentKey, DynComponentId, DynDespawnHook, World};

@@ -91,6 +91,20 @@ impl<M: Model> ListState<M> {
         }
     }
 
+    /// Bytes retained by the node and order vectors at current capacity.
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::core::model) fn capacity_bytes(&self) -> usize {
+        self.nodes.borrow().capacity() * core::mem::size_of::<NodeSlot<M>>()
+            + self.order.borrow().capacity() * core::mem::size_of::<usize>()
+    }
+
+    /// Bytes occupied by the current node and order vectors.
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::core::model) fn live_bytes(&self) -> usize {
+        self.nodes.borrow().len() * core::mem::size_of::<NodeSlot<M>>()
+            + self.order.borrow().len() * core::mem::size_of::<usize>()
+    }
+
     fn accepts(&self, value: &ModelList<M>) -> bool {
         self.nodes.borrow().len() >= value.capacity()
             && value.entries.iter().all(|entry| {
@@ -198,6 +212,19 @@ impl<M: Model> ListState<M> {
 /// Prepared child storage for a model list.
 #[doc(hidden)]
 pub struct ListChildren<M: Model>(pub(in crate::core::model) Rc<ListState<M>>);
+
+#[cfg(feature = "diagnostics")]
+impl<M: Model> ListChildren<M> {
+    /// Bytes retained by the binding state at current capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        self.0.capacity_bytes()
+    }
+
+    /// Bytes occupied by the binding state.
+    pub fn live_bytes(&self) -> usize {
+        self.0.live_bytes()
+    }
+}
 
 impl<M: Model> ModelChildren<ModelList<M>> for ListChildren<M> {
     fn register<R: Model, P: ModelPath<R, Target = ModelList<M>>>(

@@ -64,6 +64,19 @@ impl<K: Ord + 'static, M: Model> ModelMap<K, M> {
     pub fn capacity(&self) -> usize {
         self.members.capacity()
     }
+
+    /// Bytes retained by the key vector and the member list at current capacity.
+    #[cfg(feature = "diagnostics")]
+    pub fn capacity_bytes(&self) -> usize {
+        self.keys.capacity() * core::mem::size_of::<KeyEntry<K>>() + self.members.capacity_bytes()
+    }
+
+    /// Bytes occupied by the current key vector and member list.
+    #[cfg(feature = "diagnostics")]
+    pub fn live_bytes(&self) -> usize {
+        self.keys.len() * core::mem::size_of::<KeyEntry<K>>() + self.members.live_bytes()
+    }
+
     pub fn limit(&self) -> Option<usize> {
         self.members.limit()
     }

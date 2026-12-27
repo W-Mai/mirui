@@ -120,22 +120,47 @@ impl<'a> VisibilityLookup<'a> {
         }
         false
     }
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.hidden.is_none()
+            && self.branch.is_none()
+            && self.follow_bounds.is_none()
+            && self.popover_hidden.is_none()
+    }
 }
 
 /// Whether `entity` or any of its ancestors is hidden, so nothing of it is
 /// drawn or hit.
 pub fn is_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
     let vis = VisibilityLookup::new(world);
-    if vis.hidden.is_none()
-        && vis.branch.is_none()
-        && vis.follow_bounds.is_none()
-        && vis.popover_hidden.is_none()
-    {
+    if vis.is_empty() {
         return false;
     }
     let parents = world.storage::<Parent>();
     loop {
         if vis.is_effectively_hidden(entity) {
+            return true;
+        }
+        let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {
+            return false;
+        };
+        entity = parent.0;
+    }
+}
+
+/// `is_hidden_in_tree` with pre-hoisted storage handles (one `VisibilityLookup`
+/// + Parent sparse set for a whole walk instead of per-node `world.storage`
+/// hash probes). Semantics identical to `is_hidden_in_tree`.
+pub(crate) fn is_hidden_in_tree_with(
+    lookup: &VisibilityLookup,
+    parents: Option<&crate::ecs::SparseSet<Parent>>,
+    mut entity: Entity,
+) -> bool {
+    if lookup.is_empty() {
+        return false;
+    }
+    loop {
+        if lookup.is_effectively_hidden(entity) {
             return true;
         }
         let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {

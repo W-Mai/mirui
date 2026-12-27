@@ -71,6 +71,30 @@ fn selection_does_not_remove_an_independent_hidden_gate() {
 }
 
 #[test]
+fn popover_only_hidden_lookup_is_not_empty() {
+    use crate::ui::widgets::popover::{Popover, PopoverState, install_runtime};
+
+    let mut world = World::new();
+    let parent = world.spawn_empty();
+    let child = world.spawn_empty();
+    world.insert(child, Parent(parent));
+    install_runtime(&mut world);
+    // Default PopoverState has no resolved placement, i.e. hidden. No
+    // Hidden / branch / FollowBounds components exist in this world.
+    world.insert(parent, Popover::at_entity(child));
+    world.insert(parent, PopoverState::default());
+
+    let vis = VisibilityLookup::new(&world);
+    assert!(!vis.is_empty());
+    assert!(is_hidden_in_tree_with(
+        &vis,
+        world.storage::<Parent>(),
+        child
+    ));
+    assert!(is_hidden_in_tree(&world, child));
+}
+
+#[test]
 fn hiding_invalidates_painted_descendants_outside_the_root_rect() {
     let mut world = World::new();
     let parent = world.spawn_empty();

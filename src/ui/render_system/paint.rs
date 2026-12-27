@@ -188,14 +188,50 @@ fn skip_subtree(
     preparation: Option<&PreparedPaint>,
     plan: Option<&output_plan::TexturePlan>,
 ) {
+    #[cfg(feature = "perf")]
+    let probe_before = *index;
     if tree.get(node_idx).is_none_or(SnapshotNode::is_leaf) {
         *index += 1;
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_add_render_skipped_nodes(
+            (*index).saturating_sub(probe_before) as u32
+        );
         return;
     }
     *index = preparation
         .and_then(|prepared| prepared.subtree_end(*index))
         .or_else(|| plan.and_then(|plan| plan.subtree_end(*index)))
         .unwrap_or_else(|| *index + count_nodes(tree, node_idx));
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_add_render_skipped_nodes((*index).saturating_sub(probe_before) as u32);
+}
+
+/// Read-only component storages resolved once per draw walk, replacing
+/// per-node `World::get`/`World::storage` hash probes in the draw tree walk.
+struct DrawStorages<'a> {
+    vis: ui::branch::VisibilityLookup<'a>,
+    parents: Option<&'a crate::ecs::SparseSet<ui::Parent>>,
+    styles: Option<&'a crate::ecs::SparseSet<Style>>,
+    scrolls: Option<&'a crate::ecs::SparseSet<crate::input::event::scroll::ScrollOffset>>,
+    fallbacks: Option<&'a crate::ecs::SparseSet<crate::ui::offscreen::CompositeFallback>>,
+    texts: Option<&'a crate::ecs::SparseSet<crate::ui::widgets::Text>>,
+    text_paths: Option<&'a crate::ecs::SparseSet<crate::text::TextPath>>,
+    opacities: Option<&'a crate::ecs::SparseSet<ui::NodeOpacity>>,
+}
+
+impl<'a> DrawStorages<'a> {
+    fn new(world: &'a World) -> Self {
+        Self {
+            vis: ui::branch::VisibilityLookup::new(world),
+            parents: world.storage::<ui::Parent>(),
+            styles: world.storage::<Style>(),
+            scrolls: world.storage::<crate::input::event::scroll::ScrollOffset>(),
+            fallbacks: world.storage::<crate::ui::offscreen::CompositeFallback>(),
+            texts: world.storage::<crate::ui::widgets::Text>(),
+            text_paths: world.storage::<crate::text::TextPath>(),
+            opacities: world.storage::<ui::NodeOpacity>(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -308,14 +344,17 @@ struct StaticTypography {
 }
 
 impl StaticTypography {
-    fn from_inherited(world: &World, entity: Entity, style: &Style) -> Self {
+    fn from_inherited_with(
+        parents: Option<&crate::ecs::SparseSet<ui::Parent>>,
+        styles: Option<&crate::ecs::SparseSet<Style>>,
+        entity: Entity,
+        style: &Style,
+    ) -> Self {
         let mut font_stack_owner = style.font_stack.as_ref().map(|_| entity);
         let mut font_size = style.font_size;
         let mut text_color = style.text_color;
         if font_stack_owner.is_none() || font_size == ui::FontSize::Inherit || text_color.is_none()
         {
-            let parents = world.storage::<ui::Parent>();
-            let styles = world.storage::<Style>();
             let mut cur = entity;
             while let Some(parent) = parents.and_then(|p| p.get(cur)).map(|p| p.0) {
                 cur = parent;
@@ -584,6 +623,7 @@ struct WalkContext<'a> {
     output_plan: Option<&'a output_plan::TexturePlan>,
     requests: &'a PaintRequestScope,
     preparation: Option<&'a PreparedPaint>,
+    storages: &'a DrawStorages<'a>,
 }
 
 struct WalkRoot<'a> {
@@ -626,20 +666,29 @@ fn draw_tree_offset(
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
     scratch: &mut PaintWalkScratch,
+    storages: &DrawStorages,
 ) -> Result<(), RenderError> {
     if tree.is_empty() {
         return Ok(());
     }
     if let Some(&entity) = entities.get(*idx)
-        && ui::branch::is_hidden_in_tree(world, entity)
+        && ui::branch::is_hidden_in_tree_with(&storages.vis, storages.parents, entity)
     {
         skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(());
     }
     let parent_typography = entities.get(*idx).and_then(|entity| {
-        let parent = world.get::<ui::Parent>(*entity)?.0;
-        let style = world.get::<Style>(parent)?;
-        Some(StaticTypography::from_inherited(world, parent, style))
+        let parent = storages
+            .parents
+            .and_then(|parents| parents.get(*entity))
+            .map(|parent| parent.0)?;
+        let style = storages.styles.and_then(|styles| styles.get(parent))?;
+        Some(StaticTypography::from_inherited_with(
+            storages.parents,
+            storages.styles,
+            parent,
+            style,
+        ))
     });
     let walk = WalkContext {
         tree,
@@ -649,6 +698,7 @@ fn draw_tree_offset(
         output_plan,
         requests,
         preparation,
+        storages,
     };
     let root = WalkRoot {
         clip,
@@ -692,6 +742,8 @@ fn draw_visible_tree_offset(
 
     loop {
         if let Some(cur_idx) = current.take() {
+            #[cfg(feature = "perf")]
+            crate::core::perf::probe_render_node_entry();
             let (p_clip, p_off_x, p_off_y, p_opacity) = match scratch.frames.last() {
                 None => (
                     *root.clip,
@@ -733,7 +785,13 @@ fn draw_visible_tree_offset(
                 }
             }
 
-            let visibility = prepared_paint::visibility(world, entity, *idx, preparation);
+            let visibility = prepared_paint::visibility_with(
+                world,
+                entity,
+                *idx,
+                preparation,
+                &walk.storages.vis,
+            );
             if visibility == prepared_paint::PaintVisibility::Hidden {
                 skip_subtree(tree, cur_idx, idx, preparation, output_plan);
                 continue;
@@ -1000,6 +1058,7 @@ fn enter_node_content(
     let entities = walk.entities;
     let output_plan = walk.output_plan;
     let preparation = walk.preparation;
+    let storages = walk.storages;
 
     let quad = if tf_3d.is_identity()
         && !matches!(
@@ -1023,11 +1082,11 @@ fn enter_node_content(
         preparation,
     );
     let visible = rects_intersect(&cull_rect, clip);
-    let style = world.get::<Style>(entity);
+    let style = storages.styles.and_then(|styles| styles.get(entity));
     let scroll = if node.is_leaf() {
         None
     } else {
-        world.get::<crate::input::event::scroll::ScrollOffset>(entity)
+        storages.scrolls.and_then(|scrolls| scrolls.get(entity))
     };
     let clips_children =
         !node.is_leaf() && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
@@ -1049,8 +1108,13 @@ fn enter_node_content(
     }
 
     let offscreen = prepared_paint::offscreen(world, entity, *idx, preparation);
-    let mut local_opacity = world.get::<ui::NodeOpacity>(entity).map_or(255, |o| o.0);
-    if let Some(fallback) = world.get::<crate::ui::offscreen::CompositeFallback>(entity)
+    let mut local_opacity = storages
+        .opacities
+        .and_then(|opacities| opacities.get(entity))
+        .map_or(255, |o| o.0);
+    if let Some(fallback) = storages
+        .fallbacks
+        .and_then(|fallbacks| fallbacks.get(entity))
         && !output_plan.is_some_and(|plan| plan.ready(entity) && plan.ready(fallback.required))
     {
         local_opacity = fallback.opacity;
@@ -1113,8 +1177,10 @@ fn enter_node_content(
                 );
             if !occluded_by_child {
                 let state = prepared_paint::state(world, entity, node_pos, preparation);
-                let text_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
-                    && world.get::<crate::text::TextPath>(entity).is_none()
+                let text_clip = if storages.texts.is_some_and(|texts| texts.contains(entity))
+                    && !storages
+                        .text_paths
+                        .is_some_and(|paths| paths.contains(entity))
                 {
                     Some(compute_text_view_clip(
                         node,
@@ -1630,6 +1696,8 @@ fn render_views<'frame>(
             continue;
         }
         let reusable = preparation.is_some() && view.measurement_reusable();
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_render_view_paint();
         view.paint(world, entity, ctx);
         if reusable
             && !view.measurement_reusable()
@@ -1865,6 +1933,7 @@ pub(super) fn draw_output_subtree(
             } else {
                 clip
             };
+            let storages = DrawStorages::new(world);
 
             let mut scratch = PaintWalkScratch::new();
             draw_children(
@@ -1893,6 +1962,7 @@ pub(super) fn draw_output_subtree(
                         requests,
                         None,
                         &mut scratch,
+                        &storages,
                     )
                 },
             )?;
@@ -2087,6 +2157,7 @@ fn render_full_with(
     };
     let prepared = output_plan::prepare(world, layout_tree, entities, renderer)?;
 
+    let storages = DrawStorages::new(world);
     let mut idx = 0;
     let env = FramePaintEnv::capture(world);
     let mut scratch = PaintWalkScratch::new();
@@ -2109,6 +2180,7 @@ fn render_full_with(
         &requests,
         None,
         &mut scratch,
+        &storages,
     )?;
     ui::outputs::relations::OutputRelations::acknowledge_world(world, entities);
     requests.commit();
@@ -2769,7 +2841,10 @@ fn draw_prepared_region(
     output_plan: Option<&output_plan::TexturePlan>,
     paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_render_region();
     {
+        let storages = DrawStorages::new(world);
         #[cfg(feature = "perf")]
         crate::trace_span!("render.draw_tree");
         let mut idx = 0;
@@ -2791,6 +2866,7 @@ fn draw_prepared_region(
             requests,
             preparation,
             paint_scratch,
+            &storages,
         )?;
     }
     Ok(())

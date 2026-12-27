@@ -435,11 +435,23 @@ fn visibility_refreshes_with_the_batch_and_preserves_follow_clipping() {
                 assert!(!hidden(&app.world, target, 0, Some(&prepared)));
                 assert!(!hidden(&app.world, follower, 1, Some(&prepared)));
                 assert_eq!(
-                    visibility(&app.world, target, 0, Some(&prepared)),
+                    visibility_with(
+                        &app.world,
+                        target,
+                        0,
+                        Some(&prepared),
+                        &crate::ui::branch::VisibilityLookup::new(&app.world),
+                    ),
                     PaintVisibility::Unclipped
                 );
                 assert_eq!(
-                    visibility(&app.world, follower, 1, Some(&prepared)),
+                    visibility_with(
+                        &app.world,
+                        follower,
+                        1,
+                        Some(&prepared),
+                        &crate::ui::branch::VisibilityLookup::new(&app.world),
+                    ),
                     PaintVisibility::Clipped
                 );
             }
@@ -452,25 +464,49 @@ fn visibility_refreshes_with_the_batch_and_preserves_follow_clipping() {
         Some(PaintVisibility::Clipped)
     );
     assert_eq!(
-        visibility(&app.world, follower, 1, None),
+        visibility_with(
+            &app.world,
+            follower,
+            1,
+            None,
+            &crate::ui::branch::VisibilityLookup::new(&app.world),
+        ),
         PaintVisibility::Hidden
     );
     prepared.clear();
     assert_eq!(prepared.cached_visibility(1), None);
     assert_eq!(
-        visibility(&app.world, follower, 1, Some(&prepared)),
+        visibility_with(
+            &app.world,
+            follower,
+            1,
+            Some(&prepared),
+            &crate::ui::branch::VisibilityLookup::new(&app.world),
+        ),
         PaintVisibility::Hidden
     );
     app.world.remove::<crate::ui::Hidden>(follower);
     prepared.clear();
     assert_eq!(
-        visibility(&app.world, follower, 1, Some(&prepared)),
+        visibility_with(
+            &app.world,
+            follower,
+            1,
+            Some(&prepared),
+            &crate::ui::branch::VisibilityLookup::new(&app.world),
+        ),
         PaintVisibility::Clipped
     );
     app.world.remove::<FollowBounds>(follower);
     prepared.clear();
     assert_eq!(
-        visibility(&app.world, follower, 1, Some(&prepared)),
+        visibility_with(
+            &app.world,
+            follower,
+            1,
+            Some(&prepared),
+            &crate::ui::branch::VisibilityLookup::new(&app.world),
+        ),
         PaintVisibility::Unclipped
     );
     app.world.insert(
@@ -479,7 +515,13 @@ fn visibility_refreshes_with_the_batch_and_preserves_follow_clipping() {
     );
     prepared.clear();
     assert_eq!(
-        visibility(&app.world, follower, 1, Some(&prepared)),
+        visibility_with(
+            &app.world,
+            follower,
+            1,
+            Some(&prepared),
+            &crate::ui::branch::VisibilityLookup::new(&app.world),
+        ),
         PaintVisibility::Hidden
     );
 }

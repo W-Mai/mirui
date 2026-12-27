@@ -8,6 +8,8 @@ pub use config::{
 mod frame;
 pub(crate) mod frame_rate;
 pub use frame_rate::FpsLimit;
+#[cfg(feature = "diagnostics")]
+pub mod diagnostics;
 pub mod lifecycle;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub(crate) mod mobile_host;
@@ -17,6 +19,8 @@ pub mod plugins;
 pub mod power;
 mod runner;
 mod timing;
+#[cfg(feature = "diagnostics")]
+pub use diagnostics::DiagnosticsSnapshot;
 
 pub use power::{KeepAwake, PowerLevel, PowerLevelSignal, PowerPolicy};
 
@@ -347,6 +351,15 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn add_resource<T: 'static>(&mut self, value: T) -> &mut Self {
         self.world.insert_resource(value);
         self
+    }
+
+    /// Release retained ECS component-storage capacity (explicit opt-in).
+    ///
+    /// Delegates to [`World::shrink_all_storages`]. Intended to be called
+    /// once at idle after the initial compose; mirui never shrinks storages
+    /// automatically on despawn or page changes.
+    pub fn shrink_storages(&mut self) {
+        self.world.shrink_all_storages();
     }
 
     /// Prepare an independent Model. Call `finish()` to register it and obtain its shared handle; dropping the builder performs no registration or IO.

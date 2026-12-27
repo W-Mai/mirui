@@ -1055,3 +1055,111 @@ fn dynamic_query_dependencies_track_changes_without_allocating_and_survive_relea
     assert_eq!(seen, 1);
     world.drain_query_dependency_changes(|_, _, _| panic!("already drained"));
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn shrink_all_storages_reduces_retained_capacity_and_preserves_live_components() {
+    let mut world = World::new();
+    let mut kept = Vec::new();
+    let mut removed = Vec::new();
+    for i in 0..64u32 {
+        let entity = world.spawn_empty();
+        world.insert(entity, i);
+        world.insert(entity, i as u16);
+        world.insert(entity, [i as u8; 16]);
+        if i < 3 {
+            kept.push(entity);
+        } else {
+            removed.push(entity);
+        }
+    }
+    for &entity in &removed[..16] {
+        assert!(world.despawn(entity));
+    }
+    for &entity in &removed[16..] {
+        world.remove::<u32>(entity);
+        world.remove::<u16>(entity);
+        world.remove::<[u8; 16]>(entity);
+    }
+    let before = world.total_storage_capacity_bytes();
+    assert!(before > 0);
+
+    world.shrink_all_storages();
+
+    let after = world.total_storage_capacity_bytes();
+    assert!(after < before, "retained {after} is not below {before}");
+    for (i, &entity) in kept.iter().enumerate() {
+        let i = i as u32;
+        assert_eq!(world.get::<u32>(entity), Some(&i));
+        assert_eq!(world.get::<u16>(entity), Some(&(i as u16)));
+        assert_eq!(world.get::<[u8; 16]>(entity), Some(&[i as u8; 16]));
+    }
+    assert!(!world.is_alive(removed[0]));
+    assert!(!world.has::<u32>(removed[20]));
+
+    world.shrink_all_storages();
+    assert_eq!(world.total_storage_capacity_bytes(), after);
+
+    world.insert(removed[20], 999u32);
+    assert_eq!(world.get::<u32>(removed[20]), Some(&999));
+    let fresh = world.spawn_empty();
+    world.insert(fresh, 7u32);
+    assert_eq!(world.get::<u32>(fresh), Some(&7));
+    assert_eq!(world.remove::<u32>(kept[0]), Some(0));
+    assert!(!world.has::<u32>(kept[0]));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn shrink_storage_shrinks_one_type_and_allows_reinsert() {
+    let capacity_of = |world: &World, type_id: TypeId| {
+        world
+            .storage_snapshot()
+            .iter()
+            .find(|stats| stats.type_id == type_id)
+            .map(|stats| stats.capacity_bytes)
+    };
+    let mut world = World::new();
+    let mut kept = Vec::new();
+    let mut removed = Vec::new();
+    for i in 0..48u64 {
+        let entity = world.spawn_empty();
+        world.insert(entity, i * 10);
+        world.insert(entity, i as u32);
+        if i < 2 {
+            kept.push(entity);
+        } else {
+            removed.push(entity);
+        }
+    }
+    for &entity in &removed {
+        world.remove::<u64>(entity);
+    }
+    let u64_before = capacity_of(&world, TypeId::of::<u64>());
+    let u32_before = capacity_of(&world, TypeId::of::<u32>());
+
+    world.shrink_storage::<u64>();
+
+    let u64_after = capacity_of(&world, TypeId::of::<u64>());
+    assert!(
+        u64_after < u64_before,
+        "u64 retained {u64_after:?} is not below {u64_before:?}"
+    );
+    assert_eq!(
+        capacity_of(&world, TypeId::of::<u32>()),
+        u32_before,
+        "unrelated storage is untouched"
+    );
+    for (i, &entity) in kept.iter().enumerate() {
+        assert_eq!(world.get::<u64>(entity), Some(&(i as u64 * 10)));
+    }
+
+    world.insert(removed[0], 12345u64);
+    assert_eq!(world.get::<u64>(removed[0]), Some(&12345));
+    assert_eq!(world.remove::<u64>(removed[0]), Some(12345));
+
+    let storages_before = world.storage_snapshot().len();
+    world.shrink_storage::<u8>();
+    assert_eq!(world.storage_snapshot().len(), storages_before);
+    assert_eq!(capacity_of(&world, TypeId::of::<u8>()), None);
+}

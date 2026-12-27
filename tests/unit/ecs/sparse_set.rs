@@ -146,3 +146,99 @@ fn value_cells_preserve_replace_remove_and_storage_drop() {
     drop(removed);
     assert_eq!(drops.get(), 3, "removed value keeps ordinary ownership");
 }
+
+#[test]
+fn shrink_to_fit_trims_trailing_sparse_and_preserves_live_entries() {
+    let mut set = SparseSet::<[u32; 4]>::new();
+    for id in 0..64u32 {
+        let generation = if id == 3 { 5 } else { 0 };
+        set.insert(Entity { id, generation }, [id, id, id, id]);
+    }
+    for id in 0..64u32 {
+        if id != 1 && id != 3 {
+            let generation = if id == 3 { 5 } else { 0 };
+            set.remove(Entity { id, generation });
+        }
+    }
+    assert_eq!(set.len(), 2);
+    let before = (
+        set.sparse.capacity(),
+        set.dense.capacity(),
+        set.data.capacity(),
+    );
+    #[cfg(feature = "diagnostics")]
+    let before_bytes = set.capacity_bytes();
+
+    set.shrink_to_fit();
+
+    assert_eq!(
+        set.sparse.len(),
+        4,
+        "trailing None slots past id 3 are trimmed"
+    );
+    assert!(set.sparse.capacity() < before.0);
+    assert!(set.dense.capacity() < before.1);
+    assert!(set.data.capacity() < before.2);
+    #[cfg(feature = "diagnostics")]
+    assert!(set.capacity_bytes() < before_bytes);
+    assert_eq!(set.len(), 2);
+    assert_eq!(
+        set.get(Entity {
+            id: 1,
+            generation: 0
+        }),
+        Some(&[1, 1, 1, 1])
+    );
+    assert_eq!(
+        set.get(Entity {
+            id: 3,
+            generation: 5
+        }),
+        Some(&[3, 3, 3, 3])
+    );
+    assert_eq!(
+        set.get(Entity {
+            id: 3,
+            generation: 0
+        }),
+        None,
+        "stale generation stays absent"
+    );
+    assert!(!set.contains(Entity {
+        id: 63,
+        generation: 0
+    }));
+
+    let after_first = (
+        set.sparse.capacity(),
+        set.dense.capacity(),
+        set.data.capacity(),
+    );
+    set.shrink_to_fit();
+    assert_eq!(
+        (
+            set.sparse.capacity(),
+            set.dense.capacity(),
+            set.data.capacity()
+        ),
+        after_first,
+        "repeated shrink is idempotent"
+    );
+
+    let high = Entity {
+        id: 63,
+        generation: 0,
+    };
+    set.insert(high, [63, 63, 63, 63]);
+    assert_eq!(set.get(high), Some(&[63, 63, 63, 63]));
+    assert_eq!(set.remove(high), Some([63, 63, 63, 63]));
+    assert_eq!(set.get(high), None);
+
+    let live = Entity {
+        id: 3,
+        generation: 5,
+    };
+    assert_eq!(set.remove(live), Some([3, 3, 3, 3]));
+    set.insert(live, [30, 30, 30, 30]);
+    assert_eq!(set.get(live), Some(&[30, 30, 30, 30]));
+}

@@ -170,6 +170,21 @@ impl<T> SparseSet<T> {
         }
     }
 
+    /// Bytes retained by this set's three Vecs at current capacity
+    /// (sparse index + dense entity list + payload data).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.sparse.capacity() * core::mem::size_of::<Option<DenseIndex>>()
+            + self.dense.capacity() * core::mem::size_of::<Entity>()
+            + self.data.capacity() * core::mem::size_of::<T>()
+    }
+
+    /// Live payload bytes (one `T` per stored entry).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn live_bytes(&self) -> usize {
+        self.data.len() * core::mem::size_of::<T>()
+    }
+
     /// Prepare a single insertion without publishing a sparse entry. Large
     /// payloads grow by half to keep the old and new buffers in RAM together.
     pub(crate) fn try_reserve_insert(
@@ -282,6 +297,22 @@ impl<T> SparseSet<T> {
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
         self.dense.is_empty()
+    }
+
+    /// Release retained capacity beyond the live entries.
+    ///
+    /// Explicit opt-in only: trimming trailing `None` sparse slots keeps
+    /// every live id at its existing sparse index (holes below the highest
+    /// live id remain), and shrinking each backing `Vec` preserves all live
+    /// entities, generations, and values. Removed high ids can be inserted
+    /// again afterwards; `sparse` simply regrows. Idempotent.
+    pub fn shrink_to_fit(&mut self) {
+        while matches!(self.sparse.last(), Some(None)) {
+            self.sparse.pop();
+        }
+        self.sparse.shrink_to_fit();
+        self.dense.shrink_to_fit();
+        self.data.shrink_to_fit();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (Entity, &T)> {
