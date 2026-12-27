@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
       </Teleport>
 
       <div class="reader-sheet">
+        <div class="reader-frame" aria-hidden="true"></div>
         <header ref="toolbar" class="reader-bar">
           <button
             class="show-index"

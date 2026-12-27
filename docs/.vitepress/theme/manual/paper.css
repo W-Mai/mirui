@@ -46,6 +46,9 @@
   --cover-rule: #9cb8f348;
   --code-paper: #14171c;
 }
+html:has(.manual-paper) {
+  overscroll-behavior-y: none;
+}
 body:has(.manual-paper) {
   background: var(--table);
 }

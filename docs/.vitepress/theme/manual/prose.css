@@ -16,9 +16,25 @@
 .manual-reader .vp-doc :is(h1, h2, h3, h4) {
   scroll-margin-top: 8px;
 }
-.manual-reader .vp-doc :is(h1, h2, h3) a.header-anchor {
+/* Keep the permalink in the margin, clear of the binding even on large titles. */
+.manual-reader .vp-doc a.header-anchor {
+  left: auto;
+  right: 100%;
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 1lh;
+  width: min(var(--inner), 22px);
   color: var(--manual-accent);
   font-weight: 550;
+  letter-spacing: normal;
+}
+.manual-reader .vp-doc a.header-anchor::before {
+  font-size: clamp(13px, 1.15vw, 18px);
+}
+.manual-reader .vp-doc h1 .header-anchor {
+  top: var(--title-top, 0px);
 }
 .manual-reader .vp-doc > div > p,
 .manual-reader .vp-doc > div > ul,
@@ -41,19 +57,29 @@
   color: var(--ink);
   font-weight: 690;
   letter-spacing: -0.028em;
-  padding: 24px 0 0;
+  --section-gap: 24px;
+  padding: 0;
   margin: 41px 0 15px;
   border-top: 1px solid var(--edge);
   position: relative;
 }
-.manual-reader .vp-doc > div > h2:before {
+/* VitePress adds a heading's padding to fragment destinations. Keep the
+   separator inside the heading so clicks and direct links align alike. */
+.manual-reader .vp-doc > div > h2::before {
   content: '';
-  position: absolute;
+  display: block;
+  position: relative;
   top: -1px;
-  left: 0;
   width: 35px;
-  height: 3px;
-  background: var(--manual-blue);
+  height: var(--section-gap);
+  border-top: 3px solid var(--manual-blue);
+}
+.manual-reader .vp-doc > div > h2 .header-anchor {
+  top: 0;
+  height: calc(var(--section-gap) + 1lh);
+}
+.manual-reader .vp-doc > div > h2 .header-anchor::before {
+  margin-top: var(--section-gap);
 }
 .manual-reader .vp-doc > div > h3 {
   font-size: calc(19 * var(--unit));
@@ -287,6 +313,9 @@
     radial-gradient(circle, #77839959 0.7px, transparent 0.95px) center / 13px 13px,
     var(--soft);
 }
+.manual-reader .lesson-code-body {
+  overscroll-behavior-y: auto;
+}
 .manual-reader .lesson-workspace .code-rows {
   font: 450 calc(12.5 * var(--unit))/1.8 var(--mono);
 }
@@ -351,7 +380,8 @@
 @media (max-width: 1160px) {
   .manual-reader:not(.wide, .focused, .unpinned) .vp-doc > div > h1 {
     margin-top: 0;
-    padding-top: 30px;
+    --title-top: 30px;
+    padding-top: var(--title-top);
     min-height: 80px;
     padding-right: 109px;
     margin-bottom: 16px;
@@ -362,7 +392,7 @@
   .manual-reader:not(.wide, .focused, .unpinned) .vp-doc > div > h1 {
     min-height: 65px;
     font-size: clamp(26px, 5.7vw, 33px);
-    padding-top: 22px;
+    --title-top: 22px;
     padding-right: 79px;
     margin-bottom: 14px;
   }
