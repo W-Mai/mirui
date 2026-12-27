@@ -6,13 +6,8 @@ fn main() {
     use mirui::surface::{Surface, SurfaceSizeError};
     use std::time::{Duration, Instant};
 
-    #[cfg(any(feature = "wgpu", feature = "sdl-gpu"))]
     let surface = gallery::ActiveSurface::new("Mirui size control probe", 640, 480).unwrap();
-    #[cfg(all(feature = "sdl", not(any(feature = "wgpu", feature = "sdl-gpu"))))]
-    let surface = gallery::ActiveSurface::new("Mirui size control probe", 640, 480);
-    let mut app = mirui::gallery::demos::nearby::app_builder(surface)
-        .renderer(gallery::ActiveFactory::new())
-        .build();
+    let mut app = mirui::gallery::demos::nearby::app_builder(surface).build();
     let surface = &mut app.backend;
 
     let control = surface

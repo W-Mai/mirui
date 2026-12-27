@@ -1,11 +1,13 @@
 //! Regression coverage for the time-plumbing spec:
 //! `mirui::info!` timestamps must be non-zero and monotonic on std,
-//! even without any clock plugin installed. Mock installation must
-//! override the read source, and Drop must restore the real clock.
+//! even without any clock plugin installed. Instance-local
+//! `MonoClock::manual` advances deterministic simulation time without
+//! perturbing the process wall clock used by logging and profiling.
 
 use mirui::core::log::sinks::RingBufferSink;
 use mirui::core::log::{Level, clear_sinks, install_sink, set_max_level};
-use mirui::core::time::{clock_now_ns, is_clock_installed, mock};
+use mirui::core::time::{clock_now_ns, is_clock_installed};
+use mirui::ecs::MonoClock;
 
 #[test]
 fn std_auto_anchors_first_log_and_stays_monotonic() {
@@ -41,28 +43,23 @@ fn std_auto_anchors_first_log_and_stays_monotonic() {
 }
 
 #[test]
-fn mock_install_routes_clock_reads_through_mock_buffer() {
+fn manual_simulation_clock_is_isolated_from_wall_clock() {
     let _serial = crate::GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _guard = mock::install();
-    mock::set_ns(42_000);
-    assert_eq!(clock_now_ns(), 42_000);
-    mock::advance_ms(10);
-    assert_eq!(clock_now_ns(), 42_000 + 10_000_000);
-}
+    let wall_before = clock_now_ns();
+    let mut sim = MonoClock::manual(42_000);
+    assert!(sim.is_manual());
+    assert_eq!(sim.now_ns(), 42_000);
+    assert_eq!(sim.advance_ms(10), 42_000 + 10_000_000);
+    sim.set_ns(1);
+    assert_eq!(sim.now_ns(), 1);
 
-#[test]
-fn mock_drop_restores_real_clock_source() {
-    let _serial = crate::GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let baseline = clock_now_ns();
-    {
-        let _guard = mock::install();
-        mock::set_ns(1);
-        assert_eq!(clock_now_ns(), 1);
-    }
-    let after = clock_now_ns();
+    let wall_after = clock_now_ns();
     assert!(
-        after >= baseline,
-        "real clock non-monotonic across mock lifetime: baseline={baseline} after={after}"
+        wall_after >= wall_before,
+        "wall clock regressed across manual clock operations: before={wall_before} after={wall_after}"
     );
-    assert_ne!(after, 1, "mock leaked past its guard");
+    assert_ne!(
+        wall_after, 1,
+        "manual simulation clock must not override core::time::clock_now_ns"
+    );
 }
