@@ -12,6 +12,13 @@
     <link data-trunk rel="css" href="../../../gallery/web/site-chrome.css">
     <link data-trunk rel="css" href="../../../gallery/web/device-frame.css">
     <script>
+      // Trunk exposes the bindings before the Wasm instance is ready.
+      // Listen before either module runs, including on a warm cache.
+      const tutorialReady = new Promise(resolve => {
+        window.addEventListener("TrunkApplicationStarted", () => resolve(window.wasmBindings.Tutorial), { once: true });
+        window.addEventListener("TrunkApplicationStartupFailed", () => resolve(null), { once: true });
+      });
+
       (function () {
         try {
           var stored = localStorage.getItem("mirui-theme");
@@ -105,7 +112,7 @@
   <body>
     <header class="play-bar">
       <div class="play-title">
-        <a id="back-link" class="play-back" href="../learn/">← <span id="back-text">Tutorial</span></a>
+        <a id="back-link" class="play-back" href="../en/learn/">← <span id="back-text">Tutorial</span></a>
         <span id="chapter-label" class="play-chapter">Chapter 7</span>
       </div>
       <div class="play-actions">
@@ -152,8 +159,8 @@
         handle.setLocale?.(zh);
         const slug = slugs[chapter - 1] || "web";
         document.getElementById("back-link").href = recipe
-          ? (zh ? "../zh/learn/recipes.html" : "../learn/recipes.html")
-          : (zh ? "../zh/learn/" : "../learn/") + slug + ".html";
+          ? (zh ? "../zh/learn/recipes.html" : "../en/learn/recipes.html")
+          : (zh ? "../zh/learn/" : "../en/learn/") + slug + ".html";
         document.getElementById("back-text").textContent = recipe ? (zh ? "返回常用写法" : "Back to patterns") : (zh ? "返回章节" : "Back to lesson");
         document.getElementById("chapter-label").textContent = recipe
           ? (zh ? `常用写法 · ${recipe}` : `Pattern · ${recipe}`)
@@ -186,19 +193,22 @@
       mediaDark.addEventListener("change", syncChrome);
       window.addEventListener("storage", syncChrome);
 
-      function start() {
+      function start(Tutorial) {
+        if (!Tutorial) {
+          frame.textContent = isZh() ? "预览加载失败，请刷新重试。" : "Preview unavailable. Reload to try again.";
+          return;
+        }
         const reduced = matchMedia("(prefers-reduced-motion: reduce)");
         const canvas = document.getElementById("tutorial");
         app = recipe
-          ? window.wasmBindings.Tutorial.from_recipe(canvas, recipe, reduced.matches, isDark())
-          : new window.wasmBindings.Tutorial(canvas, chapter, reduced.matches, isDark(), true);
+          ? Tutorial.from_recipe(canvas, recipe, reduced.matches, isDark())
+          : new Tutorial(canvas, chapter, reduced.matches, isDark(), true);
         const draw = () => {
           if (!app.tick()) requestAnimationFrame(draw);
         };
         requestAnimationFrame(draw);
       }
-      if (window.wasmBindings) start();
-      else window.addEventListener("TrunkApplicationStarted", start, { once: true });
+      tutorialReady.then(start);
     </script>
   </body>
 </html>
