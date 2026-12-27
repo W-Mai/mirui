@@ -2115,7 +2115,7 @@ fn band_surface_fail_closed_for_background_blur_and_snapshot() {
 struct ClipBalanceTarget {
     descriptor: mirui::render::TargetDescriptor,
     #[cfg(feature = "sync")]
-    storage: Option<mirui::render::TargetStorage>,
+    storage: Option<mirui::render::target::TargetStorage>,
 }
 
 impl mirui::render::BackendTarget for ClipBalanceTarget {
@@ -2126,7 +2126,10 @@ impl mirui::render::BackendTarget for ClipBalanceTarget {
         self.descriptor.layout.required_bytes()
     }
     #[cfg(feature = "sync")]
-    fn retain_storage(&mut self, storage: mirui::render::TargetStorage) -> Result<(), RenderError> {
+    fn retain_storage(
+        &mut self,
+        storage: mirui::render::target::TargetStorage,
+    ) -> Result<(), RenderError> {
         if self.storage.is_some() {
             return Err(RenderError::InvalidScope);
         }
