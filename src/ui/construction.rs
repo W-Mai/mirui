@@ -399,6 +399,7 @@ impl<C: crate::ecs::Component, V: crate::anim::Animatable> AnimatedFieldProperty
                     field.change,
                 );
             } else {
+                crate::anim::PropertyAnimationPool::install_field_driver(world);
                 crate::anim::write_field(world, entity, project, value, field.change);
             }
         })

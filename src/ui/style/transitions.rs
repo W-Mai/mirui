@@ -182,6 +182,7 @@ pub fn install_field_transition(
             },
         );
     }
+    crate::anim::PropertyAnimationPool::install_field_driver(world);
 }
 
 pub(super) type Presences = Cow<'static, [(PresencePhase, Presence)]>;

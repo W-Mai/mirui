@@ -618,6 +618,10 @@ pub struct PropertyAnimationPool {
 }
 
 impl PropertyAnimationPool {
+    pub(crate) fn install_field_driver(world: &mut World) {
+        Self::get_or_insert(world).field = Some(&FIELD_ANIM_DRIVER);
+    }
+
     pub(crate) fn install_style_driver(world: &mut World) {
         Self::get_or_insert(world).style = Some(&STYLE_ANIM_DRIVER);
     }

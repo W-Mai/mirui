@@ -111,6 +111,7 @@ impl<
     type Events = B;
 
     fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
+        crate::anim::PropertyAnimationPool::install_field_driver(world);
         crate::ui::view::insert_component(world, entity, self.switch);
 
         ((self.style, self.properties), self.bindings)

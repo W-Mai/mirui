@@ -2355,19 +2355,21 @@ pub fn render_preview_variant_rgba(
         _ => inherited,
     };
 
-    let mut builder = App::builder(FramebufSurface::headless(w, h))
+    let builder = App::builder(FramebufSurface::headless(w, h))
         .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024));
     let limits = &mirx::reader::PayloadLimits::HOST;
-    if let Ok(base_font) = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits) {
-        let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
-        fonts.add_static(FontToken::Heading, base_font.clone());
-        fonts.add_static(FontToken::Mono, base_font);
-        if let Ok(fb) = Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
-            fonts.add_static(FontToken::FALLBACK, fb);
-        }
-        builder = builder.fonts(fonts);
-    }
-    let mut app = builder.build();
+    let mut app =
+        if let Ok(base_font) = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits) {
+            let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
+            fonts.add_static(FontToken::Heading, base_font.clone());
+            fonts.add_static(FontToken::Mono, base_font);
+            if let Ok(fb) = Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
+                fonts.add_static(FontToken::FALLBACK, fb);
+            }
+            builder.fonts(fonts).build()
+        } else {
+            builder.build()
+        };
     app.with_theme(theme);
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
