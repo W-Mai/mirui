@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
-import { handbook } from '../.vitepress/lib/handbook.mjs';
+import { handbook, sidebarEntries } from '../.vitepress/lib/handbook.mjs';
 import { wireProjection } from '../.vitepress/theme/manual/turn-geometry.js';
 
 for (const locale of ['en', 'zh']) {
@@ -24,6 +24,30 @@ for (const locale of ['en', 'zh']) {
     }
   });
 }
+
+test('folding a directory keeps its own page and the order of every descendant', () => {
+  for (const { pages } of handbook(false)) {
+    const paths = [];
+    const directories = pages.filter((page) => page.path.endsWith('/'));
+    function visit(entries, parents) {
+      for (const entry of entries) {
+        paths.push(entry.path);
+        expect(entry.depth).toBe(parents.length);
+        expect(parents).toEqual(
+          directories
+            .map((page) => page.path)
+            .filter((path) => entry.path !== path && entry.path.startsWith(path)),
+        );
+        if (entry.path.endsWith('/')) {
+          expect(entry.children.length).toBeGreaterThan(0);
+          visit(entry.children, [...parents, entry.path]);
+        }
+      }
+    }
+    visit(sidebarEntries(pages), []);
+    expect(paths).toEqual(pages.map((page) => page.path));
+  }
+});
 
 test('each chapter has a printed reverse and an illustration for its article outline', async () => {
   const art = await readdir(new URL('../.vitepress/theme/manual/art/', import.meta.url));

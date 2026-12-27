@@ -118,6 +118,9 @@ function update({ detail }) {
   font-weight: 540;
   white-space: nowrap;
   border-bottom: 2px solid transparent;
+  transition:
+    color var(--feedback),
+    border-color var(--feedback);
 }
 .selector button[aria-pressed='true'] {
   color: var(--manual-accent);
@@ -143,6 +146,9 @@ function update({ detail }) {
   height: 7px;
   background: var(--manual-red);
   border-radius: 50%;
+  transition:
+    border-radius var(--feedback),
+    box-shadow var(--feedback);
   box-shadow:
     0 0 0 3px #ef412719,
     0 0 8px #ff66355a;

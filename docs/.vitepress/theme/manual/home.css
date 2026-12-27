@@ -160,6 +160,9 @@ button:hover {
 .section-head button {
   min-height: 38px;
 }
+.section-head button svg {
+  transition: transform var(--fold);
+}
 .section-head button[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }
@@ -190,7 +193,7 @@ button:hover {
   font: 600 14px var(--mono);
   min-width: 23px;
 }
-.topic > a:not([hidden]) {
+.topic a {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -200,10 +203,11 @@ button:hover {
   font-size: 14px;
   color: var(--mut);
 }
-.topic > a[hidden] {
-  display: none;
+.topic .nav-fold[inert] a {
+  visibility: hidden;
+  transition: visibility 0s var(--manual-duration);
 }
-.topic > a:hover,
+.topic a:hover,
 .section-head :is(a, button):hover {
   color: var(--manual-accent);
 }
@@ -212,6 +216,9 @@ button:hover {
   height: 15px;
   opacity: 0.46;
   flex: none;
+  transition:
+    opacity var(--feedback),
+    transform var(--manual-motion);
 }
 .topic a:hover svg {
   opacity: 1;
@@ -316,6 +323,13 @@ button:hover {
   object-fit: contain;
   background: var(--paper);
   clip-path: inset(0 calc(100% - var(--split)) 0 0);
+}
+/* Only the endpoint buttons animate. Pointer and keyboard input track the slider directly. */
+.compare.sliding img + img {
+  transition: clip-path var(--manual-motion);
+}
+.compare.sliding .handle {
+  transition: left var(--manual-motion);
 }
 .compare input {
   margin: 0;
@@ -475,7 +489,7 @@ button:hover {
   .topic h3 {
     margin-bottom: 5px;
   }
-  .topic > a:not([hidden]) {
+  .topic a {
     padding-block: 10px;
   }
   #lessons {

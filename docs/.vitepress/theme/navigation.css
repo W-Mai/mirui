@@ -45,7 +45,26 @@
   background: currentColor;
 }
 .manual-tools { display: flex; align-items: center; gap: 4px; position: relative; }
-.manual-tools .motion-toggle[aria-pressed="false"] { opacity: .55; }
+.manual-tools .theme-toggle { display: grid; place-items: center; }
+.VPNav .manual-tools .theme-toggle span {
+  display: block;
+  grid-area: 1 / 1;
+  transition: transform var(--manual-motion), opacity var(--manual-motion);
+}
+html:not(.dark) .theme-toggle .dark-only, .dark .theme-toggle .light-only {
+  opacity: 0;
+  transform: rotate(-60deg) scale(.55);
+}
+.motion-toggle svg { overflow: hidden; }
+.motion-toggle .wave { transform-origin: center; transition: scale var(--manual-motion); }
+.motion-toggle[aria-pressed="true"] svg { color: var(--nav-accent); }
+.motion-toggle[aria-pressed="false"] .wave { opacity: .55; scale: 1 .56; }
+@media (prefers-reduced-motion: no-preference) {
+  .motion-toggle[aria-pressed="true"]:is(:hover, :focus-visible) .wave {
+    animation: manual-wave 540ms cubic-bezier(.3, 0, .25, 1);
+  }
+}
+@keyframes manual-wave { to { translate: -16px 0; } }
 .manual-version-picker { position: relative; }
 .manual-current-version {
   padding: 4px 8px;
@@ -108,6 +127,15 @@
 }
 
 .site-motion-off { --manual-duration: 0s !important; }
+/* A duration change alone leaves running transitions on their original timeline.
+   Stop reading controls immediately, without freezing live examples. */
+.site-motion-off :is(.manual-tools *, .chapter-nav *, .reader-bar *, .page-outline *,
+  .reading-column > footer *, .terminal-example *, .manual-drawer, .manual-home .reference *,
+  .manual-home .comparison *),
+.site-motion-off .manual-drawer::backdrop {
+  transition: none !important;
+  animation: none !important;
+}
 .site-motion-off :is(.VPNavScreen, .VPNavScreen .container, .site-cta, .device-grip, .frame-dimensions) { transition: none; }
 @media (max-width: 767px) {
   #app .VPNavBar { --reading-gutter: 16px; }

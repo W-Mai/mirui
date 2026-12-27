@@ -51,6 +51,7 @@ const toast = ref('');
 const copied = ref(false);
 const drawer = ref('');
 const panel = ref();
+const closing = ref(false);
 let timer;
 
 function save(key, value) {
@@ -88,7 +89,19 @@ async function show(kind) {
   panel.value?.showModal();
 }
 
+// Dismissing the drawer returns it to its own edge. Links and search close
+// immediately so the router never measures the next page with scrolling locked.
+async function dismiss() {
+  if (closing.value || !panel.value?.open) return;
+  closing.value = true;
+  await nextTick();
+  const slide = panel.value?.getAnimations().find((item) => item.transitionProperty === 'translate');
+  if (slide) await slide.finished.catch(() => {});
+  if (closing.value) close();
+}
+
 function close() {
+  closing.value = false;
   panel.value?.close();
   drawer.value = '';
 }
@@ -180,12 +193,12 @@ onBeforeUnmount(() => {
       <dialog
         ref="panel"
         class="manual-drawer"
-        :class="drawer"
+        :class="[drawer, { closing }]"
         :aria-label="
           drawer === 'index' ? (zh ? '文档目录' : 'Manual index') : zh ? '本页目录' : 'On this page'
         "
-        @close="drawer = ''"
-        @click.self="close"
+        @cancel.prevent="dismiss"
+        @click.self="dismiss"
       ></dialog>
 
       <Teleport :to="panel || 'body'" :disabled="drawer !== 'index'">
@@ -197,6 +210,7 @@ onBeforeUnmount(() => {
           :zh="zh"
           :drawer="drawer === 'index'"
           @close="close"
+          @dismiss="dismiss"
         />
       </Teleport>
 
@@ -256,25 +270,27 @@ onBeforeUnmount(() => {
               >
                 Aa
               </button>
-              <div v-if="fontOpen" class="size-popup">
-                <button
-                  :aria-label="zh ? '缩小' : 'Decrease'"
-                  :disabled="size === 14"
-                  @click="setSize(size - 1)"
-                >
-                  −
-                </button>
-                <button :aria-label="zh ? '重置字号' : 'Reset size'" @click="setSize(16)">
-                  {{ size }} px
-                </button>
-                <button
-                  :aria-label="zh ? '放大' : 'Increase'"
-                  :disabled="size === 21"
-                  @click="setSize(size + 1)"
-                >
-                  +
-                </button>
-              </div>
+              <Transition name="reader-float" :css="pageMotion">
+                <div v-show="fontOpen" :inert="!fontOpen" class="size-popup">
+                  <button
+                    :aria-label="zh ? '缩小' : 'Decrease'"
+                    :disabled="size === 14"
+                    @click="setSize(size - 1)"
+                  >
+                    −
+                  </button>
+                  <button :aria-label="zh ? '重置字号' : 'Reset size'" @click="setSize(16)">
+                    {{ size }} px
+                  </button>
+                  <button
+                    :aria-label="zh ? '放大' : 'Increase'"
+                    :disabled="size === 21"
+                    @click="setSize(size + 1)"
+                  >
+                    +
+                  </button>
+                </div>
+              </Transition>
             </div>
             <button
               :title="zh ? '复制链接' : 'Copy link'"
@@ -290,7 +306,7 @@ onBeforeUnmount(() => {
                 fill="none"
                 aria-hidden="true"
               >
-                <path v-if="copied" d="m4 12 5 5L20 6" />
+                <path v-if="copied" class="copy-tick" pathLength="1" d="m4 12 5 5L20 6" />
                 <path
                   v-else
                   d="M10 13a5 5 0 0 0 7 .5l4-4a5 5 0 0 0-7-7L11.7 5M14 11a5 5 0 0 0-7-.5l-4 4a5 5 0 0 0 7 7l2.3-2.5"
@@ -316,7 +332,9 @@ onBeforeUnmount(() => {
                 <path v-else d="M7 3H3v4m10-4h4v4M3 13v4h4m6 0h4v-4" />
               </svg>
             </button>
-            <span v-if="toast && !fontOpen" class="reader-toast" role="status">{{ toast }}</span>
+            <Transition name="reader-float" :css="pageMotion">
+              <span v-if="toast && !fontOpen" class="reader-toast" role="status">{{ toast }}</span>
+            </Transition>
           </div>
         </header>
 
@@ -365,6 +383,7 @@ onBeforeUnmount(() => {
                 :pinned="pinned"
                 :drawer="drawer === 'outline'"
                 @close="close"
+                @dismiss="dismiss"
                 @pin="togglePin"
                 @top="top"
               />

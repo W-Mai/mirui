@@ -21,6 +21,13 @@ const lessons = computed(() =>
 const guide = (path) => withBase((zh.value ? '/zh/' : '/en/') + path);
 const expanded = ref(false);
 const split = ref(48);
+const sliding = ref(false);
+
+function compareTo(value) {
+  sliding.value = true;
+  split.value = value;
+}
+
 const gallery = useGallery();
 const previews = computed(() => '/demo-previews/' + (isDark.value ? 'dark' : 'light') + '/');
 const missingImage = ref(false);
@@ -111,16 +118,19 @@ const featured = [
             <span>{{ twoDigits(chapter.number) }}</span
             >{{ chapter.title }}
           </h3>
-          <a
-            v-for="(page, index) in chapter.pages"
-            :key="page.path"
-            :hidden="!expanded && index >= 3"
-            :href="withBase(page.href)"
-          >
+          <a v-for="page in chapter.pages.slice(0, 3)" :key="page.path" :href="withBase(page.href)">
             <span>{{ expanded ? page.title : page.short }}</span>
             <code v-if="expanded">{{ page.code }}</code
             ><ArrowIcon v-else />
           </a>
+          <div class="nav-fold" :inert="!expanded || undefined">
+            <div class="nav-clip">
+              <a v-for="page in chapter.pages.slice(3)" :key="page.path" :href="withBase(page.href)">
+                <span>{{ page.title }}</span>
+                <code>{{ page.code }}</code>
+              </a>
+            </div>
+          </div>
         </div>
       </div>
       <div class="features">
@@ -162,11 +172,11 @@ const featured = [
         </div>
         <div v-if="compare" class="comparison">
           <div class="controls">
-            <button @click="split = 100">GUI</button>
+            <button @click="compareTo(100)">GUI</button>
             <span>Ops Workbench</span>
-            <button @click="split = 0">TUI</button>
+            <button @click="compareTo(0)">TUI</button>
           </div>
-          <div class="compare" :style="{ '--split': split + '%' }">
+          <div class="compare" :class="{ sliding }" :style="{ '--split': split + '%' }">
             <img
               :src="previews + 'tui_ops.webp'"
               loading="lazy"
@@ -182,6 +192,7 @@ const featured = [
             <div class="handle" aria-hidden="true"><span>↔</span></div>
             <input
               v-model.number="split"
+              @input="sliding = false"
               :aria-label="zh ? '显示图形界面的比例' : 'GUI percentage'"
               type="range"
               min="0"

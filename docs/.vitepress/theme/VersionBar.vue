@@ -105,13 +105,17 @@ async function navigate(version, language) {
     <button class="site-action language-toggle" type="button" :disabled="pending"
       :aria-label="chinese ? 'Switch to English' : '切换到中文'" :title="chinese ? 'Switch to English' : '切换到中文'"
       @click="navigate(currentVersion, chinese ? 'en' : 'zh')">{{ chinese ? 'EN' : '中' }}</button>
-    <button class="site-action" type="button" :title="chinese ? '切换明暗主题' : 'Toggle color theme'"
+    <button class="site-action theme-toggle" type="button" :title="chinese ? '切换明暗主题' : 'Toggle color theme'"
       :aria-label="chinese ? '切换明暗主题' : 'Toggle color theme'" @click="isDark = !isDark">
       <span class="vpi-sun dark-only" aria-hidden="true"></span><span class="vpi-moon light-only" aria-hidden="true"></span>
     </button>
     <button class="site-action motion-toggle" type="button" :aria-pressed="mounted ? pageMotion : undefined"
       :title="chinese ? '页面动效' : 'Page motion'" :aria-label="chinese ? '页面动效' : 'Page motion'" @click="togglePageMotion">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.5 8 Q4 2 7 8 T14.5 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path class="wave" d="M0 8 Q4 -1 8 8 T16 8 T24 8 T32 8" stroke="currentColor" stroke-width="1.7"
+          stroke-linecap="round" vector-effect="non-scaling-stroke" />
+        <path v-if="mounted && !pageMotion" d="M2 2L14 14" stroke="var(--logo-see)" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
     </button>
     <span v-if="error" class="manual-nav-error" role="status">{{ chinese ? '此版本暂不可用' : 'This version is unavailable' }}</span>
   </div>

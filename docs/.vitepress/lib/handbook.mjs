@@ -208,6 +208,22 @@ const sections = [
 
 export const twoDigits = (n) => String(n).padStart(2, '0');
 
+// The handbook is in reading order, with each directory immediately before its descendants.
+export function sidebarEntries(pages) {
+  const root = { path: '', children: [] };
+  const ancestors = [root];
+  for (const page of pages) {
+    while (!page.path.startsWith(ancestors.at(-1).path)) ancestors.pop();
+    const entry = { ...page, depth: ancestors.length - 1 };
+    ancestors.at(-1).children.push(entry);
+    if (page.path.endsWith('/')) {
+      entry.children = [];
+      ancestors.push(entry);
+    }
+  }
+  return root.children;
+}
+
 export function handbook(zh) {
   const local = (pair) => pair[zh ? 1 : 0];
   const prefix = zh ? '/zh/' : '/en/';

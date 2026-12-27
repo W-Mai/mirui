@@ -10,7 +10,7 @@ const props = defineProps({
   drawer: Boolean,
   pinned: Boolean,
 });
-const emit = defineEmits(['close', 'top', 'pin']);
+const emit = defineEmits(['close', 'dismiss', 'top', 'pin']);
 const list = ref();
 
 async function follow() {
@@ -57,12 +57,12 @@ onMounted(follow);
         v-if="drawer"
         class="dismiss"
         :aria-label="zh ? '关闭本页目录' : 'Close outline'"
-        @click="emit('close')"
+        @click="emit('dismiss')"
       >
         ×
       </button>
     </div>
-    <div class="meter"><i :style="{ width: progress + '%' }"></i></div>
+    <div class="meter"><i :style="{ transform: 'scaleX(' + progress / 100 + ')' }"></i></div>
     <div ref="list" class="outline-list">
       <a
         v-for="(item, i) in headings"

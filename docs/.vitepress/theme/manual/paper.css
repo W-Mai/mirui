@@ -53,11 +53,39 @@ body:has(.manual-paper) {
   background: var(--table);
 }
 .manual-paper {
+  --feedback: calc(var(--manual-duration) * 0.5) ease;
+  --fold: var(--manual-duration) cubic-bezier(0.32, 0.64, 0.22, 1);
   --font: var(--vp-font-family-base);
   --mono: var(--vp-font-family-mono);
   color: var(--ink);
   background: var(--bg);
   font: 400 15px/1.65 var(--font);
+}
+
+/* Each level clips one continuous list, including wrapped titles and open subdirectories. */
+.nav-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+}
+.nav-fold[inert] {
+  grid-template-rows: 0fr;
+}
+.nav-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.nav-fold[inert] > .nav-clip {
+  opacity: 0;
+  translate: 0 -5px;
+}
+:is(.chapter-list.interactive, .manual-home .topics) .nav-fold {
+  transition: grid-template-rows var(--fold);
+}
+:is(.chapter-list.interactive, .manual-home .topics) .nav-clip {
+  transition:
+    opacity var(--feedback),
+    translate var(--fold);
 }
 
 .manual-book .cover,
