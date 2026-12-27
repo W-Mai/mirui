@@ -146,7 +146,7 @@ ui! {
 
 - **共享文档与分屏编辑**：`CodeEditor::new()` / `CodeEditor::from_text(...)` 持有本地 `IndexedTextBuffer` 与有界撤销/重做历史（`HistoryLimits::EDITOR_DEFAULT`）；`CodeEditor::with_document(doc)` / `CodeEditor (document: doc.clone(), ...)` 绑定共享 `TextDocument` 模型，可在 `SplitPane` 分屏中以各自独立的滚动偏移、多光标与换行模式同步编辑同一份源码。
 - **配置项（`CodeEditorConfig`）**：软换行（`CodeWrap::{None, Viewport, Column}`）、左侧固定边栏（`GutterConfig`，含 `LineNumberMode::{None, Absolute, Relative, Hybrid}`、诊断图标与 `GutterMark` 差异条）、`IndentStyle`、`TabSize`、`EditorInputMode::{Standard, ReadOnly, Custom}`、当前行高亮、括号匹配、缩进引导线与可选列标尺 `ruler_column`。
-- **语法高亮、诊断、多光标与搜索**：内置 8 种零依赖 `SyntaxLanguage` 词法器（`Plain`、`Rust`、`CLike`、`Python`、`Json`、`Toml`、`Markdown`、`Diff`）配 64 行 `LexState` 检查点，支持自定义 `SyntaxHighlighter`、跟随主题的 `SyntaxTheme`、`CodeDiagnostic`（`DiagnosticSeverity`）波浪线、多光标 `SelectionSet`、`SearchQuery`，以及通过 `commands.code_editor(target, CodeEditorCommand::...)` 派发的零 `World` 语义命令。
+- **语法高亮、诊断、多光标与搜索**：内置 8 种零依赖 `SyntaxLanguage` 词法器（`Plain`、`Rust`、`CLike`、`Python`、`Json`、`Toml`、`Markdown`、`Diff`）配 64 行 `LexState` 检查点，支持自定义 `SyntaxHighlighter`、跟随主题的 `SyntaxTheme`、`CodeDiagnostic`（`DiagnosticSeverity`）波浪线、多光标 `SelectionSet`、`SearchQuery`，以及通过 `commands.code_editor(target, CodeEditorCommand::...)` 派发的强类型语义命令。
 
 完整配置、语法接口、命令与示例请参阅 [内置代码编辑器](text-editing.md#code-editor)。
 

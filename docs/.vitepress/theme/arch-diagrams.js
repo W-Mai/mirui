@@ -374,7 +374,7 @@ export const SPECS = {
             en: 'Touch IC pulls INT low or rotary encoder steps. ISR pushes raw sample into a lock-free SPSC ring buffer and wakes the UI thread (`sev` / RTOS semaphore).',
             zh: '触摸芯片拉低 INT 引脚或表冠旋转触发中断。ISR 将采样推入无锁 SPSC 环形队列，并唤醒 UI 主线程（`sev` 或释放 RTOS 信号量）。',
             code: 'IRQ_RING.push_from_isr(RawIrqEvent::RotaryStep(1)); cortex_m::asm::sev();',
-            metric: 'ISR never touches App or World directly',
+            metric: 'ISR only pushes events to the ring buffer',
           },
           {
             from: 1,
@@ -1308,7 +1308,7 @@ export const SPECS = {
             en: '`#[model]` holds application domain state with fine-grained `#[observe]` tracking; `#[component]` stores per-widget ECS data attached to entities; `Resource` stores app-wide services.',
             zh: '`#[model]` 承载带 `#[observe]` 细粒度追踪的业务状态；`#[component]` 存储挂载在单个控件实体上的 ECS 组件数据；`Resource` 存放全局服务。',
             code: 'let model = app.add_model(Counter::default()).finish();',
-            metric: 'Zero World exposure in user code',
+            metric: 'Typed model!, component! & res! handles',
           },
           {
             box: 1,

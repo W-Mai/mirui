@@ -9,7 +9,7 @@ import TerminalExample from '../.vitepress/theme/manual/TerminalExample.vue';
 <details>
 <summary>后端接口与支持的控件</summary>
 
-`mirui` 将终端作为一等 [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) 后端实现。应用作者照常使用高层 `ui!`、`#[model]`、`#[system]`、`Canvas`、`TextInput`、`CodeEditor`、`Scroll` + `Scrollbar`、`Table`、`SplitPane`、`Popover`、`TreeProjection`、`Spinner`、`Divider`、`TabBar`、`HelpBar` 与 `AppLayer::Top` 模态层编写界面——无需直接操作 `World` 或手拼 ANSI 转义序列。
+`mirui` 将终端作为一等 [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) 后端实现。应用作者照常使用 `ui!`、`#[model]`、`#[system]`、`Canvas`、`TextInput`、`CodeEditor`、`Scroll` + `Scrollbar`、`Table`、`SplitPane`、`Popover`、`TreeProjection`、`Spinner`、`Divider`、`TabBar`、`HelpBar` 与 `AppLayer::Top` 模态层编写界面，由终端渲染器自动驱动字符网格与 ANSI 转义序列输出。
 
 </details>
 

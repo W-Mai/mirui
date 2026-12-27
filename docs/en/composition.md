@@ -80,7 +80,7 @@ ui! {
 | `#[timer]` | Run a callback on a time schedule | `model!`, `entity!`, and `commands!` declare callback access |
 | `#[animate]` | Apply a scalar motion to component state | `motion!`, `component!`, `model!`, `entity!`, and `commands!` declare frame access |
 | `AudioHandle` | Shared output controls when the `audio` feature is enabled | Host UI and demo controls read one output state and submit to one bounded bus |
-| `World` | Low-level entity, component, and resource access | Available for integration code; ordinary model methods and UI callbacks do not need it |
+| `World` | Low-level entity, component, and resource store | For backend and framework integration; application state and UI callbacks use `#[model]`, `query!`, and `commands!` |
 
 `#[model]` does not replace components: a model has application-level identity, while components attach behavior and model bindings to individual entities. `#[view]` does not replace composition: it declares a widget's behavior and optional paint callback, while `#[compose]` builds its surrounding widget tree. `Signal<T>` remains useful for a small independent value; a model does not need to wrap every signal.
 
@@ -281,7 +281,7 @@ app.with_style_sheet(sheet);
 
 ## Systems, queries, and timers (`#[system]`, `#[timer]`, `#[animate]`) {#systems-queries-and-timers}
 
-Systems declare model, resource, query, and deferred-command roles explicitly. The authored function does not receive `World`:
+Systems declare their model, resource, query, and deferred-command roles explicitly through typed parameters:
 
 ```rust,ignore
 #[system(order = Animation)]

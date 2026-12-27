@@ -2,7 +2,7 @@
 
 `TextEditing` 通过[剪贴板命令](clipboard.md)提供编辑器局部的文本选择、复制、带确认剪切以及选区感知粘贴能力。当多个编辑器共享同一份文档时，各编辑器各自保留独立的选区。
 
-`TextDocument` 负责存储 UTF-8 文本内容及其字节容量。`TextEditing` 将该文档绑定到单个编辑器的选区、焦点及输入处理流程上。`TextInput` 则负责绘制编辑器外观。自定义组件只需在同一实体上组合这几项能力，即可直接获得完整的编辑体验，而无需直接访问 `World` 或自行编写键盘处理逻辑。
+`TextDocument` 负责存储 UTF-8 文本内容及其字节容量。`TextEditing` 将该文档绑定到单个编辑器的选区、焦点及输入处理流程上。`TextInput` 则负责绘制编辑器外观。自定义组件只需在同一实体上组合这几项能力，即可直接复用完整的文本编辑与键盘交互逻辑。
 
 在编辑器内按下并拖拽会将选区锚点（anchor）固定在起始光标位置，并随指针移动扩展另一端点。松开指针或取消手势都会保留已选中的范围。若拖拽途中编辑器失去焦点，或其文本内容、选区被外部修改，拖拽选区会立即中止。除非节点上已显式指定触摸策略，否则编辑器默认挂载 `TouchAction::PanY`，从而将水平拖拽留给文本选区，同时把垂直拖拽交还给外层可滚动祖先容器。
 
@@ -44,7 +44,7 @@
 
 - **自动增高 `TextInput`**：`lines` 指定基础可见行数（`1` 为单行输入框，回车发出 `Submitted`；`> 1` 为自动折行多行区域）。设置 `max_rows`（如 `TextInput (lines: 1, max_rows: 4)`、`TextInput::new().with_auto_grow(1, 4)` 或 `TextInput::build().auto_grow(1, 4)`）后，输入框会随内容折行从 `lines` 自动增高至 `max_rows`，超出后再切换为纵向滚动。
 - **制表符控制（`TabKey` 与 `TabSize`）**：`TextEditing::with_tab_key(TabKey::Focus)`（默认）保留 `Tab` 键给焦点循环，而 `TabKey::Insert` 直接向文档插入 `'\t'`。`TextEditing::with_tab_size(TabSize::spaces(4))`（或 `TabSize::px(w)` / `TabSize::None`，亦可写在 `TextInput::build().tab_key(...).tab_size(...)` 上）在 GUI 与 1×1 TUI 网格下统一控制水平制表位宽度。
-- **光标组件与锚定（`TextInputCaret` 与 `caret_rect`）**：`TextInputCaret`（`rect`、`shape: CursorShape::{Bar, Block, Underline, Hidden}`、`blinking`、`ime_enabled`，提供 `.with_shape(...)`、`.with_blinking(...)`、`.with_ime(...)`）同时驱动操作系统输入法候选窗定位与终端 `DECSCUSR` 光标形态。内置编辑器更新 `rect` 时会保留作者指定的光标形状与闪烁开关。底层调用方可通过 `TextEditing::caret_rect(world, entity)`（或 `CodeEditor::caret_rect(&self)`）读取视口坐标系下的实时光标矩形；高层组合界面直接挂载 `[Popover::at_caret(id("editor"))]` 即可将自动补全或悬停卡片锚定在光标处，全程无需触碰 `World`。
+- **光标组件与锚定（`TextInputCaret` 与 `caret_rect`）**：`TextInputCaret`（`rect`、`shape: CursorShape::{Bar, Block, Underline, Hidden}`、`blinking`、`ime_enabled`，提供 `.with_shape(...)`、`.with_blinking(...)`、`.with_ime(...)`）同时驱动操作系统输入法候选窗定位与终端 `DECSCUSR` 光标形态。内置编辑器更新 `rect` 时会保留作者指定的光标形状与闪烁开关。底层调用方可通过 `TextEditing::caret_rect(world, entity)`（或 `CodeEditor::caret_rect(&self)`）读取视口坐标系下的实时光标矩形；高层组合界面直接挂载 `[Popover::at_caret(id("editor"))]` 即可将自动补全或悬停卡片锚定在光标处。
 
 ## 内置代码编辑器 (`CodeEditor`) {#code-editor}
 
@@ -58,7 +58,7 @@
 - **语法高亮（`SyntaxLanguage`、`SyntaxHighlighter`、`SyntaxTheme`）**：内置 **8 种零依赖词法高亮器**——`SyntaxLanguage::{Plain, Rust, CLike, Python, Json, Toml, Markdown, Diff}`——采用 **64 行 `LexState` 检查点**（10 万行仅约 12.5 KiB）配单行滚动游标，顺序绘制可视区零重复词法分析。实现 `SyntaxHighlighter`（`highlight_line`、可选 `on_edits`、`line_comment_prefix`）即可接入 `tree-sitter` 或 LSP 语义 Token；色彩通过跟随主题切换的 `SyntaxTheme`（`SyntaxTheme::themed()`、`.with_kind(HighlightKind, color, TextStyle)`）定制。
 - **诊断波浪线与边栏差异标记**：通过 `CodeDiagnostic`（`CodeDiagnostic::error` / `warning` / `info` / `hint`，对应 `DiagnosticSeverity::{Hint, Info, Warning, Error}`）绘制彩色波浪下划线与边栏符号，并在收到 `TextEditDelta` 时自动重映射范围；通过 `GutterMark::new(line, GutterMarkKind::{Added, Modified, Deleted})` 显示工作区行变更条。
 - **多光标与视口搜索**：`SelectionSet` 维护有序、互不重叠的 `EditorCursor` 集合（支持 `add`、`collapse_to_primary`、`normalize_merge`、字素/单词跳转与多光标同步编辑/复制/粘贴）；`SearchQuery`（`SearchQuery::new(pat).with_case_sensitive(bool).with_whole_word(bool)`）负责可视区匹配高亮与查找替换。
-- **零 `World` 语义命令与通知**：通过 `commands.code_editor(target, cmd)`（显式预算用 `CommandCapacity::code_editor(count)`）或 `editor.execute_command(cmd)` 派发 `CodeEditorCommand`（`Undo`、`Redo`、`MarkSaved`、`JumpToLine`、`RevealPrimaryCursor`、`Indent`、`Outdent`、`ToggleLineComment`、`DuplicateLines`、`MoveLinesUp`、`MoveLinesDown`、`AddCursorAbove`、`AddCursorBelow`、`SelectNextOccurrence`、`CollapseCursors`、`SelectAll`、`InsertText`、`SetWrap`、`SetInputMode`、`SetLineNumbers`、`SetSyntaxLanguage`、`SetSearch`、`FindNext`、`FindPrev`、`ReplaceCurrent`、`ReplaceAll`、`SetDiagnostics`、`SetGutterMarks`）。通过 `on CodeEditor::Changed`（`{ revision, line_count }`）与 `on CodeEditor::CursorMoved`（`{ line, column, cursors }`）响应文档与光标变化。
+- **强类型语义命令与通知**：通过 `commands.code_editor(target, cmd)`（显式预算用 `CommandCapacity::code_editor(count)`）或 `editor.execute_command(cmd)` 派发 `CodeEditorCommand`（`Undo`、`Redo`、`MarkSaved`、`JumpToLine`、`RevealPrimaryCursor`、`Indent`、`Outdent`、`ToggleLineComment`、`DuplicateLines`、`MoveLinesUp`、`MoveLinesDown`、`AddCursorAbove`、`AddCursorBelow`、`SelectNextOccurrence`、`CollapseCursors`、`SelectAll`、`InsertText`、`SetWrap`、`SetInputMode`、`SetLineNumbers`、`SetSyntaxLanguage`、`SetSearch`、`FindNext`、`FindPrev`、`ReplaceCurrent`、`ReplaceAll`、`SetDiagnostics`、`SetGutterMarks`）。通过 `on CodeEditor::Changed`（`{ revision, line_count }`）与 `on CodeEditor::CursorMoved`（`{ line, column, cursors }`）响应文档与光标变化。
 
 ```rust,ignore
 use mirui::prelude::*;

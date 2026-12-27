@@ -140,7 +140,7 @@ View() on SizeChanged(resized::callback(model.clone()))
 
 ## 应用级回调与事件容量预算 (`EventCapacity`) {#app-callbacks-and-event-capacity}
 
-`App::on_event(E::EVENT, callback)` 为应用生命周期通知或输入回退安装具名回调。回调工厂自动推导安装上下文，作者无需书写内部上下文类型或直接操作 `World`：
+`App::on_event(E::EVENT, callback)` 为应用生命周期通知或输入回退安装具名回调。回调工厂根据 `#[event]` 签名自动推导安装上下文：
 
 ```rust
 use mirui::prelude::*;
@@ -324,4 +324,4 @@ fn moved(
 }
 ```
 
-`moved::callback(game, step)` 无需暴露 `World` 或生成句柄类型即可描述回调。`event!(E)` 借用具体载荷，省略时由绑定处推断事件类型；`entity!()` 排除仅限 `App` 的绑定。通知回调返回 `()`，可消费路由另接受 `bool` 或 `BubbleControl`；具名工厂与内联 `on` 回调共享系统资源/查询降级与预备执行器。
+`moved::callback(game, step)` 直接以强类型参数角色绑定回调。`event!(E)` 借用具体载荷，省略时由绑定处推断事件类型；`entity!()` 排除仅限 `App` 的绑定。通知回调返回 `()`，可消费路由另接受 `bool` 或 `BubbleControl`；具名工厂与内联 `on` 回调共享系统资源/查询降级与预备执行器。

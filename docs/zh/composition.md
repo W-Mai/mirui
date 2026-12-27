@@ -80,7 +80,7 @@ ui! {
 | `#[timer]` | 按时间计划运行回调 | `model!`、`entity!` 与 `commands!` 声明回调所需的运行时访问 |
 | `#[animate]` | 将标量过渡运动（`Motion`）应用到组件字段 | `motion!`、`component!`、`model!`、`entity!` 与 `commands!` 声明逐帧访问 |
 | `AudioHandle` | 启用 `audio` 特性时的共享音频输出控制 | 宿主 UI 与演示控件读取同一输出状态并提交至同一个有界音频总线 |
-| `World` | 底层实体、组件与资源直接访问 | 供底层集成代码使用；日常模型方法与 UI 回调无需触碰 `World` |
+| `World` | 底层实体、组件与资源存储 | 供后端与框架底层集成使用；应用状态与 UI 回调使用 `#[model]`、`query!` 与 `commands!` |
 
 `#[model]` 并非用来替代 ECS 组件：模型拥有应用级业务身份，而组件将行为与模型绑定挂载到具体的控件实体上。`#[view]` 也并非用来替代 `#[compose]`：`#[view]` 声明一种控件的行为与可选绘制回调，而 `#[compose]` 负责拼装外围的控件树。`Signal<T>` 对于独立的轻量状态依然顺手，不必为了一个布尔值强行包装一层模型。
 
@@ -281,7 +281,7 @@ app.with_style_sheet(sheet);
 
 ## 系统、查询与定时器 (`#[system]`、`#[timer]`、`#[animate]`) {#systems-queries-and-timers}
 
-`#[system]` 函数通过参数角色显式声明所需的模型、资源、组件查询与延迟命令，无需接收裸 `World`：
+`#[system]` 函数通过强类型参数角色显式声明所需的模型、资源、组件查询与延迟命令：
 
 ```rust,ignore
 #[system(order = Animation)]

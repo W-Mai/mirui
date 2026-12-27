@@ -98,7 +98,7 @@ fn build_root() {
 - **`no_std` + `alloc` 核心** — 可运行在无 FPU 的裸机 MCU（如 ESP32-C3、STM32）上。
 - **全链路 Q24.8 定点数几何** — Flexbox 布局、绝对定位、命中测试、HiDPI 缩放与脏区局部刷新共用同一套整数几何体系。
 - **亚像素光栅化与排版** — 任意矢量 `Path` 扫描线覆盖率抗锯齿、3D 变换四边形 SDF / 2×2 超采样快路径，以及基于 [TextFlow](https://github.com/W-Mai/textflow) 的有界内存 Unicode / Bidi / 曲线路径排版。
-- **零 `World` 应用层 API** — 声明式 `ui!` DSL（由 [xrune](https://github.com/W-Mai/xrune) 驱动）、强类型 `#[model]` / `#[view]` 钩子与按 `SystemSlot` 有序调度的 ECS。
+- **声明式强类型应用层 API** — `ui!` DSL（由 [xrune](https://github.com/W-Mai/xrune) 驱动）、强类型 `#[model]` / `#[view]` / `#[system]` 角色与按 `SystemSlot` 有序调度的 ECS。
 - **同源双模动态 UI（`mircc` + `mirvm`）** — 同一份 Rust UI 源码既可静态编译进固件（AOT），也可编译为自包含 `.mirx` 字节码包，在 `#![no_std]` 零稳态分配沙箱虚拟机中原子热替换。
 
 ### 支持的后端
@@ -422,7 +422,7 @@ pub fn hud_preview(state: model!(Telemetry)) -> Entity {
 ```
 
 ```rust
-// 2. 宿主零 World 样板挂载 .mirx 动态模块：
+// 2. 宿主通过 ModuleResourcesPlugin 挂载 .mirx 动态模块：
 use mirvm::ModuleResourcesPlugin;
 
 app.add_plugin(
@@ -506,17 +506,20 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 ## 性能与帧诊断
 
 <p align="center">
-  <img src="docs/assets/readme-performance.svg" alt="ESP32-C3 160 MHz 无 FPU 实测性能图：三体控件+脏区刷新约 13 ms（约 77 FPS），Cover-flow 3D 四边形约 52 ms（约 19 FPS），配合按需启用的 Perfetto Span 追踪" width="1200" />
+  <img src="docs/assets/readme-performance.svg" alt="ESP32-S3 与 ESP32-C3 真机 mirui-bench 性能对比图：ESP32-S3 128x128 14.1 ms（70.8 FPS，评分 940），360x360 仅占 28.1 KiB SRAM 条带达 32.7 ms（30.6 FPS，评分 373），ESP32-C3 无 FPU 128x128 28.1 ms（35.6 FPS，评分 588），配合按需 Perfetto Span 追踪" width="1200" />
 </p>
 
-ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
+真机 [`mirui-bench`](benchmarks/mirui-bench) 标准实测（`RGB565Swapped`，精锐实战预设：`SwQuality::CRISP` + 1:1 多字号 `A4` 点阵 + `TextEngine::SIMPLE`，全部视觉项与宿主机参考帧逐像素 FNV-64 对齐）：
 
-| 示例 | 单帧均值 | FPS | 说明 |
-| --- | --- | --- | --- |
-| Three-body（控件 + 脏区刷新） | ~13 ms | ~77 | 关闭 `quad-aa`；局部脏区刷屏 |
-| Cover-flow（3D 四边形变换） | ~52 ms | ~19 | `default-features = false` |
+| 设备与档位 | 帧缓冲占用 | `mirui Score v1` *（基线）* | Orbit Cockpit 均耗（FPS） | 脏区 / 命中底噪（FPS） |
+| --- | --- | --- | --- | --- |
+| **ESP32-S3**（240 MHz + IRAM + PIE）— Compact `128×128` | `32 KiB` SRAM | **940** *（551）* | **14.1 ms**（`70.8 FPS`） | **3.3 ms**（`307 FPS`） |
+| **ESP32-S3**（240 MHz + IRAM + PIE）— Embedded `360×360` | `28.1 KiB` SRAM（`Band-40`） | **373** *（143）* | **32.7 ms**（`30.6 FPS`） | **3.3 ms**（`306 FPS`） |
+| **ESP32-C3**（RV32IMC 160 MHz，无 FPU）— Compact `128×128` | `32 KiB` SRAM | **588** *（388）* | **28.1 ms**（`35.6 FPS`） | **4.5 ms**（`224 FPS`） |
+| **ESP32-C3**（零 PSRAM）— Embedded `360×360` | `11.3 KiB` SRAM（`Band-16`） | **155** *（零 PSRAM）* | **114.6 ms**（`8.7 FPS`） | **4.6 ms**（`218 FPS`） |
+| **宿主机软件光栅**（单线程 `aarch64`）— `128×128` / `360×360` / `800×480` | 宿主机内存 | **178,016** / **72,049** / **37,615** | **77.8 µs** / **158.1 µs** / **256.1 µs** | **6.5 µs** / **7.4 µs** / **6.7 µs** |
 
-- **跨平台标准基准（`mirui-bench`）**：24 项确定性 `#![no_std]` 基准生成几何加权 **`mirui Score v1`** 实机评分卡，对比标准画质与精锐实战（`SwQuality::CRISP` + 1:1 多字号 `A4` 点阵 + `TextEngine::SIMPLE`）以及 ESP32-S3 / ESP32-C3 真机全屏 vs `BandSurface` 条带渲染表现。详见 [`docs/zh/tuning/index.md`](docs/zh/tuning/index.md)。
+- **跨平台标准基准（`mirui-bench`）**：24 项确定性 `#![no_std]` 基准生成几何加权 **`mirui Score v1`** 实机评分卡，对比标准画质与精锐实战（`SwQuality::CRISP` + 1:1 多字号 `A4` 点阵 + `TextEngine::SIMPLE`）以及 ESP32-S3 / ESP32-C3 真机全屏 vs `BandSurface` 条带渲染表现。交互式对比面板与调优指南详见 [`docs/zh/tuning/index.md`](docs/zh/tuning/index.md)。
 - **按需计时**：仅在启用 `FpsSummaryPlugin`、`BudgetReportPlugin`、活跃追踪或 `app.request_timings(true)` 时采集耗时，默认零时钟开销。
 - **Perfetto Span 导出**：使用 `mirui::trace_span!("name")` 或 `#[mirui::trace_fn("name")]` 打点，经 `PerfReportPlugin` 或 `mirui::core::perf::Capture` 采集并导出 Chrome Trace JSON（`std` 下用 `PerfReportPlugin::with_perfetto_writer`，ESP32 串口抓取脚本见 [`mirui-examples`](https://github.com/W-Mai/mirui-examples)）。详见 [`docs/zh/timing-diagnostics.md`](docs/zh/timing-diagnostics.md)。
 

@@ -592,7 +592,7 @@ extra_chars = "0123456789 "
 
 ## 在 `App` 中加载、热更新与挂载 {#mounting}
 
-在 `App` 上安装 `ModuleResourcesPlugin`，即可通过纯高级 `App` 接口统一接入 `ResourceManager<Module>`、`VmRuntime`、静态/动态 `.mirx` 加载器、文件监听与同步回调（全程无需直接触碰 `World`）：
+在 `App` 上安装 `ModuleResourcesPlugin`，即可直接通过 `App` 统一接入 `ResourceManager<Module>`、`VmRuntime`、静态/动态 `.mirx` 加载器、文件监听与热重载通知：
 
 ```rust,ignore
 use mirui::prelude::*;

@@ -140,11 +140,11 @@ All sizes in a pass are captured after computed rectangles are written, before c
 
 Observation storage is prepared from the actual number of installed size listeners and reused during capture and delivery. Size snapshots do not consume business notification payload capacity; notifications emitted by their callbacks still use `EventCapacity`. Callback registration and structural construction retain their normal allocations.
 
-Curve Text uses a size event to update `CurveModel.stage_size`; its three `Text.path` properties observe that value with `$` bindings. Resizing updates their path ranges even while animation is paused. Use `@` dependencies for cross-node layout properties and size events for geometry-driven Model state; neither requires an author callback that receives World.
+Curve Text uses a size event to update `CurveModel.stage_size`; its three `Text.path` properties observe that value with `$` bindings. Resizing updates their path ranges even while animation is paused. Use `@` dependencies for cross-node layout properties and `SizeChanged` callbacks for geometry-driven Model state.
 
 ## App callbacks and event capacity
 
-`App::on_event(E::EVENT, callback)` installs a named callback for App lifecycle notifications or input fallback. The callback factory infers the installation context; authors do not name an internal context type or write a World callback.
+`App::on_event(E::EVENT, callback)` installs a named callback for App lifecycle notifications or input fallback. The callback factory infers the installation context directly from the authored `#[event]` signature.
 
 ```rust
 use mirui::prelude::*;
@@ -370,4 +370,4 @@ fn moved(
 }
 ```
 
-`moved::callback(game, step)` describes the callback without exposing World or generated handle types. `event!(E)` borrows a concrete payload; omitting it leaves the event type to the binding site. `entity!()` excludes App-only bindings. Notification callbacks return `()`; consumable routes also accept `bool` or `BubbleControl`. Named factories and inline `on` callbacks share System resource/query lowering and the prepared executor.
+`moved::callback(game, step)` binds the callback directly with typed parameter roles. `event!(E)` borrows a concrete payload; omitting it leaves the event type to the binding site. `entity!()` excludes App-only bindings. Notification callbacks return `()`; consumable routes also accept `bool` or `BubbleControl`. Named factories and inline `on` callbacks share System resource/query lowering and the prepared executor.

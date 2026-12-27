@@ -98,7 +98,7 @@ fn build_root() {
 - **`no_std` + `alloc` core** — runs on bare-metal MCUs (ESP32-C3, STM32) with no FPU required.
 - **Q24.8 fixed-point pipeline** — Flexbox, absolute positioning, hit testing, HiDPI scaling, and dirty-region partial refresh share integer geometry.
 - **Subpixel rendering & shaped typography** — scanline coverage anti-aliasing on arbitrary `Path`s, SDF / 2×2 supersample fast paths for transformed quads, plus bounded Unicode/bidi/curved-path layout via [TextFlow](https://github.com/W-Mai/textflow).
-- **Zero-`World` application API** — declarative `ui!` DSL (powered by [xrune](https://github.com/W-Mai/xrune)), typed `#[model]` / `#[view]` hooks, and ordered ECS `SystemSlot` scheduling.
+- **Declarative typed application API** — `ui!` DSL (powered by [xrune](https://github.com/W-Mai/xrune)), typed `#[model]` / `#[view]` / `#[system]` roles, and ordered ECS `SystemSlot` scheduling.
 - **Dual-mode dynamic UI (`mircc` + `mirvm`)** — compile the exact same Rust UI source either statically into firmware (AOT) or into self-contained `.mirx` bytecode modules executed inside a `#![no_std]` zero-steady-state-allocation sandbox with atomic hot-swap.
 
 ### Backends
@@ -422,7 +422,7 @@ pub fn hud_preview(state: model!(Telemetry)) -> Entity {
 ```
 
 ```rust
-// 2. Host mounts the `.mirx` bundle with zero `World` boilerplate:
+// 2. Host mounts the `.mirx` bundle via `ModuleResourcesPlugin`:
 use mirvm::ModuleResourcesPlugin;
 
 app.add_plugin(
@@ -506,17 +506,20 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 ## Performance & Diagnostics
 
 <p align="center">
-  <img src="docs/assets/readme-performance.svg" alt="ESP32-C3 160 MHz no-FPU benchmark chart showing ~13 ms (~77 FPS) for Three-body widgets with dirty rects and ~52 ms (~19 FPS) for Cover-flow 3D quads alongside opt-in Perfetto span tracing" width="1200" />
+  <img src="docs/assets/readme-performance.svg" alt="Real silicon mirui-bench chart on ESP32-S3 (14.1 ms / 70.8 FPS at 128x128, Score 940; 32.7 ms / 30.6 FPS at 360x360 via 28.1 KiB SRAM BandSurface, Score 373) and ESP32-C3 no-FPU (28.1 ms / 35.6 FPS at 128x128, Score 588) alongside opt-in Perfetto span tracing" width="1200" />
 </p>
 
-ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
+Real-silicon [`mirui-bench`](benchmarks/mirui-bench) measurements (`RGB565Swapped`, Embedded Crisp preset: `SwQuality::CRISP` + 1:1 multi-strike `A4` fonts + `TextEngine::SIMPLE`, bit-exact verified against host reference):
 
-| Demo | Frame Avg | FPS | Notes |
-| --- | --- | --- | --- |
-| Three-body (widgets + dirty rect) | ~13 ms | ~77 | `quad-aa` off; partial refresh |
-| Cover-flow (3D quad transforms) | ~52 ms | ~19 | `default-features = false` |
+| Device & Tier | Framebuffer | `mirui Score v1` *(Baseline)* | Orbit Cockpit Avg (FPS) | Dirty / Hit Floor (FPS) |
+| --- | --- | --- | --- | --- |
+| **ESP32-S3** (240 MHz + IRAM + PIE) — Compact `128×128` | `32 KiB` SRAM | **940** *(551)* | **14.1 ms** (`70.8 FPS`) | **3.3 ms** (`307 FPS`) |
+| **ESP32-S3** (240 MHz + IRAM + PIE) — Embedded `360×360` | `28.1 KiB` SRAM (`Band-40`) | **373** *(143)* | **32.7 ms** (`30.6 FPS`) | **3.3 ms** (`306 FPS`) |
+| **ESP32-C3** (RV32IMC 160 MHz, no FPU) — Compact `128×128` | `32 KiB` SRAM | **588** *(388)* | **28.1 ms** (`35.6 FPS`) | **4.5 ms** (`224 FPS`) |
+| **ESP32-C3** (Zero-PSRAM) — Embedded `360×360` | `11.3 KiB` SRAM (`Band-16`) | **155** *(no PSRAM)* | **114.6 ms** (`8.7 FPS`) | **4.6 ms** (`218 FPS`) |
+| **Host SW** (single-thread CPU `aarch64`) — `128×128` / `360×360` / `800×480` | Host RAM | **178,016** / **72,049** / **37,615** | **77.8 µs** / **158.1 µs** / **256.1 µs** | **6.5 µs** / **7.4 µs** / **6.7 µs** |
 
-- **Standard cross-platform benchmarks (`mirui-bench`)**: 24 deterministic `#![no_std]` workloads produce a geometric-mean **`mirui Score v1`** Scorecard comparing Standard quality against Embedded Crisp (`SwQuality::CRISP` + 1:1 `A4` fonts + `TextEngine::SIMPLE`) and full-frame vs `BandSurface` strips on real ESP32-S3 / ESP32-C3 silicon. See [`docs/en/tuning/index.md`](docs/en/tuning/index.md).
+- **Standard cross-platform benchmarks (`mirui-bench`)**: 24 deterministic `#![no_std]` workloads produce a geometric-mean **`mirui Score v1`** Scorecard comparing Standard quality against Embedded Crisp (`SwQuality::CRISP` + 1:1 `A4` fonts + `TextEngine::SIMPLE`) and full-frame vs `BandSurface` strips on real ESP32-S3 / ESP32-C3 silicon. Interactive explorer & methodology in [`docs/en/tuning/index.md`](docs/en/tuning/index.md).
 - **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
 - **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/en/timing-diagnostics.md`](docs/en/timing-diagnostics.md).
 

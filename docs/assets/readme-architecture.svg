@@ -189,8 +189,8 @@
     <circle cx="71" cy="384" r="7" fill="#2479c4"/>
     <text class="label" x="88" y="390">Typed State &amp; Views</text>
     <text class="copy" x="70" y="416">#[model] · owned Child · #[view] hooks</text>
-    <rect class="pill" x="70" y="426" width="212" height="20" rx="7"/>
-    <text class="code" x="80" y="440">No raw World in app code</text>
+    <rect class="pill" x="70" y="426" width="248" height="20" rx="7"/>
+    <text class="code" x="80" y="440">Typed model!, query!, commands!</text>
 
     <rect class="card-soft" x="404" y="359" width="340" height="94" rx="18"/>
     <circle cx="431" cy="384" r="7" fill="#00a38c"/>

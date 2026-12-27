@@ -621,7 +621,7 @@ hold the final frame.
 
 ## Loading, hot-reloading, and mounting in an `App` {#mounting}
 
-Install `ModuleResourcesPlugin` on `App` to wire `ResourceManager<Module>`, `VmRuntime`, static or dynamic `.mirx` loaders, file watching, and reload notifications—using only high-level `App` APIs (no direct `World` manipulation):
+Install `ModuleResourcesPlugin` on `App` to wire `ResourceManager<Module>`, `VmRuntime`, static or dynamic `.mirx` loaders, file watching, and reload notifications directly through `App`:
 
 ```rust,ignore
 use mirui::prelude::*;

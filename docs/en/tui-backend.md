@@ -9,7 +9,7 @@ Build tables, editors and command palettes with `ui!`. Mirui draws widgets on a 
 <details>
 <summary>Backend interfaces and supported widgets</summary>
 
-`mirui` treats the terminal as a first-class [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) backend. Applications author standard `ui!`, `#[model]`, `#[system]`, `Canvas`, `TextInput`, `CodeEditor`, `Scroll` + `Scrollbar`, `Table`, `SplitPane`, `Popover`, `TreeProjection`, `Spinner`, `Divider`, `TabBar`, `HelpBar`, and `AppLayer::Top` modals once—without touching raw `World` or terminal escape codes.
+`mirui` treats the terminal as a first-class [`Surface`](https://docs.rs/mirui/latest/mirui/surface/trait.Surface.html) + [`Renderer`](https://docs.rs/mirui/latest/mirui/render/trait.Renderer.html) backend. Applications author standard `ui!`, `#[model]`, `#[system]`, `Canvas`, `TextInput`, `CodeEditor`, `Scroll` + `Scrollbar`, `Table`, `SplitPane`, `Popover`, `TreeProjection`, `Spinner`, `Divider`, `TabBar`, `HelpBar`, and `AppLayer::Top` modals once, and the terminal renderer drives the cell grid and ANSI output automatically.
 
 </details>
 
