@@ -1,6 +1,6 @@
-//! Animate real connections only. The loose end of a lead and an invalid
+//! Animate drag tension and actual contacts. A loose connector or an invalid
 //! drop never light an input or the lamp.
-use super::render::{gate_input_position, output_pin};
+use super::render::{gate_input_position, output_pin, signal_position};
 use super::state::CircuitSurface;
 use crate::core::model::ModelHandle;
 use crate::ecs::DeltaTimeMs;
@@ -15,6 +15,7 @@ use crate::types::Transform;
 use crate::ui::ComputedRect;
 
 const CONTACT_MS: u16 = 210;
+const SETTLE_MS: u16 = 160;
 
 struct Wiring {
     task: u8,
@@ -22,42 +23,117 @@ struct Wiring {
     output: SignalSource,
 }
 
+// The loose cord follows the hand. The connector itself always stays on
+// the real hit point. After a successful drop the same endpoints describe
+// the short recoil of the now anchored lead.
+#[derive(Clone, Copy)]
+enum Cable {
+    Loose {
+        from: Point,
+        to: Point,
+        offset: Point,
+        ms: u16,
+    },
+    Seated {
+        from: Point,
+        to: Point,
+        ms: u16,
+    },
+}
+
+impl Cable {
+    fn lag(self) -> Point {
+        let Self::Loose { offset, ms, .. } = self else {
+            return Point::ZERO;
+        };
+        let t = Fixed::from_ratio(i32::from(SETTLE_MS - ms), i32::from(SETTLE_MS));
+        Point::new(offset.x * t * t, offset.y * t * t)
+    }
+
+    fn moved(old: Option<Self>, from: Point, to: Point) -> Self {
+        if let Some(
+            last @ Self::Loose {
+                from: anchor,
+                to: tip,
+                ..
+            },
+        ) = old
+            && anchor == from
+        {
+            if tip == to {
+                return last;
+            }
+            let lag = last.lag();
+            let limit = Fixed::from_int(14);
+            let offset = Point::new(
+                (lag.x + tip.x - to.x).clamp(-limit, limit),
+                (lag.y + tip.y - to.y).clamp(-limit, limit),
+            );
+            return Self::Loose {
+                from,
+                to,
+                offset,
+                ms: 0,
+            };
+        }
+        Self::Loose {
+            from,
+            to,
+            offset: Point::ZERO,
+            ms: SETTLE_MS,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Contact {
     previous: Option<Wiring>,
     revision: Option<u64>,
-    flash: Option<(Point, u16)>,
+    cable: Option<Cable>,
 }
 
 impl Contact {
     pub(super) fn sample(&mut self, model: &CircuitModel) {
         if model.page() != CircuitPage::Wire || model.modal() != CircuitModal::None {
             self.previous = None;
-            self.flash = None;
+            self.cable = None;
             return;
         }
         let gates = model.gates();
         let task = model.task();
         let output = model.output_source();
-        let Some(old) = self.previous.replace(Wiring {
+        let old = self.previous.replace(Wiring {
             task,
             gates,
             output,
-        }) else {
+        });
+        let start =
+            |source| signal_position(model.input_count(), &gates, &model.gate_positions(), source);
+        if let Some((source, x, y, _)) = model.lead() {
+            let to = Point::new(i32::from(x), i32::from(y));
+            self.cable = start(source).map(|from| Cable::moved(self.cable, from, to));
             return;
-        };
-        if old.task != task || model.lead().is_some() {
-            self.flash = None;
+        }
+        if matches!(self.cable, Some(Cable::Loose { .. })) {
+            self.cable = None;
+        }
+        let Some(old) = old else { return };
+        if old.task != task {
+            self.cable = None;
             return;
         }
         if old.output != output {
-            self.flash = (output != SignalSource::None).then(|| (output_pin(), 0));
+            self.cable = start(output).map(|from| Cable::Seated {
+                from,
+                to: output_pin(),
+                ms: 0,
+            });
             return;
         }
         if old.gates == gates {
             return;
         }
-        self.flash = None;
+        self.cable = None;
         for gate in gates.iter().flatten() {
             let Some(prior) = old.gates.iter().flatten().find(|g| g.id == gate.id) else {
                 continue;
@@ -71,22 +147,69 @@ impl Contact {
                     && let Some(at) =
                         gate_input_position(&gates, &model.gate_positions(), gate.id, pin as u8)
                 {
-                    self.flash = Some((at, 0));
+                    self.cable = start(a).map(|from| Cable::Seated {
+                        from,
+                        to: at,
+                        ms: 0,
+                    });
                     return;
                 }
             }
         }
     }
 
+    pub(super) fn lag(&self) -> Point {
+        self.cable.map_or(Point::ZERO, Cable::lag)
+    }
+
+    pub(super) fn bounce(&self, from: Point, to: Point) -> Fixed {
+        // Displacement of the midpoint in pixels, sampled every 16 ms.
+        const SWING: [i32; 15] = [0, 6, 9, 7, 2, -3, -4, -3, -1, 1, 2, 1, 0, 0, 0];
+        if let Some(Cable::Seated { from: a, to: b, ms }) = self.cable
+            && a == from
+            && b == to
+        {
+            let i = usize::from(ms / 16);
+            return Fixed::from_int(SWING[i])
+                + Fixed::from_ratio(i32::from(ms % 16) * (SWING[i + 1] - SWING[i]), 16);
+        }
+        Fixed::ZERO
+    }
+
     pub(super) fn advance(&mut self, dt: u16) -> Option<Rect> {
-        let (at, elapsed) = self.flash?;
-        let t = elapsed.saturating_add(dt);
-        self.flash = (t < CONTACT_MS).then_some((at, t));
-        Some(centered(at, 48, 48))
+        if dt == 0 {
+            return None;
+        }
+        match self.cable.as_mut()? {
+            Cable::Loose {
+                from,
+                to,
+                offset,
+                ms,
+            } => {
+                if *ms == SETTLE_MS || *offset == Point::ZERO {
+                    return None;
+                }
+                *ms = ms.saturating_add(dt).min(SETTLE_MS);
+                // 14px of lag, 8px of sag, 7px outer glow, rounding fringe.
+                Some(centered(*from, 64, 64).union(&centered(*to, 64, 64)))
+            }
+            Cable::Seated { from, to, ms } => {
+                let mut damage = centered(*to, 48, 48);
+                if from.y == to.y && to.x - from.x >= Fixed::from_int(54) {
+                    damage = damage.union(&centered(*from, 48, 48));
+                }
+                *ms = ms.saturating_add(dt);
+                if *ms >= CONTACT_MS {
+                    self.cable = None;
+                }
+                Some(damage)
+            }
+        }
     }
 
     pub(super) fn paint(&self, p: &mut PlayPainter<'_, '_>) {
-        let Some((at, ms)) = self.flash else {
+        let Some(Cable::Seated { to: at, ms, .. }) = self.cable else {
             return;
         };
         let remaining = i32::from(CONTACT_MS - ms);

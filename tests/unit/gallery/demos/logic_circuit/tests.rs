@@ -560,8 +560,77 @@ fn only_a_connected_lead_can_flash_a_socket_and_a_long_frame_clears_it() {
     m.select_source(SignalSource::input(0));
     m.connect_from_tap(Some(1), 0);
     contact.sample(&m);
-    let area = contact.advance(80).unwrap();
-    assert_eq!(area.x + area.w / 2, Fixed::from_int(156));
+    use crate::prelude::Point;
+    let from = Point::new(52, 162);
+    let to = Point::new(156, 162);
+    let area = contact.advance(32).unwrap();
+    assert!(area.x <= from.x && area.x + area.w >= to.x + Fixed::from_int(22));
+    assert!(contact.bounce(from, to) > Fixed::ZERO);
+    assert_eq!(contact.bounce(to, from), Fixed::ZERO);
+    assert!(contact.advance(64).is_some());
+    assert!(contact.bounce(from, to) < Fixed::ZERO);
     assert!(contact.advance(300).is_some());
     assert!(contact.advance(16).is_none());
+}
+
+#[test]
+fn dragging_and_reversing_a_lead_bends_the_middle_but_never_moves_either_pin() {
+    use super::motion::Contact;
+    use super::render::{hanging, tangent};
+    use crate::gallery::play::circuit::SignalSource;
+    use crate::prelude::Point;
+    let mut m = CircuitModel::default();
+    let mut contact = Contact::default();
+    let a = Point::new(52, 162);
+    let b = Point::new(140, 123);
+    m.begin_lead(SignalSource::input(0), 52, 162);
+    contact.sample(&m);
+    m.move_lead(140, 123, false);
+    contact.sample(&m);
+    let offset = contact.lag();
+    assert!(offset.x < Fixed::ZERO && offset.y > Fixed::ZERO);
+    let line = hanging(a, b, offset);
+    assert_eq!([line[0], line[8]], [a, b]);
+    assert!(line[4].x < Fixed::from_int(96));
+    assert!(line[4].y > Fixed::from_int(150));
+    let dir = tangent(line[6], line[8]);
+    assert!(dir.x > Fixed::ZERO && dir.y < Fixed::ZERO);
+    assert!(contact.advance(64).is_some());
+    assert!(contact.lag().x > offset.x);
+    m.move_lead(97, 184, false);
+    contact.sample(&m);
+    assert!(contact.lag().x > Fixed::ZERO && contact.lag().y < Fixed::ZERO);
+    assert!(contact.advance(1000).is_some());
+    assert_eq!(contact.lag(), Point::ZERO);
+    assert!(contact.advance(16).is_none());
+    m.move_lead(82, 91, false);
+    contact.sample(&m);
+    m.cancel_drag();
+    contact.sample(&m);
+    assert_eq!(contact.lag(), Point::ZERO);
+    assert!(contact.advance(16).is_none());
+}
+
+#[test]
+fn a_plug_can_turn_back_and_creep_across_a_row_without_snapping_the_whole_wire() {
+    use super::render::{hanging, tangent};
+    use crate::prelude::Point;
+    let a = Point::new(200, 162);
+    for (x, y, dir) in [
+        (100, 162, Point::new(-1, 0)),
+        (200, 100, Point::new(0, -1)),
+        (200, 191, Point::new(0, 1)),
+        (309, 162, Point::new(1, 0)),
+    ] {
+        let b = Point::new(x, y);
+        let line = hanging(a, b, Point::ZERO);
+        let next = hanging(a, Point::new(x, y + 1), Point::ZERO);
+        assert_eq!(tangent(a, b), dir);
+        for (p, q) in line.iter().zip(next) {
+            assert_eq!(p.x, q.x);
+            assert!((p.y - q.y).abs() <= Fixed::ONE);
+        }
+    }
+    assert_eq!(hanging(a, a, Point::new(-14, 14)), [a; 9]);
+    assert_eq!(tangent(a, a), Point::new(1, 0));
 }

@@ -225,6 +225,100 @@ fn paint_wire_span(
     }
 }
 
+/// Bounded tension in the middle, both ends pinned. A free connector can
+/// point in any direction. It uses the same curve as an anchored cord when
+/// pulled level, without switching lanes at a one-pixel change in height.
+pub(super) fn hanging(from: Point, to: Point, lag: Point) -> [Point; 9] {
+    const PROFILE: [i32; 9] = [0, 12, 49, 87, 100, 87, 49, 12, 0];
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let span = dx.abs() + dy.abs();
+    let limit = span / 5;
+    let bend_x = lag.x.clamp(-limit, limit);
+    let bend_y = (span / 12).min(Fixed::from_int(8)) + lag.y.clamp(-limit, limit);
+    core::array::from_fn(|i| {
+        let t = i as i32;
+        let x = from.x + dx * t / 8 + bend_x * PROFILE[i] / 100;
+        let y = from.y + dy * t / 8 + bend_y * PROFILE[i] / 100;
+        Point::new(
+            x.clamp(Fixed::from_int(7), Fixed::from_int(350)),
+            y.clamp(Fixed::from_int(33), Fixed::from_int(290)),
+        )
+    })
+}
+
+/// A local frame for the rubber grip and the travelling wavefront.
+pub(super) fn tangent(from: Point, to: Point) -> Point {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length.is_zero() {
+        return Point::new(1, 0);
+    }
+    Point::new(dx / length, dy / length)
+}
+
+fn along(tip: Point, dir: Point, advance: i32, side: i32) -> Point {
+    Point::new(
+        tip.x + dir.x * advance - dir.y * side,
+        tip.y + dir.y * advance + dir.x * side,
+    )
+}
+
+fn loose_end(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    from: Point,
+    to: Point,
+    lag: Point,
+    on: bool,
+    snapped: bool,
+) {
+    let points = hanging(from, to, lag);
+    for pair in points.windows(2) {
+        if pair[0] != pair[1] {
+            cord(p, pair[0], pair[1], on);
+        }
+    }
+    let dir = tangent(points[6], to);
+    if segment_length(from, to) >= Fixed::from_int(21) {
+        let at = |u, v| along(to, dir, u, v);
+        p.line(at(-18, 0), at(-7, 0), INK, Fixed::from_int(11));
+        p.line(
+            at(-17, 0),
+            at(-7, 0),
+            if on { SIGNAL_ON } else { ACCENT },
+            Fixed::from_int(8),
+        );
+        for rib in [-16, -13, -10] {
+            p.line(
+                at(rib, -3),
+                at(rib, 2),
+                Color::rgb(167, 225, 255),
+                Fixed::ONE,
+            );
+        }
+        p.line(at(-8, 0), to, INK, Fixed::from_int(6));
+        p.line(at(-8, 0), to, Color::rgb(255, 177, 66), Fixed::from_int(4));
+        p.line(at(-8, -1), at(-2, -1), BACKGROUND, Fixed::ONE);
+    }
+    if snapped {
+        p.circle(to, Fixed::from_int(13), Color::rgba(78, 255, 203, 93));
+    }
+    let rim = if snapped {
+        Color::rgb(17, 255, 201)
+    } else {
+        BACKGROUND
+    };
+    p.border(
+        centered(to, 20, 20),
+        rim,
+        Fixed::from_int(2),
+        Fixed::from_int(10),
+    );
+    tiles.draw(p, 11, centered(to, 10, 10));
+}
+
 /// A wire in the colour of what it carries. While a flipped input's wave
 /// crosses it, the share behind the front shows the new value and the rest
 /// the old one, with a spark at the front.
@@ -234,6 +328,7 @@ fn paint_wire(
     from: Point,
     to: Point,
     source: SignalSource,
+    contact: &Contact,
 ) {
     // On long, level spans the flexible lead hangs between the sockets.
     // Short connections and changes of row keep the separate routing lanes.
@@ -241,14 +336,7 @@ fn paint_wire(
     let elbow;
     let span = to.x - from.x;
     let points: &[Point] = if from.y == to.y && span >= Fixed::from_int(54) {
-        let slack = (span / 12).min(Fixed::from_int(8));
-        let samples = [0, 12, 49, 87, 100, 87, 49, 12, 0];
-        curved = core::array::from_fn::<_, 9, _>(|i| {
-            Point::new(
-                from.x + span * i as i32 / 8,
-                from.y + slack * samples[i] / 100,
-            )
-        });
+        curved = hanging(from, to, Point::new(Fixed::ZERO, contact.bounce(from, to)));
         &curved
     } else {
         elbow = wire_points(from, to, source);
@@ -267,7 +355,7 @@ fn paint_wire(
             let mut travelled = Fixed::ZERO;
             for pair in points.windows(2) {
                 let length = segment_length(pair[0], pair[1]);
-                if split <= travelled + length {
+                if !length.is_zero() && split <= travelled + length {
                     let tip = segment_point(pair[0], pair[1], split - travelled);
                     painter.circle(tip, Fixed::from_int(7), Color::rgba(206, 255, 255, 128));
                     painter.circle(
@@ -275,7 +363,15 @@ fn paint_wire(
                         Fixed::from_int(4),
                         if on { BACKGROUND } else { SIGNAL_OFF },
                     );
-                    painter.fill(centered(tip, 2, 13), BACKGROUND, Fixed::ZERO);
+                    let dir = tangent(pair[0], pair[1]);
+                    for side in [-5, 5] {
+                        painter.line(
+                            along(tip, dir, -5, side),
+                            along(tip, dir, 2, 0),
+                            BACKGROUND,
+                            Fixed::from_int(2),
+                        );
+                    }
                     break;
                 }
                 travelled += length;
@@ -413,6 +509,7 @@ fn paint_wire_page(
     model: &CircuitModel,
     tiles: &Tiles,
     plate: &Backdrop,
+    contact: &Contact,
 ) {
     let input_count = model.input_count();
     let gates = model.gates();
@@ -437,12 +534,19 @@ fn paint_wire_page(
             if let Some(to) = gate_input_position(&gates, &positions, gate.id, pin as u8)
                 && let Some(from) = signal_position(input_count, &gates, &positions, source)
             {
-                paint_wire(painter, model, from, to, source);
+                paint_wire(painter, model, from, to, source, contact);
             }
         }
     }
     if let Some(from) = signal_position(input_count, &gates, &positions, model.output_source()) {
-        paint_wire(painter, model, from, output_pin(), model.output_source());
+        paint_wire(
+            painter,
+            model,
+            from,
+            output_pin(),
+            model.output_source(),
+            contact,
+        );
     }
     for index in 0..input_count {
         let at = input_pin(index, input_count);
@@ -552,19 +656,15 @@ fn paint_wire_page(
     if let Some((source, x, y, snapped)) = model.lead() {
         if let Some(start) = signal_position(input_count, &gates, &positions, source) {
             let end = Point::new(i32::from(x), i32::from(y));
-            paint_wire(painter, model, start, end, source);
-            let rim = if snapped {
-                Color::rgb(17, 255, 201)
-            } else {
-                BACKGROUND
-            };
-            painter.border(
-                centered(end, 20, 20),
-                rim,
-                Fixed::from_int(2),
-                Fixed::from_int(10),
+            loose_end(
+                painter,
+                tiles,
+                start,
+                end,
+                contact.lag(),
+                model.shown_value(source),
+                snapped,
             );
-            tiles.draw(painter, 11, centered(end, 10, 10));
         }
     } else if let Some(at) = signal_position(input_count, &gates, &positions, model.pending()) {
         painter.border(
@@ -728,10 +828,11 @@ fn paint_circuit_surface(
     model: &CircuitModel,
     tiles: &Tiles,
     plate: &Backdrop,
+    contact: &Contact,
 ) {
     paint_shell(painter);
     match model.page() {
-        CircuitPage::Wire => paint_wire_page(painter, model, tiles, plate),
+        CircuitPage::Wire => paint_wire_page(painter, model, tiles, plate, contact),
         CircuitPage::Truth => paint_truth_page(painter, model),
         CircuitPage::Trace => paint_trace_page(painter, model),
     }
@@ -748,7 +849,7 @@ pub(super) fn surface_render(
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_circuit_surface(&mut painter, model, &tiles, &plate);
+    paint_circuit_surface(&mut painter, model, &tiles, &plate, &contact);
     contact.paint(&mut painter);
 }
 
