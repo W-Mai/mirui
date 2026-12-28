@@ -309,7 +309,7 @@ fn recording_an_echo_runs_the_route_back_until_the_next_input() {
     let (progress, rewound, echo) = model.rewinding().expect("the route runs back");
     assert_eq!((rewound, echo), (len, Some(0)));
     assert_eq!(progress, crate::types::Fixed::ZERO);
-    assert_eq!(model.rewind_cell(len), gem);
+    assert_eq!(model.motion_cell(len), gem);
     // The next input skips what is left of it.
     assert_ne!(model.step(Direction::Wait), ChangeSet::NONE);
     assert!(model.rewinding().is_none());

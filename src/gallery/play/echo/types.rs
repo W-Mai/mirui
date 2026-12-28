@@ -57,7 +57,7 @@ impl Direction {
         self.code()
     }
 
-    pub(super) const fn delta(self) -> (i8, i8) {
+    pub(crate) const fn delta(self) -> (i8, i8) {
         match self {
             Self::Up => (0, -1),
             Self::Right => (1, 0),

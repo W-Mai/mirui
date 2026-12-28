@@ -172,10 +172,10 @@ fn motion_repaints_until_it_settles() {
     // The first room eases in, then rests.
     while model.advance_ms(16) != ChangeSet::NONE {}
     model.step(Direction::Wait);
-    assert!(with_model(&world, |model| model.slide().2 < Fixed::ONE));
+    assert!(with_model(&world, |model| model.slide().phase < Fixed::ONE));
     assert_ne!(model.advance_ms(16), ChangeSet::NONE);
     model.advance_ms(400);
-    assert_eq!(with_model(&world, |model| model.slide().2), Fixed::ONE);
+    assert_eq!(with_model(&world, |model| model.slide().phase), Fixed::ONE);
     assert_eq!(model.advance_ms(16), ChangeSet::NONE);
 }
 
@@ -385,4 +385,89 @@ fn entrance_repaints_the_first_tick_when_the_host_has_already_drawn_the_room() {
     let partial = app.backend.pixels().to_vec();
     app.render().unwrap();
     assert!(partial == app.backend.pixels());
+}
+
+#[test]
+fn turning_taking_a_stride_and_waiting_all_have_distinct_poses() {
+    use super::actor::walker_at;
+    let mut model = EchoModel::default();
+    model.advance_ms(400);
+    let map = map_box(&model);
+    let start = walker_at(&model, map);
+    model.step(Direction::Left);
+    let pivot = walker_at(&model, map);
+    assert_eq!(pivot.center, start.center);
+    assert_ne!(pivot.tile, start.tile);
+    let mut observed = [false; 80];
+    for _ in 0..20 {
+        model.advance_ms(16);
+        let actor = walker_at(&model, map);
+        observed[actor.tile as usize] = true;
+        assert_eq!(actor.center.y, start.center.y);
+    }
+    assert!(observed.into_iter().filter(|v| *v).count() >= 14);
+    let stopped = walker_at(&model, map);
+    assert_eq!(stopped.center.x, start.center.x - Fixed::from_int(map.size));
+    assert_ne!(stopped.tile, start.tile);
+    model.step(Direction::Wait);
+    model.advance_ms(60);
+    let blink = walker_at(&model, map);
+    assert_eq!(blink.center, stopped.center);
+    assert_ne!(blink.tile, stopped.tile);
+    model.advance_ms(300);
+    assert_eq!(walker_at(&model, map), stopped);
+    assert!(!model.animating());
+}
+
+#[test]
+fn rapid_steps_follow_the_corner_and_undo_reverses_from_the_displayed_foot() {
+    use super::actor::walker_at;
+    let mut model = EchoModel::default();
+    let map = map_box(&model);
+    let start = walker_at(&model, map).center;
+    model.step(Direction::Left);
+    model.advance_ms(106);
+    let p = walker_at(&model, map).center;
+    assert!(p.x < start.x);
+    model.step(Direction::Down);
+    assert_eq!(walker_at(&model, map).center, p);
+    let corner = start.x - Fixed::from_int(map.size);
+    for _ in 0..10 {
+        model.advance_ms(19);
+        let p = walker_at(&model, map).center;
+        assert!(p.x == corner || p.y == start.y);
+    }
+    let at = walker_at(&model, map).center;
+    assert!(at.y > start.y);
+    model.undo();
+    let rev = walker_at(&model, map).center;
+    assert_eq!(rev.x, at.x);
+    assert!((rev.y - at.y).abs() < Fixed::ONE);
+    model.advance_ms(360);
+    assert_eq!(walker_at(&model, map).center, Point::new(corner, start.y));
+}
+
+#[test]
+fn a_recording_walks_its_own_direction_and_stops_at_the_last_beat() {
+    use super::actor::{echo_at, replay_at, walker_at};
+    let mut model = EchoModel::default();
+    let map = map_box(&model);
+    model.step(Direction::Left);
+    model.advance_ms(140);
+    let recorded = walker_at(&model, map);
+    model.advance_ms(180);
+    let rest = walker_at(&model, map);
+    model.rewind();
+    model.advance_ms(510);
+    model.step(Direction::Up);
+    model.advance_ms(140);
+    assert_ne!(walker_at(&model, map).tile, recorded.tile);
+    assert_eq!(echo_at(&model, map, 0), recorded);
+    model.advance_ms(160);
+    model.step(Direction::Wait);
+    model.advance_ms(113);
+    assert_eq!(echo_at(&model, map, 0), rest);
+    model.toggle_peek_ghost(0);
+    model.advance_ms(120);
+    assert_eq!(replay_at(&model, map), Some(recorded));
 }

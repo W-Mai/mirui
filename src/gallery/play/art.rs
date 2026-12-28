@@ -80,6 +80,24 @@ impl Tiles {
         }
     }
 
+    /// Draw an indexed pose with a borrowed color ramp, sharing every sample.
+    pub(crate) fn recolored(
+        &self,
+        p: &mut PlayPainter<'_, '_>,
+        slot: u8,
+        area: Rect,
+        palette: crate::render::texture::IndexedPalette<'_>,
+        opacity: u8,
+    ) {
+        if opacity != 0 && p.visible(area) {
+            let image = self
+                .image
+                .repaletted(palette)
+                .expect("play palette matches the sheet");
+            p.sprite(&image, self.source(slot), area, opacity);
+        }
+    }
+
     fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
         let edge = self.side / 4;
         paint.blit_nine_slice(

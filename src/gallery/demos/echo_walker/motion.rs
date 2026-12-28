@@ -1,6 +1,7 @@
-//! Sample only five moving points: the walker, three echoes and one tape.
+//! Sample only five moving actors: the walker, three echoes and one tape.
 //! Opening a new room or ending a rewind changes the whole route.
-use super::render::{echo_at, map_box, replay_at, walker_at};
+use super::actor::{Actor, echo_at, replay_at, walker_at};
+use super::render::map_box;
 use super::state::EchoSurface;
 use crate::core::model::ModelHandle;
 use crate::gallery::fit_logical_canvas;
@@ -13,24 +14,24 @@ use crate::ui::ComputedRect;
 struct Pose {
     intro: Fixed,
     rewinding: bool,
-    points: [Option<Point>; MAX_GHOSTS + 2],
+    actors: [Option<Actor>; MAX_GHOSTS + 2],
     side: i32,
 }
 
 impl Pose {
     fn sample(model: &EchoModel) -> Self {
         let map = map_box(model);
-        let mut points = [None; MAX_GHOSTS + 2];
-        points[0] = Some(walker_at(model, map));
-        points[1] = replay_at(model, map);
+        let mut actors = [None; MAX_GHOSTS + 2];
+        actors[0] = Some(walker_at(model, map));
+        actors[1] = replay_at(model, map);
         for i in 0..usize::from(model.ghost_count()) {
-            points[2 + i] = Some(echo_at(model, map, i));
+            actors[2 + i] = Some(echo_at(model, map, i));
         }
         Self {
             intro: model.intro(),
             rewinding: model.rewinding().is_some(),
-            points,
-            side: map.size + 4,
+            actors,
+            side: map.size * 7 / 6 + 4,
         }
     }
 }
@@ -66,12 +67,12 @@ pub(super) fn echo_damage(
             && previous.intro == now.intro
             && previous.rewinding == now.rewinding
         {
-            for (from, to) in previous.points.iter().copied().zip(now.points) {
+            for (from, to) in previous.actors.iter().copied().zip(now.actors) {
                 if let (Some(a), Some(b)) = (from, to)
                     && a != b
                 {
-                    let area = centered(a, previous.side, previous.side)
-                        .union(&centered(b, now.side, now.side));
+                    let area = centered(a.center, previous.side, previous.side)
+                        .union(&centered(b.center, now.side, now.side));
                     commands.invalidate_local_rect(entity, fit.apply_rect_bbox(area));
                 }
             }

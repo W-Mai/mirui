@@ -9,28 +9,34 @@ use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::storage::{EchoReplayLog, ReplayKind};
 use crate::types::Fixed;
 
-/// One beat: the walker and the echoes slide from the cells they left.
-const SLIDE: TweenConfig = TweenConfig::new(150, &ease::OUT_CUBIC);
+/// A linear clock leaves time for the turn and landing at each end.
+const SLIDE: TweenConfig = TweenConfig::new(280, &ease::LINEAR);
 /// A room eases into place when it opens.
 const INTRO: TweenConfig = TweenConfig::new(360, &ease::OUT_CUBIC);
 /// Time per beat while a soloed tape replays its route.
-const REPLAY_BEAT_MS: u16 = 130;
+const REPLAY_BEAT_MS: u16 = 240;
 /// Beats a soloed tape rests at its last cell before it replays again.
 const REPLAY_REST_BEATS: u8 = 3;
 /// Logical pixels a drag travels before it counts as a swipe.
 const SWIPE_DISTANCE: i32 = 10;
+
+/// The visible segment can lag the game clock during fast successive taps.
+#[derive(Clone, Copy)]
+pub(crate) struct Stride {
+    pub(crate) from: u8,
+    pub(crate) to: u8,
+    pub(crate) phase: Fixed,
+}
 
 /// Motion the board shows after a command. It is neither saved nor undone:
 /// a restored or undone game shows every piece at rest.
 #[derive(Clone, Copy)]
 struct EchoMotion {
     slide: Tween,
-    slide_from: u8,
-    slide_tick: u8,
     nudge: Motion,
     nudge_direction: Direction,
     rewind: Tween,
-    rewind_route: PackedRoute,
+    path: PackedRoute,
     rewind_echo: Option<u8>,
     replay: Tween,
     intro: Tween,
@@ -40,12 +46,10 @@ impl EchoMotion {
     fn rest() -> Self {
         Self {
             slide: Tween::preset(Fixed::ONE, Fixed::ONE, SLIDE),
-            slide_from: 0,
-            slide_tick: 0,
             nudge: SNAPPY.motion(Fixed::ZERO, Fixed::ZERO),
             nudge_direction: Direction::Wait,
             rewind: Tween::preset(Fixed::ONE, Fixed::ONE, SLIDE),
-            rewind_route: PackedRoute::EMPTY,
+            path: PackedRoute::EMPTY,
             rewind_echo: None,
             replay: Tween::preset(Fixed::ZERO, Fixed::ZERO, SLIDE),
             intro: Tween::preset(Fixed::ONE, Fixed::ONE, INTRO),
@@ -67,17 +71,36 @@ impl EchoMotion {
         self.replay = replay;
     }
 
-    fn slide(&mut self, from: u8, tick: u8) {
+    fn travel(&mut self, previous: PackedRoute, next: PackedRoute) {
+        let old = Fixed::from_int(i32::from(previous.len()));
+        let end = Fixed::from_int(i32::from(next.len()));
+        // A new step may overtake the drawing. Keep the fractional beat,
+        // following the intervening corners instead of cutting through walls.
+        let mut start = if self.slide.is_finished() {
+            old
+        } else {
+            self.slide.value()
+        };
+        let path = if end > old {
+            start = start.min(old);
+            next
+        } else if start > old {
+            self.path
+        } else {
+            previous
+        };
         self.settle();
-        self.slide_from = from;
-        self.slide_tick = tick;
-        self.slide = Tween::preset(Fixed::ZERO, Fixed::ONE, SLIDE);
+        self.path = path;
+        let duration = ((end - start).abs().min(Fixed::ONE) * i32::from(SLIDE.duration_ms))
+            .round()
+            .to_int();
+        self.slide = Tween::new(start, end, duration as u16, SLIDE.ease, PlayMode::Once);
     }
 
     fn rewind(&mut self, route: PackedRoute, echo: Option<u8>) {
         self.settle();
         let duration = (140 + u16::from(route.len()) * 10).min(380);
-        self.rewind_route = route;
+        self.path = route;
         self.rewind_echo = echo;
         self.rewind = Tween::preset(
             Fixed::ZERO,
@@ -92,7 +115,9 @@ impl EchoMotion {
     }
 
     fn nudge(&mut self, direction: Direction) {
-        self.settle();
+        if self.slide.is_finished() {
+            self.settle();
+        }
         self.nudge_direction = direction;
         self.nudge = SNAPPY.motion(Fixed::ONE, Fixed::ZERO);
     }
@@ -217,6 +242,16 @@ impl EchoModel {
         route_position(self.room.start, self.state.routes[route], beat)
     }
 
+    /// A wait keeps the last direction on this tape, including after restore.
+    pub(crate) fn facing(&self, route: usize, beat: u8) -> Direction {
+        let tape = &self.state.routes[route];
+        (0..beat.min(tape.len()))
+            .rev()
+            .filter_map(|index| tape.get(index))
+            .find(|&d| d != Direction::Wait)
+            .unwrap_or(Direction::Down)
+    }
+
     pub(crate) fn ghost_position(&self, ghost: usize, beat: u8) -> u8 {
         let route = self.state.routes[ghost + 1];
         route_position(self.room.start, route, beat.min(route.len()))
@@ -267,14 +302,31 @@ impl EchoModel {
         (!self.clock_open(cell, beat)).then_some(EchoMessage::ClockShut)
     }
 
-    /// The walker's cell before the last beat, that beat, and how far the
-    /// slide to the cells shown now has come (0 to 1).
-    pub(crate) fn slide(&self) -> (u8, u8, Fixed) {
-        (
-            self.motion.slide_from,
-            self.motion.slide_tick,
-            self.motion.slide.value(),
-        )
+    pub(crate) fn slide(&self) -> Stride {
+        let slide = &self.motion.slide;
+        if slide.is_finished() {
+            return Stride {
+                from: self.state.tick,
+                to: self.state.tick,
+                phase: Fixed::ONE,
+            };
+        }
+        let beat = slide.value();
+        let whole = beat.to_int() as u8;
+        if slide.to < slide.from {
+            let from = beat.ceil().to_int() as u8;
+            Stride {
+                from,
+                to: from.saturating_sub(1),
+                phase: Fixed::from_int(i32::from(from)) - beat,
+            }
+        } else {
+            Stride {
+                from: whole,
+                to: whole + 1,
+                phase: beat.fract(),
+            }
+        }
     }
 
     /// The direction of a refused step and how far the walker still leans
@@ -289,15 +341,15 @@ impl EchoModel {
         (!self.motion.rewind.is_finished()).then(|| {
             (
                 self.motion.rewind.value(),
-                self.motion.rewind_route.len(),
+                self.motion.path.len(),
                 self.motion.rewind_echo,
             )
         })
     }
 
-    /// The cell the rewinding route reached at `beat`.
-    pub(crate) fn rewind_cell(&self, beat: u8) -> u8 {
-        route_position(self.room.start, self.motion.rewind_route, beat)
+    /// Path retained through a stride, including the cells removed by undo.
+    pub(crate) fn motion_cell(&self, beat: u8) -> u8 {
+        route_position(self.room.start, self.motion.path, beat)
     }
 
     /// The beat, with its fraction, that the soloed tape is replaying.
@@ -643,10 +695,10 @@ impl EchoModel {
         if self.modal != EchoModal::None || self.state.won || self.complete {
             return ChangeSet::NONE;
         }
-        let (from, tick) = (self.state.pos, self.state.tick);
+        let path = self.state.routes[0];
         let changes = self.apply_command(EchoCommand::Step(direction));
         if changes != ChangeSet::NONE {
-            self.motion.slide(from, tick);
+            self.motion.travel(path, self.state.routes[0]);
             return changes;
         }
         #[cfg(feature = "persistence")]
@@ -759,14 +811,11 @@ impl EchoModel {
     }
 
     pub(crate) fn undo(&mut self) -> ChangeSet {
-        let (from, tick) = (self.state.pos, self.state.tick);
+        let path = self.state.routes[0];
         let changes = self.apply_command(EchoCommand::Undo);
         if changes != ChangeSet::NONE {
-            let width = BOARD_WIDTH as u8;
-            let distance = (from % width).abs_diff(self.state.pos % width)
-                + (from / width).abs_diff(self.state.pos / width);
-            if distance <= 1 {
-                self.motion.slide(from, tick);
+            if path.len() == self.state.tick + 1 {
+                self.motion.travel(path, self.state.routes[0]);
             } else {
                 self.motion.settle();
             }

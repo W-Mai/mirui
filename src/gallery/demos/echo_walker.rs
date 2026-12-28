@@ -1,5 +1,6 @@
 //! Echo Walker is a deterministic route-recording puzzle with fixed-capacity state.
 
+mod actor;
 mod input;
 mod motion;
 #[cfg(feature = "persistence")]

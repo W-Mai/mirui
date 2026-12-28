@@ -1,3 +1,4 @@
+use super::actor::Costumes;
 use super::input::{echo_tick_system, keyboard, surface_drag_move, surface_tap};
 use super::motion::{EchoDamage, echo_damage};
 #[cfg(feature = "persistence")]
@@ -717,6 +718,7 @@ where
 {
     app.add_plugin(GameFontPlugin);
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/ruins.mirx")));
+    app.add_resource(Costumes::new());
     app.add_resource(Tiles::open(include_bytes!("../assets/play/moon.mirx"), 48));
     app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]

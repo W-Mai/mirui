@@ -1,9 +1,10 @@
+use super::actor::{Costumes, distance, echo_at, replay_at, walker_at};
 use super::state::{EchoModalSurface, EchoSurface};
 use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, ROSE, TEAL, WALL};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::echo::{
-    BEAT_LIMIT, BOARD_WIDTH, Direction, EchoModal, EchoModel, EchoRoom, MAX_GHOSTS,
+    BEAT_LIMIT, BOARD_WIDTH, EchoModal, EchoModel, EchoRoom, MAX_GHOSTS,
 };
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::{Color, Fixed, Point, Rect};
@@ -90,32 +91,17 @@ pub(super) fn cell_origin(cell: u8, map: MapBox) -> (i32, i32) {
     )
 }
 
-fn cell_center(cell: u8, map: MapBox) -> Point {
+pub(super) fn cell_center(cell: u8, map: MapBox) -> Point {
     let (left, top) = cell_origin(cell, map);
     Point::new(left + map.size / 2, top + map.size / 2)
 }
 
 /// The point `progress` of the way from `from` to `to`.
-fn between(from: Point, to: Point, progress: Fixed) -> Point {
+pub(super) fn between(from: Point, to: Point, progress: Fixed) -> Point {
     Point {
         x: from.x + (to.x - from.x) * progress,
         y: from.y + (to.y - from.y) * progress,
     }
-}
-
-/// The point on a route at a fractional beat.
-fn route_point(map: MapBox, beat: Fixed, cell_at: impl Fn(u8) -> u8) -> Point {
-    let whole = beat.to_int().max(0) as u8;
-    let fraction = beat - Fixed::from_int(i32::from(whole));
-    between(
-        cell_center(cell_at(whole), map),
-        cell_center(cell_at(whole.saturating_add(1)), map),
-        fraction,
-    )
-}
-
-fn ratio(size: i32, numerator: i32, denominator: i32) -> Fixed {
-    Fixed::from_int(size * numerator) / Fixed::from_int(denominator)
 }
 
 const WALKER: u8 = 0;
@@ -221,11 +207,16 @@ const COLOR_STEPS: [Color; 3] = [
     Color::rgb(245, 217, 255),
     Color::rgb(255, 223, 236),
 ];
-fn paint_echoes(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel, map: MapBox) {
+fn paint_echoes(
+    painter: &mut PlayPainter<'_, '_>,
+    costumes: &Costumes,
+    model: &EchoModel,
+    map: MapBox,
+) {
     let s = map.size;
-    let (_, slide_tick, slide) = model.slide();
-    let now = Fixed::from_int(i32::from(slide_tick));
-    let travelled = now + (Fixed::from_int(i32::from(model.tick())) - now) * slide;
+    let stride = model.slide();
+    let now = Fixed::from_int(i32::from(stride.from));
+    let travelled = now + (Fixed::from_int(i32::from(stride.to)) - now) * distance(stride.phase);
     let soloed = model.peek_ghost().map(usize::from);
     for (ghost, color) in ECHO_COLORS
         .iter()
@@ -262,97 +253,38 @@ fn paint_echoes(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoMo
                 );
             }
         }
-        if let Some(point) = replay_at(model, map) {
-            // A soloed tape walks its route again on the board, in a loop.
-            tiles.overlay(
-                painter,
-                ghost as u8 + 1,
-                centered(point, s * 5 / 8, s * 3 / 4),
-                202,
-            );
+        if let Some(actor) = replay_at(model, map) {
+            costumes.draw(painter, actor, s, Some(ghost), 214);
         }
-        let center = echo_at(model, map, ghost);
-        let sprite = centered(center, s * 2 / 3, s * 4 / 5);
-        tiles.overlay(
+        costumes.draw(
             painter,
-            ghost as u8 + 1,
-            sprite,
+            echo_at(model, map, ghost),
+            s,
+            Some(ghost),
             if soloed.is_some() { 137 } else { 235 },
         );
     }
 }
 
-pub(super) fn walker_at(model: &EchoModel, map: MapBox) -> Point {
-    let s = map.size;
-    if let Some((progress, len, _)) = model.rewinding() {
-        let beat = Fixed::from_int(i32::from(len)) * (Fixed::ONE - progress);
-        route_point(map, beat, |beat| model.rewind_cell(beat.min(len)))
-    } else {
-        let (from, _, slide) = model.slide();
-        let mut center = between(
-            cell_center(from, map),
-            cell_center(model.position(), map),
-            slide,
-        );
-        let (direction, lean) = model.nudge();
-        let (dx, dy) = match direction {
-            Direction::Up => (0, -1),
-            Direction::Right => (1, 0),
-            Direction::Down => (0, 1),
-            Direction::Left => (-1, 0),
-            Direction::Wait => (0, 0),
-        };
-        let reach = lean * ratio(s, 1, 6);
-        center.x += reach * Fixed::from_int(dx);
-        center.y += reach * Fixed::from_int(dy);
-        // Half a stride raises the walker; a held beat stays planted.
-        if from != model.position() {
-            center.y -= slide * (Fixed::ONE - slide) * ratio(s, 1, 4);
-        }
-        center
-    }
-}
-
-pub(super) fn echo_at(model: &EchoModel, map: MapBox, ghost: usize) -> Point {
-    let (_, tick, slide) = model.slide();
-    between(
-        cell_center(model.ghost_position(ghost, tick), map),
-        cell_center(model.ghost_position(ghost, model.tick()), map),
-        slide,
-    )
-}
-pub(super) fn replay_at(model: &EchoModel, map: MapBox) -> Option<Point> {
-    let ghost = usize::from(model.peek_ghost()?);
-    let beat = model.replay_beat()?;
-    Some(route_point(map, beat, |beat| {
-        model.ghost_position(ghost, beat)
-    }))
-}
-
-fn paint_walker(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel, map: MapBox) {
+fn paint_walker(
+    painter: &mut PlayPainter<'_, '_>,
+    costumes: &Costumes,
+    model: &EchoModel,
+    map: MapBox,
+) {
     let s = map.size;
     if let Some((_, len, echo)) = model.rewinding() {
         let color = echo.map_or(MUTED, |echo| ECHO_COLORS[usize::from(echo)]);
         for step in 1..=len {
             painter.line(
-                cell_center(model.rewind_cell(step - 1), map),
-                cell_center(model.rewind_cell(step), map),
+                cell_center(model.motion_cell(step - 1), map),
+                cell_center(model.motion_cell(step), map),
                 color.scale_alpha(200),
                 Fixed::from_int(2),
             );
         }
     }
-    let center = walker_at(model, map);
-    painter.fill(
-        centered(
-            Point::new(center.x, center.y + ratio(s, 3, 8)),
-            s / 2,
-            s / 7,
-        ),
-        Color::rgba(10, 15, 43, 145),
-        Fixed::from_int(4),
-    );
-    tiles.draw(painter, WALKER, centered(center, s * 3 / 4, s * 11 / 12));
+    costumes.draw(painter, walker_at(model, map), s, None, 255);
 }
 
 fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
@@ -382,7 +314,12 @@ fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
     }
 }
 
-fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel) {
+fn paint_surface(
+    painter: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    costumes: &Costumes,
+    model: &EchoModel,
+) {
     let map = map_box(model);
     let intro = model.intro();
     let mut board = painter.transformed(Transform::translate(
@@ -414,8 +351,8 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoM
             tiles.draw(&mut board, BLOSSOM, Rect::new(x, y, 21, 22));
         }
     }
-    paint_echoes(&mut board, tiles, model, map);
-    paint_walker(&mut board, tiles, model, map);
+    paint_echoes(&mut board, costumes, model, map);
+    paint_walker(&mut board, costumes, model, map);
     if intro < Fixed::ONE {
         // The room fades in over the background as it settles.
         let veil = (Fixed::ONE - intro) * Fixed::from_int(42);
@@ -442,13 +379,14 @@ pub(super) fn surface_render(
     ),
     sky: res!(Backdrop),
     tiles: res!(Tiles),
+    costumes: res!(Costumes),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
     sky.draw(&mut painter, Rect::new(0, 0, 480, 320));
-    paint_surface(&mut painter, &tiles, model);
+    paint_surface(&mut painter, &tiles, &costumes, model);
 }
 
 /// The panel every dialog sits on.
