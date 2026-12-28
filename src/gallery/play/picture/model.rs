@@ -599,7 +599,6 @@ impl PictureModel {
         Ok(model)
     }
 
-    #[cfg(any(feature = "persistence", test))]
     #[model(local)]
     pub(crate) const fn stroke_active(&self) -> bool {
         self.stroke_active

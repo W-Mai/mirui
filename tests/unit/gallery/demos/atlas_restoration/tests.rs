@@ -766,3 +766,66 @@ fn scanning_a_clue_and_marking_a_cross_leave_no_pixels_outside_local_damage() {
         assert!(partial == app.backend.pixels(), "frame {frame}");
     }
 }
+
+#[test]
+fn the_matching_scan_and_each_mark_follow_the_stroke_even_after_a_turn() {
+    use super::motion::Exposure;
+    let mut model = PictureModel::default();
+    let size = model.level().size();
+    let row = (0..size)
+        .find(|r| (0..size).all(|x| model.level().target(r * size + x)))
+        .unwrap();
+    let start = row * size;
+    let mut exposure = Exposure::default();
+    exposure.sample(&model);
+    model.begin_stroke(start + size - 1);
+    exposure.sample(&model);
+    model.continue_stroke(start);
+    exposure.sample(&model);
+    let line = usize::from(row);
+    assert_eq!(exposure.sweep(0, line, 240), Some(240));
+    assert_eq!(exposure.direction(0, line), (-1, 0));
+    assert!(exposure.ink(0, line) > exposure.ink(1, line));
+    exposure.advance(36);
+    model.continue_stroke(start - size);
+    exposure.sample(&model);
+    assert_eq!(exposure.direction(0, line), (-1, 0));
+    assert_eq!(exposure.direction(0, line - 1), (0, -1));
+    assert_eq!(exposure.sweep(0, line, 240), Some(216));
+    model.end_stroke(true);
+    exposure.sample(&model);
+    assert_eq!(exposure.sweep(0, line, 240), None);
+    exposure.advance(450);
+    assert_eq!(exposure.direction(0, line), (0, 0));
+    assert!(exposure.advance(16).is_none());
+}
+
+#[test]
+fn a_diagonal_mark_and_its_eraser_track_the_hand_in_opposite_directions() {
+    use super::motion::Exposure;
+    use crate::gallery::play::picture::PictureTool;
+    let mut model = PictureModel::default();
+    let mut exposure = Exposure::default();
+    let center = model.level().size() + 1;
+    model.set_tool(PictureTool::Mark);
+    exposure.sample(&model);
+    model.begin_stroke(0);
+    exposure.sample(&model);
+    model.continue_stroke(center);
+    exposure.sample(&model);
+    assert_eq!(exposure.direction(1, 1), (1, 1));
+    model.end_stroke(false);
+    exposure.sample(&model);
+    exposure.advance(600);
+    model.begin_stroke(center);
+    exposure.sample(&model);
+    model.continue_stroke(0);
+    exposure.sample(&model);
+    assert_eq!(exposure.direction(0, 0), (-1, -1));
+    assert_eq!(
+        model.cell(0),
+        crate::gallery::play::picture::PictureCell::Unknown
+    );
+    assert!(exposure.advance(500).is_some());
+    assert!(exposure.advance(16).is_none());
+}

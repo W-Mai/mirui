@@ -3,7 +3,7 @@ use super::motion::Exposure;
 use super::state::{PicturePrint, PictureSurface};
 use super::style::{APRICOT, BG, BLUE, CELL, ERROR, GRID, MINT, TEXT};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::Backdrop;
+use crate::gallery::play::art::{Backdrop, centered};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::picture::{PictureCell, PictureMessage, PictureModel};
 use crate::prelude::{Color, Fixed, Point, Rect};
@@ -74,6 +74,7 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
         let row = usize::from(cell / size);
         let column = usize::from(cell % size);
         let ink = exposure.ink(column, row);
+        let (dx, dy) = exposure.direction(column, row);
         let filled = value == PictureCell::Filled;
         if !filled || ink > 0 {
             painter.fill(Rect::new(x, y, inner, inner), CELL, Fixed::ZERO);
@@ -86,49 +87,87 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
                 BLUE
             };
             painter.fill(
-                Rect::new(x + inset, y + inset, inner - inset * 2, inner - inset * 2),
+                Rect::new(
+                    x + inset * (1 - dx),
+                    y + inset * (1 - dy),
+                    inner - inset * 2,
+                    inner - inset * 2,
+                ),
                 tone,
                 Fixed::ZERO,
             );
         } else if value == PictureCell::EmptyMark {
             let lo = cell_size / 4;
             let hi = inner - lo;
-            // First downstroke, then the crossing one, with a small overlap.
-            for (from, to, delay) in [(lo, hi, 0), (hi, lo, 38)] {
+            // Keep both strokes moving with the hand along the dominant axis.
+            let (start, end) = if dx < 0 { (hi, lo) } else { (lo, hi) };
+            let (top, bottom) = if dy < 0 { (hi, lo) } else { (lo, hi) };
+            let second = if dx == 0 {
+                (end, top, start, bottom, 38)
+            } else {
+                (start, bottom, end, top, 38)
+            };
+            for (from, a, to, b, delay) in [(start, top, end, bottom, 0), second] {
                 let travel = (100 - ink - delay).clamp(0, 62);
                 if travel > 0 {
                     painter.line(
-                        Point::new(x + from, y + lo),
+                        Point::new(x + from, y + a),
                         Point::new(
                             x + from + (to - from) * travel / 62,
-                            y + lo + (hi - lo) * travel / 62,
+                            y + a + (b - a) * travel / 62,
                         ),
                         GRID,
                         Fixed::from_int((cell_size / 15).max(1)),
                     );
                 }
             }
+        } else if ink > 0 {
+            // Lift the old mark away with the eraser, leaving the clue legible.
+            let reach = (mid - 3) * ink / 110;
+            let shift = (mid - 3 - reach) / 2;
+            painter.border(
+                centered(
+                    Point::new(x + mid + dx * shift, y + mid + dy * shift),
+                    2 + 2 * reach,
+                    2 + 2 * reach,
+                ),
+                Color::rgba(124, 193, 255, (2 * ink) as u8),
+                Fixed::ONE,
+                Fixed::from_int(1 + reach),
+            );
         }
         let mut flare = 0;
         for (axis, index, base) in [(0, row, x - left), (1, column, y - top)] {
             if let Some(distance) = exposure.sweep(axis, index, geometry.size) {
                 let local = distance - base;
                 flare = flare.max((mid - (local - mid).abs()).max(0) / 4);
-                // Two widths of light, clipped to the inscribed square. Never
-                // cross a given border or cover an error indication.
-                for (offset, thickness, alpha) in [(cell_size / 4, cell_size / 4, 50), (1, 2, 188)]
-                {
-                    let a = (local - offset).clamp(0, inner);
-                    let b = (local - offset + thickness).clamp(0, inner);
+                // One moving core and its trailing filament link consecutive
+                // stars. Clip all spans to this cell before painting any hints.
+                let backwards = exposure.reversed(axis, index);
+                let trail = if filled { cell_size } else { mid };
+                for (start, end, width, alpha) in [
+                    (-trail, 0, 1, 91),
+                    (-trail / 2, 1, 3, 69),
+                    (-4, 4, 7, 64),
+                    (-2, 2, 3, 234),
+                    (0, 1, 9, 229),
+                ] {
+                    let (lo, hi) = if backwards {
+                        (-end, -start)
+                    } else {
+                        (start, end)
+                    };
+                    let a = (local + lo).clamp(0, inner);
+                    let b = (local + hi).clamp(0, inner);
                     if a >= b {
                         continue;
                     }
                     let stroke = if axis == 0 {
-                        Rect::new(x + a, y + mid - 1, b - a, 2)
+                        Rect::new(x + a, y + mid - width / 2, b - a, width)
                     } else {
-                        Rect::new(x + mid - 1, y + a, 2, b - a)
+                        Rect::new(x + mid - width / 2, y + a, width, b - a)
                     };
-                    painter.fill(stroke, Color::rgba(144, 213, 255, alpha), Fixed::ZERO);
+                    painter.fill(stroke, Color::rgba(151, 229, 255, alpha), Fixed::ZERO);
                 }
             }
         }
@@ -136,7 +175,22 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
             let resting = (cell_size / 6).max(4);
             let beat = (50 - (ink - 50).abs()) * mid / 160;
             let r = (resting + beat + flare).min(mid - 1);
-            star(painter, x + mid, y + mid, r, TEXT);
+            // The moving core starts at the incoming edge and overshoots
+            // slightly before settling. Keep even the flare inside the tile.
+            let reach = (mid - r - 1).max(0);
+            let offset = (mid * ink * (ink - 38) / 8000).clamp(-reach, reach);
+            let cx = x + mid - dx * offset;
+            let cy = y + mid - dy * offset;
+            if ink > 15 && (dx != 0 || dy != 0) {
+                let tail = mid - 2;
+                painter.line(
+                    Point::new(x + mid - dx * tail, y + mid - dy * tail),
+                    Point::new(cx, cy),
+                    Color::rgba(132, 219, 255, (ink * 2) as u8),
+                    Fixed::from_int(2),
+                );
+            }
+            star(painter, cx, cy, r, TEXT);
         }
         if level.is_given(cell) {
             painter.border(

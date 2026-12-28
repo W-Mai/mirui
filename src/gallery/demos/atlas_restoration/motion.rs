@@ -14,13 +14,43 @@ use crate::ui::ComputedRect;
 const INK: u8 = 168;
 const SCAN: u16 = 360;
 
+/// A heading is kept per cell so turning into another row never changes
+/// the motion of a star that was already travelling.
+#[derive(Clone, Copy, Default)]
+struct Heading(u8);
+impl Heading {
+    fn between(last: u8, next: u8, size: u8) -> Self {
+        let dx = next % size;
+        let dy = next / size;
+        Self(
+            u8::from(dx > last % size)
+                | (u8::from(dx < last % size) << 1)
+                | (u8::from(dy > last / size) << 2)
+                | (u8::from(dy < last / size) << 3),
+        )
+    }
+
+    fn vector(self) -> (i32, i32) {
+        let bit = |n: u8| i32::from((self.0 >> n) & 1);
+        (bit(0) - bit(1), bit(2) - bit(3))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Stroke {
+    left: u8,
+    heading: Heading,
+}
+
 #[derive(Default)]
 pub(super) struct Exposure {
     level: Option<u8>,
     picture: PackedPicture,
     matches: u32,
     revision: Option<u64>,
-    cells: [[u8; 10]; 10],
+    cells: [[Stroke; 10]; 10],
+    tip: Option<u8>,
+    reverse: u32,
     lines: [[u16; 10]; 2],
     region: Option<BoardGeometry>,
 }
@@ -32,10 +62,18 @@ impl Exposure {
         let size = model.level().size();
         self.level = Some(model.level_index());
         if reset {
-            self.cells.fill([0; 10]);
+            self.cells.fill([Stroke::default(); 10]);
+            self.reverse = 0;
+            self.tip = None;
             self.lines.fill([0; 10]);
             self.region = None;
         }
+        let cursor = model.cursor();
+        let heading = self.tip.map_or(Heading::default(), |from| {
+            Heading::between(from, cursor, size)
+        });
+        let erase = self.tip.is_some() || model.stroke_active();
+        self.tip = model.stroke_active().then_some(cursor);
         let mut changed = false;
         for id in 0..size * size {
             let mark = model.cell(id);
@@ -44,8 +82,20 @@ impl Exposure {
             }
             self.picture.set(id, mark);
             if !reset {
+                // A fast swipe can cross a whole row within one input sample.
+                // Lead with the cells the finger passed first, up to 84 ms.
+                let behind = (id % size)
+                    .abs_diff(cursor % size)
+                    .max((id / size).abs_diff(cursor / size));
+                let left = if mark == PictureCell::Unknown && !erase {
+                    0
+                } else if heading.0 == 0 {
+                    INK
+                } else {
+                    INK - (behind * 12).min(INK / 2)
+                };
                 self.cells[usize::from(id / size)][usize::from(id % size)] =
-                    if mark == PictureCell::Unknown { 0 } else { INK };
+                    Stroke { left, heading };
             }
             changed = true;
         }
@@ -61,6 +111,12 @@ impl Exposure {
                         *remaining = 0;
                     } else if self.matches & bit == 0 {
                         *remaining = SCAN;
+                        let (dx, dy) = heading.vector();
+                        if [dx, dy][axis] < 0 {
+                            self.reverse |= bit;
+                        } else {
+                            self.reverse &= !bit;
+                        }
                     }
                 }
             }
@@ -71,14 +127,34 @@ impl Exposure {
 
     /// Clock is in milliseconds, independent of the panel refresh rate.
     pub(super) fn ink(&self, x: usize, y: usize) -> i32 {
-        i32::from(self.cells[y][x]) * 100 / i32::from(INK)
+        i32::from(self.cells[y][x].left) * 100 / i32::from(INK)
+    }
+
+    pub(super) fn direction(&self, x: usize, y: usize) -> (i32, i32) {
+        let stroke = self.cells[y][x];
+        if stroke.left == 0 {
+            (0, 0)
+        } else {
+            stroke.heading.vector()
+        }
+    }
+
+    pub(super) fn reversed(&self, axis: usize, index: usize) -> bool {
+        self.reverse & (1 << (axis * 16 + index)) != 0
     }
 
     /// Offset of the scanning light within a row/column tile. It never leaves
     /// the line and is cancelled if new ink invalidates the clue.
     pub(super) fn sweep(&self, axis: usize, index: usize, span: i32) -> Option<i32> {
         let left = self.lines[axis][index];
-        (left != 0).then(|| span * i32::from(SCAN - left) / i32::from(SCAN))
+        (left != 0).then(|| {
+            let amount = if self.reversed(axis, index) {
+                left
+            } else {
+                SCAN - left
+            };
+            span * i32::from(amount) / i32::from(SCAN)
+        })
     }
 
     pub(super) fn advance(&mut self, dt: u16) -> Option<Rect> {
@@ -104,7 +180,8 @@ impl Exposure {
             }
         }
         for (y, row) in self.cells.iter_mut().enumerate() {
-            for (x, left) in row.iter_mut().enumerate() {
+            for (x, stroke) in row.iter_mut().enumerate() {
+                let left = &mut stroke.left;
                 if *left == 0 {
                     continue;
                 }
