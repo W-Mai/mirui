@@ -152,7 +152,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             left: 234,
             top: 6,
             frame: (116, 14),
-            font_size: 9,
+            font_size: 10,
             text_color: DIM,
             paragraph: ParagraphStyle::label_start()
         )
@@ -165,7 +165,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             left: 352,
             top: 7,
             frame: (64, 14),
-            font_size: 8,
+            font_size: 10,
             text_color: DIM,
             paragraph: ParagraphStyle::label_end()
         )
@@ -195,7 +195,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             top: 1,
             frame: 24,
             size: ButtonSize::Compact,
-            font_size: 12,
+            font_size: 10,
             normal_color: HEADER_BUTTON,
             pressed_color: ACCENT,
             pressed_text_color: INK,
@@ -214,7 +214,7 @@ fn compose_column_name(index: usize) -> Entity {
             left: GRID_LEFT + index as i32 * CELL,
             top: 51,
             frame: (CELL - 1, 12),
-            font_size: 8,
+            font_size: 10,
             text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
@@ -247,7 +247,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 20,
                 top: 35,
                 frame: (SIDE_WIDTH - 20, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -267,7 +267,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 13,
                 top: 84,
                 frame: (35, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -278,7 +278,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 48,
                 top: 83,
                 frame: (SIDE_WIDTH - 48, 14),
-                font_size: 9,
+                font_size: 10,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -287,7 +287,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 13,
                 top: 105,
                 frame: (35, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -298,7 +298,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 48,
                 top: 104,
                 frame: (SIDE_WIDTH - 48, 14),
-                font_size: 9,
+                font_size: 10,
                 text_color: ${ if model.power() > model.mission().power { ACCENT } else { INK } },
                 paragraph: ParagraphStyle::label_end()
             )
@@ -309,7 +309,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 132,
                 frame: (SIDE_WIDTH, 14),
-                font_size: 9,
+                font_size: 10,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -326,7 +326,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 149,
                 frame: (SIDE_WIDTH, 42),
-                font_size: 8,
+                font_size: 10,
                 line_height: 13,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::default()
@@ -396,7 +396,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: TOOLS_TOP,
                 frame: (30, 28),
                 size: ButtonSize::Compact,
-                font_size: 8,
+                font_size: 10,
                 normal_color: ${ control_color(false, model.power() <= model.mission().power) },
                 pressed_color: ACCENT,
                 text_color: ${ control_text_color(model.power() <= model.mission().power) },
@@ -415,7 +415,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: PRIMARY_TOP,
                 frame: (SIDE_WIDTH, 28),
                 size: ButtonSize::Compact,
-                font_size: 9,
+                font_size: 10,
                 normal_color: ${ control_color(true, model.power() <= model.mission().power) },
                 pressed_color: INK,
                 text_color: ${ control_text_color(model.power() <= model.mission().power) },
@@ -464,7 +464,7 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
                 left: TILE_WIDTH - 44,
                 top: 22,
                 frame: (36, 14),
-                font_size: 8,
+                font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -497,7 +497,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 34,
                 frame: (50, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -509,7 +509,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 50,
                 top: 34,
                 frame: (SIDE_WIDTH - 50, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -531,7 +531,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 66,
                 frame: (SIDE_WIDTH, 78),
-                font_size: 8,
+                font_size: 10,
                 line_height: 13,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::default()
@@ -543,7 +543,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 152,
                 frame: (SIDE_WIDTH, 14),
-                font_size: 8,
+                font_size: 10,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -552,7 +552,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT,
                 top: 170,
                 frame: (44, 42),
-                font_size: 8,
+                font_size: 10,
                 line_height: 14,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -564,7 +564,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 left: SIDE_LEFT + 44,
                 top: 170,
                 frame: (SIDE_WIDTH - 44, 42),
-                font_size: 8,
+                font_size: 10,
                 line_height: 14,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
@@ -583,7 +583,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 top: PRIMARY_TOP,
                 frame: (46, 28),
                 size: ButtonSize::Compact,
-                font_size: 9,
+                font_size: 10,
                 normal_color: ACCENT,
                 pressed_color: INK,
                 text_color: BACKGROUND,
@@ -596,7 +596,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 top: PRIMARY_TOP,
                 frame: (46, 28),
                 size: ButtonSize::Compact,
-                font_size: 8,
+                font_size: 10,
                 normal_color: INK,
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
@@ -616,7 +616,7 @@ fn compose_stat_name(words: crate::core::i18n::Phrase, top: i32) -> Entity {
             left: SIDE_LEFT,
             top: top + 10,
             frame: (50, 12),
-            font_size: 8,
+            font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label_start()
         )
@@ -638,7 +638,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 left: 10,
                 top: 35,
                 frame: (250, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -649,7 +649,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 left: 270,
                 top: 35,
                 frame: (90, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -658,7 +658,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 left: 10,
                 top: 171,
                 frame: (250, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -669,7 +669,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 left: 270,
                 top: 171,
                 frame: (90, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -752,7 +752,7 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
             left: 12,
             top: 299,
             frame: (456, 18),
-            font_size: 8,
+            font_size: 10,
             text_color: ${ if model.notice().is_some() { ACCENT } else { MUTED } },
             paragraph: ParagraphStyle::label_start()
         )
@@ -771,7 +771,7 @@ fn compose_modal_button(model: model!(FactoryModel), index: usize) -> Entity {
             top: 128 + (index / 2) as i32 * 44,
             frame: (188, 35),
             size: ButtonSize::Compact,
-            font_size: 9,
+            font_size: 10,
             normal_color: ${ control_color(modal_button_active(model.modal(), model.tool(), index), true) },
             pressed_color: ACCENT,
             pressed_text_color: INK,
@@ -817,7 +817,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 left: 82,
                 top: 168,
                 frame: (276, 14),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label()
             )
@@ -828,7 +828,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 top: 194,
                 frame: (104, 30),
                 size: ButtonSize::Compact,
-                font_size: 9,
+                font_size: 10,
                 normal_color: INK,
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
@@ -843,7 +843,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 top: 194,
                 frame: (160, 30),
                 size: ButtonSize::Compact,
-                font_size: 9,
+                font_size: 10,
                 normal_color: ACCENT,
                 pressed_color: INK,
                 text_color: BACKGROUND,
@@ -879,7 +879,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 43,
                 top: 66,
                 frame: (360, 20),
-                font_size: 14,
+                font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -890,7 +890,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 43,
                 top: 101,
                 frame: (386, 18),
-                font_size: 9,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -906,7 +906,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 43,
                 top: 102,
                 frame: (150, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -916,7 +916,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 43,
                 top: 118,
                 frame: (150, 108),
-                font_size: 8,
+                font_size: 10,
                 line_height: 15,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
@@ -927,7 +927,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 205,
                 top: 102,
                 frame: (150, 12),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -937,7 +937,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 205,
                 top: 118,
                 frame: (238, 93),
-                font_size: 8,
+                font_size: 10,
                 line_height: 15,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
@@ -948,7 +948,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 left: 43,
                 top: 246,
                 frame: (398, 14),
-                font_size: 8,
+                font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -960,7 +960,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 top: 64,
                 frame: 24,
                 size: ButtonSize::Compact,
-                font_size: 12,
+                font_size: 10,
                 normal_color: INK,
                 pressed_color: ACCENT,
                 pressed_text_color: INK,

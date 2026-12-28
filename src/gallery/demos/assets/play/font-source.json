@@ -16,5 +16,34 @@
   ],
   "sampling": "Average a 3 by 3 grid of subpixel samples. Each contributes clamp(3 * (signed interior distance in pixels + outline expansion) + 0.5, 0, 1).",
   "file": "titles.mirx",
-  "sha256": "569676c840c865571c7ada2c9166c60a32d2fc6842b2de54812499035610e60a"
+  "sha256": "569676c840c865571c7ada2c9166c60a32d2fc6842b2de54812499035610e60a",
+  "high_density": {
+    "license": "SIL Open Font License 1.1",
+    "base": "Use the original MIRX placements and native first strike from ../play_pixel.mirx (see ../play-font-source.json) and titles.mirx respectively.",
+    "face": "Noto Sans SC Regular as identified above, with hand-drawn navigation and playback symbols",
+    "coverage": "A4, 4x supersampling in each axis. Stroke width in em: heading 0.044, Latin 0.030, other 0.012 below 18 px and 0.021 above.",
+    "files": [
+      {
+        "file": "labels-hd.mirx",
+        "px": [
+          10,
+          14,
+          20,
+          30,
+          44
+        ],
+        "sha256": "a67f728aed8b453eed819da797e168fa4b823eb7ce55736bdf6fc7d5f2b12458"
+      },
+      {
+        "file": "titles-hd.mirx",
+        "px": [
+          14,
+          24,
+          36,
+          56
+        ],
+        "sha256": "3e8404ae48513acdbb6c601edc5d4de560c86470021f61df5c160014cde326f5"
+      }
+    ]
+  }
 }

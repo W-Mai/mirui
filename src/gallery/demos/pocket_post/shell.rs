@@ -349,7 +349,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             top: 2,
             frame: (36, 28),
             size: ButtonSize::Compact,
-            font_size: 14,
+            font_size: 10,
             normal_color: ${ control_color(model.running() || !model.started(), true) },
             pressed_color: ACCENT,
             text_color: BACKGROUND,
@@ -785,7 +785,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             left: 42,
             top: 119,
             frame: (175, 48),
-            font_size: 35,
+            font_size: 30,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
         )

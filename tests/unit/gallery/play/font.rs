@@ -188,6 +188,7 @@ fn literal_chars(source: &str) -> impl Iterator<Item = char> + '_ {
 #[test]
 fn play_font_draws_every_game_string() {
     check_game_strings(PIXEL_FONT_BYTES, GAME_SOURCES);
+    check_game_strings(GAME_LABELS, GAME_SOURCES);
     check_game_strings(
         include_bytes!("../../../../src/gallery/demos/assets/marble_play/labels.mirx"),
         MARBLE_SOURCES,
@@ -220,7 +221,7 @@ fn plugins_register_every_font_role() {
         assert_eq!(font.family, "MIRUI Play");
         assert_eq!(font.size, 12);
         let font = games.resolve(token.cache_key());
-        assert_eq!(font.family, "MIRUI Pixel");
+        assert_eq!(font.family, "Play Label");
         assert_eq!(font.size, GRID);
     }
     let backing = samples.resolve(FontToken::FALLBACK.cache_key());
@@ -260,11 +261,15 @@ fn play_font_covers_declared_charset_and_small_sizes() {
 }
 
 #[test]
-fn play_font_draws_every_size_from_a_whole_strike() {
-    let mut app = App::headless(32, 32);
-    app.add_plugin(GameFontPlugin);
-    let manager = app.world.resource::<FontManager>().unwrap();
-    let font = manager.resolve(FontToken::Default.cache_key());
+fn compact_labels_draw_every_size_from_a_whole_strike() {
+    let font = Font::from_mirx_with(
+        "Play Label",
+        GRID,
+        PIXEL_FONT_BYTES,
+        &mirx::reader::PayloadLimits::HOST,
+    )
+    .unwrap()
+    .with_pixel_grid(GRID);
     let glyph = font.map_char('光').unwrap();
     for (asked, drawn) in [(7, 10), (9, 10), (13, 10), (18, 20), (34, 30)] {
         assert_eq!(font.ppem_for(Some(asked)), drawn);
@@ -290,4 +295,40 @@ fn game_title_strike_is_installed_and_covers_its_labels() {
     {
         assert!(face.map_char(c).is_some(), "missing {c}");
     }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn label_advances_and_baselines_are_stable_on_scaled_displays() {
+    let limits = &mirx::reader::PayloadLimits::HOST;
+    let small = Font::from_mirx_with("Base", GRID, PIXEL_FONT_BYTES, limits).unwrap();
+    let labels = Font::from_mirx_with("Play Label", GRID, GAME_LABELS, limits).unwrap();
+    let title = Font::from_mirx_with("Play Title", 14, GAME_TITLES, limits).unwrap();
+    for ch in FONT_CHARSET.chars().filter(|c| !c.is_whitespace()) {
+        let id = labels.map_char(ch).unwrap();
+        assert_eq!(
+            labels.glyph_advance(id, GRID),
+            small.glyph_advance(small.map_char(ch).unwrap(), GRID),
+            "{ch}"
+        );
+        for size in [10, 14, 20, 30, 44] {
+            let r = labels.raster_for_output(id, GRID, size).unwrap();
+            assert_eq!(r.representation.design_ppem(), size);
+            assert!(
+                r.region.is_some_and(|b| b.width() > 0 && b.height() > 0),
+                "{ch} at {size}"
+            );
+        }
+    }
+    for size in [14, 24, 36, 56] {
+        let r = title
+            .raster_for_output(title.map_char('岛').unwrap(), 14, size)
+            .unwrap();
+        assert_eq!(r.representation.design_ppem(), size);
+    }
+    assert_eq!(small.metrics(GRID).ascender, labels.metrics(GRID).ascender);
+    assert_eq!(
+        small.metrics(GRID).descender,
+        labels.metrics(GRID).descender
+    );
 }

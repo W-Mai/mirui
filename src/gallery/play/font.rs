@@ -7,11 +7,20 @@ pub(in crate::gallery) const FONT_BYTES: &[u8] = include_bytes!("../demos/assets
 /// Geist Regular (OFL, see `assets/licenses/UI-Geist-OFL.txt`), Latin only:
 /// the samples' face for words and figures, with MiSans behind it.
 pub(in crate::gallery) const GEIST_BYTES: &[u8] = include_bytes!("../demos/assets/ui_geist.mirx");
-/// Fusion Pixel 10 px (OFL, see `assets/licenses/Play-Fusion-Pixel-OFL.txt`),
-/// baked at 10, 20 and 30 px: the face of the gallery games.
+// The compact build never links the enlarged artwork.
+#[cfg(any(not(feature = "std"), test))]
 pub(in crate::gallery) const PIXEL_FONT_BYTES: &[u8] =
     include_bytes!("../demos/assets/play_pixel.mirx");
-/// The pixel grid of the game face: it draws only at multiples of this size.
+#[cfg(not(feature = "std"))]
+const GAME_LABELS: &[u8] = PIXEL_FONT_BYTES;
+#[cfg(not(feature = "std"))]
+const GAME_TITLES: &[u8] = include_bytes!("../demos/assets/play/titles.mirx");
+// Same metrics and one-to-one strikes. The renderer selects the extra
+// outlines baked at physical sizes for scaled windows and browser canvases.
+#[cfg(feature = "std")]
+const GAME_LABELS: &[u8] = include_bytes!("../demos/assets/play/labels-hd.mirx");
+#[cfg(feature = "std")]
+const GAME_TITLES: &[u8] = include_bytes!("../demos/assets/play/titles-hd.mirx");
 const GRID: u16 = 10;
 #[cfg(test)]
 const FONT_CHARSET: &str = include_str!("../demos/assets/play_charset.txt");
@@ -40,12 +49,10 @@ impl Plugin for PlayFontPlugin {
     }
 }
 
-// Noto Sans SC, a single weighted strike shared by the title plates.
-// The default face keeps the compact game labels on their pixel grid.
+// Noto Sans SC, for headings, numeric counters and larger legends.
 pub(crate) const TITLE_FACE: FontToken = FontToken::custom("play-title");
 
-/// Registers the pixel game face for every semantic font role used by the
-/// gallery games.
+/// Registers the illustrated games' UI faces.
 ///
 /// **Inserts**
 /// - resource: `FontManager` static entries for `Default`, `Heading`, and `Mono`
@@ -55,19 +62,20 @@ pub(in crate::gallery) struct GameFontPlugin;
 impl Plugin for GameFontPlugin {
     fn build(&mut self, app: &mut PluginContext<'_>) {
         let font = Font::from_mirx_with(
-            "MIRUI Pixel",
+            "Play Label",
             GRID,
-            PIXEL_FONT_BYTES,
+            GAME_LABELS,
             &mirx::reader::PayloadLimits::HOST,
         )
-        .expect("MIRUI Pixel font must decode")
-        .with_pixel_grid(GRID);
+        .expect("Play labels must decode");
+        #[cfg(not(feature = "std"))]
+        let font = font.with_pixel_grid(GRID);
         register_every_role(app, font);
         if let Some(fonts) = app.world.resource::<FontManager>() {
             let title = Font::from_mirx_with(
                 "Play Title",
                 14,
-                include_bytes!("../demos/assets/play/titles.mirx"),
+                GAME_TITLES,
                 &mirx::reader::PayloadLimits::HOST,
             )
             .expect("Play titles must decode");
