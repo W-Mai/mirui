@@ -1,6 +1,8 @@
 extern crate alloc;
 
 mod input;
+mod keys;
+mod leads;
 mod motion;
 #[cfg(feature = "persistence")]
 mod persistence;

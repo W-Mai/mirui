@@ -62,7 +62,7 @@ impl GateKind {
         }
     }
 
-    pub(super) const fn evaluate(self, a: bool, b: bool) -> bool {
+    pub(crate) const fn evaluate(self, a: bool, b: bool) -> bool {
         match self {
             Self::And => a && b,
             Self::Or => a || b,
@@ -187,13 +187,13 @@ pub(crate) struct VerifyResult {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TraceSample {
     pub(crate) inputs: u8,
-    pub(crate) output: bool,
+    pub(crate) output: Option<bool>,
 }
 
 impl TraceSample {
     pub(super) const EMPTY: Self = Self {
         inputs: 0,
-        output: false,
+        output: None,
     };
 }
 

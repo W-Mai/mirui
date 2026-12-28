@@ -738,18 +738,19 @@ impl CircuitModel {
         if index >= self.input_count() || self.modal != CircuitModal::None {
             return ChangeSet::NONE;
         }
-        let before = self.inputs;
-        self.inputs ^= 1 << index;
-        let levels = self.levels();
-        self.wave_inputs = before;
-        self.wave = Tween::new(
-            Fixed::ZERO,
-            Fixed::from_int(i32::from(levels)),
-            (WAVE_STEP_MS * u16::from(levels)).min(WAVE_MAX_MS),
-            &ease::LINEAR,
-            PlayMode::Once,
-        );
-        ChangeSet::MODEL | ChangeSet::VISUAL
+        self.drive_inputs(self.inputs ^ (1 << index))
+    }
+
+    /// Apply a whole row at once so a two-bit change launches one wave.
+    /// Selecting a row is a probe, not a wiring change or a recorded sample.
+    pub(crate) fn select_row(&mut self, row: u8) -> ChangeSet {
+        if self.modal != CircuitModal::None || self.page == CircuitPage::Trace {
+            return ChangeSet::NONE;
+        }
+        let Some(target) = self.truth_row(row) else {
+            return ChangeSet::NONE;
+        };
+        self.drive_inputs(target.inputs)
     }
 
     #[cfg(test)]
@@ -924,9 +925,7 @@ impl CircuitModel {
         if row >= 1 << count {
             return None;
         }
-        let inputs = (0..count)
-            .filter(|index| row & (1 << (count - 1 - index)) != 0)
-            .fold(0, |inputs, index| inputs | (1 << index));
+        let inputs = self.spec().table_bits(row);
         let result = self.evaluate_source(self.output, inputs);
         Some(TruthRow {
             inputs,
@@ -947,7 +946,7 @@ impl CircuitModel {
         self.wave = settled_wave();
         self.push_trace(TraceSample {
             inputs: truth.inputs,
-            output: truth.actual,
+            output: truth.complete.then_some(truth.actual),
         });
         ChangeSet::MODEL | ChangeSet::VISUAL
     }
@@ -1003,6 +1002,27 @@ impl CircuitModel {
 }
 
 impl CircuitModel {
+    fn drive_inputs(&mut self, inputs: u8) -> ChangeSet {
+        if self.inputs == inputs {
+            return ChangeSet::NONE;
+        }
+        self.wave_inputs = core::mem::replace(&mut self.inputs, inputs);
+        let levels = self.levels();
+        self.wave = Tween::new(
+            Fixed::ZERO,
+            Fixed::from_int(i32::from(levels)),
+            (WAVE_STEP_MS * u16::from(levels)).min(WAVE_MAX_MS),
+            &ease::LINEAR,
+            PlayMode::Once,
+        );
+        ChangeSet::MODEL | ChangeSet::VISUAL
+    }
+
+    /// The first printed column is input A, the low bit in the model.
+    pub(crate) fn active_row(&self) -> u8 {
+        self.spec().table_bits(self.inputs)
+    }
+
     fn spec(&self) -> &'static Task {
         &TASKS[usize::from(self.task)]
     }
@@ -1237,7 +1257,7 @@ impl CircuitModel {
     }
 
     fn expected(&self, inputs: u8) -> bool {
-        (self.spec().rule)(inputs & 1 != 0, inputs & 2 != 0, inputs & 4 != 0)
+        self.spec().expected(inputs)
     }
 
     fn evaluate_source(&self, source: SignalSource, inputs: u8) -> Evaluation {

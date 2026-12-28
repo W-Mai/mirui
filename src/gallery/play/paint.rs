@@ -22,6 +22,11 @@ impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
         Self { paint, transform }
     }
 
+    /// Atlas operations share the painter's local transform and clip.
+    pub(super) fn surface(&mut self) -> (&mut PaintCtx<'frame>, Transform) {
+        (self.paint, self.transform)
+    }
+
     // Include the rounding fringe of a transformed blit.
     pub(crate) fn visible(&self, area: Rect) -> bool {
         self.paint.quad().is_some()

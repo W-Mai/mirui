@@ -1,12 +1,13 @@
+use super::leads::{Lead, front, jacket, length};
 use super::motion::Contact;
 use super::state::{CircuitModalSurface, CircuitSurface};
 use super::style::{
-    ACCENT, BACKGROUND, CARD, GREEN, INK, LINE, LIVE_TOP, OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT,
-    PAD_WIDTH, PANEL, SIDE, SIDE_LEFT, SIDE_WIDTH, SIGNAL_OFF, SIGNAL_ON, STAR_EMPTY, TRUTH_STEP,
-    TRUTH_TOP, WORK, live_step,
+    ACCENT, BACKGROUND, CARD, GREEN, INK, LINE, LIVE_TOP, MUTED, OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT,
+    PAD_WIDTH, PANEL, SIDE, SIDE_LEFT, SIDE_WIDTH, SIGNAL_OFF, SIGNAL_ON, STAR_EMPTY, TRUTH_TOP,
+    WORK, live_step, switch_x, truth_step,
 };
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered};
 use crate::gallery::play::circuit::{
     BOARD, CircuitGate, CircuitModal, CircuitModel, CircuitPage, GATE_HALF_HEIGHT, GATE_HALF_WIDTH,
     GateKind, INPUT_PIN_X, OUTPUT_PIN, PIN_SPREAD, SignalSource, input_y,
@@ -90,141 +91,6 @@ pub(super) fn gate_input_position(
     ))
 }
 
-/// Wires from different sources turn on different lanes, so their vertical
-/// runs never share a column; a fan-out of one source shares its lane.
-fn lane_offset(source: SignalSource) -> i32 {
-    match source {
-        SignalSource::Input(index) => (i32::from(index) - 1) * 4,
-        SignalSource::Gate(id) => (i32::from(id % 3) - 1) * 4,
-        SignalSource::None => 0,
-    }
-}
-
-/// The corners of a wire: out of the source, along its lane, into the pin.
-fn wire_points(from: Point, to: Point, source: SignalSource) -> [Point; 4] {
-    let middle = (from.x + to.x) / Fixed::from_int(2);
-    let left = from.x.min(to.x) + Fixed::from_int(2);
-    let right = from.x.max(to.x) - Fixed::from_int(2);
-    let middle = if left < right {
-        (middle + Fixed::from_int(lane_offset(source))).clamp(left, right)
-    } else {
-        middle
-    };
-    [
-        from,
-        Point {
-            x: middle,
-            y: from.y,
-        },
-        Point { x: middle, y: to.y },
-        to,
-    ]
-}
-
-fn segment_length(a: Point, b: Point) -> Fixed {
-    (b.x - a.x).abs() + (b.y - a.y).abs()
-}
-
-/// The point `along` a straight section of cable, measured in grid units.
-fn segment_point(a: Point, b: Point, along: Fixed) -> Point {
-    let length = segment_length(a, b);
-    if length.is_zero() {
-        return a;
-    }
-    Point {
-        x: a.x + (b.x - a.x) * along / length,
-        y: a.y + (b.y - a.y) * along / length,
-    }
-}
-
-// The surface ridge, core and shadow share the signal propagation path.
-fn cord(p: &mut PlayPainter<'_, '_>, a: Point, b: Point, powered: bool) {
-    let mut span = Rect::new(
-        a.x.min(b.x),
-        a.y.min(b.y),
-        (b.x - a.x).abs(),
-        (b.y - a.y).abs(),
-    );
-    if !p.visible(span.inflate(Fixed::from_int(7))) {
-        return;
-    }
-    let (edge, core, shine) = if powered {
-        (
-            Color::rgb(0, 142, 194),
-            SIGNAL_ON,
-            Color::rgb(183, 255, 255),
-        )
-    } else {
-        (
-            SIGNAL_OFF,
-            Color::rgb(23, 61, 127),
-            Color::rgb(84, 134, 192),
-        )
-    };
-    if !span.w.is_zero() && !span.h.is_zero() {
-        let draw = |p: &mut PlayPainter<'_, '_>, dy: i32, width: i32, color: Color| {
-            let shift = |point: Point| Point::new(point.x, point.y + Fixed::from_int(dy));
-            p.line(shift(a), shift(b), color, Fixed::from_int(width));
-        };
-        draw(p, 3, 7, Color::rgba(5, 34, 74, 55));
-        if powered {
-            draw(p, 0, 12, Color::rgba(38, 255, 243, 62));
-        }
-        draw(p, 0, 7, edge);
-        draw(p, 0, 5, core);
-        draw(p, -1, 1, shine);
-        return;
-    }
-    let mut shadow = span;
-    shadow.y += Fixed::from_int(3);
-    p.fill(
-        shadow.inflate(Fixed::from_int(3)),
-        Color::rgba(5, 34, 74, 55),
-        Fixed::from_int(3),
-    );
-    if powered {
-        p.fill(
-            span.inflate(Fixed::from_int(6)),
-            Color::rgba(38, 255, 243, 62),
-            Fixed::from_int(6),
-        );
-    }
-    p.fill(span.inflate(Fixed::from_int(3)), edge, Fixed::from_int(3));
-    p.fill(span.inflate(Fixed::from_int(2)), core, Fixed::from_int(2));
-    if span.h.is_zero() {
-        span.y -= Fixed::ONE;
-        span.h = Fixed::ONE;
-    } else {
-        span.x -= Fixed::ONE;
-        span.w = Fixed::ONE;
-    }
-    p.fill(span, shine, Fixed::ZERO);
-}
-/// Draws the part of the wire from `start` to `end`, measured along it.
-fn paint_wire_span(
-    painter: &mut PlayPainter<'_, '_>,
-    points: &[Point],
-    start: Fixed,
-    end: Fixed,
-    on: bool,
-) {
-    let mut travelled = Fixed::ZERO;
-    for pair in points.windows(2) {
-        let length = segment_length(pair[0], pair[1]);
-        let from = start.max(travelled);
-        let to = end.min(travelled + length);
-        if from < to {
-            cord(
-                painter,
-                segment_point(pair[0], pair[1], from - travelled),
-                segment_point(pair[0], pair[1], to - travelled),
-                on,
-            );
-        }
-        travelled += length;
-    }
-}
-
 /// Bounded tension in the middle, both ends pinned. A free connector can
 /// point in any direction. It uses the same curve as an anchored cord when
 /// pulled level, without switching lanes at a one-pixel change in height.
@@ -240,10 +106,7 @@ pub(super) fn hanging(from: Point, to: Point, lag: Point) -> [Point; 9] {
         let t = i as i32;
         let x = from.x + dx * t / 8 + bend_x * PROFILE[i] / 100;
         let y = from.y + dy * t / 8 + bend_y * PROFILE[i] / 100;
-        Point::new(
-            x.clamp(Fixed::from_int(7), Fixed::from_int(350)),
-            y.clamp(Fixed::from_int(33), Fixed::from_int(290)),
-        )
+        Point::new(x, y)
     })
 }
 
@@ -251,7 +114,7 @@ pub(super) fn hanging(from: Point, to: Point, lag: Point) -> [Point; 9] {
 pub(super) fn tangent(from: Point, to: Point) -> Point {
     let dx = to.x - from.x;
     let dy = to.y - from.y;
-    let length = (dx * dx + dy * dy).sqrt();
+    let length = length(from, to);
     if length.is_zero() {
         return Point::new(1, 0);
     }
@@ -274,14 +137,15 @@ fn loose_end(
     on: bool,
     snapped: bool,
 ) {
-    let points = hanging(from, to, lag);
-    for pair in points.windows(2) {
-        if pair[0] != pair[1] {
-            cord(p, pair[0], pair[1], on);
-        }
-    }
+    let points = hanging(from, to, lag).map(|pt| {
+        Point::new(
+            pt.x.clamp(Fixed::from_int(7), Fixed::from_int(350)),
+            pt.y.clamp(Fixed::from_int(33), Fixed::from_int(290)),
+        )
+    });
+    jacket(p, points.iter().copied(), on);
     let dir = tangent(points[6], to);
-    if segment_length(from, to) >= Fixed::from_int(21) {
+    if length(from, to) >= Fixed::from_int(21) {
         let at = |u, v| along(to, dir, u, v);
         p.line(at(-18, 0), at(-7, 0), INK, Fixed::from_int(11));
         p.line(
@@ -329,55 +193,54 @@ fn paint_wire(
     to: Point,
     source: SignalSource,
     contact: &Contact,
+    positions: &[Option<(i16, i16)>],
 ) {
     // On long, level spans the flexible lead hangs between the sockets.
     // Short connections and changes of row keep the separate routing lanes.
     let curved;
-    let elbow;
+    let elbow = Lead::join(from, to, source, positions);
     let span = to.x - from.x;
-    let points: &[Point] = if from.y == to.y && span >= Fixed::from_int(54) {
-        curved = hanging(from, to, Point::new(Fixed::ZERO, contact.bounce(from, to)));
-        &curved
-    } else {
-        elbow = wire_points(from, to, source);
-        &elbow
-    };
-    let total = points.windows(2).fold(Fixed::ZERO, |sum, pair| {
-        sum + segment_length(pair[0], pair[1])
-    });
+    let points: &[Point] =
+        if elbow.points().len() == 2 && from.y == to.y && span >= Fixed::from_int(54) {
+            curved = hanging(from, to, Point::new(Fixed::ZERO, contact.bounce(from, to)));
+            &curved
+        } else {
+            elbow.points()
+        };
     let on = model.shown_value(source);
     let old = model.previous_value(source);
-    match model.wire_front(source) {
-        Some(share) if old != on => {
-            let split = total * share;
-            paint_wire_span(painter, points, Fixed::ZERO, split, on);
-            paint_wire_span(painter, points, split, total, old);
-            let mut travelled = Fixed::ZERO;
-            for pair in points.windows(2) {
-                let length = segment_length(pair[0], pair[1]);
-                if !length.is_zero() && split <= travelled + length {
-                    let tip = segment_point(pair[0], pair[1], split - travelled);
-                    painter.circle(tip, Fixed::from_int(7), Color::rgba(206, 255, 255, 128));
-                    painter.circle(
-                        tip,
-                        Fixed::from_int(4),
-                        if on { BACKGROUND } else { SIGNAL_OFF },
-                    );
-                    let dir = tangent(pair[0], pair[1]);
-                    for side in [-5, 5] {
-                        painter.line(
-                            along(tip, dir, -5, side),
-                            along(tip, dir, 2, 0),
-                            BACKGROUND,
-                            Fixed::from_int(2),
-                        );
-                    }
-                    break;
-                }
-                travelled += length;
-            }
+    if let Some(share) = model.wire_front(source)
+        && old != on
+        && let Some((index, tip)) = front(points, share)
+    {
+        let (first, last) = points.split_at(index + 1);
+        jacket(
+            painter,
+            first.iter().copied().chain(core::iter::once(tip)),
+            on,
+        );
+        jacket(
+            painter,
+            core::iter::once(tip).chain(last.iter().copied()),
+            old,
+        );
+        painter.circle(tip, Fixed::from_int(7), Color::rgba(206, 255, 255, 128));
+        painter.circle(
+            tip,
+            Fixed::from_int(4),
+            if on { BACKGROUND } else { SIGNAL_OFF },
+        );
+        let dir = tangent(points[index], points[index + 1]);
+        for side in [-5, 5] {
+            painter.line(
+                along(tip, dir, -5, side),
+                along(tip, dir, 2, 0),
+                BACKGROUND,
+                Fixed::from_int(2),
+            );
         }
-        _ => paint_wire_span(painter, points, Fixed::ZERO, total, on),
+    } else {
+        jacket(painter, points.iter().copied(), on);
     }
 }
 
@@ -431,12 +294,12 @@ pub(super) fn gate_half_height(y: i16, gates: u8) -> i32 {
     }
 }
 
-fn schematic(p: &mut PlayPainter<'_, '_>, kind: GateKind, x: i32, y: i32) {
+pub(super) fn schematic(p: &mut PlayPainter<'_, '_>, kind: GateKind, x: i32, y: i32, ink: Color) {
     let line = |p: &mut PlayPainter<'_, '_>, (a, b): (i32, i32), (c, d): (i32, i32)| {
         p.line(
             Point::new(x + a, y + b),
             Point::new(x + c, y + d),
-            INK,
+            ink,
             Fixed::from_int(2),
         );
     };
@@ -492,7 +355,7 @@ fn schematic(p: &mut PlayPainter<'_, '_>, kind: GateKind, x: i32, y: i32) {
             let cx = if kind == GateKind::Not { 13 } else { 16 };
             p.border(
                 Rect::new(x + cx - 4, y - 4, 8, 8),
-                INK,
+                ink,
                 Fixed::from_int(2),
                 Fixed::from_int(4),
             );
@@ -534,7 +397,7 @@ fn paint_wire_page(
             if let Some(to) = gate_input_position(&gates, &positions, gate.id, pin as u8)
                 && let Some(from) = signal_position(input_count, &gates, &positions, source)
             {
-                paint_wire(painter, model, from, to, source, contact);
+                paint_wire(painter, model, from, to, source, contact, &positions);
             }
         }
     }
@@ -546,6 +409,7 @@ fn paint_wire_page(
             output_pin(),
             model.output_source(),
             contact,
+            &positions,
         );
     }
     for index in 0..input_count {
@@ -559,7 +423,7 @@ fn paint_wire_page(
             Color::rgba(16, 46, 90, 123),
             Fixed::from_int(7),
         );
-        tiles.draw(painter, 0, plate);
+        tiles.case(painter, 0, plate);
         let tilt = if model.previous_value(from) != on {
             model
                 .wire_front(from)
@@ -608,9 +472,9 @@ fn paint_wire_page(
                 Fixed::from_int(8),
             );
         }
-        tiles.draw(painter, u8::from(high), body);
+        tiles.case(painter, u8::from(high), body);
         if large_gate(y as i16, model.gate_len()) {
-            schematic(painter, gate.kind, x, y);
+            schematic(painter, gate.kind, x, y, INK);
         }
         for pin in 0..gate.kind.inputs() {
             if let Some(at) = gate_input_position(&gates, &positions, gate.id, pin) {
@@ -636,8 +500,8 @@ fn paint_wire_page(
         Color::rgba(16, 46, 90, 110),
         Fixed::from_int(7),
     );
-    tiles.draw(painter, u8::from(powered), rect(OUTPUT_PAD));
-    let bulb = Rect::new(x + 2, y + 20, w - 4, w - 4);
+    tiles.case(painter, u8::from(powered), rect(OUTPUT_PAD));
+    let bulb = Rect::new(x + 9, y + 23, 28, 28);
     if powered {
         painter.fill(
             bulb.inflate(Fixed::from_int(6)),
@@ -645,7 +509,7 @@ fn paint_wire_page(
             Fixed::from_int(22),
         );
     }
-    tiles.draw(painter, if powered { 4 } else { 5 }, bulb);
+    tiles.lens(painter, if powered { 4 } else { 5 }, 6, bulb);
     jack(
         painter,
         tiles,
@@ -694,17 +558,14 @@ fn paint_live_table(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
         INK,
         Fixed::from_int(4),
     );
-    let picked = model
-        .input_values()
-        .into_iter()
-        .take(usize::from(model.input_count()))
-        .enumerate()
-        .fold(0u8, |bits, (index, on)| bits | (u8::from(on) << index));
+    let picked = model.active_row();
+    let mut passed = 0;
     for index in 0..rows {
         let Some(row) = model.truth_row(index) else {
             continue;
         };
         let tint = if row.passes() {
+            passed += 1;
             Color::rgb(154, 242, 245)
         } else if checked {
             Color::rgb(255, 221, 228)
@@ -732,9 +593,6 @@ fn paint_live_table(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
         ACCENT,
         Fixed::ONE,
     );
-    let passed = (0..rows)
-        .filter(|row| model.truth_row(*row).is_some_and(|row| row.passes()))
-        .count() as i32;
     painter.fill(Rect::new(SIDE_LEFT, 204, SIDE_WIDTH, 4), LINE, Fixed::ZERO);
     painter.fill(
         Rect::new(SIDE_LEFT, 204, SIDE_WIDTH * passed / i32::from(rows), 4),
@@ -747,25 +605,78 @@ fn paint_live_table(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
     );
 }
 
-fn paint_truth_page(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
-    let rows = 1_u8 << model.input_count();
-    for index in 0..rows {
-        let fails = model.truth_row(index).is_some_and(|row| !row.passes());
-        if fails || index % 2 == 0 {
-            painter.fill(
-                Rect::new(
-                    10,
-                    TRUTH_TOP + i32::from(index) * TRUTH_STEP,
-                    338,
-                    TRUTH_STEP,
-                ),
-                if fails {
-                    Color::rgb(255, 221, 228)
-                } else {
-                    Color::rgb(234, 248, 255)
-                },
-                Fixed::ZERO,
+/// Display exactly the rows the player can touch. Every lamp on the
+/// right is driven by the same row as the live board on the wiring tab.
+fn paint_truth_page(p: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: &Tiles) {
+    let count = model.input_count();
+    let height = truth_step(count);
+    let active = model.active_row();
+    p.fill(Rect::new(10, 52, 338, 20), INK, Fixed::from_int(5));
+    for i in 0..(1u8 << count) {
+        let Some(row) = model.truth_row(i) else {
+            continue;
+        };
+        let y = TRUTH_TOP + i32::from(i) * height;
+        let fill = match (row.complete, row.passes()) {
+            (_, true) => Color::rgb(207, 250, 250),
+            (true, false) => Color::rgb(255, 222, 231),
+            _ => BACKGROUND,
+        };
+        let key = Rect::new(10, y + 1, 338, height - 2);
+        p.fill(key, fill, Fixed::from_int(4));
+        if active == i {
+            p.border(key, ACCENT, Fixed::from_int(2), Fixed::from_int(4));
+            p.fill(
+                Rect::new(10, y + 3, 5, height - 6),
+                ACCENT,
+                Fixed::from_int(2),
             );
+        }
+        let middle = y + height / 2;
+        let size = (height - 8).min(26);
+        for j in 0..count {
+            let pt = Point::new(30 + 28 * i32::from(j), middle);
+            p.fill(
+                centered(pt, 22, size),
+                if row.inputs & (1 << j) != 0 {
+                    Color::rgb(135, 201, 255)
+                } else {
+                    Color::rgb(221, 234, 248)
+                },
+                Fixed::from_int(4),
+            );
+        }
+        for (x, on, known) in [(126, row.expected, true), (204, row.actual, row.complete)] {
+            let pt = Point::new(x, middle);
+            if known {
+                let d = (size - 2).min(20);
+                tiles.lens(p, if on { 4 } else { 5 }, 6, centered(pt, d, d));
+            } else {
+                tiles.draw(p, 6, centered(pt, 14, 14));
+            }
+        }
+        if i == active {
+            for j in 0..count {
+                let on = row.inputs & (1 << j) != 0;
+                let a = Point::new(switch_x(count, j), 192);
+                let b = Point::new(SIDE_LEFT + SIDE_WIDTH / 2, 226);
+                p.line(a, b, if on { ACCENT } else { LINE }, Fixed::from_int(3));
+            }
+
+            for j in 0..count {
+                let on = row.inputs & (1 << j) != 0;
+                tiles.draw(
+                    p,
+                    if on { 3 } else { 2 },
+                    centered(Point::new(switch_x(count, j), 187), 22, 29),
+                );
+            }
+            let center = Point::new(SIDE_LEFT + SIDE_WIDTH / 2, 230);
+            if row.complete {
+                tiles.draw(p, if row.actual { 4 } else { 5 }, centered(center, 39, 39));
+            } else {
+                tiles.draw(p, 6, centered(center, 29, 29));
+            }
         }
     }
 }
@@ -775,51 +686,110 @@ pub(super) fn trace_base(channel: usize, channels: usize) -> i32 {
     54 + channel as i32 * (216 / channels as i32)
 }
 
-fn paint_trace_page(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
-    painter.fill(Rect::new(6, 32, 346, 260), INK, Fixed::ZERO);
-    let channels = usize::from(model.input_count()) + 1;
-    for channel in 0..channels {
-        let logical = if channel == channels - 1 { 3 } else { channel };
-        let base = trace_base(channel, channels);
-        painter.line(
-            Point::new(36, base + 22),
-            Point::new(344, base + 22),
-            Color::rgb(46, 87, 157),
-            Fixed::ONE,
+fn paint_trace_page(p: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: &Tiles) {
+    let area = Rect::new(8, 34, 342, 256);
+    p.fill(area, Color::rgb(5, 29, 73), Fixed::from_int(9));
+    p.border(area, INK, Fixed::from_int(2), Fixed::from_int(9));
+    let count = usize::from(model.input_count()) + 1;
+    let used = usize::from(model.trace_len());
+    for tick in 0..=8 {
+        let x = 40 + tick * 37;
+        p.fill(
+            Rect::new(x, 46, 1, 214),
+            Color::rgb(20, 56, 105),
+            Fixed::ZERO,
         );
-        let color = if logical == 3 {
+        p.fill(Rect::new(x, 261, 1, 4), MUTED, Fixed::ZERO);
+    }
+    let next = 40 + (used as i32 * 37) / 4;
+    if used > 0 {
+        p.fill(
+            Rect::new(next - 1, 44, 1, 219),
+            Color::rgb(57, 137, 207),
+            Fixed::ZERO,
+        );
+    }
+    for channel in 0..count {
+        let output = channel == count - 1;
+        let base = trace_base(channel, count);
+        let low = base + 130 / count as i32;
+        let center = (base + low) / 2;
+        let ink = if output {
             SIGNAL_ON
         } else {
-            Color::rgb(210, 239, 255)
+            Color::rgb(216, 236, 255)
         };
-        let mut previous = None;
-        for sample_index in 0..usize::from(model.trace_len()) {
-            let Some(sample) = model.trace(sample_index) else {
+        p.fill(
+            Rect::new(13, center - 10, 19, 20),
+            if output {
+                SIGNAL_ON
+            } else {
+                Color::rgb(30, 79, 142)
+            },
+            Fixed::from_int(5),
+        );
+        for y in [base, low] {
+            p.fill(
+                Rect::new(36, y, 301, 1),
+                Color::rgb(34, 68, 121),
+                Fixed::ZERO,
+            );
+        }
+        let mut prev = None;
+        for i in 0..used {
+            let Some(sample) = model.trace(i) else {
                 continue;
             };
-            let value = if logical == 3 {
-                sample.output
+            let x = 40 + (i as i32 * 37) / 4;
+            let end = 40 + ((i as i32 + 1) * 37) / 4;
+            let high = if output {
+                let Some(value) = sample.output else {
+                    // A floating output is neither low nor high.
+                    p.fill(
+                        Rect::new(x + 1, center - 1, end - x - 3, 2),
+                        Color::rgb(255, 146, 167),
+                        Fixed::ONE,
+                    );
+                    prev = None;
+                    continue;
+                };
+                value
             } else {
-                sample.inputs & (1 << logical) != 0
+                sample.inputs & (1 << channel) != 0
             };
-            let x = 40 + sample_index as i32 * 9;
-            let y = if value { base } else { base + 19 };
-            if let Some((last_x, last_y)) = previous {
-                painter.line(
-                    Point::new(last_x, last_y),
-                    Point::new(x, last_y),
-                    color,
-                    Fixed::from_ratio(3, 2),
-                );
-                painter.line(
-                    Point::new(x, last_y),
-                    Point::new(x, y),
-                    color,
-                    Fixed::from_ratio(3, 2),
+            let y = if high { base } else { low };
+            if let Some(old) = prev
+                && old != y
+            {
+                p.fill(
+                    Rect::new(x - 1, base - 1, 2, low - base + 2),
+                    ink,
+                    Fixed::ONE,
                 );
             }
-            previous = Some((x, y));
+            p.fill(Rect::new(x, y - 1, end - x, 2), ink, Fixed::ZERO);
+            if high {
+                p.fill(
+                    Rect::new(x, y + 1, end - x, low - base - 1),
+                    Color { a: 22, ..ink },
+                    Fixed::ZERO,
+                );
+            }
+            prev = Some(y);
         }
+        if let Some(y) = prev {
+            p.circle(
+                Point::new(next, y),
+                Fixed::from_int(6),
+                Color { a: 80, ..ink },
+            );
+            p.circle(Point::new(next, y), Fixed::from_int(3), ink);
+        }
+    }
+    let pt = Point::new(SIDE_LEFT + SIDE_WIDTH / 2, 156);
+    match model.last_sample().and_then(|s| s.output) {
+        Some(on) => tiles.draw(p, if on { 4 } else { 5 }, centered(pt, 54, 54)),
+        None => tiles.draw(p, 6, centered(pt, 35, 35)),
     }
 }
 
@@ -833,8 +803,8 @@ fn paint_circuit_surface(
     paint_shell(painter);
     match model.page() {
         CircuitPage::Wire => paint_wire_page(painter, model, tiles, plate, contact),
-        CircuitPage::Truth => paint_truth_page(painter, model),
-        CircuitPage::Trace => paint_trace_page(painter, model),
+        CircuitPage::Truth => paint_truth_page(painter, model, tiles),
+        CircuitPage::Trace => paint_trace_page(painter, model, tiles),
     }
 }
 
@@ -856,10 +826,7 @@ pub(super) fn surface_render(
 /// The card after a pass: a title band and three stars, the earned ones
 /// growing in one after another.
 fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: &Tiles) {
-    let (x, y, w, h) = CARD;
-    painter.fill(Rect::new(x, y, w, h), PANEL, Fixed::ZERO);
-    painter.border(Rect::new(x, y, w, h), INK, Fixed::from_int(2), Fixed::ZERO);
-    painter.fill(Rect::new(x + 3, y + 3, w - 6, 26), INK, Fixed::ZERO);
+    let (x, y, w, _) = CARD;
     let earned = model.verify_result().map_or(0, |result| result.stars);
     // The input lights first. The output closes on the last earned star.
     for (side, axis, slot) in [(1, x + 30, 0), (-1, x + w - 30, earned.saturating_sub(1))] {
@@ -881,11 +848,6 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: 
             );
         }
         tiles.draw(painter, if on { 4 } else { 5 }, centered(center, 29, 29));
-        tiles.draw(
-            painter,
-            11,
-            centered(Point::new(axis - side * 15, y + 16), 11, 11),
-        );
     }
     for index in 0..3 {
         let center = Point::new(x + w / 2 + (index - 1) * 46, y + 60);
@@ -907,6 +869,7 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: 
     priority = 70
 )]
 pub(super) fn modal_render(
+    panel: res!(PanelArt),
     model: model!(component.model, watch(visual_revision)),
     tiles: res!(Tiles),
     paint: paint!(),
@@ -922,16 +885,77 @@ pub(super) fn modal_render(
         Color::rgba(20, 28, 34, 200),
         Fixed::ZERO,
     );
-    if model.modal() == CircuitModal::Result {
-        paint_result(&mut painter, model, &tiles);
+    let result = model.modal() == CircuitModal::Result;
+    panel.draw_at(
+        paint,
+        if result {
+            rect(CARD)
+        } else {
+            Rect::new(21, 28, 438, 264)
+        },
+        transform,
+    );
+    let mut p = PlayPainter::new(paint, transform);
+    if result {
+        paint_result(&mut p, model, &tiles);
         return;
     }
-    painter.fill(Rect::new(25, 46, 430, 236), PANEL, Fixed::ZERO);
-    painter.border(
-        Rect::new(25, 46, 430, 236),
-        INK,
-        Fixed::from_int(2),
-        Fixed::ZERO,
-    );
-    painter.fill(Rect::new(29, 50, 422, 30), INK, Fixed::ZERO);
+    p.fill(Rect::new(43, 74, 394, 1), LINE, Fixed::ZERO);
+    match model.modal() {
+        CircuitModal::Tasks => {
+            for (i, slot) in [2, 1, 4].into_iter().enumerate() {
+                let center = Point::new(68, 96 + 61 * i as i32);
+                tiles.draw(&mut p, slot, centered(center, 24, 24));
+                if i == 1 {
+                    let scale = Transform::scale(Fixed::HALF, Fixed::HALF);
+                    let offset = Transform::translate(center.x, center.y);
+                    schematic(
+                        &mut p.transformed(offset.compose(&scale)),
+                        GateKind::Nand,
+                        0,
+                        0,
+                        INK,
+                    );
+                }
+            }
+        }
+        CircuitModal::Help => {
+            for (i, slot) in [7, 6, 1, 2, 4, 8].into_iter().enumerate() {
+                let center = Point::new(55, 93 + i as i32 * 23);
+                tiles.draw(&mut p, slot, centered(center, 18, 18));
+                if i == 2 {
+                    let offset = Transform::translate(center.x, center.y);
+                    let scale = Transform::scale(Fixed::from_ratio(1, 3), Fixed::from_ratio(1, 3));
+                    schematic(
+                        &mut p.transformed(offset.compose(&scale)),
+                        GateKind::Not,
+                        0,
+                        0,
+                        INK,
+                    );
+                }
+                if i == 5 {
+                    for k in -1..=1 {
+                        p.circle(Point::new(55 + k * 4, 93 + 5 * 23), Fixed::ONE, BACKGROUND);
+                    }
+                }
+                if i < 5 {
+                    p.line(
+                        Point::new(73, 104 + i as i32 * 23),
+                        Point::new(430, 104 + i as i32 * 23),
+                        Color::rgba(74, 137, 207, 80),
+                        Fixed::ONE,
+                    );
+                }
+            }
+        }
+        CircuitModal::GateTypes { adding: true } => {
+            let left = Point::new(333, 213);
+            let right = Point::new(393, 213);
+            jacket(&mut p, hanging(left, right, Point::ZERO).into_iter(), true);
+            tiles.draw(&mut p, 7, centered(left, 22, 22));
+            tiles.draw(&mut p, 4, centered(right, 29, 29));
+        }
+        _ => {}
+    }
 }

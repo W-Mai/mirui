@@ -41,6 +41,18 @@ pub(crate) struct Task {
     pub(crate) reference: Board,
 }
 
+impl Task {
+    /// Row index to input mask, or the inverse: A is printed first but is
+    /// stored in the least significant bit.
+    pub(crate) fn table_bits(&self, bits: u8) -> u8 {
+        bits.reverse_bits() >> (8 - self.inputs)
+    }
+
+    pub(crate) fn expected(&self, inputs: u8) -> bool {
+        (self.rule)(inputs & 1 != 0, inputs & 2 != 0, inputs & 4 != 0)
+    }
+}
+
 const A: SignalSource = SignalSource::Input(0);
 const B: SignalSource = SignalSource::Input(1);
 const C: SignalSource = SignalSource::Input(2);

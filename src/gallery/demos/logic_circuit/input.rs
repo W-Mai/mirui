@@ -2,7 +2,10 @@ use super::render::{
     gate_half_height, gate_input_position, input_pin, output_pin, signal_position,
 };
 use super::state::CircuitSurface;
-use super::style::{OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT, PAD_WIDTH};
+use super::style::{
+    LIVE_TOP, OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT, PAD_WIDTH, SIDE_LEFT, SIDE_WIDTH, TRUTH_TOP,
+    live_step, switch_x, truth_step,
+};
 use crate::ecs::DeltaTimeMs;
 use crate::gallery::play::circuit::{
     CircuitGate, CircuitModal, CircuitModel, CircuitPage, GATE_HALF_WIDTH, SignalSource,
@@ -59,6 +62,7 @@ fn hit_gate(
 #[derive(Clone, Copy)]
 enum SurfaceAction {
     ToggleInput(u8),
+    SelectRow(u8),
     SelectSource(SignalSource),
     Connect { gate: Option<u8>, pin: u8 },
     TapGate(u8),
@@ -66,10 +70,39 @@ enum SurfaceAction {
 }
 
 fn tap_action(surface: &CircuitSurface, point: Point) -> Option<SurfaceAction> {
-    if surface.model.page() != CircuitPage::Wire || surface.model.modal() != CircuitModal::None {
+    if surface.model.modal() != CircuitModal::None {
         return None;
     }
     let input_count = surface.model.input_count();
+    match surface.model.page() {
+        CircuitPage::Wire
+            if inside(
+                point,
+                (
+                    SIDE_LEFT - 3,
+                    LIVE_TOP,
+                    SIDE_WIDTH + 6,
+                    (1 << input_count) * live_step(input_count),
+                ),
+            ) =>
+        {
+            return Some(SurfaceAction::SelectRow(
+                ((point.y.to_int() - LIVE_TOP) / live_step(input_count)) as u8,
+            ));
+        }
+        CircuitPage::Truth if inside(point, (10, TRUTH_TOP, 338, 192)) => {
+            return Some(SurfaceAction::SelectRow(
+                ((point.y.to_int() - TRUTH_TOP) / truth_step(input_count)) as u8,
+            ));
+        }
+        CircuitPage::Truth => {
+            return (0..input_count)
+                .find(|&j| inside(point, (switch_x(input_count, j) - 16, 167, 32, 39)))
+                .map(SurfaceAction::ToggleInput);
+        }
+        CircuitPage::Wire => {}
+        _ => return None,
+    }
     let gates = surface.model.gates();
     let positions = surface.model.gate_positions();
     for index in 0..input_count {
@@ -82,23 +115,47 @@ fn tap_action(surface: &CircuitSurface, point: Point) -> Option<SurfaceAction> {
             return Some(SurfaceAction::SelectSource(SignalSource::input(index)));
         }
     }
+    // Adjacent modules can leave just four pixels between jacks. Resolve
+    // intersecting touch targets by position, independent of insertion order.
+    let mut nearest = None;
+    let mut distance = Fixed::from_int(SOURCE_REACH * SOURCE_REACH + 1);
+    let mut consider = |at: Point, radius: i32, action| {
+        let dx = point.x - at.x;
+        let dy = point.y - at.y;
+        if dx.abs() > Fixed::from_int(radius) || dy.abs() > Fixed::from_int(radius) {
+            return;
+        }
+        let d = dx * dx + dy * dy;
+        if d <= Fixed::from_int(radius * radius) && d < distance {
+            distance = d;
+            nearest = Some(action);
+        }
+    };
     for gate in gates.iter().flatten().copied() {
         if let Some(output) =
             signal_position(input_count, &gates, &positions, SignalSource::gate(gate.id))
-            && within(point, output, SOURCE_REACH)
         {
-            return Some(SurfaceAction::SelectSource(SignalSource::gate(gate.id)));
+            consider(
+                output,
+                SOURCE_REACH,
+                SurfaceAction::SelectSource(SignalSource::gate(gate.id)),
+            );
         }
         for pin in 0..gate.kind.inputs() {
-            if let Some(input) = gate_input_position(&gates, &positions, gate.id, pin)
-                && within(point, input, INPUT_REACH)
-            {
-                return Some(SurfaceAction::Connect {
-                    gate: Some(gate.id),
-                    pin,
-                });
+            if let Some(input) = gate_input_position(&gates, &positions, gate.id, pin) {
+                consider(
+                    input,
+                    INPUT_REACH,
+                    SurfaceAction::Connect {
+                        gate: Some(gate.id),
+                        pin,
+                    },
+                );
             }
         }
+    }
+    if nearest.is_some() {
+        return nearest;
     }
     if within(point, output_pin(), SOURCE_REACH) || inside(point, OUTPUT_PAD) {
         return Some(SurfaceAction::Connect { gate: None, pin: 0 });
@@ -111,6 +168,9 @@ fn tap_action(surface: &CircuitSurface, point: Point) -> Option<SurfaceAction> {
 
 fn apply_tap(surface: &CircuitSurface, action: SurfaceAction) {
     match action {
+        SurfaceAction::SelectRow(row) => {
+            surface.model.select_row(row);
+        }
         SurfaceAction::ToggleInput(index) => {
             surface.model.toggle_input(index);
         }

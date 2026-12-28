@@ -11,9 +11,7 @@ pub(super) const SIGNAL_OFF: Color = Color::rgb(13, 39, 87);
 pub(super) const SIGNAL_ON: Color = Color::rgb(12, 234, 242);
 pub(super) const GREEN: Color = Color::rgb(0, 104, 81);
 pub(super) const RED: Color = Color::rgb(199, 29, 63);
-pub(super) const DIM: Color = Color::rgb(197, 223, 250);
-pub(super) const HEADER_BUTTON: Color = Color::rgb(29, 70, 152);
-pub(super) const STAR_EMPTY: Color = Color::rgb(143, 186, 226);
+pub(super) const STAR_EMPTY: Color = Color::rgb(110, 160, 209);
 /// The side column right of the board: left, top, width and height.
 pub(super) const SIDE: (i32, i32, i32, i32) = (358, 30, 118, 264);
 /// Left edge and width of the side column's contents.
@@ -39,7 +37,20 @@ pub(super) const PAD_HEIGHT: i32 = 68;
 /// The Y pad right of the output pin.
 pub(super) const OUTPUT_PAD: (i32, i32, i32, i32) = (313, 128, 40, 68);
 /// The result card over the board.
-pub(super) const CARD: (i32, i32, i32, i32) = (70, 84, 300, 150);
+pub(super) const CARD: (i32, i32, i32, i32) = (72, 72, 336, 176);
 /// Rows of the full table on the truth page.
 pub(super) const TRUTH_TOP: i32 = 74;
-pub(super) const TRUTH_STEP: i32 = 24;
+pub(super) const fn truth_step(inputs: u8) -> i32 {
+    192 >> inputs
+}
+pub(super) const fn truth_font(inputs: u8) -> u16 {
+    match inputs {
+        1 => 18,
+        2 => 14,
+        _ => 12,
+    }
+}
+
+pub(super) const fn switch_x(count: u8, index: u8) -> i32 {
+    SIDE_LEFT + SIDE_WIDTH / 2 + 17 * (2 * index as i32 + 1 - count as i32)
+}

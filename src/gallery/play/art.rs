@@ -190,17 +190,54 @@ impl Tiles {
     }
 
     pub(crate) fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
+        self.cap_at(paint, slot, area, opacity, paint.transform());
+    }
+
+    /// Keep screw heads round on cases with different aspect ratios.
+    pub(crate) fn case(&self, p: &mut PlayPainter<'_, '_>, slot: u8, area: Rect) {
+        if p.visible(area) {
+            let (paint, transform) = p.surface();
+            self.cap_at(paint, slot, area, 255, transform);
+        }
+    }
+
+    /// Show only a round insert from a tile, without its surrounding plate.
+    pub(crate) fn lens(&self, p: &mut PlayPainter<'_, '_>, slot: u8, inset: i32, area: Rect) {
+        if !p.visible(area) {
+            return;
+        }
+        let src = self.source(slot).inset_uniform(Fixed::from_int(inset));
+        let (paint, transform) = p.surface();
+        paint.blit_with(
+            &self.image,
+            area,
+            crate::ui::view::BlitOptions::new()
+                .with_src_rect(src)
+                .with_radius(area.w.min(area.h) / 2)
+                .with_transform(transform),
+        );
+    }
+
+    fn cap_at(
+        &self,
+        paint: &mut PaintCtx<'_>,
+        slot: u8,
+        area: Rect,
+        opacity: u8,
+        transform: Transform,
+    ) {
         let edge = self.side / 4;
         let viewport = paint.output_scale();
-        let transform = paint.transform();
         let area = snap_cuts(area, transform, viewport, (edge, edge));
         let output = Transform::scale(viewport, viewport).compose(&transform);
-        paint.blit_nine_slice(
+        paint.blit_nine_slice_with(
             &self.image,
-            Some(self.cap_source(slot, output.apply_rect_bbox(area))),
             area,
             NineSlice::hv_px(edge, edge),
-            opacity,
+            crate::ui::view::BlitOptions::new()
+                .with_src_rect(self.cap_source(slot, output.apply_rect_bbox(area)))
+                .with_transform(transform)
+                .with_opa(opacity),
         );
     }
 

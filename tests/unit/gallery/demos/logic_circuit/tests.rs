@@ -9,7 +9,7 @@ use crate::gallery::play::circuit::{
     TASK_COUNT, TASKS,
 };
 use crate::input::event::gesture::GestureEvent;
-use crate::prelude::{App, Entity, Fixed, Rect, RendererFactory, Surface};
+use crate::prelude::{App, Entity, Fixed, Point, Rect, RendererFactory, Surface};
 use crate::ui::dirty::VisualDirty;
 use crate::ui::view::ViewRegistry;
 use crate::ui::widgets::Text;
@@ -209,7 +209,7 @@ fn observed_state_drives_bounded_text_and_page_visibility() {
     assert!(world.has::<Hidden>(world.find_by_id("circuit_wire_page").unwrap()));
     assert!(!world.has::<Hidden>(world.find_by_id("circuit_trace_page").unwrap()));
     assert_text(&world, "circuit_trace_count", "1 / 32");
-    assert_text(&world, "circuit_trace_last", "0 → 0");
+    assert_text(&world, "circuit_trace_last", "0 → ?");
 
     model.load_task(10, false);
     flush(&mut world);
@@ -633,4 +633,167 @@ fn a_plug_can_turn_back_and_creep_across_a_row_without_snapping_the_whole_wire()
     }
     assert_eq!(hanging(a, a, Point::new(-14, 14)), [a; 9]);
     assert_eq!(tangent(a, a), Point::new(1, 0));
+}
+
+#[test]
+fn bent_leads_leave_the_jacks_straight_and_never_cross_inside_the_corner() {
+    use super::leads::{Lead, front};
+    use crate::gallery::play::circuit::SignalSource;
+    for (dx, dy) in [(104, 28), (24, -37), (16, 64), (5, 3), (32, 0), (104, -106)] {
+        let start = Point::new(52, 162);
+        let end = Point::new(52 + dx, 162 + dy);
+        let cable = Lead::join(start, end, SignalSource::input(1), &[]);
+        let path = cable.points();
+        assert_eq!(path.first(), Some(&start));
+        assert_eq!(path.last(), Some(&end));
+        assert_eq!(path[1].y, start.y);
+        assert_eq!(path[path.len() - 2].y, end.y);
+        for chord in path.windows(2) {
+            assert!(chord[1].x >= chord[0].x);
+            assert!((chord[1].y - chord[0].y) * dy >= Fixed::ZERO);
+        }
+        if dy != 0 {
+            assert!(
+                path.windows(2)
+                    .any(|pair| pair[1].x != pair[0].x && pair[1].y != pair[0].y)
+            );
+        }
+        let (_, center) = front(path, Fixed::HALF).unwrap();
+        assert!((center.x - (start.x + end.x) / 2).abs() < Fixed::ONE);
+        assert!((center.y - (start.y + end.y) / 2).abs() < Fixed::ONE);
+    }
+}
+
+#[test]
+fn return_leads_go_around_the_module_instead_of_through_it() {
+    use super::leads::Lead;
+    use crate::gallery::play::circuit::SignalSource;
+    for y in [56, 162, 268] {
+        let cable = Lead::join(
+            Point::new(300, y),
+            Point::new(72, y),
+            SignalSource::gate(1),
+            &[],
+        );
+        let path = cable.points();
+        assert!(path[1].x > path[0].x);
+        assert!(path[path.len() - 2].x < path[path.len() - 1].x);
+        assert!(
+            path.iter()
+                .any(|pt| (pt.y - Fixed::from_int(y)).abs() >= Fixed::from_int(32))
+        );
+        assert!(path.iter().all(|pt| (39..=286).contains(&pt.y.to_int())));
+    }
+}
+
+#[test]
+fn tapping_a_row_on_either_table_drives_each_switch_in_printed_order() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    for (task, count) in [(0, 1), (1, 2), (10, 3)] {
+        model.load_task(task, true);
+        app.render_dirty().unwrap();
+        let before = with_model(&app.world, CircuitModel::history_len);
+        for i in 0..(1 << count) {
+            let expected = |j: u8| -> [bool; 3] {
+                core::array::from_fn(|k| {
+                    k < usize::from(count) && j & (1u8 << (usize::from(count) - 1 - k)) != 0
+                })
+            };
+            tap_at(&mut app, root, 153, 13);
+            let at = super::style::TRUTH_TOP + super::style::truth_step(count) * i32::from(i) + 8;
+            tap_at(&mut app, root, 228, at);
+            assert_eq!(model.input_values(), expected(i));
+            assert_eq!(with_model(&app.world, CircuitModel::active_row), i);
+            let index = i % count;
+            let x = super::style::switch_x(count, index);
+            tap_at(&mut app, root, x, 186);
+            assert_eq!(
+                model.input_values(),
+                expected(i ^ (1 << (count - 1 - index)))
+            );
+            tap_at(&mut app, root, x, 186);
+            tap_at(&mut app, root, 107, 12);
+            assert_eq!(model.input_values(), expected(i));
+            let next = (i + 1) % (1 << count);
+            let side =
+                super::style::LIVE_TOP + super::style::live_step(count) * i32::from(next) + 7;
+            tap_at(&mut app, root, 403, side);
+            assert_eq!(model.input_values(), expected(next));
+            assert_eq!(with_model(&app.world, CircuitModel::active_row), next);
+        }
+        assert_eq!(with_model(&app.world, CircuitModel::history_len), before);
+        assert_eq!(model.trace_len(), 0);
+    }
+}
+
+#[test]
+fn a_floating_sample_cannot_be_mistaken_for_a_measured_low() {
+    let mut world = fixture();
+    let model = model_handle(&world);
+    model.set_page(CircuitPage::Trace);
+    model.step_trace();
+    assert_eq!(model.last_sample().unwrap().output, None);
+    model.show_reference();
+    model.set_page(CircuitPage::Trace);
+    model.step_trace();
+    model.step_trace();
+    flush(&mut world);
+    assert_eq!(with_model(&world, |m| m.trace(0).unwrap().output), None);
+    assert_eq!(
+        with_model(&world, |m| m.trace(1).unwrap().output),
+        Some(false)
+    );
+    assert_eq!(model.last_sample().unwrap().output, Some(true));
+}
+
+#[test]
+fn adjacent_gate_terminals_use_distance_and_each_remains_selectable() {
+    use crate::gallery::play::circuit::SignalSource;
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    model.add_gate(GateKind::Not).unwrap();
+    model.begin_drag(2);
+    model.move_drag(256, 164);
+    model.end_drag().unwrap();
+    app.render_dirty().unwrap();
+    tap_at(&mut app, root, 220, 162);
+    assert_eq!(model.pending(), SignalSource::gate(1));
+    tap_at(&mut app, root, 224, 164);
+    assert_eq!(model.gates()[1].unwrap().a, SignalSource::gate(1));
+    assert_eq!(model.pending(), SignalSource::None);
+}
+
+#[test]
+fn leads_clear_the_intervening_case_on_the_one_hot_board_and_a_straight_span() {
+    use super::leads::Lead;
+    use crate::gallery::play::circuit::SignalSource;
+    for (to, x, y) in [
+        (Point::new(156, 98), 108, 125),
+        (Point::new(320, 162), 188, 162),
+    ] {
+        let lead = Lead::join(
+            Point::new(52, 162),
+            to,
+            SignalSource::input(1),
+            &[Some((x, y))],
+        );
+        assert_eq!(lead.points().last(), Some(&to));
+        for pair in lead.points().windows(2) {
+            for k in 0..=8 {
+                let px = pair[0].x + (pair[1].x - pair[0].x) * k / 8;
+                let py = pair[0].y + (pair[1].y - pair[0].y) * k / 8;
+                assert!(
+                    (px.to_int() - i32::from(x)).abs() > 35
+                        || (py.to_int() - i32::from(y)).abs() > 23
+                );
+            }
+        }
+    }
 }
