@@ -1,10 +1,13 @@
 use super::model::PixelModel;
-use super::types::{COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, PixelFrames, PixelTool};
+use super::types::{
+    COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, KITTEN, PixelFrames, PixelTool,
+    TEMPLATE_COUNT,
+};
 use crate::gallery::play::change::ChangeSet;
 
 #[test]
 fn templates_have_four_independent_legal_frames() {
-    for template in 0..3 {
+    for template in 0..TEMPLATE_COUNT {
         let mut frames = PixelFrames::template(template).unwrap();
         for frame in 0..FRAME_COUNT {
             for y in 0..GRID_HEIGHT {
@@ -242,4 +245,32 @@ fn an_edit_during_playback_stops_it_and_lands_on_the_edited_frame() {
     model.paint_cell(1, 1);
     assert!(!model.playing());
     assert_eq!(model.frames.get(0, 1, 1), 2);
+}
+
+#[test]
+fn scarf_cat_has_four_distinct_poses_and_both_palettes_fit_the_same_save() {
+    use super::model::{PixelSave, SAVE_LEN};
+    let cat = PixelFrames::template(KITTEN).unwrap();
+    for i in 0..FRAME_COUNT {
+        for j in 0..i {
+            assert_ne!(cat.frame(i), cat.frame(j));
+        }
+    }
+    assert_eq!(SAVE_LEN, 302);
+    for (card, color) in [(0, 6), (1, 3), (2, 5), (KITTEN, COLOR_COUNT)] {
+        let mut model = PixelModel::default();
+        model.open_templates();
+        model.load_template(card);
+        model.select_color(color);
+        model.select_color(COLOR_COUNT + 1);
+        assert_eq!(model.color(), color);
+        model.paint_cell(0, 0);
+        let mut bytes = [0u8; SAVE_LEN];
+        model.encode_into(&mut bytes).unwrap();
+        let mut copy = PixelModel::default();
+        copy.restore(PixelSave::decode(&bytes).unwrap());
+        assert_eq!(copy.template_id(), card);
+        assert_eq!(copy.frames, model.frames);
+        assert_eq!(copy.frames.get(0, 0, 0), color);
+    }
 }

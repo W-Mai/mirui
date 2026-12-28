@@ -321,7 +321,7 @@ fn every_word_follows_the_page_language() {
     let model = world.get::<MossSurface>(surface).unwrap().model.clone();
     world.resource::<I18n>().unwrap().set_locale(Locale::ZhCn);
     crate::core::reactive::flush_signal_dirty(&mut world);
-    assert_text(&world, "moss_title", "苔藓习作");
+    assert_text(&world, "moss_title", "微型生态瓶");
     assert_text(&world, "moss_generation", "第 000 代");
     assert_text(&world, "moss_live", "存活 15");
     assert_text(&world, "moss_rate", "4代/秒");
@@ -366,4 +366,50 @@ fn keys_run_step_undo_and_pick_tools() {
     assert_eq!(model.generation(), 0, "keys wait while the seeds are open");
     press(&mut world, PhysicalKey::Escape, 8);
     assert_eq!(model.modal(), MossModal::None);
+}
+
+#[test]
+fn new_cells_open_in_order_and_fast_generations_leave_no_stale_tiles() {
+    use super::motion::Bloom;
+    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.advance_ms(16);
+    app.render().unwrap();
+    let surface = app.world.find_by_id("moss_surface").unwrap();
+    let model = app.world.get::<MossSurface>(surface).unwrap().model.clone();
+    model.begin_stroke(0, 0);
+    model.continue_stroke(3, 0);
+    model.end_stroke(false);
+    let cells = with_model(&app.world, |m| *m.cells());
+    for frame in 0..44 {
+        match frame {
+            12 => {
+                assert_eq!(cells, with_model(&app.world, |m| *m.cells()));
+                model.cycle_rate();
+                model.toggle_running();
+            }
+            36 => {
+                model.toggle_running();
+                model.undo();
+            }
+            _ => {}
+        }
+        app.advance_ms(16);
+        let bloom = app.world.resource::<Bloom>().unwrap();
+        if frame == 0 {
+            assert!(bloom.progress(0, 0).unwrap() > bloom.progress(3, 0).unwrap());
+            assert!(bloom.progress(6, 0).is_none());
+        }
+        if frame == 11 {
+            assert!(bloom.progress(0, 0).is_none());
+        }
+        if frame == 35 {
+            assert_eq!(model.generation(), 3);
+        }
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "moss {frame}");
+    }
 }

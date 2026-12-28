@@ -2,13 +2,16 @@ use super::input::{
     keyboard, moss_tick_system, surface_drag_end, surface_drag_move, surface_drag_start,
     surface_tap,
 };
+use super::motion::{Bloom, grow};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::{SEED_CARD_LEFT, SEED_CARD_TOP, modal_frame, modal_render, surface_render};
 use super::state::{MossModalSurface, MossSurface};
-use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, TEXT};
+use super::style::{ACTIVE, BACKGROUND, CONTROL, MUTED, TEXT};
 use crate::core::i18n::{Locale, locale};
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{Emblem, emblem_render};
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::moss::{MossModal, MossModel, MossTool};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
@@ -90,7 +93,7 @@ fn control_color(active: bool, enabled: bool) -> Color {
     } else if enabled {
         CONTROL
     } else {
-        Color::rgb(40, 51, 41)
+        Color::rgb(195, 216, 212)
     }
 }
 
@@ -100,7 +103,7 @@ fn control_text_color(active: bool, enabled: bool) -> Color {
     } else if enabled {
         TEXT
     } else {
-        Color::rgb(105, 119, 100)
+        Color::rgb(92, 119, 111)
     }
 }
 
@@ -112,28 +115,33 @@ fn modal_top(modal: MossModal) -> i32 {
 fn compose_header(model: model!(MossModel)) -> Entity {
     ui! {
         Text (
-            tr!(en : "MOSS STUDY", zh : "苔藓习作"),
+            tr!(en : "MOSS STUDY", zh : "微型生态瓶"),
             id: "moss_title",
-            left: 32,
-            top: 6,
-            frame: (62, 20),
-            font_size: 10,
+            left: 4,
+            top: 2,
+            frame: (90, 28),
+            font: TITLE_FACE,
+            font_size: if locale() == Locale::ZhCn { 14 } else { 10 },
             text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
+            paragraph: ParagraphStyle::label()
+        ) [
+            Keycap(10),
+        ]
     };
     ui! {
         Text (
             text: ${ Generation(model.generation()) },
             capacity: 20,
             id: "moss_generation",
-            left: 100,
-            top: 6,
-            frame: (52, 20),
+            left: 97,
+            top: 2,
+            frame: (54, 28),
             font_size: 10,
             text_color: ACTIVE,
-            paragraph: ParagraphStyle::label_start()
-        )
+            paragraph: ParagraphStyle::label()
+        ) [
+            Keycap(10),
+        ]
     };
     ui! {
         Text (
@@ -141,27 +149,34 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             capacity: 16,
             id: "moss_live",
             left: 154,
-            top: 6,
-            frame: (44, 20),
+            top: 2,
+            frame: (45, 28),
             font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
+            text_color: TEXT,
+            paragraph: ParagraphStyle::label()
+        ) [
+            Keycap(10),
+        ]
     };
     ui! {
         Button (
-            "●",
+            "",
             id: "moss_tool_plant",
             left: 202,
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.tool() == MossTool::Plant, true) },
-            pressed_color: ACTIVE,
-            text_color: ${ control_text_color(model.tool() == MossTool::Plant, true) },
-            border_radius: 7
-        ) on Tap { model.set_tool(MossTool::Plant); }
+            normal_color: CONTROL,
+            pressed_color: CONTROL,
+            text_color: TEXT,
+            outline_color: Color::rgb(160, 254, 81),
+            outline_width: ${ if model.tool() == MossTool::Plant { 2 } else { 0 } },
+            border_radius: 6
+        ) [
+            Keycap(10),
+            Emblem(9, 5),
+        ] on Tap { model.set_tool(MossTool::Plant); }
     };
     ui! {
         Button (
@@ -171,12 +186,16 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(model.tool() == MossTool::Erase, true) },
-            pressed_color: ACTIVE,
-            text_color: ${ control_text_color(model.tool() == MossTool::Erase, true) },
-            border_radius: 7
-        ) on Tap { model.set_tool(MossTool::Erase); }
+            font_size: 20,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            text_color: TEXT,
+            outline_color: Color::rgb(160, 254, 81),
+            outline_width: ${ if model.tool() == MossTool::Erase { 2 } else { 0 } },
+            border_radius: 6
+        ) [
+            Keycap(10),
+        ] on Tap { model.set_tool(MossTool::Erase); }
     };
     ui! {
         Button (
@@ -187,12 +206,16 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(model.tool() == MossTool::Glider, true) },
-            pressed_color: ACTIVE,
-            text_color: ${ control_text_color(model.tool() == MossTool::Glider, true) },
-            border_radius: 7
-        ) on Tap { model.pick_glider(); }
+            font_size: 20,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            text_color: TEXT,
+            outline_color: Color::rgb(160, 254, 81),
+            outline_width: ${ if model.tool() == MossTool::Glider { 2 } else { 0 } },
+            border_radius: 6
+        ) [
+            Keycap(10),
+        ] on Tap { model.pick_glider(); }
     };
     ui! {
         Button (
@@ -203,12 +226,16 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(model.running(), true) },
-            pressed_color: ACTIVE,
-            text_color: ${ control_text_color(model.running(), true) },
-            border_radius: 7
-        ) on Tap { model.toggle_running(); }
+            font_size: 20,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            text_color: TEXT,
+            outline_color: Color::rgb(160, 254, 81),
+            outline_width: ${ if model.running() { 2 } else { 0 } },
+            border_radius: 6
+        ) [
+            Keycap(11),
+        ] on Tap { model.toggle_running(); }
     };
     ui! {
         Button (
@@ -219,12 +246,14 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
-            pressed_color: ACTIVE,
-            pressed_text_color: BOARD,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            pressed_text_color: BACKGROUND,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.step(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.step(); }
     };
     ui! {
         Button (
@@ -236,12 +265,14 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             frame: (44, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
-            pressed_color: ACTIVE,
-            pressed_text_color: BOARD,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            pressed_text_color: BACKGROUND,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.cycle_rate(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.cycle_rate(); }
     };
     ui! {
         Button (
@@ -251,12 +282,14 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(false, model.can_undo()) },
-            pressed_color: ACTIVE,
+            font_size: 20,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
             text_color: ${ control_text_color(false, model.can_undo()) },
             border_radius: 7
-        ) on Tap { model.undo(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.undo(); }
     };
     ui! {
         Button (
@@ -266,13 +299,15 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             top: 2,
             frame: 28,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: CONTROL,
-            pressed_color: ACTIVE,
-            pressed_text_color: BOARD,
+            font_size: 20,
+            normal_color: CLEAR,
+            pressed_color: CONTROL,
+            pressed_text_color: BACKGROUND,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.open_seeds(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.open_seeds(); }
     }
 }
 
@@ -385,7 +420,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 font_size: 10,
                 normal_color: CONTROL,
                 pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
+                pressed_text_color: BACKGROUND,
                 text_color: TEXT,
                 border_radius: 7
             ) [
@@ -428,7 +463,7 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
                 font_size: 10,
                 normal_color: CONTROL,
                 pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
+                pressed_text_color: BACKGROUND,
                 text_color: TEXT,
                 border_radius: 7
             ) [
@@ -508,7 +543,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 font_size: 10,
                 normal_color: CONTROL,
                 pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
+                pressed_text_color: BACKGROUND,
                 text_color: TEXT,
                 border_radius: 6
             ) on Tap { model.close_modal(); }
@@ -580,6 +615,13 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/rain.mirx")));
+    app.add_resource(Tiles::open(
+        include_bytes!("../assets/play/garden.mirx"),
+        22,
+    ));
+    app.with_widget(cap_render::view())
+        .with_widget(emblem_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);
     app.with_widget(surface_render::view())
@@ -587,5 +629,7 @@ where
     let model = app.add_model(MossModel::default()).finish();
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
     app.add_system(moss_tick_system::system(model.clone()));
+    app.add_resource(crate::core::model::ModelHandle::read(&model, Bloom::loaded));
+    app.add_system(grow::system());
     app.compose(parent, build_widgets(model));
 }

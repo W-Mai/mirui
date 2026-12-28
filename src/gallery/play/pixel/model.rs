@@ -1,7 +1,7 @@
 #[cfg(any(feature = "persistence", test))]
 use super::types::PACKED_BYTES;
 use super::types::{
-    COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, HISTORY_CAPACITY, PaintTransaction,
+    COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, HISTORY_CAPACITY, KITTEN, PaintTransaction,
     PixelClipboardStatus, PixelFrame, PixelFrames, PixelModal, PixelTool, Snapshot,
 };
 use crate::gallery::play::change::ChangeSet;
@@ -48,7 +48,7 @@ pub(crate) struct PixelModel {
 impl Default for PixelModel {
     fn default() -> Self {
         Self {
-            frames: PixelFrames::template(0).expect("built-in template"),
+            frames: PixelFrames::template(KITTEN).expect("built-in template"),
             history: crate::core::history::InlineHistory::new(Snapshot::EMPTY),
             transaction: None,
             frame: 0,
@@ -56,7 +56,7 @@ impl Default for PixelModel {
             color: 1,
             tool: PixelTool::Brush,
             modal: PixelModal::None,
-            template_id: 0,
+            template_id: KITTEN,
             fps_index: 1,
             playback_ms: 0,
             mirror: false,

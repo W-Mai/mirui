@@ -4,7 +4,9 @@ use crate::tr;
 pub(crate) const GRID_WIDTH: u8 = 12;
 pub(crate) const GRID_HEIGHT: u8 = 12;
 pub(crate) const FRAME_COUNT: u8 = 4;
-pub(crate) const COLOR_COUNT: u8 = 6;
+pub(crate) const COLOR_COUNT: u8 = 12;
+pub(crate) const TEMPLATE_COUNT: u8 = 4;
+pub(crate) const KITTEN: u8 = 3;
 const PIXELS_PER_FRAME: usize = GRID_WIDTH as usize * GRID_HEIGHT as usize;
 pub(super) const PACKED_BYTES: usize = PIXELS_PER_FRAME * FRAME_COUNT as usize / 2;
 pub(super) const HISTORY_CAPACITY: usize = 16;
@@ -151,7 +153,7 @@ impl PixelFrames {
     }
 
     pub(crate) fn template(kind: u8) -> Option<Self> {
-        if kind > 2 {
+        if kind >= TEMPLATE_COUNT {
             return None;
         }
         let mut frames = Self::EMPTY;
@@ -162,6 +164,51 @@ impl PixelFrames {
                 }
             };
             match kind {
+                KITTEN => {
+                    // A planted stride, two passes and a suspended stride.
+                    // The scarf and tail lag a beat behind the paws.
+                    let white = 12;
+                    let ink = 9;
+                    let rose = 11;
+                    let red = 10;
+                    let lift = i8::from(frame == 2);
+                    let stitch = |dst: &mut Self, x, y, index| set(dst, x, y - lift, index);
+                    for x in [1, 5] {
+                        stitch(&mut frames, x, 1, white);
+                        stitch(&mut frames, x, 2, rose);
+                    }
+                    for y in 3..=5 {
+                        for x in 0..=6 {
+                            stitch(&mut frames, x, y, white);
+                        }
+                    }
+                    for x in 1..=5 {
+                        stitch(&mut frames, x, 6, white);
+                    }
+                    for x in [1, 5] {
+                        stitch(&mut frames, x, 4, ink);
+                    }
+                    stitch(&mut frames, 3, 5, rose);
+                    for y in 7..=9 {
+                        for x in 3..=8 {
+                            stitch(&mut frames, x, y, white);
+                        }
+                    }
+                    for x in 2..=6 {
+                        stitch(&mut frames, x, 7, red);
+                    }
+                    for (x, y) in [(6, 6), (7, 6), (8, 5), (9, 5), (9, 4)] {
+                        stitch(&mut frames, x, y + i8::from(frame == 3), red);
+                    }
+                    for (x, y) in [(9, 8), (10, 7), (11, 6), (11, 5)] {
+                        stitch(&mut frames, x, y + i8::from(frame == 1 && x > 9), white);
+                    }
+                    let (front, back) = [(2, 9), (3, 8), (2, 9), (4, 7)][frame as usize];
+                    for x in [front, back] {
+                        stitch(&mut frames, x, 10, white);
+                        stitch(&mut frames, x + (x - 5).signum(), 11, white);
+                    }
+                }
                 0 => {
                     for y in 3..=7 {
                         for x in 3..=8 {

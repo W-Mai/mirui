@@ -106,6 +106,25 @@ pub(crate) fn cap_render(component: component!(), tiles: res!(Tiles), paint: pai
     tiles.cap(paint, component.0, area, if pressed { 196 } else { 255 });
 }
 
+/// Small, unscaled-margin glyph on a textured control.
+#[component]
+pub(crate) struct Emblem(pub(crate) u8, pub(crate) i32);
+
+#[view(component=Emblem, name="PlayEmblem",priority=62)]
+pub(crate) fn emblem_render(component: component!(), tiles: res!(Tiles), paint: paint!()) {
+    let mut area = inset(paint.rect(), component.1);
+    if paint.state() == WidgetState::Pressed {
+        area.y += Fixed::from_int(2);
+    }
+    paint.blit_with(
+        &tiles.image,
+        area,
+        crate::ui::view::BlitOptions::new()
+            .with_src_rect(tiles.source(component.0))
+            .with_transform(paint.transform()),
+    );
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/gallery/play/art.rs"]
 mod tests;

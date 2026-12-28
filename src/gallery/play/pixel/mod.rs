@@ -11,5 +11,5 @@ pub(crate) use model::{PixelSave, SAVE_LEN};
 #[allow(unused_imports)]
 pub(crate) use types::{
     COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, PixelClipboardStatus, PixelFrame,
-    PixelFrames, PixelModal, PixelTool,
+    PixelFrames, PixelModal, PixelTool, TEMPLATE_COUNT,
 };

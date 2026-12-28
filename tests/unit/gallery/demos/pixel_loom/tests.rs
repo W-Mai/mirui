@@ -344,6 +344,10 @@ fn chinese_mode_translates_the_editor() {
     assert_eq!(text_of(&world, "pixel_play"), "▶ 播放");
     assert_eq!(text_of(&world, "pixel_frame_status"), "第 1/4 帧");
     assert_eq!(text_of(&world, "pixel_fps"), "4 帧/秒 ↻");
+    assert_eq!(text_of(&world, "pixel_template_name"), "追风");
+    model.open_templates();
+    model.load_template(0);
+    crate::core::reactive::flush_signal_dirty(&mut world);
     assert_eq!(text_of(&world, "pixel_template_name"), "小外星人");
     assert_eq!(text_of(&world, "pixel_tool_onion"), "叠帧");
 
@@ -373,4 +377,36 @@ fn the_preview_loops_without_repainting_the_canvas() {
     assert_eq!(model.visible_frame(), 0);
     assert!(world.has::<VisualDirty>(preview));
     assert!(!world.has::<VisualDirty>(surface));
+}
+
+#[test]
+fn mirrored_stitches_settle_without_trailing_threads_or_extra_edits() {
+    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    let surface = app.world.find_by_id("pixel_surface").unwrap();
+    let model = app
+        .world
+        .get::<PixelSurface>(surface)
+        .unwrap()
+        .model
+        .clone();
+    app.advance_ms(16);
+    app.render().unwrap();
+    model.select_color(12);
+    model.toggle_mirror();
+    model.paint_cell(0, 0);
+    for frame in 0..12 {
+        app.advance_ms(16);
+        app.render_dirty().unwrap();
+        let stitches = app.world.resource::<super::motion::Stitches>().unwrap();
+        let left = stitches.phase(0, 0);
+        assert_eq!(left, stitches.phase(11, 0));
+        assert_eq!(left.is_some(), frame < 10, "frame {frame}");
+        assert!(stitches.phase(1, 0).is_none());
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "stitch {frame}");
+    }
+    assert_eq!(with_model(&app.world, PixelModel::history_len), 1);
 }

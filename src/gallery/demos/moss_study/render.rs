@@ -1,118 +1,114 @@
+use super::motion::Bloom;
 use super::state::{MossModalSurface, MossSurface};
-use super::style::{ACTIVE, BACKGROUND, BOARD, HEADER};
+use super::style::{ACTIVE, BACKGROUND, BOARD};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::moss::{GRID_HEIGHT, GRID_WIDTH, MossCells, MossModal, MossModel};
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::moss::{GRID_HEIGHT, GRID_WIDTH, MossCells, MossModal};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::{Color, Fixed, Point, Rect};
 
-/// The top-left cell of the garden and the distance between cells.
 pub(super) const CELL_ORIGIN: (i32, i32) = (10, 38);
 pub(super) const CELL_PITCH: i32 = 23;
-const CELL_SIZE: i32 = 21;
-/// Where the seed cards sit in their dialog.
 pub(super) const SEED_CARD_TOP: i32 = 88;
 pub(super) const SEED_CARD_LEFT: [i32; 3] = [29, 171, 313];
 
-fn paint_cells(painter: &mut PlayPainter<'_, '_>, cells: &MossCells, previous: &MossCells) {
+fn slot(x: u8, y: u8, age: u8) -> u8 {
+    let pair = match age {
+        1 => 0,
+        2..=4 => 2,
+        5..=8 => 4,
+        _ => 6,
+    };
+    pair + ((x ^ y ^ (y >> 1)) & 1)
+}
+
+fn lattice(p: &mut PlayPainter<'_, '_>) {
+    let shade = Color::rgba(0, 26, 42, 159);
+    let rim = Color::rgba(200, 245, 245, 63);
+    let (left, top) = (CELL_ORIGIN.0 - 1, CELL_ORIGIN.1 - 1);
+    let width = CELL_PITCH * i32::from(GRID_WIDTH);
+    let height = CELL_PITCH * i32::from(GRID_HEIGHT);
+    for x in 0..=i32::from(GRID_WIDTH) {
+        let at = left + x * CELL_PITCH;
+        if p.visible(Rect::new(at, top, 2, height)) {
+            p.fill(Rect::new(at, top, 1, height), shade, Fixed::ZERO);
+            p.fill(Rect::new(at + 1, top, 1, height), rim, Fixed::ZERO);
+        }
+    }
+    for y in 0..=i32::from(GRID_HEIGHT) {
+        let at = top + y * CELL_PITCH;
+        if p.visible(Rect::new(left, at, width, 2)) {
+            p.fill(Rect::new(left, at, width, 1), shade, Fixed::ZERO);
+            p.fill(Rect::new(left, at + 1, width, 1), rim, Fixed::ZERO);
+        }
+    }
+}
+
+fn garden(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    cells: &MossCells,
+    previous: &MossCells,
+    bloom: &Bloom,
+) {
     for y in 0..GRID_HEIGHT {
         for x in 0..GRID_WIDTH {
             let age = cells.get(x, y);
-            let old = previous.get(x, y);
-            let left = CELL_ORIGIN.0 + i32::from(x) * CELL_PITCH;
-            let top = CELL_ORIGIN.1 + i32::from(y) * CELL_PITCH;
-            let fill = if age == 0 {
-                Color::rgb(27, 44, 33)
-            } else if age == 1 {
-                Color::rgb(208, 236, 157)
-            } else if age < 5 {
-                Color::rgb(157, 207, 132)
-            } else {
-                Color::rgb(120, 171, 112)
-            };
-            painter.fill(
-                Rect::new(left, top, CELL_SIZE, CELL_SIZE),
-                fill,
-                Fixed::from_int(4),
+            let time = bloom.progress(x, y);
+            if age == 0 && previous.get(x, y) == 0 && time.is_none() {
+                continue;
+            }
+            let center = Point::new(
+                CELL_ORIGIN.0 + i32::from(x) * CELL_PITCH + 11,
+                CELL_ORIGIN.1 + i32::from(y) * CELL_PITCH + 11,
             );
-            if age != 0 {
-                painter.line(
-                    Point::new(left + 6, top + 15),
-                    Point::new(left + 14, top + 7),
-                    if age == 1 {
-                        Color::rgb(138, 184, 101)
-                    } else {
-                        Color::rgb(84, 137, 77)
-                    },
-                    Fixed::from_ratio(3, 2),
-                );
-                painter.circle(
-                    Point::new(left + 7, top + 6),
-                    Fixed::from_ratio(3, 2),
-                    if age == 1 {
-                        Color::rgb(237, 245, 205)
-                    } else {
-                        Color::rgb(182, 220, 150)
-                    },
-                );
-            } else if old != 0 {
-                painter.fill(
-                    Rect::new(left + 7, top + 7, 7, 7),
-                    Color::rgb(67, 88, 65),
-                    Fixed::from_int(2),
-                );
+            if !p.visible(centered(center, 26, 26)) {
+                continue;
+            }
+            if age == 0 {
+                // A fallen leaf marks cells that lived one generation ago.
+                let left = 100 - time.unwrap_or(100);
+                let size = 8 + left * 12 / 100;
+                let alpha = if previous.get(x, y) > 0 {
+                    112 + left
+                } else {
+                    left * 2
+                };
+                tiles.overlay(p, 8, centered(center, size, size), alpha as u8);
+                continue;
+            }
+            let t = time.unwrap_or(100);
+            let size = if t < 65 {
+                24 - (65 - t) * (65 - t) * 14 / 4225
             } else {
-                painter.fill(
-                    Rect::new(left + 10, top + 10, 1, 1),
-                    Color::rgb(64, 80, 62),
-                    Fixed::ZERO,
-                );
+                22 + (100 - t) * 2 / 35
+            };
+            tiles.draw(p, slot(x, y, age), centered(center, size, size));
+            if (25..85).contains(&t) {
+                let x = center.x.to_int() + 4;
+                let y = center.y.to_int() - 1 - t / 11;
+                let glint = Color::rgba(255, 255, 244, (230 - 7 * (55 - t).abs()) as u8);
+                p.fill(Rect::new(x - 2, y, 5, 1), glint, Fixed::ZERO);
+                p.fill(Rect::new(x, y - 2, 1, 5), glint, Fixed::ZERO);
             }
         }
     }
 }
 
-fn paint_moss_surface(painter: &mut PlayPainter<'_, '_>, model: &MossModel) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, 480, 32), HEADER, Fixed::ZERO);
-    painter.line(
-        Point::new(12, 32),
-        Point::new(468, 32),
-        Color::rgb(57, 73, 58),
-        Fixed::ONE,
-    );
-    painter.line(
-        Point::new(18, 24),
-        Point::new(24, 14),
-        ACTIVE,
-        Fixed::from_int(2),
-    );
-    painter.circle(Point::new(17, 16), Fixed::from_int(3), ACTIVE);
-    painter.circle(Point::new(23, 12), Fixed::from_int(2), ACTIVE);
-    let frame = Rect::new(
-        CELL_ORIGIN.0 - 2,
-        CELL_ORIGIN.1 - 2,
-        CELL_PITCH * i32::from(GRID_WIDTH) + 4,
-        CELL_PITCH * i32::from(GRID_HEIGHT) + 4,
-    );
-    painter.fill(frame, BOARD, Fixed::from_int(7));
-    painter.border(
-        frame,
-        Color::rgb(60, 81, 60),
-        Fixed::ONE,
-        Fixed::from_int(7),
-    );
-    paint_cells(painter, model.cells(), model.previous());
-}
-
-#[crate::view(component = MossSurface, name = "MossSurface", priority = 60)]
+#[crate::view(component=MossSurface,name="MossSurface",priority=60)]
 pub(super) fn surface_render(
     model: model!(component.model, watch(visual_revision)),
+    rain: res!(Backdrop),
+    tiles: res!(Tiles),
+    bloom: res!(Bloom),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
-    let mut painter = PlayPainter::new(paint, transform);
-    paint_moss_surface(&mut painter, model);
+    let mut p = PlayPainter::new(paint, transform);
+    rain.draw(&mut p, Rect::new(0, 0, 480, 320));
+    lattice(&mut p);
+    garden(&mut p, &tiles, model.cells(), model.previous(), &bloom);
 }
 
 /// The panel a dialog sits on: the seeds need more room than a question.
@@ -126,6 +122,7 @@ pub(super) fn modal_frame(modal: MossModal) -> Rect {
 
 fn paint_seed_preview(
     painter: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
     cells: &MossCells,
     origin_x: i32,
     origin_y: i32,
@@ -133,15 +130,15 @@ fn paint_seed_preview(
     for y in 0..GRID_HEIGHT {
         for x in 0..GRID_WIDTH {
             if cells.get(x, y) != 0 {
-                painter.fill(
+                tiles.draw(
+                    painter,
+                    slot(x, y, 1),
                     Rect::new(
                         origin_x + i32::from(x) * 6,
                         origin_y + i32::from(y) * 6,
-                        5,
-                        5,
+                        6,
+                        6,
                     ),
-                    ACTIVE,
-                    Fixed::ONE,
                 );
             }
         }
@@ -153,7 +150,11 @@ fn paint_seed_preview(
     name = "MossModalSurface",
     priority = 70
 )]
-pub(super) fn modal_render(model: model!(component.model, watch(modal, seed_id)), paint: paint!()) {
+pub(super) fn modal_render(
+    model: model!(component.model, watch(modal, seed_id)),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
     if model.modal() == MossModal::None {
         return;
     }
@@ -162,11 +163,11 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal, seed_id))
     let mut painter = PlayPainter::new(paint, transform);
     painter.fill(
         Rect::new(0, 0, 480, 320),
-        Color::rgba(8, 13, 9, 224),
+        Color::rgba(1, 24, 45, 174),
         Fixed::ZERO,
     );
     let frame = modal_frame(model.modal());
-    painter.fill(frame, Color::rgb(32, 50, 37), Fixed::from_int(10));
+    painter.fill(frame, BACKGROUND, Fixed::from_int(10));
     painter.border(
         frame,
         Color::rgb(72, 96, 67),
@@ -176,7 +177,7 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal, seed_id))
     if model.modal() == MossModal::Seeds {
         for (seed_id, left) in SEED_CARD_LEFT.into_iter().enumerate() {
             let card = Rect::new(left, SEED_CARD_TOP, 135, 96);
-            painter.fill(card, Color::rgb(32, 50, 37), Fixed::from_int(7));
+            painter.fill(card, BOARD, Fixed::from_int(7));
             painter.border(
                 card,
                 if usize::from(model.seed_id()) == seed_id {
@@ -188,21 +189,9 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal, seed_id))
                 Fixed::from_int(7),
             );
             let cells = MossCells::seed(seed_id as u8).expect("built-in seed");
-            paint_seed_preview(&mut painter, &cells, left + 8, SEED_CARD_TOP + 12);
+            paint_seed_preview(&mut painter, &tiles, &cells, left + 8, SEED_CARD_TOP + 12);
         }
     } else {
-        painter.fill(
-            Rect::new(57, 116, 84, 84),
-            Color::rgb(23, 37, 28),
-            Fixed::from_int(42),
-        );
-        painter.line(
-            Point::new(83, 177),
-            Point::new(111, 135),
-            Color::rgb(64, 91, 59),
-            Fixed::from_int(4),
-        );
-        painter.circle(Point::new(83, 143), Fixed::from_int(12), ACTIVE);
-        painter.circle(Point::new(111, 133), Fixed::from_int(9), ACTIVE);
+        tiles.draw(&mut painter, 4, Rect::new(60, 124, 75, 75));
     }
 }

@@ -1,9 +1,7 @@
 use crate::prelude::Color;
-
-pub(super) const BACKGROUND: Color = Color::rgb(31, 42, 33);
-pub(super) const HEADER: Color = Color::rgb(34, 47, 37);
-pub(super) const BOARD: Color = Color::rgb(17, 29, 23);
-pub(super) const CONTROL: Color = Color::rgb(49, 67, 50);
-pub(super) const ACTIVE: Color = Color::rgb(208, 236, 157);
-pub(super) const TEXT: Color = Color::rgb(237, 242, 219);
-pub(super) const MUTED: Color = Color::rgb(156, 172, 138);
+pub(super) const BACKGROUND: Color = Color::rgb(246, 255, 245);
+pub(super) const BOARD: Color = Color::rgb(15, 51, 57);
+pub(super) const CONTROL: Color = Color::rgb(216, 237, 228);
+pub(super) const ACTIVE: Color = Color::rgb(24, 108, 61);
+pub(super) const TEXT: Color = Color::rgb(14, 56, 48);
+pub(super) const MUTED: Color = Color::rgb(60, 91, 90);

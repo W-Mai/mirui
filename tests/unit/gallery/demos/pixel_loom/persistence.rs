@@ -41,7 +41,7 @@ fn a_broken_save_keeps_the_template_and_is_not_overwritten() {
     let mut app = App::headless(16, 16);
     app.add_plugin(PersistencePlugin::new(storage).codec(PixelArchive));
     let model = app.add_model(PixelModel::default()).finish();
-    assert_eq!(model.template_id(), 0);
+    assert_eq!(model.template_id(), PixelModel::default().template_id());
     assert_eq!(
         app.persistence().status(&model),
         PersistenceStatus::Failed {

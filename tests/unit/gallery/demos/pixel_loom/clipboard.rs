@@ -2,6 +2,10 @@ use super::*;
 
 #[test]
 fn snapshot_preserves_pixels_and_rejects_incomplete_or_foreign_frames() {
+    for pair in [0xca, 0x7b, 0x98] {
+        let frame = PixelFrame::from_bytes(&[pair; 72]).unwrap();
+        assert_eq!(import(&export(frame).unwrap()), Ok(frame));
+    }
     let frame = PixelFrame::from_bytes(&[0x61; 72]).unwrap();
     let data = export(frame).unwrap();
     assert_eq!(import(&data), Ok(frame));

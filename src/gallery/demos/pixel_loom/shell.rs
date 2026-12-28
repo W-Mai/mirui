@@ -2,6 +2,7 @@ use super::input::{
     keyboard, pixel_tick_system, surface_drag_end, surface_drag_move, surface_drag_start,
     surface_tap,
 };
+use super::motion::{Stitches, sew};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::{
@@ -9,10 +10,13 @@ use super::render::{
     modal_render, preview_render, surface_render,
 };
 use super::state::{PixelModalSurface, PixelPreview, PixelSurface};
-use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, PALETTE, TEMPLATE_NAMES, TEXT};
+use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, TEMPLATE_NAMES, TEXT};
 use crate::core::i18n::{Locale, locale};
-use crate::gallery::play::font::GameFontPlugin;
-use crate::gallery::play::pixel::{PixelClipboardStatus, PixelModal, PixelModel, PixelTool};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
+use crate::gallery::play::pixel::{
+    COLOR_COUNT, PixelClipboardStatus, PixelModal, PixelModel, PixelTool, TEMPLATE_COUNT,
+};
 use crate::input::event::focus::Focusable;
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
@@ -51,7 +55,7 @@ fn control_color(active: bool, enabled: bool) -> Color {
     } else if enabled {
         CONTROL
     } else {
-        Color::rgb(42, 45, 51)
+        Color::rgb(230, 224, 223)
     }
 }
 
@@ -61,20 +65,8 @@ fn control_text_color(active: bool, enabled: bool) -> Color {
     } else if enabled {
         TEXT
     } else {
-        Color::rgb(105, 112, 107)
+        Color::rgb(136, 106, 105)
     }
-}
-
-fn palette_border(active: bool) -> Color {
-    if active {
-        Color::rgb(255, 247, 220)
-    } else {
-        Color::rgba(0, 0, 0, 0)
-    }
-}
-
-fn frame_left(index: i32) -> i32 {
-    index * THUMB_STEP
 }
 
 #[compose]
@@ -82,10 +74,11 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "PIXEL LOOM", zh : "像素织机"),
-            left: 12,
-            top: 6,
-            frame: (64, 14),
-            font_size: 10,
+            left: 0,
+            top: 4,
+            frame: (82, 22),
+            font: TITLE_FACE,
+            font_size: if locale() == Locale::ZhCn { 14 } else { 12 },
             text_color: TEXT,
             paragraph: ParagraphStyle::label_start()
         )
@@ -102,9 +95,9 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
             },
             capacity: 32,
             id: "pixel_frame_status",
-            left: 76,
-            top: 6,
-            frame: (80, 14),
+            left: 79,
+            top: 8,
+            frame: (77, 16),
             font_size: 10,
             text_color: ${ if model.clipboard_status() == PixelClipboardStatus::Ready { MUTED } else { ACTIVE } },
             paragraph: ParagraphStyle::label_end()
@@ -132,7 +125,7 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             capacity: 20,
             id: "pixel_template_name",
             left: 74,
-            top: 30,
+            top: 25,
             frame: (78, 13),
             font_size: 10,
             text_color: TEXT,
@@ -151,15 +144,17 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             capacity: 20,
             id: "pixel_play",
             left: 74,
-            top: 46,
+            top: 39,
             frame: (78, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.playing(), true) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
-            text_color: ${ control_text_color(model.playing(), true) },
+            text_color: BACKGROUND,
             border_radius: 6
-        ) on Tap { model.toggle_playback(); }
+        ) [
+            Keycap(25),
+        ] on Tap { model.toggle_playback(); }
     };
     ui! {
         Button (
@@ -167,72 +162,49 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             capacity: 20,
             id: "pixel_fps",
             left: 74,
-            top: 72,
+            top: 65,
             frame: (78, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: Color::rgb(58, 52, 72),
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: MUTED,
             border_radius: 6
-        ) on Tap { model.cycle_fps(); }
+        ) [
+            Keycap(24),
+        ] on Tap { model.cycle_fps(); }
     }
 }
 
+const FRAME_IDS: [&str; 4] = [
+    "pixel_frame_0",
+    "pixel_frame_1",
+    "pixel_frame_2",
+    "pixel_frame_3",
+];
 #[compose]
 fn compose_frame_selector(model: model!(PixelModel)) -> Entity {
     ui! {
-        Button (
-            "",
-            id: "pixel_frame_0",
-            left: frame_left(0),
+        Row (
+            left: 0,
             top: FRAMES_TOP,
-            frame: (THUMB_WIDTH, THUMB_HEIGHT),
-            size: ButtonSize::Custom,
-            normal_color: Color::rgba(0, 0, 0, 0),
-            pressed_color: Color::rgba(203, 179, 240, 48),
-            border_radius: 6
-        ) on Tap { model.select_frame(0); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_frame_1",
-            left: frame_left(1),
-            top: FRAMES_TOP,
-            frame: (THUMB_WIDTH, THUMB_HEIGHT),
-            size: ButtonSize::Custom,
-            normal_color: Color::rgba(0, 0, 0, 0),
-            pressed_color: Color::rgba(203, 179, 240, 48),
-            border_radius: 6
-        ) on Tap { model.select_frame(1); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_frame_2",
-            left: frame_left(2),
-            top: FRAMES_TOP,
-            frame: (THUMB_WIDTH, THUMB_HEIGHT),
-            size: ButtonSize::Custom,
-            normal_color: Color::rgba(0, 0, 0, 0),
-            pressed_color: Color::rgba(203, 179, 240, 48),
-            border_radius: 6
-        ) on Tap { model.select_frame(2); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_frame_3",
-            left: frame_left(3),
-            top: FRAMES_TOP,
-            frame: (THUMB_WIDTH, THUMB_HEIGHT),
-            size: ButtonSize::Custom,
-            normal_color: Color::rgba(0, 0, 0, 0),
-            pressed_color: Color::rgba(203, 179, 240, 48),
-            border_radius: 6
-        ) on Tap { model.select_frame(3); }
+            frame: (COLUMN_WIDTH, THUMB_HEIGHT),
+            gap: THUMB_STEP - THUMB_WIDTH
+        ) {
+            walk 0u8..4 with slot {
+                Button (
+                    "",
+                    id: FRAME_IDS[usize::from(slot)],
+                    width: THUMB_WIDTH,
+                    height: THUMB_HEIGHT,
+                    size: ButtonSize::Custom,
+                    normal_color: CLEAR,
+                    pressed_color: Color::rgba(255, 245, 247, 94),
+                    border_radius: 6
+                ) on Tap { model.select_frame(slot); }
+            }
+        }
     }
 }
 
@@ -243,7 +215,7 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             tr!(en : "BRUSH", zh : "画笔"),
             id: "pixel_tool_brush",
             left: 0,
-            top: 144,
+            top: 136,
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
@@ -258,7 +230,7 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             tr!(en : "ERASE", zh : "擦除"),
             id: "pixel_tool_erase",
             left: 80,
-            top: 144,
+            top: 136,
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
@@ -273,7 +245,7 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             tr!(en : "MIRROR", zh : "镜像"),
             id: "pixel_tool_mirror",
             left: 0,
-            top: 172,
+            top: 162,
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
@@ -288,7 +260,7 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             tr!(en : "ONION", zh : "叠帧"),
             id: "pixel_tool_onion",
             left: 80,
-            top: 172,
+            top: 162,
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
@@ -300,97 +272,46 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
     }
 }
 
+const SWATCHES: [&str; COLOR_COUNT as usize] = [
+    "pixel_color_1",
+    "pixel_color_2",
+    "pixel_color_3",
+    "pixel_color_4",
+    "pixel_color_5",
+    "pixel_color_6",
+    "pixel_color_7",
+    "pixel_color_8",
+    "pixel_color_9",
+    "pixel_color_10",
+    "pixel_color_11",
+    "pixel_color_12",
+];
+
 #[compose]
 fn compose_palette(model: model!(PixelModel)) -> Entity {
     ui! {
-        Button (
-            "",
-            id: "pixel_color_1",
-            left: 0,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[1],
-            pressed_color: PALETTE[1],
-            outline_color: ${ palette_border(model.color() == 1) },
-            outline_width: ${ if model.color() == 1 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(1); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_color_2",
-            left: 27,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[2],
-            pressed_color: PALETTE[2],
-            outline_color: ${ palette_border(model.color() == 2) },
-            outline_width: ${ if model.color() == 2 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(2); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_color_3",
-            left: 54,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[3],
-            pressed_color: PALETTE[3],
-            outline_color: ${ palette_border(model.color() == 3) },
-            outline_width: ${ if model.color() == 3 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(3); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_color_4",
-            left: 81,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[4],
-            pressed_color: PALETTE[4],
-            outline_color: ${ palette_border(model.color() == 4) },
-            outline_width: ${ if model.color() == 4 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(4); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_color_5",
-            left: 108,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[5],
-            pressed_color: PALETTE[5],
-            outline_color: ${ palette_border(model.color() == 5) },
-            outline_width: ${ if model.color() == 5 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(5); }
-    };
-    ui! {
-        Button (
-            "",
-            id: "pixel_color_6",
-            left: 135,
-            top: 200,
-            frame: (21, 20),
-            size: ButtonSize::Custom,
-            normal_color: PALETTE[6],
-            pressed_color: PALETTE[6],
-            outline_color: ${ palette_border(model.color() == 6) },
-            outline_width: ${ if model.color() == 6 { 2 } else { 0 } },
-            border_radius: 4
-        ) on Tap { model.select_color(6); }
+        Column (left: 0, top: 188, frame: (COLUMN_WIDTH, 46), gap: 2) {
+            walk 0u8..2 with row {
+                Row (height: 22, gap: 4) {
+                    walk 0u8..6 with col {
+                        Button (
+                            "",
+                            id: SWATCHES[usize::from(row * 6 + col)],
+                            grow: 1,
+                            height: 22,
+                            size: ButtonSize::Custom,
+                            normal_color: CLEAR,
+                            pressed_color: CONTROL,
+                            outline_color: ACTIVE,
+                            outline_width: ${ if model.color() == 1 + row * 6 + col { 2 } else { 0 } },
+                            border_radius: 11
+                        ) [
+                            Keycap(12 + row * 6 + col),
+                        ] on Tap { model.select_color(1 + row * 6 + col); }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -401,80 +322,89 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
             "↺",
             id: "pixel_undo",
             left: 0,
-            top: 224,
+            top: 236,
             frame: (36, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(false, model.can_undo()) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             text_color: ${ control_text_color(false, model.can_undo()) },
             border_radius: 6
-        ) on Tap { model.undo(); }
+        ) [
+            Keycap(24),
+        ] on Tap { model.undo(); }
     };
     ui! {
         Button (
             tr!(en : "COPY PREVIOUS", zh : "复制上一帧"),
             id: "pixel_copy_previous",
             left: 40,
-            top: 224,
+            top: 236,
             frame: (116, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
-        ) on Tap { model.copy_previous(); }
+        ) [
+            Keycap(24),
+        ] on Tap { model.copy_previous(); }
     };
     ui! {
         Button (
             tr!(en : "CLEAR", zh : "清空"),
             id: "pixel_clear",
             left: 0,
-            top: 252,
+            top: 262,
             frame: (56, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
-        ) on Tap { model.open_clear(); }
+        ) [
+            Keycap(24),
+        ] on Tap { model.open_clear(); }
     };
     ui! {
         Button (
             tr!(en : "TEMPLATES", zh : "模板"),
             id: "pixel_templates",
             left: 60,
-            top: 252,
+            top: 262,
             frame: (96, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
-        ) on Tap { model.open_templates(); }
+        ) [
+            Keycap(24),
+        ] on Tap { model.open_templates(); }
     };
     ui! {
         Button (
             tr!(en : "COPY", zh : "复制"),
             id: "pixel_copy",
             left: 0,
-            top: 280,
+            top: 288,
             frame: (49, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
         ) [
             PointerFocus::Preserve,
+            Keycap(24),
         ] on Tap { commands!().clipboard().copy(editor); }
     };
     ui! {
@@ -482,17 +412,18 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
             tr!(en : "CUT", zh : "剪切"),
             id: "pixel_cut",
             left: 53,
-            top: 280,
+            top: 288,
             frame: (50, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
         ) [
             PointerFocus::Preserve,
+            Keycap(24),
         ] on Tap { commands!().clipboard().cut(editor); }
     };
     ui! {
@@ -500,20 +431,34 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
             tr!(en : "PASTE", zh : "粘贴"),
             id: "pixel_paste",
             left: 107,
-            top: 280,
+            top: 288,
             frame: (49, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 6
         ) [
             PointerFocus::Preserve,
+            Keycap(24),
         ] on Tap { commands!().clipboard().paste(editor); }
     }
 }
+
+const CARDS: [&str; TEMPLATE_COUNT as usize] = [
+    "pixel_template_card_0",
+    "pixel_template_card_1",
+    "pixel_template_card_2",
+    "pixel_template_card_3",
+];
+const CAPTIONS: [&str; TEMPLATE_COUNT as usize] = [
+    "pixel_template_0",
+    "pixel_template_1",
+    "pixel_template_2",
+    "pixel_template_3",
+];
 
 #[compose]
 fn compose_modal(model: model!(PixelModel)) -> Entity {
@@ -585,87 +530,41 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 text_color: TEXT,
                 border_radius: 6
             ) on Tap { model.close_modal(); }
-            Button (
-                "",
-                id: "pixel_template_card_0",
-                visible: ${ model.modal() == PixelModal::Templates },
+            Row (
                 left: 29,
                 top: 112,
-                frame: (135, 104),
-                size: ButtonSize::Custom,
-                normal_color: Color::rgba(0, 0, 0, 0),
-                pressed_color: Color::rgba(203, 179, 240, 48),
-                border_radius: 7
-            ) on Tap { model.load_template(0); }
-            Button (
-                "",
-                id: "pixel_template_card_1",
-                visible: ${ model.modal() == PixelModal::Templates },
-                left: 171,
-                top: 112,
-                frame: (135, 104),
-                size: ButtonSize::Custom,
-                normal_color: Color::rgba(0, 0, 0, 0),
-                pressed_color: Color::rgba(203, 179, 240, 48),
-                border_radius: 7
-            ) on Tap { model.load_template(1); }
-            Button (
-                "",
-                id: "pixel_template_card_2",
-                visible: ${ model.modal() == PixelModal::Templates },
-                left: 313,
-                top: 112,
-                frame: (135, 104),
-                size: ButtonSize::Custom,
-                normal_color: Color::rgba(0, 0, 0, 0),
-                pressed_color: Color::rgba(203, 179, 240, 48),
-                border_radius: 7
-            ) on Tap { model.load_template(2); }
-            Button (
-                TEMPLATE_NAMES[0],
-                id: "pixel_template_0",
-                visible: ${ model.modal() == PixelModal::Templates },
-                left: 29,
-                top: 224,
-                frame: (135, 29),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: CONTROL,
-                pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
-                text_color: TEXT,
-                border_radius: 7
-            ) on Tap { model.load_template(0); }
-            Button (
-                TEMPLATE_NAMES[1],
-                id: "pixel_template_1",
-                visible: ${ model.modal() == PixelModal::Templates },
-                left: 171,
-                top: 224,
-                frame: (135, 29),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: CONTROL,
-                pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
-                text_color: TEXT,
-                border_radius: 7
-            ) on Tap { model.load_template(1); }
-            Button (
-                TEMPLATE_NAMES[2],
-                id: "pixel_template_2",
-                visible: ${ model.modal() == PixelModal::Templates },
-                left: 313,
-                top: 224,
-                frame: (135, 29),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: CONTROL,
-                pressed_color: ACTIVE,
-                pressed_text_color: BOARD,
-                text_color: TEXT,
-                border_radius: 7
-            ) on Tap { model.load_template(2); }
+                frame: (421, 141),
+                gap: 7,
+                visible: ${ model.modal() == PixelModal::Templates }
+            ) {
+                walk 0u8..TEMPLATE_COUNT with template {
+                    Column (width: 100, gap: 8) {
+                        Button (
+                            "",
+                            id: CARDS[usize::from(template)],
+                            frame: (100, 104),
+                            size: ButtonSize::Custom,
+                            normal_color: CLEAR,
+                            pressed_color: Color::rgba(255, 243, 250, 77),
+                            border_radius: 7
+                        ) on Tap { model.load_template(template); }
+                        Button (
+                            TEMPLATE_NAMES[usize::from(template)],
+                            id: CAPTIONS[usize::from(template)],
+                            frame: (100, 29),
+                            size: ButtonSize::Compact,
+                            font_size: 10,
+                            normal_color: CLEAR,
+                            pressed_color: ACTIVE,
+                            pressed_text_color: BACKGROUND,
+                            text_color: TEXT,
+                            border_radius: 6
+                        ) [
+                            Keycap(24),
+                        ] on Tap { model.load_template(template); }
+                    }
+                }
+            }
             Text (
                 tr!(en : "THIS FRAME", zh : "当前帧"),
                 id: "pixel_clear_preview",
@@ -797,6 +696,9 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/linen.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/yarn.mirx"), 24));
+    app.with_widget(cap_render::view());
     app.with_widget(surface_render::view())
         .with_widget(preview_render::view())
         .with_widget(modal_render::view());
@@ -805,5 +707,7 @@ where
     let model = app.add_model(PixelModel::default()).finish();
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
     app.add_system(pixel_tick_system::system(model.clone()));
+    app.add_resource(Stitches::loaded(model.frame(), model.selected_frame()));
+    app.add_system(sew::system());
     app.compose(parent, build_widgets(model));
 }
