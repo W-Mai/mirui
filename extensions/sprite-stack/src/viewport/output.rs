@@ -25,13 +25,21 @@ struct PreparedFrame {
     viewport: [u16; 2],
     size: FrameSize,
     overlay: bool,
+    bg_rgba: u32,
     content: Option<Weak<RefCell<dyn content::FrameSource>>>,
 }
 
 impl PreparedFrame {
-    fn matches(&self, stamp: u64, size: [u16; 2], attachments: Attachments<'_>) -> bool {
+    fn matches(
+        &self,
+        stamp: u64,
+        size: [u16; 2],
+        bg_rgba: u32,
+        attachments: Attachments<'_>,
+    ) -> bool {
         self.stamp == stamp
             && self.viewport == size
+            && self.bg_rgba == bg_rgba
             && self.overlay == attachments.overlay.is_some()
             && match (&self.content, attachments.content) {
                 (None, None) => true,
@@ -58,12 +66,14 @@ impl Output {
         self.content_output = None;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint(
         &mut self,
         source: draw::DrawSource<'_>,
         camera: Camera,
         resolution: Resolution,
         stamp: u64,
+        opaque_bg: Option<mirui::types::Color>,
         paint: &mut PaintCtx<'_>,
         attachments: Attachments<'_>,
     ) -> Result<(), RenderError> {
@@ -71,13 +81,14 @@ impl Output {
         if !rect.w.is_positive() || !rect.h.is_positive() {
             return Ok(());
         }
+        let bg_rgba = opaque_bg.map_or(0, |c| u32::from_le_bytes([c.r, c.g, c.b, 255]));
         let dimension =
             |v: Fixed| u16::try_from(v.ceil().to_int()).map_err(|_| RenderError::InvalidGeometry);
         let size = [dimension(rect.w)?, dimension(rect.h)?];
         if self
             .ready
             .as_ref()
-            .is_none_or(|ready| !ready.matches(stamp, size, attachments))
+            .is_none_or(|ready| !ready.matches(stamp, size, bg_rgba, attachments))
         {
             let frame_size = resolution.fit(size);
             let pixels @ [width, height] = frame_size.pixels().map(usize::from);
@@ -120,23 +131,20 @@ impl Output {
                 })
                 .transpose()?
                 .flatten();
-            if new_frame {
-                let mut frame = match content_output {
-                    Some(ViewportOutput::Bounded) => {
-                        Frame::with_format(width, height, paint.opaque_output_format(2)?)?
-                    }
-                    _ => Frame::new(width, height)?,
-                };
-                frame.texture.alpha_mode = if content_output.is_some() {
-                    AlphaMode::Opaque
-                } else {
-                    AlphaMode::Blend
-                };
-                self.frame = Some(frame);
-                self.content_output = content_output;
-            }
-            let frame = self.frame.as_mut().expect("viewport frame");
             if let Some((view, policy)) = world {
+                if new_frame {
+                    let mut frame = match content_output {
+                        Some(ViewportOutput::Bounded) => {
+                            Frame::with_format(width, height, paint.opaque_output_format(2)?)?
+                        }
+                        _ => Frame::new(width, height)?,
+                    };
+                    frame.texture.alpha_mode = AlphaMode::Opaque;
+                    self.frame = Some(frame);
+                    self.content_output = content_output;
+                }
+                let frame = self.frame.as_mut().expect("viewport frame");
+                frame.texture.alpha_mode = AlphaMode::Opaque;
                 if !matches!(&self.storage, Some(Storage::WithContent(storage)) if storage.matches(pixels, view.pivot))
                 {
                     self.storage = None;
@@ -160,14 +168,29 @@ impl Output {
                     .expect("viewport content")
                     .prepare(&mut frame)?;
             } else {
+                self.content_output = None;
+                let prefer_rgb565 = overlay.is_none()
+                    && bg_rgba != 0
+                    && paint.opaque_output_format(4).ok()
+                        == Some(mirui::render::texture::ColorFormat::RGB565);
                 let storage = self
                     .storage
                     .get_or_insert_with(|| Storage::StageOnly(Box::default()));
                 let Storage::StageOnly(renderer) = storage else {
                     unreachable!()
                 };
-                renderer.render(source, camera, frame_camera, overlay.as_deref(), frame)?;
+                renderer.render_into(
+                    source,
+                    camera,
+                    frame_camera,
+                    overlay.as_deref(),
+                    bg_rgba,
+                    prefer_rgb565,
+                    pixels,
+                    &mut self.frame,
+                )?;
             }
+            let frame = self.frame.as_mut().expect("viewport frame");
             self.texture_revision = self.texture_revision.wrapping_add(1);
             frame.texture.cache_revision = self.texture_revision;
             self.ready = Some(PreparedFrame {
@@ -175,6 +198,7 @@ impl Output {
                 viewport: size,
                 size: frame_size,
                 overlay: attachments.overlay.is_some(),
+                bg_rgba,
                 content: attachments.content.map(ViewportContent::identity),
             });
         }
@@ -192,6 +216,18 @@ impl Output {
             && dimensions.x >= rect.w
             && dimensions.y >= rect.h
         {
+            paint.set_background_handled(true);
+        } else if !paint.background_handled()
+            && let Some(bg) = opaque_bg
+        {
+            paint.draw(&DrawCommand::Fill {
+                area: rect,
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: bg,
+                radius: Fixed::ZERO,
+                opa: 255,
+            });
             paint.set_background_handled(true);
         }
         paint.draw(&DrawCommand::Blit {

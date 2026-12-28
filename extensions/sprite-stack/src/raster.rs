@@ -416,6 +416,37 @@ impl Workspace {
         })
     }
 
+    pub(crate) fn with_rows_rgb565<R>(
+        &mut self,
+        frame: &mut Frame,
+        y: usize,
+        height: usize,
+        draw: impl FnOnce(&mut SceneCanvas<'_, '_>) -> R,
+    ) -> R {
+        assert_eq!(frame.texture.format(), ColorFormat::RGB565);
+        assert!(y <= frame.height && height <= frame.height - y);
+        let width = frame.width;
+        let count = height * width;
+        let start = y * width * 2;
+        let mut pixels = frame.texture.pixels_mut().expect("owned scene frame");
+        let mut color = Canvas {
+            bytes: &mut pixels.bytes_mut()[start..start + count * 2],
+            width,
+            height: frame.height,
+            bounds: [0, 0, width as i32, frame.height as i32],
+            clip: [0, y as i32, width as i32, (y + height) as i32],
+            pitch: width,
+            origin: [0, y as i32],
+            extent: [width, height],
+        };
+        draw(&mut SceneCanvas {
+            color: &mut color,
+            depth: &mut self.depth[..count],
+            mask: &mut self.mask[..count],
+            columns: &mut self.columns[..width],
+        })
+    }
+
     /// Borrows a disjoint horizontal RGBA8888 band slice in place using this
     /// workspace's depth, coverage, and column buffers.
     #[allow(clippy::too_many_arguments)]

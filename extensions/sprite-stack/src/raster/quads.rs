@@ -6,6 +6,931 @@ use mirui::types::{Fixed, Fixed64};
 type V3 = [Fixed; 3];
 type Uv = [Fixed64; 2];
 
+/// Precomputed `f32` perspective projection constants for hardware-FPU fast quad rasterization.
+#[derive(Clone, Copy)]
+pub(crate) struct FastProj {
+    pub(crate) persp: f32,
+    pub(crate) inv_persp_q8: f32,
+    pub(crate) slope: f32,
+    pub(crate) scale: f32,
+    pub(crate) cx: f32,
+    pub(crate) cy: f32,
+}
+
+impl FastProj {
+    #[inline]
+    pub(crate) fn from_projection(p: &Projection) -> Self {
+        let persp = (p.perspective.to_bits() as f32) * (1.0 / 65536.0);
+        let inv_persp_q8 = if persp != 0.0 { 256.0 / persp } else { 0.0 };
+        Self {
+            persp,
+            inv_persp_q8,
+            slope: p.slope.to_f32(),
+            scale: p.scale.to_f32(),
+            cx: p.center[0].to_f32(),
+            cy: p.center[1].to_f32(),
+        }
+    }
+}
+
+#[inline(always)]
+fn ceil_f32(v: f32) -> i32 {
+    let i = v as i32;
+    if v > i as f32 { i + 1 } else { i }
+}
+
+#[inline(always)]
+fn floor_f32(v: f32) -> i32 {
+    let i = v as i32;
+    if v < i as f32 { i - 1 } else { i }
+}
+
+/// Hardware-FPU `f32` perspective quad rasterizer with exact scanline span walking.
+/// When `WBUF == true`, writes an exact screen-space linear `1/W` depth key into `tile.depth`
+/// so even huge steep perspective triangles need ZERO per-pixel or per-scanline divisions.
+/// Minimum perspective strength required to enable the linear `1/W` depth key.
+/// Telephoto views below this threshold fall back to true `Z` depth to avoid
+/// `f32` quantization in `1 / (1 + persp * y)`.
+pub(crate) const MIN_WBUF_PERSP: f32 = 1e-3;
+
+const WBUF_TOP: f32 = 9.0;
+const WBUF_SCALE: f32 = 134_217_728.0; // 2^27
+
+#[inline(always)]
+fn write_span_u16(
+    color_bytes: &mut [u8],
+    depth_slice: &mut [Fixed],
+    mut step: impl FnMut(&mut Fixed) -> Option<u16>,
+) {
+    // SAFETY: reinterpreting an aligned `[u8]` interior as `[u16]` is valid
+    // because all `u16` bit patterns are valid.
+    let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u16>() };
+    if head.is_empty() && tail.is_empty() {
+        for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
+            if let Some(px) = step(d_slot) {
+                *c_slot = px;
+            }
+        }
+    } else {
+        for (d_slot, c_chunk) in depth_slice
+            .iter_mut()
+            .zip(color_bytes.as_chunks_mut::<2>().0)
+        {
+            if let Some(px) = step(d_slot) {
+                *c_chunk = px.to_le_bytes();
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn write_span_u32(
+    color_bytes: &mut [u8],
+    depth_slice: &mut [Fixed],
+    mut step: impl FnMut(&mut Fixed) -> Option<u32>,
+) {
+    // SAFETY: reinterpreting an aligned `[u8]` interior as `[u32]` is valid
+    // because all `u32` bit patterns are valid.
+    let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u32>() };
+    if head.is_empty() && tail.is_empty() {
+        for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
+            if let Some(px) = step(d_slot) {
+                *c_slot = px;
+            }
+        }
+    } else {
+        for (d_slot, c_chunk) in depth_slice
+            .iter_mut()
+            .zip(color_bytes.as_chunks_mut::<4>().0)
+        {
+            if let Some(px) = step(d_slot) {
+                *c_chunk = px.to_le_bytes();
+            }
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) fn rgba_le_to_rgb565(rgba: u32) -> u16 {
+    let [r, g, b, _] = rgba.to_le_bytes();
+    ((u16::from(r >> 3)) << 11) | ((u16::from(g >> 2)) << 5) | u16::from(b >> 3)
+}
+
+#[inline(always)]
+pub(crate) fn draw_quad_f32<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    color: u32,
+) {
+    if WBUF && RGB565 {
+        draw_quad_f32_wbuf_565(tile, fp, corners, color);
+    } else if WBUF {
+        draw_quad_f32_wbuf(tile, fp, corners, color);
+    } else {
+        draw_quad_f32_depth(tile, fp, corners, color);
+    }
+}
+
+#[inline(never)]
+fn draw_quad_f32_wbuf_565(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    color: u32,
+) {
+    draw_quad_f32_impl::<true, true>(tile, fp, corners, color);
+}
+
+#[inline(never)]
+fn draw_quad_f32_wbuf(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    color: u32,
+) {
+    draw_quad_f32_impl::<true, false>(tile, fp, corners, color);
+}
+
+#[inline(never)]
+fn draw_quad_f32_depth(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    color: u32,
+) {
+    draw_quad_f32_impl::<false, false>(tile, fp, corners, color);
+}
+
+#[inline(always)]
+fn draw_quad_f32_impl<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    color: u32,
+) {
+    if color >> 24 == 0 {
+        return;
+    }
+    const NEAR: f32 = 0.12;
+    let d = [
+        1.0 + fp.persp * corners[0][1],
+        1.0 + fp.persp * corners[1][1],
+        1.0 + fp.persp * corners[2][1],
+        1.0 + fp.persp * corners[3][1],
+    ];
+    let [x0, y0, x1, y1] = tile.color.clip;
+    let project = |c: [f32; 3], denom: f32| -> [f32; 4] {
+        let inv_d = 1.0 / denom;
+        let s = fp.scale * inv_d;
+        let sx = fp.cx + s * c[0];
+        let sy = fp.cy - s * (c[2] + fp.slope * c[1]);
+        let z_or_w = if WBUF {
+            (WBUF_TOP - inv_d) * WBUF_SCALE
+        } else {
+            c[1] * 256.0
+        };
+        [sx, sy, z_or_w, inv_d]
+    };
+
+    if d[0] >= NEAR && d[1] >= NEAR && d[2] >= NEAR && d[3] >= NEAR {
+        let p0 = project(corners[0], d[0]);
+        let p1 = project(corners[1], d[1]);
+        let p2 = project(corners[2], d[2]);
+        let p3 = project(corners[3], d[3]);
+        let min_x = p0[0].min(p1[0]).min(p2[0]).min(p3[0]);
+        let max_x = p0[0].max(p1[0]).max(p2[0]).max(p3[0]);
+        if max_x < x0 as f32 || min_x >= x1 as f32 {
+            return;
+        }
+        let min_y = p0[1].min(p1[1]).min(p2[1]).min(p3[1]);
+        let max_y = p0[1].max(p1[1]).max(p2[1]).max(p3[1]);
+        if max_y < y0 as f32 || min_y >= y1 as f32 {
+            return;
+        }
+        solid_tri_f32_scanline::<WBUF, RGB565>(tile, fp, p0, p1, p2, color);
+        solid_tri_f32_scanline::<WBUF, RGB565>(tile, fp, p0, p2, p3, color);
+        return;
+    }
+
+    if d[0] < NEAR && d[1] < NEAR && d[2] < NEAR && d[3] < NEAR {
+        return;
+    }
+
+    // Near-plane polygon clip in `f32` (at most 5 vertices for a quad).
+    let mut clipped = [[0.0f32; 4]; 6];
+    let mut count = 0usize;
+    let mut prev = corners[3];
+    let mut prev_d = d[3];
+    for i in 0..4 {
+        let cur = corners[i];
+        let cur_d = d[i];
+        if (cur_d < NEAR && prev_d > NEAR) || (cur_d > NEAR && prev_d < NEAR) {
+            let t = (NEAR - prev_d) / (cur_d - prev_d);
+            let edge = [
+                prev[0] + (cur[0] - prev[0]) * t,
+                prev[1] + (cur[1] - prev[1]) * t,
+                prev[2] + (cur[2] - prev[2]) * t,
+            ];
+            clipped[count] = project(edge, NEAR);
+            count += 1;
+        }
+        if cur_d >= NEAR {
+            clipped[count] = project(cur, cur_d);
+            count += 1;
+        }
+        prev = cur;
+        prev_d = cur_d;
+    }
+    for i in 2..count {
+        solid_tri_f32_scanline::<WBUF, RGB565>(
+            tile,
+            fp,
+            clipped[0],
+            clipped[i - 1],
+            clipped[i],
+            color,
+        );
+    }
+}
+
+#[inline(always)]
+fn solid_tri_f32_scanline<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    color: u32,
+) {
+    if WBUF && RGB565 {
+        solid_tri_f32_wbuf_565_inner(tile, fp, a, b, c, color);
+    } else if WBUF {
+        solid_tri_f32_wbuf_inner(tile, fp, a, b, c, color);
+    } else {
+        solid_tri_f32_depth_inner(tile, fp, a, b, c, color);
+    }
+}
+
+#[inline(never)]
+fn solid_tri_f32_wbuf_565_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    color: u32,
+) {
+    solid_tri_f32_scanline_body::<true, true>(tile, fp, a, b, c, color);
+}
+
+#[inline(never)]
+fn solid_tri_f32_wbuf_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    color: u32,
+) {
+    solid_tri_f32_scanline_body::<true, false>(tile, fp, a, b, c, color);
+}
+
+#[inline(never)]
+fn solid_tri_f32_depth_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    color: u32,
+) {
+    solid_tri_f32_scanline_body::<false, false>(tile, fp, a, b, c, color);
+}
+
+#[inline(always)]
+fn solid_tri_f32_scanline_body<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    mut a: [f32; 4],
+    mut b: [f32; 4],
+    mut c: [f32; 4],
+    color: u32,
+) {
+    let [cx0, cy0, cx1, cy1] = tile.color.clip;
+    if a[1] > b[1] {
+        core::mem::swap(&mut a, &mut b);
+    }
+    if b[1] > c[1] {
+        core::mem::swap(&mut b, &mut c);
+    }
+    if a[1] > b[1] {
+        core::mem::swap(&mut a, &mut b);
+    }
+    let total_h = c[1] - a[1];
+    if total_h <= 1e-5 {
+        return;
+    }
+    let y_start = ceil_f32(a[1] - 0.5).max(cy0);
+    let y_end = (floor_f32(c[1] - 0.5) + 1).min(cy1);
+    if y_start >= y_end {
+        return;
+    }
+
+    let dx1 = b[0] - a[0];
+    let dy1 = b[1] - a[1];
+    let dx2 = c[0] - a[0];
+    let dy2 = c[1] - a[1];
+    let area = dx1 * dy2 - dy1 * dx2;
+    if area.abs() <= 1e-5 {
+        return;
+    }
+    let inv_area = 1.0 / area;
+
+    let use_linear = WBUF || fp.persp == 0.0 || {
+        let min_inv = a[3].min(b[3]).min(c[3]);
+        let max_inv = a[3].max(b[3]).max(c[3]);
+        max_inv <= min_inv * 1.06
+    };
+
+    let (dz_dx, dz_dy, dinv_dx, dinv_dy) = if use_linear {
+        let dz1 = b[2] - a[2];
+        let dz2 = c[2] - a[2];
+        (
+            (dz1 * dy2 - dz2 * dy1) * inv_area,
+            (dx1 * dz2 - dx2 * dz1) * inv_area,
+            0.0f32,
+            0.0f32,
+        )
+    } else {
+        let di1 = b[3] - a[3];
+        let di2 = c[3] - a[3];
+        (
+            0.0f32,
+            0.0f32,
+            (di1 * dy2 - di2 * dy1) * inv_area,
+            (dx1 * di2 - dx2 * di1) * inv_area,
+        )
+    };
+
+    let inv_ac = 1.0 / total_h;
+    let dx_ac = (c[0] - a[0]) * inv_ac;
+    let h_ab = b[1] - a[1];
+    let dx_ab = if h_ab > 1e-5 {
+        (b[0] - a[0]) / h_ab
+    } else {
+        0.0
+    };
+    let h_bc = c[1] - b[1];
+    let dx_bc = if h_bc > 1e-5 {
+        (c[0] - b[0]) / h_bc
+    } else {
+        0.0
+    };
+
+    let pitch = tile.color.pitch;
+    let ox = tile.color.origin[0];
+    let oy = tile.color.origin[1];
+    let color_native = u32::from_le_bytes(color.to_le_bytes());
+    let c565 = if RGB565 { rgba_le_to_rgb565(color) } else { 0 };
+
+    for py in y_start..y_end {
+        let yf = py as f32 + 0.5;
+        let x_long = a[0] + (yf - a[1]) * dx_ac;
+        let x_short = if yf < b[1] {
+            if h_ab <= 1e-5 {
+                b[0]
+            } else {
+                a[0] + (yf - a[1]) * dx_ab
+            }
+        } else if h_bc <= 1e-5 {
+            b[0]
+        } else {
+            b[0] + (yf - b[1]) * dx_bc
+        };
+        let (xl, xr) = if x_long <= x_short {
+            (x_long, x_short)
+        } else {
+            (x_short, x_long)
+        };
+        let sx0 = ceil_f32(xl - 0.5).max(cx0);
+        let sx1 = (floor_f32(xr - 0.5) + 1).min(cx1);
+        if sx0 >= sx1 {
+            continue;
+        }
+        let row_idx = (py - oy) as usize * pitch + (sx0 - ox) as usize;
+        let len = (sx1 - sx0) as usize;
+        let depth_slice = &mut tile.depth[row_idx..row_idx + len];
+        let xf0 = sx0 as f32 + 0.5 - a[0];
+        let yf0 = yf - a[1];
+
+        if WBUF && RGB565 {
+            let byte_start = row_idx * 2;
+            let color_bytes = &mut tile.color.bytes[byte_start..byte_start + len * 2];
+            let mut w_acc = (a[2] + xf0 * dz_dx + yf0 * dz_dy) as i32;
+            let dw_step = dz_dx as i32;
+            write_span_u16(color_bytes, depth_slice, |d_slot| {
+                let w = w_acc;
+                w_acc = w_acc.wrapping_add(dw_step);
+                if w < d_slot.to_bits() {
+                    *d_slot = Fixed::from_bits(w);
+                    Some(c565)
+                } else {
+                    None
+                }
+            });
+            continue;
+        }
+
+        let byte_start = row_idx * 4;
+        let color_bytes = &mut tile.color.bytes[byte_start..byte_start + len * 4];
+
+        if WBUF {
+            let mut w_acc = (a[2] + xf0 * dz_dx + yf0 * dz_dy) as i32;
+            let dw_step = dz_dx as i32;
+            write_span_u32(color_bytes, depth_slice, |d_slot| {
+                let w = w_acc;
+                w_acc = w_acc.wrapping_add(dw_step);
+                if w < d_slot.to_bits() {
+                    *d_slot = Fixed::from_bits(w);
+                    Some(color_native)
+                } else {
+                    None
+                }
+            });
+        } else if use_linear {
+            let mut z_acc = ((a[2] + xf0 * dz_dx + yf0 * dz_dy) * 256.0) as i32;
+            let dz_q16 = (dz_dx * 256.0) as i32;
+            write_span_u32(color_bytes, depth_slice, |d_slot| {
+                let z_bits = z_acc >> 8;
+                z_acc = z_acc.wrapping_add(dz_q16);
+                if z_bits < d_slot.to_bits() {
+                    *d_slot = Fixed::from_bits(z_bits);
+                    Some(color_native)
+                } else {
+                    None
+                }
+            });
+        } else {
+            let mut inv_d = a[3] + xf0 * dinv_dx + yf0 * dinv_dy;
+            write_span_u32(color_bytes, depth_slice, |d_slot| {
+                let cur_inv = inv_d;
+                inv_d += dinv_dx;
+                if cur_inv > 1e-6 {
+                    let z_bits = ((1.0 / cur_inv - 1.0) * fp.inv_persp_q8) as i32;
+                    if z_bits < d_slot.to_bits() {
+                        *d_slot = Fixed::from_bits(z_bits);
+                        return Some(color_native);
+                    }
+                }
+                None
+            });
+        }
+    }
+}
+
+/// Hardware-FPU perspective textured quad rasterizer for flat sprite-stack layers.
+/// Rasterizes an entire sprite layer (`w * h` texels) in 2 triangles instead of thousands of
+/// individual voxel quads, with exact Early-Z before texture lookup and scanline-endpoint
+/// perspective correction.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+pub(crate) fn draw_textured_quad_f32<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    if WBUF && RGB565 {
+        draw_textured_quad_f32_wbuf_565(tile, fp, corners, uvs, tex, tex_w, tex_h);
+    } else if WBUF {
+        draw_textured_quad_f32_wbuf(tile, fp, corners, uvs, tex, tex_w, tex_h);
+    } else {
+        draw_textured_quad_f32_depth(tile, fp, corners, uvs, tex, tex_w, tex_h);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn draw_textured_quad_f32_wbuf_565(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    draw_textured_quad_f32_impl::<true, true>(tile, fp, corners, uvs, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn draw_textured_quad_f32_wbuf(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    draw_textured_quad_f32_impl::<true, false>(tile, fp, corners, uvs, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn draw_textured_quad_f32_depth(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    draw_textured_quad_f32_impl::<false, false>(tile, fp, corners, uvs, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn draw_textured_quad_f32_impl<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    corners: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    let Some(tex_len) = tex_w.checked_mul(tex_h) else {
+        return;
+    };
+    let Some(tex) = tex.get(..tex_len) else {
+        return;
+    };
+    const NEAR: f32 = 0.12;
+    let d = [
+        1.0 + fp.persp * corners[0][1],
+        1.0 + fp.persp * corners[1][1],
+        1.0 + fp.persp * corners[2][1],
+        1.0 + fp.persp * corners[3][1],
+    ];
+    let [x0, y0, x1, y1] = tile.color.clip;
+    // Projected vertex: [sx, sy, z_or_w, inv_d, u * inv_d, v * inv_d]
+    let project = |c: [f32; 3], uv: [f32; 2], denom: f32| -> [f32; 6] {
+        let inv_d = 1.0 / denom;
+        let s = fp.scale * inv_d;
+        let sx = fp.cx + s * c[0];
+        let sy = fp.cy - s * (c[2] + fp.slope * c[1]);
+        let z_or_w = if WBUF {
+            (WBUF_TOP - inv_d) * WBUF_SCALE
+        } else {
+            c[1] * 256.0
+        };
+        [sx, sy, z_or_w, inv_d, uv[0] * inv_d, uv[1] * inv_d]
+    };
+
+    if d[0] >= NEAR && d[1] >= NEAR && d[2] >= NEAR && d[3] >= NEAR {
+        let p0 = project(corners[0], uvs[0], d[0]);
+        let p1 = project(corners[1], uvs[1], d[1]);
+        let p2 = project(corners[2], uvs[2], d[2]);
+        let p3 = project(corners[3], uvs[3], d[3]);
+        let min_x = p0[0].min(p1[0]).min(p2[0]).min(p3[0]);
+        let max_x = p0[0].max(p1[0]).max(p2[0]).max(p3[0]);
+        if max_x < x0 as f32 || min_x >= x1 as f32 {
+            return;
+        }
+        let min_y = p0[1].min(p1[1]).min(p2[1]).min(p3[1]);
+        let max_y = p0[1].max(p1[1]).max(p2[1]).max(p3[1]);
+        if max_y < y0 as f32 || min_y >= y1 as f32 {
+            return;
+        }
+        textured_tri_f32_scanline::<WBUF, RGB565>(tile, fp, p0, p1, p2, tex, tex_w, tex_h);
+        textured_tri_f32_scanline::<WBUF, RGB565>(tile, fp, p0, p2, p3, tex, tex_w, tex_h);
+        return;
+    }
+
+    if d[0] < NEAR && d[1] < NEAR && d[2] < NEAR && d[3] < NEAR {
+        return;
+    }
+
+    let mut clipped = [[0.0f32; 6]; 6];
+    let mut count = 0usize;
+    let mut prev = corners[3];
+    let mut prev_uv = uvs[3];
+    let mut prev_d = d[3];
+    for i in 0..4 {
+        let cur = corners[i];
+        let cur_uv = uvs[i];
+        let cur_d = d[i];
+        if (cur_d < NEAR && prev_d > NEAR) || (cur_d > NEAR && prev_d < NEAR) {
+            let t = (NEAR - prev_d) / (cur_d - prev_d);
+            let edge = [
+                prev[0] + (cur[0] - prev[0]) * t,
+                prev[1] + (cur[1] - prev[1]) * t,
+                prev[2] + (cur[2] - prev[2]) * t,
+            ];
+            let uv = [
+                prev_uv[0] + (cur_uv[0] - prev_uv[0]) * t,
+                prev_uv[1] + (cur_uv[1] - prev_uv[1]) * t,
+            ];
+            clipped[count] = project(edge, uv, NEAR);
+            count += 1;
+        }
+        if cur_d >= NEAR {
+            clipped[count] = project(cur, cur_uv, cur_d);
+            count += 1;
+        }
+        prev = cur;
+        prev_uv = cur_uv;
+        prev_d = cur_d;
+    }
+    for i in 2..count {
+        textured_tri_f32_scanline::<WBUF, RGB565>(
+            tile,
+            fp,
+            clipped[0],
+            clipped[i - 1],
+            clipped[i],
+            tex,
+            tex_w,
+            tex_h,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn textured_tri_f32_scanline<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 6],
+    b: [f32; 6],
+    c: [f32; 6],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    if WBUF && RGB565 {
+        textured_tri_f32_wbuf_565_inner(tile, fp, a, b, c, tex, tex_w, tex_h);
+    } else if WBUF {
+        textured_tri_f32_wbuf_inner(tile, fp, a, b, c, tex, tex_w, tex_h);
+    } else {
+        textured_tri_f32_depth_inner(tile, fp, a, b, c, tex, tex_w, tex_h);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn textured_tri_f32_wbuf_565_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 6],
+    b: [f32; 6],
+    c: [f32; 6],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    textured_tri_f32_scanline_body::<true, true>(tile, fp, a, b, c, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn textured_tri_f32_wbuf_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 6],
+    b: [f32; 6],
+    c: [f32; 6],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    textured_tri_f32_scanline_body::<true, false>(tile, fp, a, b, c, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn textured_tri_f32_depth_inner(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    a: [f32; 6],
+    b: [f32; 6],
+    c: [f32; 6],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    textured_tri_f32_scanline_body::<false, false>(tile, fp, a, b, c, tex, tex_w, tex_h);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn textured_tri_f32_scanline_body<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    fp: &FastProj,
+    mut a: [f32; 6],
+    mut b: [f32; 6],
+    mut c: [f32; 6],
+    tex: &[u32],
+    tex_w: usize,
+    tex_h: usize,
+) {
+    let [cx0, cy0, cx1, cy1] = tile.color.clip;
+    if a[1] > b[1] {
+        core::mem::swap(&mut a, &mut b);
+    }
+    if b[1] > c[1] {
+        core::mem::swap(&mut b, &mut c);
+    }
+    if a[1] > b[1] {
+        core::mem::swap(&mut a, &mut b);
+    }
+    let total_h = c[1] - a[1];
+    if total_h <= 1e-5 {
+        return;
+    }
+    let y_start = ceil_f32(a[1] - 0.5).max(cy0);
+    let y_end = (floor_f32(c[1] - 0.5) + 1).min(cy1);
+    if y_start >= y_end {
+        return;
+    }
+
+    let dx1 = b[0] - a[0];
+    let dy1 = b[1] - a[1];
+    let dx2 = c[0] - a[0];
+    let dy2 = c[1] - a[1];
+    let area = dx1 * dy2 - dy1 * dx2;
+    if area.abs() <= 1e-5 {
+        return;
+    }
+    let inv_area = 1.0 / area;
+
+    // Exact screen-space affine gradients for inv_d, u*inv_d, v*inv_d, and z_or_w.
+    let grad = |va: f32, vb: f32, vc: f32| -> (f32, f32) {
+        let d1 = vb - va;
+        let d2 = vc - va;
+        (
+            (d1 * dy2 - d2 * dy1) * inv_area,
+            (dx1 * d2 - dx2 * d1) * inv_area,
+        )
+    };
+    let (dz_dx, dz_dy) = grad(a[2], b[2], c[2]);
+    let (di_dx, di_dy) = grad(a[3], b[3], c[3]);
+    let (du_dx, du_dy) = grad(a[4], b[4], c[4]);
+    let (dv_dx, dv_dy) = grad(a[5], b[5], c[5]);
+
+    let inv_ac = 1.0 / total_h;
+    let dx_ac = (c[0] - a[0]) * inv_ac;
+    let h_ab = b[1] - a[1];
+    let dx_ab = if h_ab > 1e-5 {
+        (b[0] - a[0]) / h_ab
+    } else {
+        0.0
+    };
+    let h_bc = c[1] - b[1];
+    let dx_bc = if h_bc > 1e-5 {
+        (c[0] - b[0]) / h_bc
+    } else {
+        0.0
+    };
+
+    let pitch = tile.color.pitch;
+    let ox = tile.color.origin[0];
+    let oy = tile.color.origin[1];
+
+    for py in y_start..y_end {
+        let yf = py as f32 + 0.5;
+        let x_long = a[0] + (yf - a[1]) * dx_ac;
+        let x_short = if yf < b[1] {
+            if h_ab <= 1e-5 {
+                b[0]
+            } else {
+                a[0] + (yf - a[1]) * dx_ab
+            }
+        } else if h_bc <= 1e-5 {
+            b[0]
+        } else {
+            b[0] + (yf - b[1]) * dx_bc
+        };
+        let (xl, xr) = if x_long <= x_short {
+            (x_long, x_short)
+        } else {
+            (x_short, x_long)
+        };
+        let sx0 = ceil_f32(xl - 0.5).max(cx0);
+        let sx1 = (floor_f32(xr - 0.5) + 1).min(cx1);
+        if sx0 >= sx1 {
+            continue;
+        }
+        let len = (sx1 - sx0) as usize;
+        let row_idx = (py - oy) as usize * pitch + (sx0 - ox) as usize;
+        let depth_slice = &mut tile.depth[row_idx..row_idx + len];
+
+        let xf0 = sx0 as f32 + 0.5 - a[0];
+        let yf0 = yf - a[1];
+        let inv0 = a[3] + xf0 * di_dx + yf0 * di_dy;
+        let uw0 = a[4] + xf0 * du_dx + yf0 * du_dy;
+        let vw0 = a[5] + xf0 * dv_dx + yf0 * dv_dy;
+        if inv0 <= 1e-6 {
+            continue;
+        }
+        let r0 = 1.0 / inv0;
+        let u0 = uw0 * r0;
+        let v0 = vw0 * r0;
+
+        let (du_q16, dv_q16, z0_val, dz_val) = if len > 1 {
+            let span_f = (len - 1) as f32;
+            let inv1 = inv0 + span_f * di_dx;
+            if inv1 <= 1e-6 {
+                continue;
+            }
+            let r1 = 1.0 / inv1;
+            let u1 = (uw0 + span_f * du_dx) * r1;
+            let v1 = (vw0 + span_f * dv_dx) * r1;
+            let inv_span = 65536.0 / span_f;
+            if WBUF {
+                let w0 = (a[2] + xf0 * dz_dx + yf0 * dz_dy) as i32;
+                (
+                    ((u1 - u0) * inv_span) as i32,
+                    ((v1 - v0) * inv_span) as i32,
+                    w0,
+                    dz_dx as i32,
+                )
+            } else {
+                let z0 = ((r0 - 1.0) * fp.inv_persp_q8 * 256.0) as i32;
+                let z1 = ((r1 - 1.0) * fp.inv_persp_q8 * 256.0) as i32;
+                (
+                    ((u1 - u0) * inv_span) as i32,
+                    ((v1 - v0) * inv_span) as i32,
+                    z0,
+                    ((z1 - z0) as f32 / span_f) as i32,
+                )
+            }
+        } else if WBUF {
+            (0, 0, (a[2] + xf0 * dz_dx + yf0 * dz_dy) as i32, 0)
+        } else {
+            (0, 0, ((r0 - 1.0) * fp.inv_persp_q8 * 256.0) as i32, 0)
+        };
+
+        let mut u_acc = (u0 * 65536.0) as i32;
+        let mut v_acc = (v0 * 65536.0) as i32;
+        let mut d_acc = z0_val;
+
+        if RGB565 {
+            let byte_start = row_idx * 2;
+            let color_bytes = &mut tile.color.bytes[byte_start..byte_start + len * 2];
+            write_span_u16(color_bytes, depth_slice, |d_slot| {
+                let z_bits = d_acc;
+                let ui = (u_acc >> 16) as usize;
+                let vi = (v_acc >> 16) as usize;
+                d_acc = d_acc.wrapping_add(dz_val);
+                u_acc = u_acc.wrapping_add(du_q16);
+                v_acc = v_acc.wrapping_add(dv_q16);
+                if z_bits < d_slot.to_bits()
+                    && ui < tex_w
+                    && vi < tex_h
+                    && let Some(&px) = tex.get(vi * tex_w + ui)
+                    && px != 0
+                {
+                    *d_slot = Fixed::from_bits(z_bits);
+                    Some(px as u16)
+                } else {
+                    None
+                }
+            });
+            continue;
+        }
+
+        let byte_start = row_idx * 4;
+        let color_bytes = &mut tile.color.bytes[byte_start..byte_start + len * 4];
+        write_span_u32(color_bytes, depth_slice, |d_slot| {
+            let z_bits = if WBUF { d_acc } else { d_acc >> 8 };
+            let ui = (u_acc >> 16) as usize;
+            let vi = (v_acc >> 16) as usize;
+            d_acc = d_acc.wrapping_add(dz_val);
+            u_acc = u_acc.wrapping_add(du_q16);
+            v_acc = v_acc.wrapping_add(dv_q16);
+            if z_bits < d_slot.to_bits()
+                && ui < tex_w
+                && vi < tex_h
+                && let Some(&px) = tex.get(vi * tex_w + ui)
+                && px != 0
+            {
+                *d_slot = Fixed::from_bits(z_bits);
+                Some(px)
+            } else {
+                None
+            }
+        });
+    }
+}
+
 pub(crate) fn draw_quad(
     tile: &mut SceneCanvas<'_, '_>,
     p: &Projection,

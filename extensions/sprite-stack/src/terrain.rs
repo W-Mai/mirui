@@ -201,6 +201,10 @@ impl HeightField {
         self.coordinate_map.is_none() && !self.grid.repeats
     }
     #[inline]
+    pub(crate) fn has_coordinate_map(&self) -> bool {
+        self.coordinate_map.is_some()
+    }
+    #[inline]
     pub fn levels(&self) -> &[u8] {
         &self.levels
     }

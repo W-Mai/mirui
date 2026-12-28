@@ -480,10 +480,25 @@ impl<'a> ObjectProjection<'a> {
         let (x, y) = (x * cr - y * sr, x * sr + y * cr);
         [x * cy + z * sy, y, z * cy - x * sy]
     }
-    fn camera_point(&self, local: V3) -> V3 {
+    pub(super) fn camera_point(&self, local: V3) -> V3 {
         let v = self.vector(local);
         self.camera
             .camera_point(core::array::from_fn(|i| self.position[i] + v[i]))
+    }
+    /// Precompute camera-space affine basis `(origin, axis_x, axis_y, axis_z)` in `f32`
+    /// so every grid cell or voxel projects with 3 FMAs instead of 24 fixed-point multiplies.
+    pub(super) fn camera_basis_f32(&self) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
+        let to_f32 = |v: V3| [v[0].to_f32(), v[1].to_f32(), v[2].to_f32()];
+        let o = to_f32(self.camera_point([Fixed::ZERO; 3]));
+        let ax = to_f32(self.camera_point([Fixed::ONE, Fixed::ZERO, Fixed::ZERO]));
+        let ay = to_f32(self.camera_point([Fixed::ZERO, Fixed::ONE, Fixed::ZERO]));
+        let az = to_f32(self.camera_point([Fixed::ZERO, Fixed::ZERO, Fixed::ONE]));
+        (
+            o,
+            [ax[0] - o[0], ax[1] - o[1], ax[2] - o[2]],
+            [ay[0] - o[0], ay[1] - o[1], ay[2] - o[2]],
+            [az[0] - o[0], az[1] - o[1], az[2] - o[2]],
+        )
     }
     pub(super) fn point(&self, local: V3) -> V3 {
         let [right, depth, up] = self.camera_point(local);

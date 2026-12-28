@@ -16,7 +16,61 @@ use mirui::{
 use objects::{ObjectSource, ObjectWork, Projected};
 pub use projection::{ProjectedPoint, ViewProjection, WorldRay};
 
-const BAND: usize = 16;
+const BAND_CANDIDATES: [usize; 5] = [128, 64, 32, 16, 8];
+
+fn allocate_workspace(w: usize, h: usize) -> Result<Workspace, RenderError> {
+    for band in BAND_CANDIDATES {
+        let rows = band.min(h).max(1);
+        if let Ok(ws) = Workspace::new(w, rows) {
+            return Ok(ws);
+        }
+        if rows <= 8 {
+            break;
+        }
+    }
+    Workspace::new(w, 1)
+}
+
+#[inline]
+fn fill_rgb565_bytes(bytes: &mut [u8], c565: u16) {
+    let pair = (u32::from(c565) << 16) | u32::from(c565);
+    let le = c565.to_le_bytes();
+    // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
+    // writes is valid because `u32` has no invalid bit patterns.
+    let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
+    if !mid.is_empty() && head.len().is_multiple_of(2) && tail.len().is_multiple_of(2) {
+        mid.fill(pair);
+        for px in head.as_chunks_mut::<2>().0 {
+            *px = le;
+        }
+        for px in tail.as_chunks_mut::<2>().0 {
+            *px = le;
+        }
+    } else {
+        for px in bytes.as_chunks_mut::<2>().0 {
+            *px = le;
+        }
+    }
+}
+
+#[inline]
+fn fill_rgba_bytes(bytes: &mut [u8], bg_rgba: u32) {
+    if bg_rgba == 0 {
+        bytes.fill(0);
+        return;
+    }
+    let le = bg_rgba.to_le_bytes();
+    // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
+    // writes is valid because `u32` has no invalid bit patterns.
+    let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
+    if head.is_empty() && tail.is_empty() {
+        mid.fill(u32::from_le_bytes(le));
+    } else {
+        for px in bytes.as_chunks_mut::<4>().0 {
+            *px = le;
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct DefaultRenderer {
@@ -53,6 +107,25 @@ pub(super) struct StageFrame {
 impl PreparedStageObjects<'_, '_> {
     pub(super) fn draw(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
         self.0.draw(tile)
+    }
+
+    pub(super) fn can_use_wbuf(&self, size: [usize; 2]) -> bool {
+        self.0.can_use_wbuf(size)
+    }
+
+    pub(super) fn draw_wbuf_rgb565(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+    ) -> Result<(), RenderError> {
+        self.0.draw_wbuf_rgb565(tile)
+    }
+
+    pub(super) fn draw_with_wbuf(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+        allow_wbuf: bool,
+    ) -> Result<(), RenderError> {
+        self.0.draw_with_wbuf(tile, allow_wbuf)
     }
 
     pub(super) fn draw_styled(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
@@ -132,15 +205,19 @@ impl DefaultRenderer {
         })
     }
 
-    pub(super) fn render(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_into(
         &mut self,
         source: DrawSource<'_>,
         camera: Camera,
         frame_camera: Option<FrameCamera>,
         overlay: Option<&dyn FrameOverlay>,
-        frame: &mut Frame,
+        bg_rgba: u32,
+        prefer_rgb565: bool,
+        size: [usize; 2],
+        frame_slot: &mut Option<Frame>,
     ) -> Result<(), RenderError> {
-        let [w, h] = [frame.width, frame.height];
+        let [w, h] = size;
         let projection = match frame_camera {
             Some(frame) => ViewProjection::from_plane(camera, frame.projection),
             None => ViewProjection::from_camera(camera, [w, h])?,
@@ -148,17 +225,62 @@ impl DefaultRenderer {
         if self
             .workspace
             .as_ref()
-            .is_none_or(|(size, _)| *size != [w, h])
+            .is_none_or(|(ws_size, _)| *ws_size != [w, h])
         {
             self.workspace = None;
-            self.workspace = Some(([w, h], Workspace::new(w, BAND.min(h))?));
+            self.workspace = Some(([w, h], allocate_workspace(w, h)?));
         }
         let (_, work) = self.workspace.as_mut().expect("viewport storage");
+        let allow_wbuf = overlay.is_none();
         self.objects
             .with_stage(source.stage, source.world, projection, None, |objects| {
-                render_rows(work, frame, overlay, objects)
+                let use_rgb565 =
+                    prefer_rgb565 && allow_wbuf && bg_rgba != 0 && objects.can_use_wbuf([w, h]);
+                let desired_fmt = if use_rgb565 {
+                    mirui::render::texture::ColorFormat::RGB565
+                } else {
+                    mirui::render::texture::ColorFormat::RGBA8888
+                };
+                let need_alloc = frame_slot.as_ref().is_none_or(|f| {
+                    [f.width, f.height] != [w, h] || f.texture.format() != desired_fmt
+                });
+                if need_alloc {
+                    *frame_slot = None;
+                    *frame_slot = Some(Frame::with_format(w, h, desired_fmt)?);
+                }
+                let frame = frame_slot.as_mut().expect("viewport frame");
+                frame.texture.alpha_mode = if bg_rgba != 0 {
+                    mirui::render::texture::AlphaMode::Opaque
+                } else {
+                    mirui::render::texture::AlphaMode::Blend
+                };
+                if use_rgb565 {
+                    let c565 = crate::raster::quads::rgba_le_to_rgb565(bg_rgba);
+                    work.render_rows_rgb565(frame, |tile| {
+                        tile.clear_depth();
+                        fill_rgb565_bytes(tile.color.bytes, c565);
+                        objects.draw_wbuf_rgb565(tile)
+                    })
+                } else {
+                    render_rows(
+                        work,
+                        frame,
+                        overlay,
+                        &StageLayers {
+                            objects,
+                            bg_rgba,
+                            allow_wbuf,
+                        },
+                    )
+                }
             })
     }
+}
+
+struct StageLayers<'a, 'b, 'scene> {
+    objects: &'a PreparedStageObjects<'b, 'scene>,
+    bg_rgba: u32,
+    allow_wbuf: bool,
 }
 
 fn render_rows(
@@ -172,12 +294,12 @@ fn render_rows(
     })
 }
 
-impl SceneLayers for PreparedStageObjects<'_, '_> {
+impl SceneLayers for StageLayers<'_, '_, '_> {
     fn background(&self, tile: &mut SceneCanvas<'_, '_>) {
-        tile.color.bytes.fill(0);
+        fill_rgba_bytes(tile.color.bytes, self.bg_rgba);
     }
 
     fn objects(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
-        self.draw(tile)
+        self.objects.draw_with_wbuf(tile, self.allow_wbuf)
     }
 }

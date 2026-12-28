@@ -388,6 +388,25 @@ impl Workspace {
         self.render_frame(output, FrameLayout::Rows, overlay, scene, |_| Ok(()))
     }
 
+    pub(crate) fn render_rows_rgb565(
+        &mut self,
+        output: &mut Frame,
+        mut scene: impl FnMut(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        if output.width == 0 || output.height == 0 || output.texture.format() != ColorFormat::RGB565
+        {
+            return Err(RenderError::InvalidGeometry);
+        }
+        let rows = self.depth.len() / output.width;
+        if rows == 0 || self.columns.len() < output.width {
+            return Err(RenderError::MissingWorkspace);
+        }
+        for y in (0..output.height).step_by(rows) {
+            self.with_rows_rgb565(output, y, rows.min(output.height - y), |tile| scene(tile))?;
+        }
+        Ok(())
+    }
+
     /// Renders the complete output with the existing depth and coverage storage. The callback receives one clipped region at a time. A failed scene pass aborts the frame before later regions run.
     fn render_frame(
         &mut self,

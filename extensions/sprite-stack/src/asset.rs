@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 
 use crate::format::lod::{LodError, StackLods};
@@ -41,6 +41,25 @@ struct ParsedSpriteStack {
 /// image samples and placement records with zero copies. Owned runtime buffers
 /// (`Vec<u8>`, `Rc<[u8]>`, `SharedBytes`) share the same entrypoints and release
 /// their memory cleanly on hot-reload or unload without `unsafe`.
+#[derive(Clone, Copy)]
+pub(crate) struct OpaqueVoxel {
+    pub(crate) x: u16,
+    pub(crate) y: u16,
+    pub(crate) layer: u16,
+    pub(crate) rgba: u32,
+    pub(crate) pal_idx: u8,
+}
+
+pub(crate) struct BakedLayer {
+    pub(crate) layer: u16,
+    pub(crate) x0: u16,
+    pub(crate) y0: u16,
+    pub(crate) w: u16,
+    pub(crate) h: u16,
+    /// Tight row-major LE RGBA (`0` = transparent).
+    pub(crate) pixels: Vec<u32>,
+}
+
 #[mirui::native(opaque(ty_only))]
 pub struct SpriteStackAsset {
     bytes: SharedBytes,
@@ -48,6 +67,10 @@ pub struct SpriteStackAsset {
     atlas_extent: (u32, u32),
     descriptor_range: Range<usize>,
     levels_meta: Option<LevelsMeta>,
+    sparse_opaque: OnceCell<Option<Vec<OpaqueVoxel>>>,
+    /// Single-format lazy layer cache `(is_rgb565, layers)` allocated fallibly so
+    /// tight-SRAM MCUs fall back to direct atlas reading instead of panicking.
+    baked_layers: RefCell<Option<(bool, Vec<BakedLayer>)>>,
 }
 
 /// Reports malformed placement, unsupported atlas data or nonbinary alpha.
@@ -230,7 +253,153 @@ impl SpriteStackAsset {
             atlas_extent,
             descriptor_range,
             levels_meta,
+            sparse_opaque: OnceCell::new(),
+            baked_layers: RefCell::new(None),
         })
+    }
+
+    fn build_baked_layers(&self, rgb565: bool) -> Result<Option<Vec<BakedLayer>>, RenderError> {
+        let d = self.descriptor();
+        let image = self.atlas.read_pixels()?;
+        let indexed = image.indexed_palette();
+        let mut layers = Vec::new();
+        if layers.try_reserve_exact(d.layers().len()).is_err() {
+            return Ok(None);
+        }
+        for layer in 0..d.layers().len() {
+            let region = d.layers().get(layer).expect("validated layer");
+            let rw = region.width() as i32;
+            let rh = region.height() as i32;
+            let mut min_x = rw;
+            let mut max_x = -1i32;
+            let mut min_y = rh;
+            let mut max_y = -1i32;
+            for y in 0..rh {
+                let ay = region.y() as i32 + y;
+                for x in 0..rw {
+                    let ax = region.x() as i32 + x;
+                    let a = if let Some(table) = indexed {
+                        let idx = image.get_index(ax, ay).expect("atlas sample");
+                        table.get(usize::from(idx)).expect("validated palette").a
+                    } else {
+                        image.get_pixel(ax, ay).a
+                    };
+                    if a != 0 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            if max_x < min_x || max_y < min_y {
+                continue;
+            }
+            let bw = (max_x - min_x + 1) as usize;
+            let bh = (max_y - min_y + 1) as usize;
+            let Some(count) = bw.checked_mul(bh) else {
+                return Ok(None);
+            };
+            let mut pixels = Vec::new();
+            if pixels.try_reserve_exact(count).is_err() {
+                return Ok(None);
+            }
+            pixels.resize(count, 0);
+            for y in min_y..=max_y {
+                let ay = region.y() as i32 + y;
+                let row_off = (y - min_y) as usize * bw;
+                for x in min_x..=max_x {
+                    let ax = region.x() as i32 + x;
+                    let c = if let Some(table) = indexed {
+                        let idx = image.get_index(ax, ay).expect("atlas sample");
+                        table.get(usize::from(idx)).expect("validated palette")
+                    } else {
+                        image.get_pixel(ax, ay)
+                    };
+                    if c.a != 0 {
+                        pixels[row_off + (x - min_x) as usize] = if rgb565 {
+                            let packed = ((u32::from(c.r >> 3)) << 11)
+                                | ((u32::from(c.g >> 2)) << 5)
+                                | u32::from(c.b >> 3);
+                            0x0001_0000 | packed
+                        } else {
+                            u32::from_le_bytes([c.r, c.g, c.b, c.a])
+                        };
+                    }
+                }
+            }
+            layers.push(BakedLayer {
+                layer: layer as u16,
+                x0: min_x as u16,
+                y0: min_y as u16,
+                w: bw as u16,
+                h: bh as u16,
+                pixels,
+            });
+        }
+        Ok(Some(layers))
+    }
+
+    /// Borrow lazily baked tight-cropped layers in the requested pixel format
+    /// (`rgb565` or RGBA8888), caching only one format at a time and returning
+    /// `None` gracefully on allocation failure.
+    pub(crate) fn with_baked_layers<R>(
+        &self,
+        rgb565: bool,
+        f: impl FnOnce(Option<&[BakedLayer]>) -> R,
+    ) -> Result<R, RenderError> {
+        let mut slot = self.baked_layers.borrow_mut();
+        let needs_build = !matches!(slot.as_ref(), Some((cached_565, _)) if *cached_565 == rgb565);
+        if needs_build {
+            // Release any prior format before allocating the replacement.
+            *slot = None;
+            if let Some(layers) = self.build_baked_layers(rgb565)? {
+                *slot = Some((rgb565, layers));
+            }
+        }
+        Ok(f(slot.as_ref().map(|(_, layers)| layers.as_slice())))
+    }
+
+    pub(crate) fn sparse_opaque(&self) -> Result<Option<&[OpaqueVoxel]>, RenderError> {
+        if let Some(cached) = self.sparse_opaque.get() {
+            return Ok(cached.as_deref());
+        }
+        let d = self.descriptor();
+        let image = self.atlas.read_pixels()?;
+        let indexed = image.indexed_palette();
+        let mut voxels = Vec::new();
+        for layer in 0..d.layers().len() {
+            let region = d.layers().get(layer).expect("validated layer");
+            for y in 0..region.height() as i32 {
+                for x in 0..region.width() as i32 {
+                    let ax = region.x() as i32 + x;
+                    let ay = region.y() as i32 + y;
+                    let (c, pal_idx) = if let Some(table) = indexed {
+                        let idx = image.get_index(ax, ay).expect("atlas sample");
+                        (table.get(usize::from(idx)).expect("validated palette"), idx)
+                    } else {
+                        (image.get_pixel(ax, ay), 0)
+                    };
+                    if c.a == 0 {
+                        continue;
+                    }
+                    if voxels.try_reserve(1).is_err() {
+                        let _ = self.sparse_opaque.set(None);
+                        return Ok(None);
+                    }
+                    voxels.push(OpaqueVoxel {
+                        x: x as u16,
+                        y: y as u16,
+                        layer: layer as u16,
+                        rgba: u32::from_le_bytes([c.r, c.g, c.b, c.a]),
+                        pal_idx,
+                    });
+                }
+            }
+        }
+        voxels.shrink_to_fit();
+        let _ = self.sparse_opaque.set(Some(voxels));
+        Ok(self.sparse_opaque.get().and_then(|v| v.as_deref()))
     }
 
     pub fn descriptor(&self) -> StackDescriptor<'_> {

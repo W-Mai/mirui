@@ -115,6 +115,7 @@ impl StackViewport {
         &self,
         stage: &StackStage,
         world: &World,
+        opaque_bg: Option<mirui::types::Color>,
         paint: &mut PaintCtx<'_>,
         attachments: Attachments<'_>,
     ) -> Result<(), RenderError> {
@@ -126,6 +127,7 @@ impl StackViewport {
             self.camera,
             self.resolution,
             self.stamp.get(),
+            opaque_bg,
             paint,
             attachments,
         )
@@ -283,8 +285,38 @@ fn paint_viewport(world: &World, entity: Entity, paint: &mut PaintCtx<'_>) {
         overlay: world.get(entity),
         content: world.get(entity),
     };
+    let opaque_bg = world.get::<mirui::ui::Style>(entity).and_then(|style| {
+        if style.border_radius > Fixed::ZERO {
+            return None;
+        }
+        let bg = style.bg_color?;
+        let color = match world.resource::<mirui::ui::Theme>() {
+            Some(theme) => bg.resolve_in(theme, paint.state()),
+            None => bg.resolve_in(&mirui::ui::Theme::default(), paint.state()),
+        };
+        (color.a == 255).then_some(color)
+    });
+    if opaque_bg.is_none()
+        && !paint.background_handled()
+        && let Some(style) = world.get::<mirui::ui::Style>(entity)
+        && let Some(bg) = style.bg_color
+    {
+        let color = match world.resource::<mirui::ui::Theme>() {
+            Some(theme) => bg.resolve_in(theme, paint.state()),
+            None => bg.resolve_in(&mirui::ui::Theme::default(), paint.state()),
+        };
+        paint.draw(&mirui::render::command::DrawCommand::Fill {
+            area: paint.rect(),
+            transform: paint.transform(),
+            quad: paint.quad(),
+            color,
+            radius: style.border_radius,
+            opa: 255,
+        });
+        paint.set_background_handled(true);
+    }
     let result = if let Some(stage) = &component.stage {
-        stage.read(|stage| component.paint_stage(stage, world, paint, attachments))
+        stage.read(|stage| component.paint_stage(stage, world, opaque_bg, paint, attachments))
     } else {
         return;
     };
@@ -297,7 +329,7 @@ fn paint_viewport(world: &World, entity: Entity, paint: &mut PaintCtx<'_>) {
 fn viewport() -> View {
     assemble_view::<StackViewport>(ViewDescriptor {
         name: "StackViewport",
-        paint: Some((60, paint_viewport)),
+        paint: Some((45, paint_viewport)),
         paint_phase: mirui::ui::PaintPhase::BeforeChildren,
         attach: Some(AttachDefinition::Callback(prepare_mount)),
         input: None,

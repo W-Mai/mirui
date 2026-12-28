@@ -15,6 +15,7 @@ use mirui::{
     render::RenderError,
     types::{Fixed, Fixed64},
 };
+
 pub(super) trait ObjectSource<I> {
     fn visit(&self, read: impl FnMut(I, &Geometry, Pose, Option<&SampledStyle>));
     fn with_geometry<R>(
@@ -213,6 +214,150 @@ pub(super) struct Projected<'a, I, S> {
 
 impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
     pub(super) fn draw(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
+        self.draw_with_wbuf(tile, false)
+    }
+
+    pub(super) fn can_use_wbuf(&self, size: [usize; 2]) -> bool {
+        let fp = crate::raster::quads::FastProj::from_projection(&self.camera.projection);
+        let bounds = [0, 0, size[0] as i32, size[1] as i32];
+        fp.persp >= crate::raster::quads::MIN_WBUF_PERSP
+            && self.pass.styled.is_empty()
+            && !self.pass.objects.is_empty()
+            && self.pass.objects.iter().all(|&(id, instance, _, _)| {
+                let transform = ObjectProjection {
+                    camera: &self.camera,
+                    instance,
+                };
+                self.scene
+                    .with_geometry(id, |geometry, material, _| match geometry {
+                        Geometry::Sprite(sprite) => {
+                            material.is_default()
+                                && sprite.get().levels().is_none()
+                                && SliceProjection::new(&transform).edge.is_none()
+                        }
+                        Geometry::Field(field) => {
+                            field_uses_f32_path_bounds(bounds, &transform, field.get())
+                        }
+                        Geometry::LiveField(field) => {
+                            use mirui::core::model::ModelHandle;
+                            field.read(|f| field_uses_f32_path_bounds(bounds, &transform, f))
+                        }
+                        _ => false,
+                    })
+                    .unwrap_or(false)
+            })
+    }
+
+    pub(super) fn draw_wbuf_rgb565(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+    ) -> Result<(), RenderError> {
+        // Draw foreground sprites first so they populate Early-Z before terrain!
+        for &(id, instance, scale, _) in &self.pass.objects {
+            let transform = ObjectProjection {
+                camera: &self.camera,
+                instance,
+            };
+            self.scene
+                .with_geometry(id, |geometry, material, _| -> Result<(), RenderError> {
+                    if let Geometry::Sprite(sprite) = geometry {
+                        draw_atlas::<false, true, true>(
+                            tile,
+                            &transform,
+                            sprite.get(),
+                            scale,
+                            material,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .expect("borrowed scene retains its instances")?;
+        }
+        for &(id, instance, _, _) in &self.pass.objects {
+            let transform = ObjectProjection {
+                camera: &self.camera,
+                instance,
+            };
+            self.scene
+                .with_geometry(id, |geometry, _, _| -> Result<(), RenderError> {
+                    match geometry {
+                        Geometry::Field(field) => {
+                            draw_field_impl::<true, true>(tile, &transform, field.get())
+                        }
+                        Geometry::LiveField(field) => {
+                            use mirui::core::model::ModelHandle;
+                            field.read(|field| {
+                                draw_field_impl::<true, true>(tile, &transform, field)
+                            })
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .expect("borrowed scene retains its instances")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn draw_with_wbuf(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+        allow_wbuf: bool,
+    ) -> Result<(), RenderError> {
+        let use_wbuf = allow_wbuf
+            && self.can_use_wbuf([
+                (tile.color.bounds[2] - tile.color.bounds[0]).max(0) as usize,
+                (tile.color.bounds[3] - tile.color.bounds[1]).max(0) as usize,
+            ]);
+
+        if use_wbuf {
+            // Draw foreground sprites first so they populate Early-Z before terrain!
+            for &(id, instance, scale, _) in &self.pass.objects {
+                let transform = ObjectProjection {
+                    camera: &self.camera,
+                    instance,
+                };
+                self.scene
+                    .with_geometry(id, |geometry, material, _| -> Result<(), RenderError> {
+                        if let Geometry::Sprite(sprite) = geometry {
+                            draw_atlas::<false, true, false>(
+                                tile,
+                                &transform,
+                                sprite.get(),
+                                scale,
+                                material,
+                            )?;
+                        }
+                        Ok(())
+                    })
+                    .expect("borrowed scene retains its instances")?;
+            }
+            for &(id, instance, _, _) in &self.pass.objects {
+                let transform = ObjectProjection {
+                    camera: &self.camera,
+                    instance,
+                };
+                self.scene
+                    .with_geometry(id, |geometry, _, _| -> Result<(), RenderError> {
+                        match geometry {
+                            Geometry::Field(field) => {
+                                draw_field_impl::<true, false>(tile, &transform, field.get())
+                            }
+                            Geometry::LiveField(field) => {
+                                use mirui::core::model::ModelHandle;
+                                field.read(|field| {
+                                    draw_field_impl::<true, false>(tile, &transform, field)
+                                })
+                            }
+                            _ => {}
+                        }
+                        Ok(())
+                    })
+                    .expect("borrowed scene retains its instances")?;
+            }
+            return Ok(());
+        }
+
         for &(id, instance, scale, sample) in &self.pass.objects {
             let transform = ObjectProjection {
                 camera: &self.camera,
@@ -222,11 +367,21 @@ impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
                 .with_geometry(id, |geometry, material, _| -> Result<(), RenderError> {
                     match geometry {
                         Geometry::Sprite(sprite) if material.is_default() => {
-                            draw_atlas::<false>(tile, &transform, sprite.get(), scale, material)?
+                            draw_atlas::<false, false, false>(
+                                tile,
+                                &transform,
+                                sprite.get(),
+                                scale,
+                                material,
+                            )?
                         }
-                        Geometry::Sprite(sprite) => {
-                            draw_atlas::<true>(tile, &transform, sprite.get(), scale, material)?
-                        }
+                        Geometry::Sprite(sprite) => draw_atlas::<true, false, false>(
+                            tile,
+                            &transform,
+                            sprite.get(),
+                            scale,
+                            material,
+                        )?,
                         Geometry::Prepared(sprite) if material.is_default() => {
                             draw_sparse::<false>(tile, &transform, sprite, scale, material)
                         }
@@ -742,7 +897,7 @@ fn draw_atlas_lod_styled(
     });
 }
 
-fn draw_atlas<const STYLED: bool>(
+fn draw_atlas<const STYLED: bool, const WBUF: bool, const RGB565: bool>(
     tile: &mut SceneCanvas<'_, '_>,
     t: &ObjectProjection<'_>,
     asset: &SpriteStackAsset,
@@ -778,6 +933,233 @@ fn draw_atlas<const STYLED: bool>(
                     u32::from_le_bytes(rgba)
                 }
             });
+        }
+        return Ok(());
+    }
+    let fp = crate::raster::quads::FastProj::from_projection(&t.camera.projection);
+    if fp.persp > 0.0 && slice.edge.is_none() {
+        let (origin, ax, ay, az) = t.camera_basis_f32();
+        let px_f = px as f32 * (1.0 / 256.0);
+        let pz_f = pz as f32 * (1.0 / 256.0);
+        let spacing_f = spacing.to_f32();
+        let base = [
+            origin[0] - px_f * ax[0] + pz_f * az[0],
+            origin[1] - px_f * ax[1] + pz_f * az[1],
+            origin[2] - px_f * ax[2] + pz_f * az[2],
+        ];
+        let step_y = [-az[0], -az[1], -az[2]];
+        let step_l = [ay[0] * spacing_f, ay[1] * spacing_f, ay[2] * spacing_f];
+
+        // Screen AABB early-exit for the whole sprite stack.
+        let (cw, ch, cl) = (f32::from(w), f32::from(h), d.layers().len() as f32);
+        let mut any_in_front = false;
+        let mut min_sx = f32::MAX;
+        let mut max_sx = f32::MIN;
+        let mut min_sy = f32::MAX;
+        let mut max_sy = f32::MIN;
+        for lx in [0.0f32, cw] {
+            for ly in [0.0f32, ch] {
+                for ll in [0.0f32, cl] {
+                    let c = [
+                        base[0] + lx * ax[0] + ly * step_y[0] + ll * step_l[0],
+                        base[1] + lx * ax[1] + ly * step_y[1] + ll * step_l[1],
+                        base[2] + lx * ax[2] + ly * step_y[2] + ll * step_l[2],
+                    ];
+                    let den = 1.0 + fp.persp * c[1];
+                    if den > 0.05 {
+                        any_in_front = true;
+                        let s = fp.scale / den;
+                        let sx = fp.cx + s * c[0];
+                        let sy = fp.cy - s * (c[2] + fp.slope * c[1]);
+                        min_sx = min_sx.min(sx);
+                        max_sx = max_sx.max(sx);
+                        min_sy = min_sy.min(sy);
+                        max_sy = max_sy.max(sy);
+                    }
+                }
+            }
+        }
+        let [cx0, cy0, cx1, cy1] = tile.color.clip;
+        if !any_in_front
+            || max_sx < cx0 as f32
+            || min_sx >= cx1 as f32
+            || max_sy < cy0 as f32
+            || min_sy >= cy1 as f32
+        {
+            return Ok(());
+        }
+
+        let rev_layers = step_l[1] < 0.0;
+        if !STYLED {
+            // Per-layer textured quad fast path: one textured quad per slice
+            // instead of thousands of individual voxel quads. Falls back cleanly
+            // to direct uncached voxel emission if tight SRAM prevents caching.
+            let drew_baked = asset.with_baked_layers(RGB565, |baked| {
+                let Some(layers) = baked else {
+                    return false;
+                };
+                let draw_layer = |tile: &mut SceneCanvas<'_, '_>, l: &crate::asset::BakedLayer| {
+                    let lf = f32::from(l.layer);
+                    let x0f = f32::from(l.x0);
+                    let y0f = f32::from(l.y0);
+                    let wf = f32::from(l.w);
+                    let hf = f32::from(l.h);
+                    let p0 = [
+                        base[0] + lf * step_l[0] + x0f * ax[0] + y0f * step_y[0],
+                        base[1] + lf * step_l[1] + x0f * ax[1] + y0f * step_y[1],
+                        base[2] + lf * step_l[2] + x0f * ax[2] + y0f * step_y[2],
+                    ];
+                    let p1 = [p0[0] + wf * ax[0], p0[1] + wf * ax[1], p0[2] + wf * ax[2]];
+                    let p2 = [
+                        p1[0] + hf * step_y[0],
+                        p1[1] + hf * step_y[1],
+                        p1[2] + hf * step_y[2],
+                    ];
+                    let p3 = [
+                        p0[0] + hf * step_y[0],
+                        p0[1] + hf * step_y[1],
+                        p0[2] + hf * step_y[2],
+                    ];
+                    crate::raster::quads::draw_textured_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        &fp,
+                        [p0, p1, p2, p3],
+                        [[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]],
+                        &l.pixels,
+                        usize::from(l.w),
+                        usize::from(l.h),
+                    );
+                };
+                if rev_layers {
+                    for l in layers.iter().rev() {
+                        draw_layer(tile, l);
+                    }
+                } else {
+                    for l in layers {
+                        draw_layer(tile, l);
+                    }
+                }
+                true
+            })?;
+            if drew_baked {
+                return Ok(());
+            }
+        }
+
+        if let Some(voxels) = asset.sparse_opaque()? {
+            if voxels.is_empty() {
+                return Ok(());
+            }
+            let mut cur_layer = u16::MAX;
+            let mut layer_base = [0.0f32; 3];
+            let emit_voxel = |tile: &mut SceneCanvas<'_, '_>,
+                              vox: &crate::asset::OpaqueVoxel,
+                              cur_layer: &mut u16,
+                              layer_base: &mut [f32; 3]| {
+                if vox.layer != *cur_layer {
+                    *cur_layer = vox.layer;
+                    let lf = f32::from(vox.layer);
+                    *layer_base = [
+                        base[0] + lf * step_l[0],
+                        base[1] + lf * step_l[1],
+                        base[2] + lf * step_l[2],
+                    ];
+                }
+                let xf = f32::from(vox.x);
+                let yf = f32::from(vox.y);
+                let c0 = [
+                    layer_base[0] + xf * ax[0] + yf * step_y[0],
+                    layer_base[1] + xf * ax[1] + yf * step_y[1],
+                    layer_base[2] + xf * ax[2] + yf * step_y[2],
+                ];
+                let c1 = [c0[0] + ax[0], c0[1] + ax[1], c0[2] + ax[2]];
+                let c2 = [c1[0] + step_y[0], c1[1] + step_y[1], c1[2] + step_y[2]];
+                let c3 = [c0[0] + step_y[0], c0[1] + step_y[1], c0[2] + step_y[2]];
+                let color = if STYLED {
+                    let idx = material
+                        .palette
+                        .is_some()
+                        .then_some(usize::from(vox.pal_idx));
+                    material.shade(vox.rgba.to_le_bytes(), idx)
+                } else {
+                    vox.rgba
+                };
+                crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                    tile,
+                    &fp,
+                    [c0, c1, c2, c3],
+                    color,
+                );
+            };
+            if rev_layers {
+                for vox in voxels.iter().rev() {
+                    emit_voxel(tile, vox, &mut cur_layer, &mut layer_base);
+                }
+            } else {
+                for vox in voxels {
+                    emit_voxel(tile, vox, &mut cur_layer, &mut layer_base);
+                }
+            }
+            return Ok(());
+        }
+
+        // Uncached zero-allocation fallback (preserves `WBUF` and `RGB565` invariants).
+        let image = asset.atlas().read_pixels()?;
+        let table = image.indexed_palette();
+        let layer_count = d.layers().len();
+        for step_idx in 0..layer_count {
+            let layer = if rev_layers {
+                layer_count - 1 - step_idx
+            } else {
+                step_idx
+            };
+            let region = d.layers().get(layer).expect("validated layer");
+            let lf = layer as f32;
+            let layer_base = [
+                base[0] + lf * step_l[0],
+                base[1] + lf * step_l[1],
+                base[2] + lf * step_l[2],
+            ];
+            for y in 0..region.height() as i32 {
+                let ay = region.y() as i32 + y;
+                let yf = y as f32;
+                for x in 0..region.width() as i32 {
+                    let ax_px = region.x() as i32 + x;
+                    let (c, pal_idx) = if let Some(table) = table {
+                        let idx = usize::from(image.get_index(ax_px, ay).expect("atlas sample"));
+                        (table.get(idx).expect("validated palette"), Some(idx))
+                    } else {
+                        (image.get_pixel(ax_px, ay), None)
+                    };
+                    if c.a == 0 {
+                        continue;
+                    }
+                    let xf = x as f32;
+                    let c0 = [
+                        layer_base[0] + xf * ax[0] + yf * step_y[0],
+                        layer_base[1] + xf * ax[1] + yf * step_y[1],
+                        layer_base[2] + xf * ax[2] + yf * step_y[2],
+                    ];
+                    let c1 = [c0[0] + ax[0], c0[1] + ax[1], c0[2] + ax[2]];
+                    let c2 = [c1[0] + step_y[0], c1[1] + step_y[1], c1[2] + step_y[2]];
+                    let c3 = [c0[0] + step_y[0], c0[1] + step_y[1], c0[2] + step_y[2]];
+                    let rgba = [c.r, c.g, c.b, c.a];
+                    let color = if STYLED {
+                        material.shade(
+                            rgba,
+                            material.palette.is_some().then_some(pal_idx).flatten(),
+                        )
+                    } else {
+                        u32::from_le_bytes(rgba)
+                    };
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        &fp,
+                        [c0, c1, c2, c3],
+                        color,
+                    );
+                }
+            }
         }
         return Ok(());
     }
@@ -885,7 +1267,74 @@ fn draw_sparse<const STYLED: bool>(
         });
     }
 }
+fn field_uses_f32_path_bounds(
+    bounds: [i32; 4],
+    t: &ObjectProjection<'_>,
+    field: &HeightField,
+) -> bool {
+    if field.has_coordinate_map() {
+        return false;
+    }
+    let fp = crate::raster::quads::FastProj::from_projection(&t.camera.projection);
+    if fp.persp < crate::raster::quads::MIN_WBUF_PERSP {
+        return false;
+    }
+    let upright = t.pitch == (Fixed::ZERO, Fixed::ONE) && t.roll == (Fixed::ZERO, Fixed::ONE);
+    let unit_scale = t.scale == [Fixed::ONE; 3];
+    if !field.has_finite_local_bounds()
+        && t.camera.pitch == (Fixed::ZERO, Fixed::ONE)
+        && t.camera.roll == (Fixed::ZERO, Fixed::ONE)
+        && upright
+        && unit_scale
+    {
+        return false;
+    }
+    if !field.has_finite_local_bounds() {
+        let g = field.grid();
+        let cell = g.cell_size();
+        let (sy, cy) = t.yaw;
+        let x = t.camera.origin[0] - t.position[0];
+        let z = t.camera.origin[2] - t.position[2];
+        let mut center = [x * cy - z * sy, x * sy + z * cy];
+        if !upright {
+            let y = t.camera.origin[1] - t.position[1];
+            let (sr, cr) = t.roll;
+            let (sp, cp) = t.pitch;
+            let right = center[0];
+            center = [
+                right * cr + y * sr,
+                (y * cr - right * sr) * sp + center[1] * cp,
+            ];
+        }
+        let radius = t.camera.radius;
+        let scale = [t.scale[0], t.scale[2]];
+        let span = |i: usize| {
+            let to_cell = |v: Fixed64| {
+                ((v * 256).to_int()).div_euclid((Fixed64::from(cell) * 256).to_int()) as i32
+            };
+            let local_center = Fixed64::from(center[i]) / Fixed64::from(scale[i]);
+            let local_radius = Fixed64::from(radius) / Fixed64::from(scale[i]);
+            let low = to_cell(local_center - local_radius);
+            let high = to_cell(local_center + local_radius);
+            (i64::from(high) - i64::from(low) + 1).max(0)
+        };
+        let [x0, y0, x1, y1] = bounds;
+        if span(0).saturating_mul(span(1)) > i64::from(x1 - x0) * i64::from(y1 - y0) {
+            return false;
+        }
+    }
+    true
+}
+
 fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &HeightField) {
+    draw_field_impl::<false, false>(tile, t, field);
+}
+
+fn draw_field_impl<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    t: &ObjectProjection<'_>,
+    field: &HeightField,
+) {
     let g = field.grid();
     let cell = g.cell_size();
     let (sy, cy) = t.yaw;
@@ -964,6 +1413,13 @@ fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &
             return;
         }
     }
+    if !field.has_coordinate_map() {
+        let fp = crate::raster::quads::FastProj::from_projection(&t.camera.projection);
+        if fp.persp > 0.0 {
+            draw_field_fast_f32::<WBUF, RGB565>(tile, t, field, &fp, cols, rows);
+            return;
+        }
+    }
     for row in rows {
         for col in cols.clone() {
             let (x, z) = (cell * col, cell * row);
@@ -989,6 +1445,474 @@ fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &
                             [b[0], base, b[1]],
                             [b[0], y, b[1]],
                             [a[0], y, a[1]],
+                        ],
+                        color,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn draw_field_fast_f32<const WBUF: bool, const RGB565: bool>(
+    tile: &mut SceneCanvas<'_, '_>,
+    t: &ObjectProjection<'_>,
+    field: &HeightField,
+    fp: &crate::raster::quads::FastProj,
+    cols: core::ops::RangeInclusive<i32>,
+    rows: core::ops::RangeInclusive<i32>,
+) {
+    let g = field.grid();
+    let [gw_u16, gh_u16] = g.size();
+    let gw = i32::from(gw_u16);
+    let gh = i32::from(gh_u16);
+    let gw_usize = usize::from(gw_u16);
+    let repeats = !field.has_finite_local_bounds();
+    let levels = field.levels();
+    let materials = field.materials();
+    let cell_f = g.cell_size().to_f32();
+    let base_y = g.elevation(0).to_f32();
+    let step_y = (g.elevation(1) - g.elevation(0)).to_f32();
+
+    let (origin, ax, ay, az) = t.camera_basis_f32();
+    let step_col = [ax[0] * cell_f, ax[1] * cell_f, ax[2] * cell_f];
+    let step_row = [az[0] * cell_f, az[1] * cell_f, az[2] * cell_f];
+    let eye_depth = -1.0 / fp.persp;
+
+    let mut mat_rgba = [0u32; 256];
+    let mut mat_seen = [false; 256];
+    let mut resolve_color = |mat: u8| -> u32 {
+        let m = usize::from(mat);
+        if mat_seen[m] {
+            mat_rgba[m]
+        } else {
+            let c = field.color(mat);
+            let packed = u32::from_le_bytes([c.r, c.g, c.b, c.a]);
+            mat_rgba[m] = packed;
+            mat_seen[m] = true;
+            packed
+        }
+    };
+
+    let col_start = *cols.start();
+    let col_end = *cols.end();
+    let row_start = *rows.start();
+    let row_end = *rows.end();
+    let c_count_i = col_end - col_start + 1;
+    let r_count_i = row_end - row_start + 1;
+    if r_count_i <= 0 || c_count_i <= 0 {
+        return;
+    }
+
+    let row_step_dir: i32 = if step_row[1] < 0.0 { -1 } else { 1 };
+    let col_step_dir: i32 = if step_col[1] < 0.0 { -1 } else { 1 };
+    let r0 = if row_step_dir > 0 { row_start } else { row_end };
+    let c0 = if col_step_dir > 0 { col_start } else { col_end };
+    let c_count = c_count_i as usize;
+    let r_count = r_count_i as usize;
+
+    let lookup_lvl = |col: i32, row: i32| -> u8 {
+        let ci = if repeats {
+            col.rem_euclid(gw) as usize
+        } else if (0..gw).contains(&col) {
+            col as usize
+        } else {
+            return 0;
+        };
+        let ri = if repeats {
+            row.rem_euclid(gh) as usize
+        } else if (0..gh).contains(&row) {
+            row as usize
+        } else {
+            return 0;
+        };
+        levels[ri * gw_usize + ci]
+    };
+
+    let n_neg_z = [-az[0], -az[1], -az[2]];
+    let n_pos_z = az;
+    let n_neg_x = [-ax[0], -ax[1], -ax[2]];
+    let n_pos_x = ax;
+    let front_facing = |n: [f32; 3], p: [f32; 3]| -> bool {
+        n[0] * p[0] + n[1] * (p[1] - eye_depth) + n[2] * p[2] < 0.0
+    };
+
+    let corner_at = |col_f: f32, row_f: f32, y_f: f32| -> [f32; 3] {
+        [
+            origin[0] + col_f * step_col[0] + row_f * step_row[0] + y_f * ay[0],
+            origin[1] + col_f * step_col[1] + row_f * step_row[1] + y_f * ay[1],
+            origin[2] + col_f * step_col[2] + row_f * step_row[2] + y_f * ay[2],
+        ]
+    };
+
+    // Fast path: 2D greedy top-rect merging + 1D greedy cliff-wall merging (zero heap alloc!).
+    if c_count <= 64 && r_count <= 64 && c_count * r_count <= 2048 {
+        let mut col_idx = [u16::MAX; 64];
+        let mut row_idx = [u16::MAX; 64];
+        for (cs, slot) in col_idx.iter_mut().enumerate().take(c_count) {
+            let col = c0 + (cs as i32) * col_step_dir;
+            if repeats {
+                *slot = col.rem_euclid(gw) as u16;
+            } else if (0..gw).contains(&col) {
+                *slot = col as u16;
+            }
+        }
+        for (rs, slot) in row_idx.iter_mut().enumerate().take(r_count) {
+            let row = r0 + (rs as i32) * row_step_dir;
+            if repeats {
+                *slot = row.rem_euclid(gh) as u16;
+            } else if (0..gh).contains(&row) {
+                *slot = row as u16;
+            }
+        }
+
+        // Phase A: Front-to-back 2D greedy rectangle merging of flat same-(level, material) terraces.
+        let mut visited = [0u64; 32];
+        let is_vis =
+            |vis: &[u64; 32], idx: usize| -> bool { (vis[idx >> 6] & (1u64 << (idx & 63))) != 0 };
+        let set_vis = |vis: &mut [u64; 32], idx: usize| {
+            vis[idx >> 6] |= 1u64 << (idx & 63);
+        };
+
+        for rs in 0..r_count {
+            let ri = row_idx[rs];
+            if ri == u16::MAX {
+                continue;
+            }
+            let r_base = usize::from(ri) * gw_usize;
+            for cs in 0..c_count {
+                let bit_idx = rs * c_count + cs;
+                if is_vis(&visited, bit_idx) {
+                    continue;
+                }
+                let ci = col_idx[cs];
+                if ci == u16::MAX {
+                    continue;
+                }
+                let idx = r_base + usize::from(ci);
+                let lvl = levels[idx];
+                let mat = materials[idx];
+
+                // Extend width along cs..c_count.
+                let mut w = 1usize;
+                while cs + w < c_count {
+                    let b2 = rs * c_count + (cs + w);
+                    if is_vis(&visited, b2) {
+                        break;
+                    }
+                    let ci2 = col_idx[cs + w];
+                    if ci2 == u16::MAX {
+                        break;
+                    }
+                    let idx2 = r_base + usize::from(ci2);
+                    if levels[idx2] != lvl || materials[idx2] != mat {
+                        break;
+                    }
+                    w += 1;
+                }
+
+                // Extend height along rs..r_count while entire w-wide row matches.
+                let mut h = 1usize;
+                'grow_h: while rs + h < r_count {
+                    let ri2 = row_idx[rs + h];
+                    if ri2 == u16::MAX {
+                        break;
+                    }
+                    let r_base2 = usize::from(ri2) * gw_usize;
+                    let row_bit = (rs + h) * c_count;
+                    for dc in 0..w {
+                        if is_vis(&visited, row_bit + cs + dc) {
+                            break 'grow_h;
+                        }
+                        let ci2 = col_idx[cs + dc];
+                        if ci2 == u16::MAX {
+                            break 'grow_h;
+                        }
+                        let idx2 = r_base2 + usize::from(ci2);
+                        if levels[idx2] != lvl || materials[idx2] != mat {
+                            break 'grow_h;
+                        }
+                    }
+                    h += 1;
+                }
+
+                for dr in 0..h {
+                    let row_bit = (rs + dr) * c_count + cs;
+                    for dc in 0..w {
+                        set_vis(&mut visited, row_bit + dc);
+                    }
+                }
+
+                let col = c0 + (cs as i32) * col_step_dir;
+                let row = r0 + (rs as i32) * row_step_dir;
+                let (col_lo, col_hi) = if col_step_dir > 0 {
+                    (col as f32, (col + w as i32) as f32)
+                } else {
+                    ((col - w as i32 + 1) as f32, (col + 1) as f32)
+                };
+                let (row_lo, row_hi) = if row_step_dir > 0 {
+                    (row as f32, (row + h as i32) as f32)
+                } else {
+                    ((row - h as i32 + 1) as f32, (row + 1) as f32)
+                };
+                let y_f = base_y + f32::from(lvl) * step_y;
+                let t00 = corner_at(col_lo, row_lo, y_f);
+                let t10 = corner_at(col_hi, row_lo, y_f);
+                let t11 = corner_at(col_hi, row_hi, y_f);
+                let t01 = corner_at(col_lo, row_hi, y_f);
+                let color = resolve_color(mat);
+                crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                    tile,
+                    fp,
+                    [t00, t10, t11, t01],
+                    color,
+                );
+            }
+        }
+
+        // Phase B1: 1D merged horizontal cliff walls (-Z and +Z), backface-culled ONCE per row!
+        for (rs, &ri) in row_idx.iter().enumerate().take(r_count) {
+            if ri == u16::MAX {
+                continue;
+            }
+            let row = r0 + (rs as i32) * row_step_dir;
+            let r_base = usize::from(ri) * gw_usize;
+            for (dz, z_edge, normal) in [
+                (-1i32, row as f32, n_neg_z),
+                (1i32, (row + 1) as f32, n_pos_z),
+            ] {
+                if !front_facing(normal, corner_at(0.0, z_edge, base_y)) {
+                    continue;
+                }
+                let mut cs = 0usize;
+                while cs < c_count {
+                    let ci = col_idx[cs];
+                    if ci == u16::MAX {
+                        cs += 1;
+                        continue;
+                    }
+                    let idx = r_base + usize::from(ci);
+                    let lvl = levels[idx];
+                    if lvl == 0 {
+                        cs += 1;
+                        continue;
+                    }
+                    let col = c0 + (cs as i32) * col_step_dir;
+                    let nl = lookup_lvl(col, row + dz);
+                    if lvl <= nl {
+                        cs += 1;
+                        continue;
+                    }
+                    let mat = materials[idx];
+                    let mut run = 1usize;
+                    while cs + run < c_count {
+                        let ci2 = col_idx[cs + run];
+                        if ci2 == u16::MAX {
+                            break;
+                        }
+                        let idx2 = r_base + usize::from(ci2);
+                        if levels[idx2] != lvl || materials[idx2] != mat {
+                            break;
+                        }
+                        let col2 = c0 + ((cs + run) as i32) * col_step_dir;
+                        if lookup_lvl(col2, row + dz) != nl {
+                            break;
+                        }
+                        run += 1;
+                    }
+                    let (col_lo, col_hi) = if col_step_dir > 0 {
+                        (col as f32, (col + run as i32) as f32)
+                    } else {
+                        ((col - run as i32 + 1) as f32, (col + 1) as f32)
+                    };
+                    let y_top = base_y + f32::from(lvl) * step_y;
+                    let y_bot = base_y + f32::from(nl) * step_y;
+                    let b0 = corner_at(col_lo, z_edge, y_bot);
+                    let b1 = corner_at(col_hi, z_edge, y_bot);
+                    let t1 = corner_at(col_hi, z_edge, y_top);
+                    let t0 = corner_at(col_lo, z_edge, y_top);
+                    let color = resolve_color(mat);
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [b0, b1, t1, t0],
+                        color,
+                    );
+                    cs += run;
+                }
+            }
+        }
+
+        // Phase B2: 1D merged vertical cliff walls (-X and +X), backface-culled ONCE per column!
+        for (cs, &ci) in col_idx.iter().enumerate().take(c_count) {
+            if ci == u16::MAX {
+                continue;
+            }
+            let col = c0 + (cs as i32) * col_step_dir;
+            let ci_u = usize::from(ci);
+            for (dx, x_edge, normal) in [
+                (-1i32, col as f32, n_neg_x),
+                (1i32, (col + 1) as f32, n_pos_x),
+            ] {
+                if !front_facing(normal, corner_at(x_edge, 0.0, base_y)) {
+                    continue;
+                }
+                let mut rs = 0usize;
+                while rs < r_count {
+                    let ri = row_idx[rs];
+                    if ri == u16::MAX {
+                        rs += 1;
+                        continue;
+                    }
+                    let idx = usize::from(ri) * gw_usize + ci_u;
+                    let lvl = levels[idx];
+                    if lvl == 0 {
+                        rs += 1;
+                        continue;
+                    }
+                    let row = r0 + (rs as i32) * row_step_dir;
+                    let nl = lookup_lvl(col + dx, row);
+                    if lvl <= nl {
+                        rs += 1;
+                        continue;
+                    }
+                    let mat = materials[idx];
+                    let mut run = 1usize;
+                    while rs + run < r_count {
+                        let ri2 = row_idx[rs + run];
+                        if ri2 == u16::MAX {
+                            break;
+                        }
+                        let idx2 = usize::from(ri2) * gw_usize + ci_u;
+                        if levels[idx2] != lvl || materials[idx2] != mat {
+                            break;
+                        }
+                        let row2 = r0 + ((rs + run) as i32) * row_step_dir;
+                        if lookup_lvl(col + dx, row2) != nl {
+                            break;
+                        }
+                        run += 1;
+                    }
+                    let (row_lo, row_hi) = if row_step_dir > 0 {
+                        (row as f32, (row + run as i32) as f32)
+                    } else {
+                        ((row - run as i32 + 1) as f32, (row + 1) as f32)
+                    };
+                    let y_top = base_y + f32::from(lvl) * step_y;
+                    let y_bot = base_y + f32::from(nl) * step_y;
+                    let b0 = corner_at(x_edge, row_lo, y_bot);
+                    let b1 = corner_at(x_edge, row_hi, y_bot);
+                    let t1 = corner_at(x_edge, row_hi, y_top);
+                    let t0 = corner_at(x_edge, row_lo, y_top);
+                    let color = resolve_color(mat);
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [b0, b1, t1, t0],
+                        color,
+                    );
+                    rs += run;
+                }
+            }
+        }
+
+        return;
+    }
+
+    // Fallback for oversized slices (> 64x64).
+    for ri_step in 0..r_count_i {
+        let row = r0 + ri_step * row_step_dir;
+        let r_idx = if repeats {
+            row.rem_euclid(gh) as usize
+        } else if (0..gh).contains(&row) {
+            row as usize
+        } else {
+            continue;
+        };
+        let row_f = row as f32;
+        let row_base_idx = r_idx * gw_usize;
+        for ci_step in 0..c_count_i {
+            let col = c0 + ci_step * col_step_dir;
+            let c_idx = if repeats {
+                col.rem_euclid(gw) as usize
+            } else if (0..gw).contains(&col) {
+                col as usize
+            } else {
+                continue;
+            };
+            let idx = row_base_idx + c_idx;
+            let lvl = levels[idx];
+            let col_f = col as f32;
+            let y_f = base_y + f32::from(lvl) * step_y;
+            let t00 = corner_at(col_f, row_f, y_f);
+            let t10 = corner_at(col_f + 1.0, row_f, y_f);
+            let t11 = corner_at(col_f + 1.0, row_f + 1.0, y_f);
+            let t01 = corner_at(col_f, row_f + 1.0, y_f);
+            let color = resolve_color(materials[idx]);
+            crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                tile,
+                fp,
+                [t00, t10, t11, t01],
+                color,
+            );
+            if lvl > 0 {
+                let nl = lookup_lvl(col, row - 1);
+                if lvl > nl && front_facing(n_neg_z, t00) {
+                    let y_b = base_y + f32::from(nl) * step_y;
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [
+                            corner_at(col_f, row_f, y_b),
+                            corner_at(col_f + 1.0, row_f, y_b),
+                            t10,
+                            t00,
+                        ],
+                        color,
+                    );
+                }
+                let nl = lookup_lvl(col + 1, row);
+                if lvl > nl && front_facing(n_pos_x, t10) {
+                    let y_b = base_y + f32::from(nl) * step_y;
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [
+                            corner_at(col_f + 1.0, row_f, y_b),
+                            corner_at(col_f + 1.0, row_f + 1.0, y_b),
+                            t11,
+                            t10,
+                        ],
+                        color,
+                    );
+                }
+                let nl = lookup_lvl(col, row + 1);
+                if lvl > nl && front_facing(n_pos_z, t11) {
+                    let y_b = base_y + f32::from(nl) * step_y;
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [
+                            corner_at(col_f + 1.0, row_f + 1.0, y_b),
+                            corner_at(col_f, row_f + 1.0, y_b),
+                            t01,
+                            t11,
+                        ],
+                        color,
+                    );
+                }
+                let nl = lookup_lvl(col - 1, row);
+                if lvl > nl && front_facing(n_neg_x, t01) {
+                    let y_b = base_y + f32::from(nl) * step_y;
+                    crate::raster::quads::draw_quad_f32::<WBUF, RGB565>(
+                        tile,
+                        fp,
+                        [
+                            corner_at(col_f, row_f + 1.0, y_b),
+                            corner_at(col_f, row_f, y_b),
+                            t00,
+                            t01,
                         ],
                         color,
                     );
