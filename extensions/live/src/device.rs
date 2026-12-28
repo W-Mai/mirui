@@ -323,6 +323,26 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
+    /// Advertise and stream the `.mrapi` schema for a native extension over
+    /// `QueryApiDesc` without allocating heap memory on the device.
+    ///
+    /// Built-in namespaces (`mirui`, `mirx`, etc.) do not need to be exported
+    /// unless a custom extension should be auto-discoverable from Studio.
+    pub fn export_api<N: mirui::api::NativeApi>(mut self) -> Self {
+        self.session.export_api_description(N::BINDING.description);
+        self
+    }
+
+    /// Advertise and stream a static [`mirui_schema::api::ApiDescription`]
+    /// over `QueryApiDesc` with zero steady-state allocations.
+    pub fn export_api_description(
+        mut self,
+        desc: &'static mirui_schema::api::ApiDescription,
+    ) -> Self {
+        self.session.export_api_description(desc);
+        self
+    }
+
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.transfer.set_default_token(token.into());
         self

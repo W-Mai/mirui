@@ -53,13 +53,13 @@ fn only_final_bytes_and_installed_calls_determine_compatibility() {
     assert!(check_device_json(bytes.clone(), &[], limit - 1).contains("\"too_large\""));
     assert!(check_device_json(vec![0], &manifest, limit).contains("\"invalid_module\""));
     assert!(check(&[]).contains("\"invalid_manifest\""));
-    manifest[42..50].copy_from_slice(&Mirui::BINDING.description.fingerprint.to_le_bytes());
+    manifest[43..51].copy_from_slice(&Mirui::BINDING.description.fingerprint.to_le_bytes());
     let blocked = check(&manifest);
     assert!(blocked.contains("\"blocked\""), "{blocked}");
     assert!(blocked.contains("\"kind\":\"call\""));
-    manifest.truncate(59);
-    manifest[50..59].fill(0);
-    manifest[51..55].copy_from_slice(&65536u32.to_le_bytes());
+    manifest.truncate(61);
+    manifest[51..61].fill(0);
+    manifest[53..57].copy_from_slice(&65536u32.to_le_bytes());
     let ready = check(&manifest);
     assert!(ready.contains("\"ready\""), "{ready}");
     for (code, value) in [(0, "null"), (1, "false"), (2, "true")] {
@@ -68,10 +68,10 @@ fn only_final_bytes_and_installed_calls_determine_compatibility() {
         assert!(result.contains("\"ready\""), "{result}");
         assert!(result.contains(&format!(r#""ProjectiveGeometry":{value}"#)));
     }
-    manifest[49] ^= 1;
+    manifest[50] ^= 1;
     assert!(check(&manifest).contains("\"kind\":\"fingerprint\""));
-    manifest[38] ^= 1;
+    manifest[39] ^= 1;
     assert!(check(&manifest).contains("\"kind\":\"version\""));
-    manifest[33] = b'?';
+    manifest[34] = b'?';
     assert!(check(&manifest).contains("\"kind\":\"namespace\""));
 }

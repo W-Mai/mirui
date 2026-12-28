@@ -62,6 +62,7 @@ import {
   loadStudioPrefs,
   loadStudioProjects,
   normalizeBinaryAssetsMap,
+  normalizeExtensionApisMap,
   normalizeProjectFiles,
   orderProjectFiles,
   primarySourceOf,
@@ -538,12 +539,15 @@ const addingFile = ref(false);
 const newFileName = ref('');
 const newFileInput = ref(null);
 const assetFileInput = ref(null);
+const extensionFileInput = ref(null);
 const activeBinaryAsset = ref(null);
 const uploadedAssets = ref({}); // Record<path, { path, bytes: Uint8Array, inspect, thumbUrl }>
+const uploadedExtensions = ref({}); // Record<path, { path, bytes: Uint8Array, info }>
 const assetInspectCache = ref({}); // Record<path, { inspect, thumbUrl }>
 const pendingBinaryAssetsMap = ref({}); // Base64 map hydrated before WASM boot
-const pendingDeleteFile = ref(null); // { kind: 'text' | 'asset', path: string } | null
-const deletedUndo = ref(null); // { kind: 'text' | 'asset', path: string, content?, assetRecord?, prevManifest?, prevActiveFile? } | null
+const pendingExtensionApisMap = ref({}); // Base64 map hydrated before WASM boot
+const pendingDeleteFile = ref(null); // { kind: 'text' | 'asset' | 'extension', path: string } | null
+const deletedUndo = ref(null); // { kind: 'text' | 'asset' | 'extension', path: string, content?, assetRecord?, extRecord?, prevManifest?, prevActiveFile? } | null
 let deletedUndoTimer;
 let dragDepth = 0;
 const pinnedPreviewIdx = ref(null);
@@ -1192,6 +1196,213 @@ function hydrateUploadedAssetsFromBase64Map(b64Map) {
   assetInspectCache.value = nextCache;
 }
 
+const extensionApisList = computed(() =>
+  Object.values(uploadedExtensions.value)
+    .sort((a, b) => a.path.localeCompare(b.path)),
+);
+
+const projectExtensionSummaries = computed(() =>
+  extensionApisList.value
+    .filter(item => item?.info?.namespace)
+    .map(item => ({
+      path: item.path,
+      namespace: item.info.namespace,
+      version: item.info.version,
+      fingerprint: item.info.fingerprint,
+    })),
+);
+
+function refreshActiveApiCatalog() {
+  if (playground && typeof playground.active_api_catalog_json === 'function') {
+    apiCatalog.value = parseJsonSafe(playground.active_api_catalog_json(), apiCatalog.value);
+  } else if (wasmModule?.MirvmPlayground?.api_catalog_json) {
+    apiCatalog.value = parseJsonSafe(wasmModule.MirvmPlayground.api_catalog_json(), apiCatalog.value);
+  }
+}
+
+function serializeUploadedExtensionsMap(map = uploadedExtensions.value) {
+  const out = {};
+  let total = 0;
+  for (const [path, rec] of Object.entries(map || {})) {
+    const bytes = rec?.bytes;
+    if (!bytes || !bytes.length) continue;
+    if (bytes.length > MAX_PERSIST_ASSET_BYTES || total + bytes.length > MAX_PERSIST_PROJECT_ASSETS_BYTES) {
+      continue;
+    }
+    total += bytes.length;
+    out[path] = bytesToBase64(bytes);
+  }
+  return out;
+}
+
+function hydrateUploadedExtensionsFromBase64Map(b64Map) {
+  const clean = normalizeExtensionApisMap(b64Map);
+  const nextExts = {};
+  for (const [path, b64] of Object.entries(clean)) {
+    const bytes = base64ToBytes(b64);
+    if (!bytes.length) continue;
+    try {
+      const json = playground?.put_extension_api?.(path, bytes);
+      const info = parseJsonSafe(json, null);
+      if (info?.namespace) {
+        nextExts[path] = { path, bytes, info };
+      }
+    } catch {
+      continue;
+    }
+  }
+  uploadedExtensions.value = nextExts;
+  refreshActiveApiCatalog();
+}
+
+function parseManifestExtensionsList(tomlText) {
+  if (!tomlText) return [];
+  const modMatch = tomlText.match(/(?:^|\n)\[module\]([\s\S]*?)(?=\n\[|$)/);
+  if (!modMatch) return [];
+  const arrMatch = modMatch[1].match(/(?:^|\n)\s*extensions\s*=\s*\[([\s\S]*?)\]/);
+  if (!arrMatch) return [];
+  const out = [];
+  for (const m of arrMatch[1].matchAll(/"([^"]+)"/g)) {
+    if (m[1]) out.push(m[1]);
+  }
+  return out;
+}
+
+function setManifestExtensionsList(tomlText, paths) {
+  const unique = Array.from(new Set(paths.filter(Boolean)));
+  const base = tomlText && tomlText.trim().length
+    ? tomlText
+    : `[module]\nname = "playground"\nentry = "lib.rs"\n`;
+  const listLine = `extensions = [${unique.map(p => `"${p}"`).join(', ')}]`;
+  const modHeaderRe = /(?:^|\n)\[module\]([\s\S]*?)(?=\n\[|$)/;
+  const modMatch = base.match(modHeaderRe);
+  if (!modMatch) {
+    if (!unique.length) return base;
+    return `[module]\nname = "playground"\nentry = "lib.rs"\n${listLine}\n\n${base}`;
+  }
+  const body = modMatch[1];
+  const extRe = /(\n?[ \t]*extensions\s*=\s*\[[\s\S]*?\])/;
+  let nextBody;
+  if (extRe.test(body)) {
+    nextBody = unique.length ? body.replace(extRe, `\n${listLine}`) : body.replace(extRe, '');
+  } else if (unique.length) {
+    nextBody = `${body.replace(/\s*$/, '')}\n${listLine}\n`;
+  } else {
+    nextBody = body;
+  }
+  const fullStart = modMatch.index;
+  const fullEnd = fullStart + modMatch[0].length;
+  const prefix = base.slice(0, fullStart);
+  const leadingNl = modMatch[0].startsWith('\n') ? '\n' : '';
+  const suffix = base.slice(fullEnd);
+  return `${prefix}${leadingNl}[module]${nextBody}${suffix}`.replace(/\n{3,}/g, '\n\n');
+}
+
+function triggerExtensionUpload() {
+  extensionFileInput.value?.click();
+}
+
+async function importExtensionApiBytes(rawName, bytes, opts = {}) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length) return false;
+  const cleanFile = (rawName || 'extension.mrapi')
+    .replace(/^.*[\\/]/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+  const fileName = cleanFile.toLowerCase().endsWith('.mrapi') ? cleanFile : `${cleanFile}.mrapi`;
+  const path = `extensions/${fileName}`;
+
+  let info = null;
+  try {
+    if (playground && typeof playground.put_extension_api === 'function') {
+      info = parseJsonSafe(playground.put_extension_api(path, bytes), null);
+    } else if (wasmModule?.MirvmPlayground?.inspect_extension_api_json) {
+      info = parseJsonSafe(wasmModule.MirvmPlayground.inspect_extension_api_json(bytes), null);
+    }
+  } catch (err) {
+    shareToast.value = String(err?.message || err);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3600);
+    return false;
+  }
+  if (!info?.namespace) {
+    shareToast.value = zh.value ? '无效的 .mrapi 扩展文件' : 'Invalid .mrapi extension file';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3600);
+    return false;
+  }
+  if (
+    (opts.expectedNamespace && info.namespace !== opts.expectedNamespace)
+    || (opts.expectedVersion != null && Number(info.version) !== Number(opts.expectedVersion))
+    || (opts.expectedFingerprint && String(info.fingerprint).toLowerCase() !== String(opts.expectedFingerprint).toLowerCase())
+  ) {
+    playground?.remove_extension_api?.(path);
+    shareToast.value = zh.value
+      ? `扩展 ${info.namespace} 指纹与设备清单不匹配`
+      : `Extension ${info.namespace} fingerprint does not match device manifest`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { shareToast.value = ''; }, 4000);
+    return false;
+  }
+
+  // Replace any older .mrapi providing the same namespace cleanly.
+  const nextExts = { ...uploadedExtensions.value };
+  const existingPaths = parseManifestExtensionsList(files.value['mirvm.toml'] || '');
+  const filteredPaths = [];
+  for (const [oldPath, rec] of Object.entries(nextExts)) {
+    if (oldPath !== path && rec?.info?.namespace === info.namespace) {
+      delete nextExts[oldPath];
+      playground?.remove_extension_api?.(oldPath);
+    }
+  }
+  for (const p of existingPaths) {
+    if (p === path || nextExts[p]) filteredPaths.push(p);
+  }
+  if (!filteredPaths.includes(path)) filteredPaths.push(path);
+  nextExts[path] = { path, bytes, info };
+  uploadedExtensions.value = nextExts;
+
+  const nextToml = setManifestExtensionsList(files.value['mirvm.toml'] || '', filteredPaths);
+  if (nextToml !== files.value['mirvm.toml']) {
+    files.value = { ...files.value, 'mirvm.toml': nextToml };
+    if (activeFile.value === 'mirvm.toml') {
+      cmEditor?.setValue(nextToml);
+    }
+  }
+
+  refreshActiveApiCatalog();
+  fileTreeOpen.value = true;
+  scheduleStudioPersist();
+  compileNow();
+  shareToast.value = zh.value
+    ? `已导入扩展 ${info.namespace} v${info.version}`
+    : `Imported extension ${info.namespace} v${info.version}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { shareToast.value = ''; }, 2600);
+  return true;
+}
+
+async function importExtensionApiFile(file) {
+  if (!file) return;
+  const buf = await file.arrayBuffer();
+  await importExtensionApiBytes(file.name, new Uint8Array(buf));
+}
+
+async function onExtensionInputChange(e) {
+  const list = Array.from(e.target?.files || []);
+  e.target.value = '';
+  for (const file of list) {
+    await importExtensionApiFile(file);
+  }
+}
+
+async function onLiveImportExtension(payload) {
+  if (!payload?.namespace || !(payload?.bytes instanceof Uint8Array)) return;
+  await importExtensionApiBytes(`${payload.namespace}.mrapi`, payload.bytes, {
+    expectedNamespace: payload.namespace,
+    expectedVersion: payload.version,
+    expectedFingerprint: payload.fingerprint,
+  });
+}
+
 function removeAssetStanzaFromManifest(tomlText, assetPath) {
   if (!tomlText || !assetPath) return tomlText;
   const targetNorm = assetPath.replace(/^\.\//, '');
@@ -1413,6 +1624,7 @@ function requestDeleteFile(kind, path, event) {
   event?.stopPropagation();
   if (kind === 'text' && (path === 'lib.rs' || files.value[path] === undefined)) return;
   if (kind === 'asset' && !uploadedAssets.value[path]) return;
+  if (kind === 'extension' && !uploadedExtensions.value[path]) return;
   pendingDeleteFile.value = { kind, path };
 }
 
@@ -1482,6 +1694,34 @@ function confirmDeleteFile(event) {
     };
     scheduleStudioPersist();
     compileNow();
+  } else if (req.kind === 'extension') {
+    const path = req.path;
+    const rec = uploadedExtensions.value[path];
+    if (!rec) return;
+    const prevManifest = files.value['mirvm.toml'];
+    const nextExts = { ...uploadedExtensions.value };
+    delete nextExts[path];
+    uploadedExtensions.value = nextExts;
+    playground?.remove_extension_api?.(path);
+    if (typeof prevManifest === 'string') {
+      const remaining = parseManifestExtensionsList(prevManifest).filter(p => p !== path);
+      const cleanedToml = setManifestExtensionsList(prevManifest, remaining);
+      if (cleanedToml !== prevManifest) {
+        files.value = { ...files.value, 'mirvm.toml': cleanedToml };
+        if (activeFile.value === 'mirvm.toml') {
+          cmEditor?.setValue(cleanedToml);
+        }
+      }
+    }
+    refreshActiveApiCatalog();
+    deletedUndo.value = {
+      kind: 'extension',
+      path,
+      extRecord: rec,
+      prevManifest,
+    };
+    scheduleStudioPersist();
+    compileNow();
   }
 
   deletedUndoTimer = setTimeout(() => {
@@ -1515,6 +1755,19 @@ function undoDeletedFile() {
       }
     }
     openBinaryAsset(a.path);
+    scheduleStudioPersist();
+    compileNow();
+  } else if (rec.kind === 'extension' && rec.extRecord) {
+    const ext = rec.extRecord;
+    playground?.put_extension_api?.(ext.path, ext.bytes);
+    uploadedExtensions.value = { ...uploadedExtensions.value, [ext.path]: ext };
+    if (typeof rec.prevManifest === 'string' && files.value['mirvm.toml'] !== rec.prevManifest) {
+      files.value = { ...files.value, 'mirvm.toml': rec.prevManifest };
+      if (activeFile.value === 'mirvm.toml') {
+        cmEditor?.setValue(rec.prevManifest);
+      }
+    }
+    refreshActiveApiCatalog();
     scheduleStudioPersist();
     compileNow();
   }
@@ -1623,11 +1876,13 @@ function scheduleStudioPersist() {
   autoSaveTimer = setTimeout(() => {
     const snapshot = { ...files.value };
     const binSnapshot = serializeUploadedAssetsMap();
-    const hasUploaded = Object.keys(binSnapshot).length > 0;
+    const extSnapshot = serializeUploadedExtensionsMap();
+    const hasUploaded = Object.keys(binSnapshot).length > 0 || Object.keys(extSnapshot).length > 0;
     if (activeProjectId.value) {
       studioProjects.value = updateStudioProject(activeProjectId.value, {
         files: snapshot,
         binaryAssets: binSnapshot,
+        extensionApis: extSnapshot,
       });
       saveLastStudioSession({
         projectId: activeProjectId.value,
@@ -1635,7 +1890,7 @@ function scheduleStudioPersist() {
         activeFile: activeFile.value,
       });
     } else if (hasUploaded || !filesEqual(snapshot, presetFilesOf(currentPresetObj.value))) {
-      presetDrafts.value = savePresetDraft(activePreset.value, snapshot, undefined, binSnapshot);
+      presetDrafts.value = savePresetDraft(activePreset.value, snapshot, undefined, binSnapshot, extSnapshot);
       saveLastStudioSession({
         projectId: null,
         presetId: activePreset.value,
@@ -1657,7 +1912,7 @@ function scheduleStudioPersist() {
   }, 350);
 }
 
-function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBinaryAssets = null) {
+function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBinaryAssets = null, nextExtensionApis = null) {
   const normalized = normalizeProjectFiles({ files: nextFiles });
   const targetFile = normalized[nextActiveFile] !== undefined
     ? nextActiveFile
@@ -1670,8 +1925,10 @@ function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBi
   deletedUndo.value = null;
   clearTimeout(deletedUndoTimer);
   uploadedAssets.value = {};
+  uploadedExtensions.value = {};
   assetInspectCache.value = {};
   playground?.clear_virtual_assets?.();
+  playground?.clear_extension_apis?.();
   if (nextBinaryAssets && Object.keys(nextBinaryAssets).length) {
     if (playground && wasmModule) {
       hydrateUploadedAssetsFromBase64Map(nextBinaryAssets);
@@ -1681,8 +1938,20 @@ function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBi
   } else {
     pendingBinaryAssetsMap.value = {};
   }
+  if (nextExtensionApis && Object.keys(nextExtensionApis).length) {
+    if (playground && wasmModule) {
+      hydrateUploadedExtensionsFromBase64Map(nextExtensionApis);
+    } else {
+      pendingExtensionApisMap.value = normalizeExtensionApisMap(nextExtensionApis);
+    }
+  } else {
+    pendingExtensionApisMap.value = {};
+    refreshActiveApiCatalog();
+  }
   pinnedPreviewIdx.value = null;
-  fileTreeOpen.value = isMultiFileMap(normalized) || Object.keys(uploadedAssets.value).length > 0;
+  fileTreeOpen.value = isMultiFileMap(normalized)
+    || Object.keys(uploadedAssets.value).length > 0
+    || Object.keys(uploadedExtensions.value).length > 0;
   cmEditor?.resetFiles(targetFile, normalized[targetFile] ?? '');
 }
 
@@ -1694,7 +1963,7 @@ function openStudioProject(proj) {
   activeProjectId.value = proj.id;
   if (proj.basePreset) activePreset.value = proj.basePreset;
   bundleTheme.value = proj.theme || 'minimal';
-  loadVirtualFilesIntoEditor(normalizeProjectFiles(proj), 'lib.rs', proj.binaryAssets);
+  loadVirtualFilesIntoEditor(normalizeProjectFiles(proj), 'lib.rs', proj.binaryAssets, proj.extensionApis);
   activeLine.value = 1;
   activePreviewIdx.value = 0;
   if (!(deviceFrame.value === 'live' && liveDeviceFrame.value)) {
@@ -1727,6 +1996,7 @@ function forkCurrentAsProject() {
     name: baseName,
     files: { ...files.value },
     binaryAssets: serializeUploadedAssetsMap(),
+    extensionApis: serializeUploadedExtensionsMap(),
     theme: bundleTheme.value,
     basePreset: activePreset.value,
   });
@@ -1811,8 +2081,14 @@ async function onEditorDrop(e) {
   if (isCompact.value) return;
   const dropped = Array.from(e.dataTransfer?.files || []);
   if (!dropped.length) return;
+  const mrapiFiles = dropped.filter(f => f.name.toLowerCase().endsWith('.mrapi'));
   const mirxFiles = dropped.filter(f => f.name.toLowerCase().endsWith('.mirx'));
-  const textFiles = dropped.filter(f => !f.name.toLowerCase().endsWith('.mirx'));
+  const textFiles = dropped.filter(
+    f => !f.name.toLowerCase().endsWith('.mirx') && !f.name.toLowerCase().endsWith('.mrapi'),
+  );
+  for (const ef of mrapiFiles) {
+    await importExtensionApiFile(ef);
+  }
   for (const mf of mirxFiles) {
     await importMirxBinaryFile(mf);
   }
@@ -2031,9 +2307,14 @@ async function boot() {
       hydrateUploadedAssetsFromBase64Map(pendingBinaryAssetsMap.value);
       pendingBinaryAssetsMap.value = {};
     }
+    if (Object.keys(pendingExtensionApisMap.value).length) {
+      hydrateUploadedExtensionsFromBase64Map(pendingExtensionApisMap.value);
+      pendingExtensionApisMap.value = {};
+    }
 
     const restoredFrame = deviceFrame.value;
-    const hasUploadedOnBoot = Object.keys(uploadedAssets.value).length > 0;
+    const hasUploadedOnBoot = Object.keys(uploadedAssets.value).length > 0
+      || Object.keys(uploadedExtensions.value).length > 0;
     const defaultBootPreset = BASE_PRESETS[0];
     const useInitial = !hasUploadedOnBoot
       && activePreset.value === defaultBootPreset.id
@@ -2298,7 +2579,7 @@ function selectPreset(preset) {
   bundleTheme.value = preset.theme;
   const savedDraft = isStudio.value ? presetDrafts.value?.[preset.id] : null;
   const nextFiles = savedDraft ? normalizeProjectFiles(savedDraft) : presetFilesOf(preset);
-  loadVirtualFilesIntoEditor(nextFiles, 'lib.rs', savedDraft?.binaryAssets);
+  loadVirtualFilesIntoEditor(nextFiles, 'lib.rs', savedDraft?.binaryAssets, savedDraft?.extensionApis);
   if (preset.swapVariants?.length) {
     const matchedVar = preset.swapVariants.find(v => v.code === nextFiles['lib.rs']);
     if (matchedVar) {
@@ -3148,12 +3429,14 @@ onMounted(() => {
         bundleTheme.value = v2.theme;
         files.value = { 'lib.rs': v2.code };
         pendingBinaryAssetsMap.value = {};
+        pendingExtensionApisMap.value = {};
       } else {
         activeSwapVariantId.value = matched.swapVariants?.[0]?.id || 'v1';
         bundleTheme.value = matched.theme;
         const draft = isStudio.value ? presetDrafts.value?.[matched.id] : null;
         files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
         pendingBinaryAssetsMap.value = draft ? normalizeBinaryAssetsMap(draft.binaryAssets) : {};
+        pendingExtensionApisMap.value = draft ? normalizeExtensionApisMap(draft.extensionApis) : {};
         if (matched.swapVariants?.length) {
           const matchedVar = matched.swapVariants.find(v => v.code === files.value['lib.rs']);
           if (matchedVar) {
@@ -3163,7 +3446,9 @@ onMounted(() => {
         }
       }
       activeFile.value = orderProjectFiles(files.value)[0] || 'lib.rs';
-      fileTreeOpen.value = isMultiFileMap(files.value) || Object.keys(pendingBinaryAssetsMap.value).length > 0;
+      fileTreeOpen.value = isMultiFileMap(files.value)
+        || Object.keys(pendingBinaryAssetsMap.value).length > 0
+        || Object.keys(pendingExtensionApisMap.value).length > 0;
     }
   } else if (isStudio.value) {
     const last = loadLastStudioSession();
@@ -3175,10 +3460,13 @@ onMounted(() => {
         if (proj.basePreset) activePreset.value = proj.basePreset;
         files.value = normalizeProjectFiles(proj);
         pendingBinaryAssetsMap.value = normalizeBinaryAssetsMap(proj.binaryAssets);
+        pendingExtensionApisMap.value = normalizeExtensionApisMap(proj.extensionApis);
         activeFile.value = (last.activeFile && files.value[last.activeFile] !== undefined)
           ? last.activeFile
           : (orderProjectFiles(files.value)[0] || 'lib.rs');
-        fileTreeOpen.value = isMultiFileMap(files.value) || Object.keys(pendingBinaryAssetsMap.value).length > 0;
+        fileTreeOpen.value = isMultiFileMap(files.value)
+          || Object.keys(pendingBinaryAssetsMap.value).length > 0
+          || Object.keys(pendingExtensionApisMap.value).length > 0;
       }
     } else if (last?.presetId) {
       const resolvedId = last.presetId === 'track' ? 'telemetry' : last.presetId;
@@ -3190,6 +3478,7 @@ onMounted(() => {
         const draft = presetDrafts.value?.[matched.id];
         files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
         pendingBinaryAssetsMap.value = draft ? normalizeBinaryAssetsMap(draft.binaryAssets) : {};
+        pendingExtensionApisMap.value = draft ? normalizeExtensionApisMap(draft.extensionApis) : {};
         if (matched.swapVariants?.length) {
           const matchedVar = matched.swapVariants.find(v => v.code === files.value['lib.rs']);
           if (matchedVar) {
@@ -3200,7 +3489,9 @@ onMounted(() => {
         activeFile.value = (last.activeFile && files.value[last.activeFile] !== undefined)
           ? last.activeFile
           : (orderProjectFiles(files.value)[0] || 'lib.rs');
-        fileTreeOpen.value = isMultiFileMap(files.value) || Object.keys(pendingBinaryAssetsMap.value).length > 0;
+        fileTreeOpen.value = isMultiFileMap(files.value)
+          || Object.keys(pendingBinaryAssetsMap.value).length > 0
+          || Object.keys(pendingExtensionApisMap.value).length > 0;
       }
     }
   }
@@ -3481,7 +3772,9 @@ onBeforeUnmount(() => {
               v-if="isStudio"
               :zh="zh"
               :link="liveLink"
+              :project-extensions="projectExtensionSummaries"
               @toggle-sync="toggleLiveSync"
+              @import-extension="onLiveImportExtension"
             />
             <slot name="toolbar-extra" :dark="isDark" :zh="zh" />
             <button
@@ -3665,7 +3958,7 @@ onBeforeUnmount(() => {
             <div v-if="dragOverFile" class="mv-drop-overlay" aria-hidden="true">
               <div class="mv-drop-badge">
                 <strong>{{ zh ? '松开以添加到当前项目' : 'Drop to add to project' }}</strong>
-                <span>{{ zh ? '支持 .mirx 资产与 .rs / mirvm.toml 模块文件' : 'Supports .mirx assets and .rs / mirvm.toml modules' }}</span>
+                <span>{{ zh ? '支持 .mirx 资产、.mrapi 扩展与 .rs / mirvm.toml 文件' : 'Supports .mirx assets, .mrapi extensions, and .rs / mirvm.toml' }}</span>
               </div>
             </div>
           </Transition>
@@ -3842,6 +4135,64 @@ onBeforeUnmount(() => {
                     @click="triggerAssetUpload"
                   >
                     {{ zh ? '拖入或点击添加 .mirx' : 'Drop or click to add .mirx' }}
+                  </button>
+                </div>
+
+                <div class="mv-tree-section">
+                  <div class="mv-tree-head">
+                    <span>{{ zh ? '扩展 API' : 'EXTENSIONS' }}</span>
+                    <button
+                      type="button"
+                      class="mv-tree-add"
+                      :title="zh ? '导入 .mrapi 扩展描述文件（也支持直接拖入）' : 'Import .mrapi extension API file (or drag & drop)'"
+                      @click="triggerExtensionUpload"
+                    >+</button>
+                    <input
+                      ref="extensionFileInput"
+                      type="file"
+                      accept=".mrapi"
+                      multiple
+                      class="mv-sr-file"
+                      @change="onExtensionInputChange"
+                    />
+                  </div>
+                  <template v-for="ext in extensionApisList" :key="ext.path">
+                    <div
+                      v-if="pendingDeleteFile?.kind === 'extension' && pendingDeleteFile?.path === ext.path"
+                      class="mv-tree-confirm"
+                    >
+                      <span class="mv-tree-confirm-label" :title="ext.path">
+                        {{ zh ? `移除 ${ext.info?.namespace || ext.path}？` : `Remove ${ext.info?.namespace || ext.path}?` }}
+                      </span>
+                      <div class="mv-tree-confirm-btns">
+                        <button type="button" class="mv-tc-btn danger" @click="confirmDeleteFile($event)">
+                          {{ zh ? '确认' : 'Remove' }}
+                        </button>
+                        <button type="button" class="mv-tc-btn" @click="cancelPendingDelete($event)">
+                          {{ zh ? '取消' : 'Cancel' }}
+                        </button>
+                      </div>
+                    </div>
+                    <div v-else class="mv-tree-item ro" :title="`${ext.path} (${ext.info?.fingerprint || ''})`">
+                      <span class="mv-tree-dot toml"></span>
+                      <span class="mv-tree-name">{{ ext.info?.namespace || ext.path.replace(/^extensions\//, '') }}</span>
+                      <span v-if="ext.info?.version != null" class="mv-tree-meta">v{{ ext.info.version }}</span>
+                      <span
+                        role="button"
+                        tabindex="-1"
+                        class="mv-tree-del"
+                        :title="zh ? '移除扩展 API' : 'Remove extension API'"
+                        @click="requestDeleteFile('extension', ext.path, $event)"
+                      >×</span>
+                    </div>
+                  </template>
+                  <button
+                    v-if="!extensionApisList.length"
+                    type="button"
+                    class="mv-tree-dropzone"
+                    @click="triggerExtensionUpload"
+                  >
+                    {{ zh ? '拖入或点击导入 .mrapi' : 'Drop or click to add .mrapi' }}
                   </button>
                 </div>
 

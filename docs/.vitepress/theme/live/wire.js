@@ -4,8 +4,12 @@ export const PROTOCOL_VERSION = 3;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
+export const MANIFEST_VERSION = 2;
+export const API_FLAG_HAS_DESC = 1 << 0;
 export const MANIFEST_HEADER = 19;
 export const MAX_MANIFEST_BYTES = 1 << 20;
+export const API_DESC_HEADER = 19;
+export const MAX_API_DESC_BYTES = 128 * 1024;
 
 export const COLOR_FORMAT = {
   RGBA8888: 0,
@@ -66,6 +70,7 @@ export const MSG = {
   QUERY_LAYOUT: 0x10,
   QUERY_MODELS: 0x11,
   QUERY_CAPS: 0x12,
+  QUERY_API_DESC: 0x13,
 
   // Device -> Host
   WELCOME: 0x81,
@@ -79,6 +84,7 @@ export const MSG = {
   DEVICE_POINTER: 0x89,
   CAPS_MANIFEST: 0x8a,
   RENDER_STATUS: 0x8b,
+  API_DESC_PAGE: 0x8c,
 };
 
 export const STATUS = {
@@ -353,6 +359,15 @@ const DEVICE_DECODERS = {
     // The COBS decoder can reuse its input buffer before the page is consumed.
     return { type: 'caps_manifest', token, offset, total, checksum, data: r.bytes.slice(r.pos) };
   },
+  [MSG.API_DESC_PAGE]: (r) => {
+    if (!r.has(17)) return null;
+    const token = r.u32();
+    const offset = r.u32();
+    const total = r.u32();
+    const checksum = r.u32();
+    if (total > MAX_API_DESC_BYTES || offset + r.bytes.length - r.pos > total) return null;
+    return { type: 'api_desc_page', token, offset, total, checksum, data: r.bytes.slice(r.pos) };
+  },
   [MSG.PONG]: (r) => ({
     type: 'pong',
     seq: r.u32(),
@@ -467,4 +482,66 @@ export function encodeXrayBody(w, p) {
     w.rect(b);
     w.u8(b.kind || 0);
   }
+}
+
+/**
+ * Decode a reassembled `DeviceManifest` payload (`MANIFEST_VERSION = 2`) into
+ * structured API entries including 64-bit hex fingerprints and `hasDesc`.
+ */
+export function decodeManifestApis(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4 || bytes.length > MAX_MANIFEST_BYTES) {
+    return null;
+  }
+  const r = new WireReader(bytes);
+  if (r.u8() !== MANIFEST_VERSION) return null;
+  const rawDrawing = r.u8();
+  if (rawDrawing === null || rawDrawing > 2) return null;
+  const projective = rawDrawing === 0 ? null : rawDrawing === 2;
+  const count = r.u16();
+  if (!count || count > Math.floor((bytes.length - r.pos) / 25)) return null;
+  const seen = new Set();
+  const apis = [];
+  for (let i = 0; i < count; i++) {
+    const len = r.u16();
+    if (len === null || len === 0 || !r.has(len)) return null;
+    let namespace;
+    try {
+      namespace = diagnosticDecoder.decode(r.bytes.subarray(r.pos, r.pos + len));
+    } catch {
+      return null;
+    }
+    r.pos += len;
+    if ((i === 0 && namespace !== 'lang') || seen.has(namespace)) return null;
+    seen.add(namespace);
+    if (!r.has(22)) return null;
+    const version = r.u32();
+    const fpLo = BigInt(r.u32());
+    const fpHi = BigInt(r.u32());
+    const fp = (fpHi << 32n) | fpLo;
+    const fingerprint = `0x${fp.toString(16).padStart(16, '0')}`;
+    const flags = r.u8();
+    if ((flags & ~API_FLAG_HAS_DESC) !== 0 || (i === 0 && flags !== 0)) return null;
+    const selection = r.u8();
+    const callCount = r.u32();
+    const queryCount = r.u32();
+    if (callCount > 65536 || queryCount > callCount) return null;
+    if (selection === 1) {
+      if (i === 0 || !r.has(callCount * 2)) return null;
+      r.pos += callCount * 2;
+    } else if (selection !== 0) {
+      return null;
+    }
+    if ((i === 0 && queryCount !== 0) || !r.has(queryCount * 2)) return null;
+    r.pos += queryCount * 2;
+    apis.push({
+      namespace,
+      version,
+      fingerprint,
+      flags,
+      hasDesc: (flags & API_FLAG_HAS_DESC) !== 0,
+      callCount,
+    });
+  }
+  if (r.pos !== bytes.length) return null;
+  return { projective, apis };
 }

@@ -3,7 +3,7 @@
 import { shallowRef } from 'vue';
 import { MAX_MANIFEST_BYTES, NATIVE_MANIFEST, PROTOCOL_VERSION } from './wire.js';
 
-export function createModuleSync(getSession, enabled) {
+export function createModuleSync(getSession, enabled, onManifest = null) {
   const result = shallowRef({ status: 'offline' });
   let connection = null;
   let artifact = null;
@@ -21,6 +21,7 @@ export function createModuleSync(getSession, enabled) {
     cancel();
     sent = loaded = null;
     connection = null;
+    onManifest?.(null);
     result.value = { status: connected ? 'connecting' : 'offline' };
   }
 
@@ -127,6 +128,7 @@ export function createModuleSync(getSession, enabled) {
       }
       current.manifest = bytes;
       current.status = 'verified';
+      onManifest?.(bytes);
     } catch (err) {
       if (connection !== current || target !== getSession()) return;
       current.status = 'unknown';

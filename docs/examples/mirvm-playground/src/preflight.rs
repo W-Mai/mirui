@@ -105,8 +105,10 @@ pub fn check_device_json(mirx: Vec<u8>, manifest: &[u8], limit: u32) -> String {
         };
         let _ = write!(
             out,
-            ",\"count\":{count},\"version\":{},\"fingerprint\":\"0x{:016x}\"}}",
-            api.version, api.fingerprint
+            ",\"count\":{count},\"version\":{},\"fingerprint\":\"0x{:016x}\",\"has_desc\":{}}}",
+            api.version,
+            api.fingerprint,
+            api.has_desc()
         );
     }
     let status = if issues.is_empty() {

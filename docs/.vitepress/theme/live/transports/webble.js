@@ -166,6 +166,7 @@ export const webBleTransport = {
       queryLayout: () => client?.queryLayout(),
       queryModels: () => client?.queryModels(),
       queryCaps: () => client?.queryCaps(),
+      queryApiDesc: (namespace, timeoutMs) => client?.queryApiDesc(namespace, timeoutMs),
     };
   },
 };

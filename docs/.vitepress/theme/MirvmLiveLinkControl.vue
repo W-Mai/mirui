@@ -7,15 +7,72 @@ import { miruiLiveLink } from './mirvm-live-link.js';
 const props = defineProps({
   zh: { type: Boolean, default: false },
   link: { type: Object, default: () => miruiLiveLink },
+  projectExtensions: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['toggle-sync']);
+const emit = defineEmits(['toggle-sync', 'import-extension']);
 
 const menuOpen = ref(false);
 const rootEl = ref(null);
+const fetchingExt = ref('');
+const extError = ref('');
 const BAUD_RATES = [115200, 230400, 460800, 921600];
 
 const store = computed(() => props.link || miruiLiveLink);
+
+const extensionRows = computed(() => {
+  const remote = store.value.deviceExtensions?.value || [];
+  const local = Array.isArray(props.projectExtensions) ? props.projectExtensions : [];
+  return remote.map((ext) => {
+    const match = local.find((item) => item?.namespace === ext.namespace);
+    let state = 'missing';
+    if (match) {
+      const sameVer = Number(match.version) === Number(ext.version);
+      const sameFp = String(match.fingerprint || '').toLowerCase() === String(ext.fingerprint || '').toLowerCase();
+      state = sameVer && sameFp ? 'synced' : 'outdated';
+    }
+    return { ...ext, state, localPath: match?.path || null };
+  });
+});
+
+async function onImportExtension(ext) {
+  if (!ext?.namespace || fetchingExt.value) return;
+  fetchingExt.value = ext.namespace;
+  extError.value = '';
+  try {
+    const bytes = await store.value.queryApiDesc(ext.namespace);
+    emit('import-extension', {
+      namespace: ext.namespace,
+      version: ext.version,
+      fingerprint: ext.fingerprint,
+      bytes,
+    });
+  } catch (err) {
+    extError.value = String(err?.message || err);
+  } finally {
+    fetchingExt.value = '';
+  }
+}
+
+async function onDownloadExtension(ext) {
+  if (!ext?.namespace || fetchingExt.value) return;
+  fetchingExt.value = ext.namespace;
+  extError.value = '';
+  try {
+    const bytes = await store.value.queryApiDesc(ext.namespace);
+    const blob = new Blob([bytes], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${ext.namespace}.mrapi`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    extError.value = String(err?.message || err);
+  } finally {
+    fetchingExt.value = '';
+  }
+}
 
 const check = computed(() => store.value.preflight.value);
 const checkLabel = computed(() => deviceSummary(check.value, props.zh));
@@ -208,6 +265,41 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <div v-if="store.connected.value && extensionRows.length" class="mv-live-exts">
+        <div class="mv-live-exts-head">
+          <span>{{ zh ? '设备扩展 API (.mrapi)' : 'Device Extensions (.mrapi)' }}</span>
+        </div>
+        <div v-for="ext in extensionRows" :key="ext.namespace" class="mv-live-ext-row">
+          <div class="mv-live-ext-info">
+            <strong>{{ ext.namespace }} <em>v{{ ext.version }}</em></strong>
+            <span class="mv-live-ext-state" :class="ext.state">
+              {{ ext.state === 'synced' ? (zh ? '已同步' : 'Synced') : ext.state === 'outdated' ? (zh ? '需更新' : 'Outdated') : (zh ? '未导入' : 'Missing') }}
+            </span>
+          </div>
+          <div class="mv-live-ext-actions">
+            <button
+              v-if="ext.state !== 'synced'"
+              type="button"
+              class="mv-live-ext-btn primary"
+              :disabled="Boolean(fetchingExt)"
+              @click="onImportExtension(ext)"
+            >
+              {{ fetchingExt === ext.namespace ? (zh ? '拉取中…' : 'Loading…') : (ext.state === 'outdated' ? (zh ? '同步' : 'Sync') : (zh ? '导入' : 'Import')) }}
+            </button>
+            <button
+              type="button"
+              class="mv-live-ext-btn"
+              :disabled="Boolean(fetchingExt)"
+              :title="zh ? `下载 ${ext.namespace}.mrapi` : `Download ${ext.namespace}.mrapi`"
+              @click="onDownloadExtension(ext)"
+            >
+              {{ zh ? '下载 .mrapi' : '.mrapi' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="extError" class="mv-live-err">{{ extError }}</div>
+      </div>
+
       <div class="mv-live-list">
         <button
           v-for="item in store.transports"
@@ -369,6 +461,81 @@ onBeforeUnmount(() => {
 }
 .mv-live-check.blocked strong { color: #d9534f; }
 .mv-live-check .mv-live-act { justify-self: start; padding-inline: 10px; }
+.mv-live-exts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+}
+.mv-live-exts-head {
+  font: 600 10.5px/1.2 var(--font-mono);
+  color: var(--site-muted);
+}
+.mv-live-ext-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mv-live-ext-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 600 11.5px/1.2 var(--font-mono);
+  color: var(--site-ink);
+}
+.mv-live-ext-info em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--site-muted);
+  font-size: 10px;
+}
+.mv-live-ext-state {
+  font: 600 9.5px/1 var(--font-mono);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.mv-live-ext-state.synced {
+  color: #22c55e;
+  background: rgba(34, 197, 94, 0.14);
+}
+.mv-live-ext-state.outdated {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.mv-live-ext-state.missing {
+  color: var(--site-muted);
+  background: rgba(128, 128, 128, 0.15);
+}
+.mv-live-ext-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.mv-live-ext-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel, #14171f);
+  color: var(--site-ink);
+  font: 600 10px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.mv-live-ext-btn.primary {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-1);
+  color: #fff;
+}
+.mv-live-ext-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 .mv-live-pop-head {
   display: flex;
   align-items: center;

@@ -4,7 +4,7 @@
 
 import { ref, shallowRef } from 'vue';
 import { canvasPoint } from '../preview-frame.js';
-import { COLOR_FORMAT, PROTOCOL_VERSION, colorFormatLabel } from './wire.js';
+import { COLOR_FORMAT, PROTOCOL_VERSION, colorFormatLabel, decodeManifestApis } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
 const LOG_LIMIT = 200;
@@ -67,6 +67,8 @@ export function createLiveLinkStore(providers, options = {}) {
   const deviceDisplay = ref(null);
   const deviceShell = ref(null);
   const deviceLayout = ref({ w: 128, h: 128, nodes: [] });
+  const deviceApis = ref([]);
+  const deviceExtensions = ref([]);
   const fps = ref(0);
   const heapKb = ref(0);
   const reloads = ref(0);
@@ -98,7 +100,16 @@ export function createLiveLinkStore(providers, options = {}) {
 
   let activeSession = null;
   let generation = 0;
-  const modules = createModuleSync(() => activeSession, () => connected.value && syncEnabled.value);
+  const modules = createModuleSync(
+    () => activeSession,
+    () => connected.value && syncEnabled.value,
+    (manifestBytes) => {
+      const decoded = manifestBytes ? decodeManifestApis(manifestBytes) : null;
+      const apis = decoded?.apis || [];
+      deviceApis.value = apis;
+      deviceExtensions.value = apis.filter((a) => a.hasDesc && a.namespace !== 'lang');
+    },
+  );
   const lastTokenOverrides = new Map();
   let lastXrayKey = '';
   let lastXrayArgs = null;
@@ -423,6 +434,13 @@ export function createLiveLinkStore(providers, options = {}) {
     activeSession?.queryModels();
   }
 
+  async function queryApiDesc(namespace, timeoutMs = 8000) {
+    if (!connected.value || !activeSession?.queryApiDesc) {
+      throw new Error('Connected device does not support API description streaming');
+    }
+    return activeSession.queryApiDesc(String(namespace || ''), timeoutMs);
+  }
+
   function setLocale(tag) {
     if (!connected.value || !syncEnabled.value) return;
     activeSession?.setLocale(String(tag || 'en-US'));
@@ -457,6 +475,8 @@ export function createLiveLinkStore(providers, options = {}) {
     deviceDisplay,
     deviceShell,
     deviceLayout,
+    deviceApis,
+    deviceExtensions,
     fps,
     heapKb,
     reloads,
@@ -488,6 +508,7 @@ export function createLiveLinkStore(providers, options = {}) {
     setModelField,
     queryLayout,
     queryModels,
+    queryApiDesc,
     setLocale,
     syncXray,
     sendPointer,

@@ -3,7 +3,9 @@
 
 import { CobsStreamDecoder, crc32, encodeCobsCrc16 } from './cobs.js';
 import {
+  API_DESC_HEADER,
   DEFAULT_MAX_CHUNK,
+  MAX_API_DESC_BYTES,
   MSG,
   NATIVE_MANIFEST,
   MANIFEST_HEADER,
@@ -81,7 +83,16 @@ export class LiveWireClient {
     if ((msg.type === 'render_status' || msg.type === 'log') && this.welcome?._seq !== msg._seq) return;
     if (msg.type === 'caps_manifest' || (msg.type === 'ack' && msg.req_type === MSG.QUERY_CAPS)) {
       const w = this.pageWaiter;
-      if (!w) return;
+      if (!w || w.kind !== 'caps') return;
+      if (msg.type === 'ack' ? w.seq !== msg.req_seq : w.seq !== msg._seq || w.token !== msg.token) return;
+      this.pageWaiter = null;
+      clearTimeout(w.timer);
+      w.resolve(msg);
+      return;
+    }
+    if (msg.type === 'api_desc_page' || (msg.type === 'ack' && msg.req_type === MSG.QUERY_API_DESC)) {
+      const w = this.pageWaiter;
+      if (!w || w.kind !== 'api_desc') return;
       if (msg.type === 'ack' ? w.seq !== msg.req_seq : w.seq !== msg._seq || w.token !== msg.token) return;
       this.pageWaiter = null;
       clearTimeout(w.timer);
@@ -306,7 +317,25 @@ export class LiveWireClient {
         this.pageWaiter = null;
         resolve(null);
       }, timeoutMs);
-      this.pageWaiter = { seq, token, resolve, reject, timer };
+      this.pageWaiter = { kind: 'caps', seq, token, resolve, reject, timer };
+      this._writeRaw(encodeCobsCrc16(frame));
+    });
+  }
+
+  _readApiDescPage(hello, namespace, token, offset, timeoutMs) {
+    const seq = this.allocSeq();
+    const frame = encodeFrame(MSG.QUERY_API_DESC, seq, (w) => {
+      w.u16(hello._seq);
+      w.u32(token);
+      w.u32(offset);
+      w.strU8(namespace, 64);
+    });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pageWaiter = null;
+        resolve(null);
+      }, timeoutMs);
+      this.pageWaiter = { kind: 'api_desc', seq, token, resolve, reject, timer };
       this._writeRaw(encodeCobsCrc16(frame));
     });
   }
@@ -349,6 +378,57 @@ export class LiveWireClient {
       }
     }
     throw new Error(`Manifest timeout at byte ${offset}`);
+  }
+
+  /**
+   * Stream and CRC-verify the `.mrapi` description exported by the connected
+   * device for `namespace` under the current Hello session.
+   */
+  async queryApiDesc(namespace, timeoutMs = 8000) {
+    const hello = this.welcome;
+    if (hello?.proto_version !== PROTOCOL_VERSION || !(hello.caps & NATIVE_MANIFEST)) {
+      throw new Error('Native manifest unavailable');
+    }
+    if (typeof namespace !== 'string' || !namespace.length || new TextEncoder().encode(namespace).length > 64) {
+      throw new Error('Invalid extension namespace');
+    }
+    if (this.pageWaiter) throw new Error('Page query already in progress');
+    const token = (nextManifestToken = (nextManifestToken + 1) >>> 0);
+    const limit = Math.min(hello.max_frame, this.link.maxFrameBytes || 300);
+    const deadline = performance.now() + timeoutMs;
+    let bytes, checksum, offset = 0, attempts = 0;
+    while (attempts < 3 && performance.now() < deadline) {
+      const timeout = Math.min(deadline - performance.now(), this.ackTimeoutMs, timeoutMs / 3);
+      const page = await this._readApiDescPage(hello, namespace, token, offset, timeout);
+      if (this.closed || hello !== this.welcome) throw new Error('API description session changed');
+      if (!page || page.status === STATUS.BUSY) {
+        attempts++;
+        continue;
+      }
+      if (page.type === 'ack') throw new Error(`API description rejected (status=${page.status})`);
+      if (
+        page.offset !== offset
+        || page.total > MAX_API_DESC_BYTES
+        || page.data.length + API_DESC_HEADER > limit
+      ) {
+        throw new Error('Invalid API description page');
+      }
+      if (!bytes) {
+        checksum = page.checksum;
+        bytes = new Uint8Array(page.total);
+      }
+      if (page.total !== bytes.length || page.checksum !== checksum) {
+        throw new Error('API description changed');
+      }
+      bytes.set(page.data, offset);
+      offset += page.data.length;
+      attempts = 0;
+      if (offset === bytes.length) {
+        if (crc32(bytes) !== checksum) throw new Error('API description checksum mismatch');
+        return bytes;
+      }
+    }
+    throw new Error(`API description timeout at byte ${offset}`);
   }
 
   ping() {

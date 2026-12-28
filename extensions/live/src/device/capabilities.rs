@@ -2,9 +2,11 @@
 
 use super::channel::DeviceTx;
 use crate::wire::{
-    CapsManifest, LiveLink, MANIFEST_VERSION, MAX_MANIFEST_BYTES, QueryCaps, StatusCode,
-    WireMessage, WireWriter, cobs::update_crc32,
+    API_FLAG_HAS_DESC, ApiDescPage, CapsManifest, LiveLink, MANIFEST_VERSION, MAX_API_DESC_BYTES,
+    MAX_MANIFEST_BYTES, QueryApiDesc, QueryCaps, StatusCode, WireMessage, WireWriter,
+    cobs::update_crc32,
 };
+use mirui_schema::api::{ApiDescription, wire as api_wire};
 use mirvm::native::{NativeCalls, NativeRegistry};
 
 // The same bytes determine the page, total length and checksum. No session
@@ -40,6 +42,7 @@ impl Window<'_> {
         &mut self,
         registry: &NativeRegistry,
         projective: Option<bool>,
+        exported_apis: &[&'static ApiDescription],
     ) -> Result<(), StatusCode> {
         let apis = registry.installed();
         let count = u16::try_from(apis.len()).map_err(|_| StatusCode::TooLarge)?;
@@ -58,6 +61,14 @@ impl Window<'_> {
             self.bytes(name)?;
             self.bytes(&dep.version.to_le_bytes())?;
             self.bytes(&dep.fingerprint.to_le_bytes())?;
+            let has_desc = dep.namespace != "lang"
+                && exported_apis.iter().any(|desc| {
+                    desc.namespace == dep.namespace
+                        && desc.version == dep.version
+                        && desc.fingerprint == dep.fingerprint
+                });
+            let flags = if has_desc { API_FLAG_HAS_DESC } else { 0 };
+            self.bytes(&[flags])?;
             let (selection, count) = match api.calls() {
                 NativeCalls::Dense(n) => (0, n),
                 NativeCalls::Selected(ids) => (1, ids.len() as u32),
@@ -85,6 +96,7 @@ pub(super) fn reply<L: LiveLink + ?Sized>(
     query: QueryCaps,
     registry: &NativeRegistry,
     projective: Option<bool>,
+    exported_apis: &[&'static ApiDescription],
 ) -> Result<(), StatusCode> {
     if query.offset >= MAX_MANIFEST_BYTES {
         return Err(StatusCode::OutOfOrder);
@@ -100,7 +112,7 @@ pub(super) fn reply<L: LiveLink + ?Sized>(
             total: 0,
             crc: u32::MAX,
         };
-        page.write(registry, projective)?;
+        page.write(registry, projective, exported_apis)?;
         if page.start >= page.total {
             return Err(StatusCode::OutOfOrder);
         }
@@ -118,5 +130,44 @@ pub(super) fn reply<L: LiveLink + ?Sized>(
             .and_then(|_| msg.write_header(&mut w))
             .ok_or(StatusCode::TooLarge)?;
         Ok(w.finish() + len)
+    })
+}
+
+/// Stream one `.mrapi` byte window directly into the negotiated transmit buffer
+/// with zero heap allocations.
+pub(super) fn reply_api_desc<L: LiveLink + ?Sized>(
+    tx: &mut DeviceTx<'_, L>,
+    seq: u16,
+    query: QueryApiDesc<'_>,
+    desc: &'static ApiDescription,
+) -> Result<(), StatusCode> {
+    if query.offset >= MAX_API_DESC_BYTES {
+        return Err(StatusCode::OutOfOrder);
+    }
+    tx.send_encoded(|buf| {
+        if buf.len() <= ApiDescPage::HEADER {
+            return Err(StatusCode::TooLarge);
+        }
+        let (header, data) = buf.split_at_mut(ApiDescPage::HEADER);
+        let window = api_wire::encode_window(desc, query.offset, data);
+        if window.total_len > MAX_API_DESC_BYTES {
+            return Err(StatusCode::TooLarge);
+        }
+        if query.offset >= window.total_len || window.written == 0 {
+            return Err(StatusCode::OutOfOrder);
+        }
+        let msg = ApiDescPage {
+            token: query.token,
+            offset: query.offset,
+            total: window.total_len,
+            crc32: window.crc32,
+            data: &data[..window.written],
+        };
+        let mut w = WireWriter::new(header);
+        w.u8(ApiDescPage::ID)
+            .and_then(|_| w.u16(seq))
+            .and_then(|_| msg.write_header(&mut w))
+            .ok_or(StatusCode::TooLarge)?;
+        Ok(w.finish() + window.written)
     })
 }

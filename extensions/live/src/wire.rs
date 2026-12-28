@@ -12,7 +12,10 @@ pub mod session;
 pub mod types;
 
 pub use appearance::{ResetColorTokens, SetColorToken, SetLocale, SetTheme};
-pub use capabilities::{CapsManifest, MANIFEST_VERSION, MAX_MANIFEST_BYTES, QueryCaps};
+pub use capabilities::{
+    API_FLAG_HAS_DESC, ApiDescPage, CapsManifest, MANIFEST_VERSION, MAX_API_DESC_BYTES,
+    MAX_MANIFEST_BYTES, QueryApiDesc, QueryCaps,
+};
 pub use cobs::{
     CobsStreamDecoder, crc16, crc32, decode_cobs_crc16, decode_packet_crc16, encode_cobs_crc16,
     encode_packet_crc16, max_cobs_len,

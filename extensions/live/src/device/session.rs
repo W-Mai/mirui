@@ -2,19 +2,21 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use mirui::app::{App, RendererFactory, StepOutcome};
 use mirui::render::RenderError;
 use mirui::surface::Surface;
 use mirui::ui::widgets::text::BoundedSliceWriter;
+use mirui_schema::api::ApiDescription;
 
 use super::LiveLimits;
 use super::channel::DeviceTx;
 use super::logs::LogRelay;
 use crate::wire::{
-    Caps, CapsManifest, DeviceShell, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong,
-    QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireColorFormat,
-    WireMessage, WireReader, encode_message,
+    ApiDescPage, Caps, CapsManifest, DeviceShell, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION,
+    Ping, Pong, QueryApiDesc, QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome,
+    WireColorFormat, WireMessage, WireReader, encode_message,
 };
 
 // Gate every access. An empty Option alone can keep the relay and its
@@ -34,6 +36,7 @@ pub(crate) struct SessionService {
     device_name: String,
     screen_radius: u16,
     shell: Option<DeviceShell>,
+    exported_apis: Vec<&'static ApiDescription>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
     time_scale_x100: u16,
@@ -59,6 +62,7 @@ impl SessionService {
             device_name: String::from("mirui-device"),
             screen_radius: 0,
             shell: None,
+            exported_apis: Vec::new(),
             free_heap_fn: None,
             paused: false,
             time_scale_x100: 100,
@@ -99,6 +103,21 @@ impl SessionService {
 
     pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
         self.shell = Some(shell);
+    }
+
+    pub(crate) fn export_api_description(&mut self, desc: &'static ApiDescription) {
+        if desc.namespace.is_empty() || desc.namespace == "lang" {
+            return;
+        }
+        if let Some(slot) = self
+            .exported_apis
+            .iter_mut()
+            .find(|existing| existing.namespace == desc.namespace)
+        {
+            *slot = desc;
+        } else {
+            self.exported_apis.push(desc);
+        }
     }
 
     pub(crate) fn set_free_heap_fn(&mut self, f: impl Fn() -> usize + 'static) {
@@ -293,10 +312,47 @@ impl SessionService {
                         query,
                         vm.registry.natives(),
                         app.factory.supports_projective(),
+                        &self.exported_apis,
                     )
                 })();
                 if let Err(status) = result {
                     tx.ack(hdr.seq, QueryCaps::ID, status, 0);
+                }
+                true
+            }
+            QueryApiDesc::ID => {
+                let result = (|| {
+                    let query =
+                        QueryApiDesc::decode_body(&mut r).ok_or(StatusCode::InvalidPayload)?;
+                    let hello = self.hello_seq.ok_or(StatusCode::Unsupported)?;
+                    if usize::from(self.page_limit) <= ApiDescPage::HEADER {
+                        return Err(StatusCode::Unsupported);
+                    }
+                    if query.hello_seq != hello {
+                        return Err(StatusCode::OutOfOrder);
+                    }
+                    let vm = app
+                        .world
+                        .resource::<mirvm::VmRuntime>()
+                        .ok_or(StatusCode::Unsupported)?;
+                    let desc = self
+                        .exported_apis
+                        .iter()
+                        .copied()
+                        .find(|desc| {
+                            desc.namespace == query.namespace
+                                && vm.registry.natives().installed().any(|api| {
+                                    let dep = api.dependency();
+                                    dep.namespace == desc.namespace
+                                        && dep.version == desc.version
+                                        && dep.fingerprint == desc.fingerprint
+                                })
+                        })
+                        .ok_or(StatusCode::NotFound)?;
+                    super::capabilities::reply_api_desc(tx, hdr.seq, query, desc)
+                })();
+                if let Err(status) = result {
+                    tx.ack(hdr.seq, QueryApiDesc::ID, status, 0);
                 }
                 true
             }

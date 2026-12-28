@@ -5,9 +5,9 @@ use mirui::api::{Mirui, Mirx, NativeApi};
 use mirui::app::{App, SwRendererFactory};
 use mirui_live::device::LiveHost;
 use mirui_live::wire::{
-    Ack, Caps, CapsManifest, Hello, LayoutSnapshot, LinkError, LiveLink, MANIFEST_VERSION,
-    PROTOCOL_VERSION, QueryCaps, QueryLayout, StatusCode, Welcome, WireMessage, crc32,
-    decode_message,
+    API_FLAG_HAS_DESC, Ack, ApiDescPage, Caps, CapsManifest, Hello, LayoutSnapshot, LinkError,
+    LiveLink, MANIFEST_VERSION, PROTOCOL_VERSION, QueryApiDesc, QueryCaps, QueryLayout, StatusCode,
+    Welcome, WireMessage, crc32, decode_message,
 };
 use mirvm::{VmRuntime, native_profile};
 
@@ -233,8 +233,9 @@ fn compact_calls_are_paged_from_the_live_registry_without_allocating() {
         &bytes[ui + 9..ui + 17],
         &Mirui::BINDING.description.fingerprint.to_le_bytes()
     );
-    assert_eq!(&bytes[ui + 17..ui + 22], &[1, 3, 0, 0, 0]);
-    assert_eq!(&bytes[ui + 26..ui + 32], &[0, 0, 2, 0, 5, 0]);
+    assert_eq!(bytes[ui + 17], 0);
+    assert_eq!(&bytes[ui + 18..ui + 23], &[1, 3, 0, 0, 0]);
+    assert_eq!(&bytes[ui + 27..ui + 33], &[0, 0, 2, 0, 5, 0]);
     let frame = request(&mut host, &mut app, 13, query);
     assert_eq!(
         decode_message::<Ack>(frame).unwrap().1.status,
@@ -395,4 +396,147 @@ fn a_device_without_a_script_runtime_reports_the_draw_error_too() {
     let (seq, status) = decode_message::<RenderStatus>(&host.link().response).unwrap();
     assert_eq!(seq, 23);
     assert_eq!(status.error, format!("{error:?}"));
+}
+
+#[test]
+fn exported_api_description_streams_zero_alloc_and_sets_has_desc_flag() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::headless(32, 32);
+    let mut host = LiveHost::new(Link {
+        response: Vec::with_capacity(300),
+        ..Default::default()
+    })
+    .export_api::<Mirx>();
+    let vm = host.attach_with_profile(
+        &mut app,
+        native_profile! {
+            Mirui => ("mirui", 1, Mirui::BINDING.description.fingerprint, [0, 2, 5]),
+        },
+    );
+    vm.registry.register_native::<Mirx>().unwrap();
+
+    // Negotiate a tiny 64-byte frame so streaming spans many pages with 0 heap allocations.
+    hello(&mut host, &mut app, 41, 64);
+
+    // 1. Verify DeviceManifest sets API_FLAG_HAS_DESC only on exported `mirx`, never `mirui` or `lang`.
+    let mut q_caps = query(41);
+    let mut manifest_bytes = Vec::new();
+    loop {
+        let frame = request(&mut host, &mut app, 42, q_caps);
+        let (_, page) = decode_message::<CapsManifest>(frame).unwrap();
+        manifest_bytes.extend_from_slice(page.data);
+        q_caps.offset = manifest_bytes.len() as u32;
+        if q_caps.offset == page.total {
+            break;
+        }
+    }
+    let manifest = mirui_live::manifest::DeviceManifest::decode(&manifest_bytes).unwrap();
+    let lang = manifest
+        .apis
+        .iter()
+        .find(|a| a.namespace == "lang")
+        .unwrap();
+    let mirui_api = manifest
+        .apis
+        .iter()
+        .find(|a| a.namespace == "mirui")
+        .unwrap();
+    let mirx_api = manifest
+        .apis
+        .iter()
+        .find(|a| a.namespace == "mirx")
+        .unwrap();
+    assert_eq!(lang.flags, 0);
+    assert!(!mirui_api.has_desc());
+    assert_eq!(mirx_api.flags, API_FLAG_HAS_DESC);
+    assert!(mirx_api.has_desc());
+
+    // 2. Non-exported namespace returns NotFound; stale hello_seq returns OutOfOrder.
+    let not_found = request(
+        &mut host,
+        &mut app,
+        43,
+        QueryApiDesc {
+            hello_seq: 41,
+            token: 1,
+            offset: 0,
+            namespace: "mirui",
+        },
+    );
+    assert_eq!(
+        decode_message::<Ack>(not_found).unwrap().1.status,
+        StatusCode::NotFound
+    );
+    let stale = request(
+        &mut host,
+        &mut app,
+        44,
+        QueryApiDesc {
+            hello_seq: 40,
+            token: 1,
+            offset: 0,
+            namespace: "mirx",
+        },
+    );
+    assert_eq!(
+        decode_message::<Ack>(stale).unwrap().1.status,
+        StatusCode::OutOfOrder
+    );
+
+    // 3. Stream all pages of `mirx` via QueryApiDesc with 0 allocations per frame!
+    let mut desc_bytes = Vec::new();
+    let mut expected_crc = None;
+    let mut offset = 0u32;
+    let mut page_count = 0usize;
+    loop {
+        let frame = request(
+            &mut host,
+            &mut app,
+            45,
+            QueryApiDesc {
+                hello_seq: 41,
+                token: 0x00ab_cdef,
+                offset,
+                namespace: "mirx",
+            },
+        );
+        assert!(frame.len() <= 64);
+        let (seq, page) = decode_message::<ApiDescPage>(frame).unwrap();
+        assert_eq!((seq, page.token, page.offset), (45, 0x00ab_cdef, offset));
+        assert_eq!(*expected_crc.get_or_insert(page.crc32), page.crc32);
+        desc_bytes.extend_from_slice(page.data);
+        offset = desc_bytes.len() as u32;
+        page_count += 1;
+        if offset == page.total {
+            break;
+        }
+    }
+    assert!(page_count > 1);
+    assert_eq!(expected_crc, Some(crc32(&desc_bytes)));
+    assert_eq!(
+        desc_bytes,
+        mirui::api::wire::encode(Mirx::BINDING.description)
+    );
+    let decoded =
+        mirui::api::wire::decode_checked(&desc_bytes, mirui::api::wire::DecodeLimits::EXTENSION)
+            .unwrap();
+    assert_eq!(decoded.namespace, "mirx");
+    assert_eq!(decoded.fingerprint, Mirx::BINDING.description.fingerprint);
+
+    // Offset at EOF returns OutOfOrder.
+    let eof = request(
+        &mut host,
+        &mut app,
+        46,
+        QueryApiDesc {
+            hello_seq: 41,
+            token: 0x00ab_cdef,
+            offset,
+            namespace: "mirx",
+        },
+    );
+    assert_eq!(
+        decode_message::<Ack>(eof).unwrap().1.status,
+        StatusCode::OutOfOrder
+    );
 }

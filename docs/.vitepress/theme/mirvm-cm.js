@@ -1192,18 +1192,77 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
     const dotMatch = before.match(/([A-Za-z_][A-Za-z0-9_()]*(?:\.[A-Za-z_][A-Za-z0-9_()]*)*)\.([A-Za-z0-9_]*)$/);
     if (dotMatch) {
       const base = getMirvmCompletions(doc, pos, true);
-      if (!base?.items?.length) return null;
-      for (let i = 0; i < base.items.length; i++) {
-        const item = base.items[i];
-        options.push({
-          label: item.label,
-          type: mapCompletionType(item.kind),
-          detail: item.detail,
-          boost: 60 - i,
-          apply: makeSnippetApply(item.insert || item.label),
-        });
+      const from = base?.from ?? (pos - dotMatch[2].length);
+      if (base?.items?.length) {
+        for (let i = 0; i < base.items.length; i++) {
+          const item = base.items[i];
+          const key = item.label.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({
+            label: item.label,
+            type: mapCompletionType(item.kind),
+            detail: item.detail,
+            boost: 60 - i,
+            apply: makeSnippetApply(item.insert || item.label),
+          });
+        }
       }
-      return { from: base.from, to: pos, options };
+      // Extension host-singleton model chain completions (`dev.display().brightness()`)
+      if (catalog?.extensions?.length) {
+        const chain = dotMatch[1].split('.').map(s => s.replace(/\(\)$/, ''));
+        const memberPrefix = dotMatch[2].toLowerCase();
+        const rootVar = chain[0];
+        const bindingRe = new RegExp(`\\b${rootVar}\\s*:\\s*model!\\(\\s*(?:[A-Za-z0-9_]+::)*([A-Z][A-Za-z0-9_]*)\\s*\\)`);
+        const bindHit = doc.match(bindingRe);
+        if (bindHit) {
+          const findExtModel = (name) => {
+            for (const ext of catalog.extensions) {
+              const hit = (ext.models || []).find(m => m.name === name);
+              if (hit) return { ext, model: hit };
+            }
+            return null;
+          };
+          let cur = findExtModel(bindHit[1]);
+          for (let ci = 1; ci < chain.length && cur; ci++) {
+            const step = chain[ci];
+            const childField = (cur.model.fields || []).find(f => f.name === step && f.owned_child);
+            if (!childField) {
+              cur = null;
+              break;
+            }
+            const nextName = String(childField.ty || '').split('::').pop();
+            cur = findExtModel(nextName);
+          }
+          if (cur) {
+            for (const field of cur.model.fields || []) {
+              const lbl = `${field.name}()`;
+              if (memberPrefix && !field.name.toLowerCase().startsWith(memberPrefix)) continue;
+              if (seenLabels.has(lbl.toLowerCase())) continue;
+              seenLabels.add(lbl.toLowerCase());
+              options.push({
+                label: lbl,
+                type: 'property',
+                detail: `${cur.ext.namespace} ${field.ty || ''}`.trim(),
+                boost: 55,
+              });
+            }
+            for (const method of cur.model.methods || []) {
+              if (memberPrefix && !method.toLowerCase().startsWith(memberPrefix)) continue;
+              const lbl = `${method}()`;
+              if (seenLabels.has(lbl.toLowerCase())) continue;
+              seenLabels.add(lbl.toLowerCase());
+              options.push({
+                label: lbl,
+                type: 'method',
+                detail: `${cur.ext.namespace} method`,
+                boost: 50,
+              });
+            }
+          }
+        }
+      }
+      return options.length ? { from, to: pos, options } : null;
     }
 
     // 3. Attribute / `#[preview]` completions
@@ -1331,6 +1390,43 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
             boost: 25,
             apply: `${p}: `,
           });
+        }
+      }
+      if (catalog.extensions?.length && uiCtx !== 'props') {
+        for (const ext of catalog.extensions) {
+          for (const m of ext.models || []) {
+            if (prefix && !m.name.toLowerCase().startsWith(prefix)) continue;
+            const key = m.name.toLowerCase();
+            if (seenLabels.has(key)) continue;
+            seenLabels.add(key);
+            options.push({
+              label: m.name,
+              type: 'class',
+              detail: `${ext.namespace} ${m.singleton ? 'singleton model' : 'model'}`,
+              boost: 22,
+            });
+          }
+          for (const c of ext.components || []) {
+            if (prefix && !c.toLowerCase().startsWith(prefix)) continue;
+            const key = c.toLowerCase();
+            if (seenLabels.has(key)) continue;
+            seenLabels.add(key);
+            options.push({ label: c, type: 'class', detail: `${ext.namespace} component`, boost: 18 });
+          }
+          for (const ev of ext.events || []) {
+            if (prefix && !ev.toLowerCase().startsWith(prefix)) continue;
+            const key = ev.toLowerCase();
+            if (seenLabels.has(key)) continue;
+            seenLabels.add(key);
+            options.push({ label: ev, type: 'class', detail: `${ext.namespace} event`, boost: 16 });
+          }
+          for (const fn of ext.functions || []) {
+            if (prefix && !fn.toLowerCase().startsWith(prefix)) continue;
+            const key = fn.toLowerCase();
+            if (seenLabels.has(key)) continue;
+            seenLabels.add(key);
+            options.push({ label: fn, type: 'function', detail: `${ext.namespace} fn`, boost: 15 });
+          }
         }
       }
     }

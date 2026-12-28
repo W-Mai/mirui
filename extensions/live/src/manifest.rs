@@ -2,10 +2,11 @@
 //!
 //! The header is a format byte, a drawing mode and a namespace count (u16).
 //! Each namespace has a u16-length UTF-8 name, ABI version (u32), fingerprint
-//! (u64), selection byte, call count (u32) and query count (u32). Selected
-//! call IDs, if any, precede the query IDs. All integers are little endian.
+//! (u64), flags byte (`API_FLAG_HAS_DESC`), selection byte, call count (u32)
+//! and query count (u32). Selected call IDs, if any, precede the query IDs.
+//! All integers are little endian.
 
-use crate::wire::{MANIFEST_VERSION, MAX_MANIFEST_BYTES, WireReader};
+use crate::wire::{API_FLAG_HAS_DESC, MANIFEST_VERSION, MAX_MANIFEST_BYTES, WireReader};
 use alloc::{collections::BTreeSet, vec::Vec};
 
 /// A dense table starts at zero. A selection preserves the original IDs.
@@ -21,8 +22,17 @@ pub struct ApiInfo<'a> {
     pub namespace: &'a str,
     pub version: u32,
     pub fingerprint: u64,
+    pub flags: u8,
     pub calls: CallSet,
     pub component_ids: Vec<u16>,
+}
+
+impl ApiInfo<'_> {
+    /// Returns `true` when the device advertises a downloadable `.mrapi`
+    /// description for this namespace via [`crate::wire::QueryApiDesc`].
+    pub const fn has_desc(&self) -> bool {
+        (self.flags & API_FLAG_HAS_DESC) != 0
+    }
 }
 
 /// The installed native tables and the renderer's reported drawing mode.
@@ -64,7 +74,7 @@ impl<'a> DeviceManifest<'a> {
             _ => return None,
         };
         let count = usize::from(r.u16()?);
-        if count == 0 || count > r.remaining().len() / 24 {
+        if count == 0 || count > r.remaining().len() / 25 {
             return None;
         }
         let mut apis = Vec::with_capacity(count);
@@ -80,6 +90,10 @@ impl<'a> DeviceManifest<'a> {
             }
             let version = r.u32()?;
             let fingerprint = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
+            let flags = r.u8()?;
+            if (flags & !API_FLAG_HAS_DESC) != 0 || (index == 0 && flags != 0) {
+                return None;
+            }
             let selection = r.u8()?;
             let call_count = r.u32()?;
             let query_count = r.u32()?;
@@ -105,6 +119,7 @@ impl<'a> DeviceManifest<'a> {
                 namespace,
                 version,
                 fingerprint,
+                flags,
                 calls,
                 component_ids,
             });

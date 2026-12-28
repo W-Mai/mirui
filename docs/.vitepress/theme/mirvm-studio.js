@@ -262,6 +262,18 @@ export function normalizeBinaryAssetsMap(input) {
   return out;
 }
 
+export function normalizeExtensionApisMap(input) {
+  const src = input && typeof input === 'object' ? (input.extensionApis || input) : null;
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v === 'string' && v.length > 0 && k.startsWith('extensions/') && k.endsWith('.mrapi')) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function bytesToBase64(bytes) {
   if (!bytes || !bytes.length) return '';
   let bin = '';
@@ -293,6 +305,7 @@ export function loadStudioProjects(customStorage) {
       ...item,
       files,
       binaryAssets: normalizeBinaryAssetsMap(item.binaryAssets),
+      extensionApis: normalizeExtensionApisMap(item.extensionApis),
       code: primarySourceOf(files),
     };
   });
@@ -302,17 +315,19 @@ export function saveStudioProjects(projects, customStorage) {
   writeJson(getStorage(customStorage), PROJECTS_KEY, projects);
 }
 
-export function createStudioProject({ name, code, files, binaryAssets, theme = 'minimal', basePreset = null }, customStorage) {
+export function createStudioProject({ name, code, files, binaryAssets, extensionApis, theme = 'minimal', basePreset = null }, customStorage) {
   const projects = loadStudioProjects(customStorage);
   const now = Date.now();
   const id = `proj_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const normalizedFiles = normalizeProjectFiles(files ? { files } : { code });
   const normalizedBin = normalizeBinaryAssetsMap(binaryAssets);
+  const normalizedExt = normalizeExtensionApisMap(extensionApis);
   const project = {
     id,
     name: (name || 'Untitled Sketch').trim(),
     files: normalizedFiles,
     binaryAssets: normalizedBin,
+    extensionApis: normalizedExt,
     code: primarySourceOf(normalizedFiles),
     theme,
     basePreset,
@@ -340,6 +355,9 @@ export function updateStudioProject(id, patch, customStorage) {
     if (patch.binaryAssets !== undefined) {
       merged.binaryAssets = normalizeBinaryAssetsMap(patch.binaryAssets);
     }
+    if (patch.extensionApis !== undefined) {
+      merged.extensionApis = normalizeExtensionApisMap(patch.extensionApis);
+    }
     return merged;
   });
   saveStudioProjects(next, customStorage);
@@ -361,6 +379,7 @@ export function duplicateStudioProject(id, suffix = ' Copy', customStorage) {
       name: `${src.name}${suffix}`,
       files: src.files,
       binaryAssets: src.binaryAssets,
+      extensionApis: src.extensionApis,
       code: src.code,
       theme: src.theme,
       basePreset: src.basePreset,
@@ -380,18 +399,20 @@ export function loadPresetDrafts(customStorage) {
       ...entry,
       files,
       binaryAssets: normalizeBinaryAssetsMap(entry.binaryAssets),
+      extensionApis: normalizeExtensionApisMap(entry.extensionApis),
       code: primarySourceOf(files),
     };
   }
   return out;
 }
 
-export function savePresetDraft(presetId, payload, customStorage, binaryAssets) {
+export function savePresetDraft(presetId, payload, customStorage, binaryAssets, extensionApis) {
   const drafts = loadPresetDrafts(customStorage);
   const files = normalizeProjectFiles(typeof payload === 'string' ? { code: payload } : { files: payload });
   drafts[presetId] = {
     files,
     binaryAssets: normalizeBinaryAssetsMap(binaryAssets),
+    extensionApis: normalizeExtensionApisMap(extensionApis),
     code: primarySourceOf(files),
     updatedAt: Date.now(),
   };

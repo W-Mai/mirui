@@ -590,6 +590,55 @@ fn capability_pages_preserve_tokens_and_reject_invalid_ranges() {
     assert!(decode_message::<CapsManifest>(&buf[..n + 1]).is_none());
     buf[7..11].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(decode_message::<CapsManifest>(&buf[..n]).is_none());
+
+    use mirui_live::wire::{ApiDescPage, MAX_API_DESC_BYTES, QueryApiDesc};
+    let mut desc_buf = [0u8; 40];
+    let dq = QueryApiDesc {
+        hello_seq: 0x2233,
+        token: 0x0102_0304,
+        offset: 64,
+        namespace: "ext_ns",
+    };
+    let dn = encode_message(0x0042, &dq, &mut desc_buf).unwrap();
+    assert_eq!(
+        decode_message::<QueryApiDesc>(&desc_buf[..dn]),
+        Some((0x0042, dq))
+    );
+    assert!(decode_message::<QueryApiDesc>(&desc_buf[..dn - 1]).is_none());
+    assert!(
+        encode_message(
+            1,
+            &QueryApiDesc {
+                namespace: "",
+                ..dq
+            },
+            &mut desc_buf
+        )
+        .is_none()
+    );
+    let dp = ApiDescPage {
+        token: dq.token,
+        offset: 64,
+        total: 100,
+        crc32: 0x1122_3344,
+        data: &[1, 2, 3, 4],
+    };
+    let pn = encode_message(9, &dp, &mut desc_buf).unwrap();
+    assert_eq!(pn, ApiDescPage::HEADER + 4);
+    assert_eq!(
+        decode_message::<ApiDescPage>(&desc_buf[..pn]),
+        Some((9, dp))
+    );
+    for bad in [
+        ApiDescPage { data: &[], ..dp },
+        ApiDescPage {
+            total: MAX_API_DESC_BYTES + 1,
+            ..dp
+        },
+        ApiDescPage { total: 64, ..dp },
+    ] {
+        assert!(encode_message(9, &bad, &mut desc_buf).is_none());
+    }
 }
 
 struct LimitedStream {

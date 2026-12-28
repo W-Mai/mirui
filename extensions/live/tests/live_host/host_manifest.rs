@@ -2,8 +2,9 @@ use mirui_live::{
     host::{HostClient, HostError},
     manifest::{CallSet, DeviceManifest},
     wire::{
-        Ack, Caps, CapsManifest, Hello, LinkError, LiveLink, PROTOCOL_VERSION, QueryCaps,
-        StatusCode, Welcome, WireMessage, crc32, decode_message,
+        API_FLAG_HAS_DESC, Ack, ApiDescPage, Caps, CapsManifest, Hello, LinkError, LiveLink,
+        PROTOCOL_VERSION, QueryApiDesc, QueryCaps, StatusCode, Welcome, WireMessage, crc32,
+        decode_message,
     },
 };
 use std::{collections::VecDeque, time::Duration};
@@ -24,8 +25,13 @@ fn strict_manifest_shape_and_original_ids() {
     assert_eq!(manifest.projective, Some(true));
     let api = &manifest.apis[1];
     assert_eq!(api.fingerprint, 0xb2b882e988e7d7b3);
+    assert_eq!(api.flags, 0);
+    assert!(!api.has_desc());
     assert_eq!(api.component_ids, [512]);
     assert_eq!(api.calls, CallSet::Selected(vec![0, 512, 1854]));
+    let mut with_desc = bytes.clone();
+    with_desc[51] = API_FLAG_HAS_DESC;
+    assert!(DeviceManifest::decode(&with_desc).unwrap().apis[1].has_desc());
     for end in 0..bytes.len() {
         assert!(DeviceManifest::decode(&bytes[..end]).is_none());
     }
@@ -35,13 +41,15 @@ fn strict_manifest_shape_and_original_ids() {
         (2, 0),
         (4, 255),
         (6, b'L'),
-        (33, 255),
-        (50, 2),
-        (54, 1),
-        (55, 4),
-        (62, 0),
+        (22, API_FLAG_HAS_DESC),
+        (34, 255),
+        (51, 2),
+        (52, 2),
+        (56, 1),
+        (57, 4),
         (64, 0),
-        (66, 1),
+        (66, 0),
+        (68, 1),
     ] {
         let mut damaged = bytes.clone();
         damaged[offset] = value;
@@ -52,10 +60,10 @@ fn strict_manifest_shape_and_original_ids() {
     assert!(DeviceManifest::decode(&trailing).is_none());
     let mut duplicate = bytes.clone();
     duplicate[2] = 3;
-    duplicate.extend_from_slice(&bytes[31..]);
+    duplicate.extend_from_slice(&bytes[32..]);
     assert!(DeviceManifest::decode(&duplicate).is_none());
-    let mut empty = bytes[..59].to_vec();
-    empty[51..59].fill(0);
+    let mut empty = bytes[..61].to_vec();
+    empty[53..61].fill(0);
     let manifest = DeviceManifest::decode(&empty).unwrap();
     assert_eq!(manifest.apis[1].calls, CallSet::Selected(vec![]));
 }
@@ -136,6 +144,34 @@ impl LiveLink for Link {
             );
             self.hello = seq;
             self.emit(seq, welcome);
+            return Ok(());
+        }
+        if let Some((seq, query)) = decode_message::<QueryApiDesc>(frame) {
+            assert_eq!(query.hello_seq, self.hello);
+            if query.namespace != "demo_ext" {
+                self.emit(
+                    seq,
+                    Ack {
+                        transfer: Default::default(),
+                        req_seq: seq,
+                        req_type: QueryApiDesc::ID,
+                        status: StatusCode::NotFound,
+                        arg: 0,
+                    },
+                );
+                return Ok(());
+            }
+            let payload: Vec<u8> = (0u8..96).collect();
+            let start = query.offset as usize;
+            let data = &payload[start..payload.len().min(start + 35)];
+            let page = ApiDescPage {
+                token: query.token,
+                offset: query.offset,
+                total: payload.len() as u32,
+                crc32: crc32(&payload) ^ u32::from(self.fault == Fault::Crc),
+                data,
+            };
+            self.emit(seq, page);
             return Ok(());
         }
         let (seq, query) = decode_message::<QueryCaps>(frame).unwrap();
@@ -295,4 +331,27 @@ fn renderer_diagnostics_and_logs_belong_to_the_accepted_hello() {
         })
         .collect();
     assert_eq!(logs, [(2, "active")]);
+}
+
+#[test]
+fn host_client_streams_api_desc_and_verifies_crc_and_not_found() {
+    let mut client = HostClient::new(Link::default());
+    client.hello(WAIT).unwrap();
+    let expected: Vec<u8> = (0u8..96).collect();
+    assert_eq!(client.query_api_desc("demo_ext", WAIT).unwrap(), expected);
+    assert!(matches!(
+        client.query_api_desc("unknown", WAIT),
+        Err(HostError::Rejected {
+            status: StatusCode::NotFound,
+            ..
+        })
+    ));
+    client.link_mut().fault = Fault::Crc;
+    assert!(matches!(
+        client.query_api_desc("demo_ext", WAIT),
+        Err(HostError::Rejected {
+            status: StatusCode::CrcMismatch,
+            ..
+        })
+    ));
 }
