@@ -59,3 +59,26 @@ pub(super) fn stars_render(
         }
     }
 }
+
+#[crate::component]
+pub(super) struct PuzzleKey {
+    pub(super) model: model!(LumenModel),
+    pub(super) level: usize,
+}
+
+#[crate::view(component = PuzzleKey, name = "LumenPuzzle", priority = 61)]
+pub(super) fn puzzle_render(
+    component: component!(),
+    model: model!(component.model, watch(level_index)),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
+    tiles.key(
+        paint,
+        if model.level_index() == component.level {
+            11
+        } else {
+            3
+        },
+    );
+}

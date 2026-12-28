@@ -93,6 +93,7 @@ pub(crate) struct LumenModel {
     pub(super) trace: Trace,
     pub(super) scan_phase: u16,
     pub(super) levels_open: bool,
+    reviewing: bool,
     pub(super) motion: BoardMotion,
 }
 
@@ -118,6 +119,7 @@ impl LumenModel {
             trace: Trace::default(),
             scan_phase: 0,
             levels_open: false,
+            reviewing: false,
             motion: BoardMotion::new(),
         };
         model.load_unchecked(0);
@@ -187,6 +189,7 @@ impl LumenModel {
 
     /// Follows the beam and rates a solve; a better rating is kept.
     pub(super) fn evaluate(&mut self) {
+        self.reviewing = false;
         self.trace = trace(self.level(), &self.orientations);
         self.earned = 0;
         if self.trace.solved {
@@ -362,6 +365,20 @@ impl LumenModel {
     }
 
     #[observe]
+    pub(crate) fn reviewing(&self) -> bool {
+        self.reviewing
+    }
+
+    /// Inspect the solved optics without rotating a mirror or using a hint.
+    pub(crate) fn toggle_review(&mut self) -> ChangeSet {
+        if self.levels_open || !self.won() {
+            return ChangeSet::NONE;
+        }
+        self.reviewing = !self.reviewing;
+        ChangeSet::MODEL | ChangeSet::VISUAL
+    }
+
+    #[observe]
     pub(crate) fn has_next(&self) -> bool {
         usize::from(self.level_index) + 1 < LEVEL_COUNT
     }
@@ -398,6 +415,9 @@ impl LumenModel {
     pub(crate) fn rotate_cell(&mut self, x: i8, y: i8) -> ChangeSet {
         if self.levels_open {
             return ChangeSet::NONE;
+        }
+        if self.reviewing {
+            return self.toggle_review();
         }
         let point = GridPoint::new(x, y);
         if let Some(index) = self.level().mirror_at(point) {
@@ -541,7 +561,9 @@ impl LumenModel {
                 .advance(elapsed_ms, self.trace.solved, self.earned);
         }
         // The card has its own stars. Freeze the settled beam behind it.
-        let flowing = !self.won() && self.motion.beam_complete() && self.trace.points().len() >= 2;
+        let flowing = (self.reviewing || !self.won())
+            && self.motion.beam_complete()
+            && self.trace.points().len() >= 2;
         if flowing {
             self.scan_phase = self.scan_phase.wrapping_add(elapsed_ms.saturating_mul(23));
         }

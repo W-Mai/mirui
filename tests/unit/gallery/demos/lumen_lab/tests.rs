@@ -4,6 +4,7 @@ use super::stars::LumenStars;
 use super::{VIEWPORT, setup_app};
 use crate::core::i18n::{I18n, Locale};
 use crate::ecs::{DeltaTimeMs, SystemScheduler, World};
+use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::lumen::{LumenModel, LumenModelHandle, LumenNote};
 use crate::input::event::gesture::GestureEvent;
 use crate::input::event::{dispatch_input, input::PhysicalKey};
@@ -423,4 +424,36 @@ fn light_trails_turn_at_the_glass_and_never_wrap_back_to_the_end() {
     assert_eq!(last.tip, cell_center(points[3]));
     assert!(last.tail.x > last.tip.x);
     assert!(pulse(&[], Fixed::ZERO).is_none());
+}
+
+#[test]
+fn reviewing_the_beam_does_not_change_the_solution_or_consume_a_hint() {
+    let mut world = fixture();
+    let model = model(&world);
+    assert_eq!(model.toggle_review(), ChangeSet::NONE);
+    model.rotate_cell(2, 3);
+    model.finish_motion();
+    flush(&mut world);
+    assert!(tap_id(&mut world, "lumen_review"));
+    flush(&mut world);
+    assert!(is_hidden(&world, "lumen_result"));
+    assert!(model.reviewing());
+    assert_eq!(text_of(&world, "lumen_hint"), "Results");
+    assert_eq!(
+        text_of(&world, "lumen_note"),
+        "Tap the board to see your result."
+    );
+    assert_eq!(model.advance_ms(16), ChangeSet::VISUAL);
+    model.rotate_cell(2, 3);
+    flush(&mut world);
+    assert!(model.won() && !model.reviewing());
+    assert_eq!(model.earned(), 3);
+    assert_eq!(model.moves(), 1);
+    assert!(tap_id(&mut world, "lumen_hint"));
+    flush(&mut world);
+    assert!(model.reviewing());
+    model.undo();
+    flush(&mut world);
+    assert!(!model.won() && !model.reviewing());
+    assert_eq!(model.total_stars(), 3);
 }

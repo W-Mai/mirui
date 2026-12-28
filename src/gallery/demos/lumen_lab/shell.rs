@@ -1,11 +1,11 @@
 use super::board::{BOARD_HEIGHT, BOARD_WIDTH, BeamDamage, Glass, LumenBoard, board_tap};
-use super::stars::{LumenStars, StarRow};
+use super::stars::{LumenStars, PuzzleKey, StarRow};
 use super::style::{
-    ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, CONTROL_PRESSED, DIVIDER, HINT, MUTED,
-    PANEL, SCRIM, SUCCESS, TEXT, TEXT_DISABLED, padding,
+    ACCENT, BACKGROUND, BOARD, CONTROL_PRESSED, DIVIDER, HINT, MUTED, SCRIM, SILVER, SUCCESS, TEXT,
+    TEXT_DISABLED, padding,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::art::{CLEAR, Emblem, Keycap};
+use crate::gallery::play::art::{CLEAR, Emblem, Keycap, PanelPage};
 use crate::gallery::play::font::TITLE_FACE;
 use crate::gallery::play::lumen::{
     BeamStatus, LEVEL_COUNT, LEVELS, LumenModel, LumenNote, MAX_STARS, SET_SIZE, SETS,
@@ -14,7 +14,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, Text, TextAlign, TextVerticalAlign};
 use core::fmt;
 
 /// Where the board sits; the result card covers the same box.
@@ -55,10 +55,18 @@ impl fmt::Display for LevelTitle {
 struct NoteText {
     level: usize,
     note: LumenNote,
+    reviewing: bool,
 }
 
 impl fmt::Display for NoteText {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.reviewing {
+            return write!(
+                output,
+                "{}",
+                tr!(en:"Tap the board to see your result.",zh:"点光路返回结果。")
+            );
+        }
         let phrase = match self.note {
             LumenNote::Tip => LEVELS[self.level].subtitle,
             LumenNote::Hint(_) => tr!(en: "Turn the marked mirror.", zh: "转动高亮的镜子。"),
@@ -170,16 +178,6 @@ impl fmt::Display for TileLabel {
     }
 }
 
-fn control_color(enabled: bool, active: bool) -> Color {
-    if active {
-        ACCENT
-    } else if enabled {
-        CONTROL
-    } else {
-        CONTROL_DISABLED
-    }
-}
-
 fn control_text_color(enabled: bool, active: bool) -> Color {
     if active {
         BACKGROUND
@@ -242,6 +240,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                     NoteText {
                         level: model.level_index(),
                         note: model.note(),
+                        reviewing: model.reviewing(),
                     }
                 },
                 capacity: 64,
@@ -306,6 +305,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 id: "lumen_moves",
                 width: 66,
                 height: 36,
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label()
@@ -335,7 +335,9 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 26,
                 font_size: 10,
                 text_color: ${ status_color(model.beam_status()) },
-                paragraph: ParagraphStyle::default()
+                paragraph: ParagraphStyle::new()
+                    .with_align(TextAlign::Center)
+                    .with_vertical_align(TextVerticalAlign::Center)
             )
             Text (
                 text: ${ MirrorCount(model.mirror_count()) },
@@ -392,13 +394,28 @@ fn compose_side(model: model!(LumenModel)) -> Entity {
             Button (
                 id: "lumen_hint",
                 size: ButtonSize::Compact,
-                text: tr!(en : "? Hint", zh : "? 提示"),
+                text: ${
+                    if model.reviewing() {
+                        tr!(en : "Results", zh : "查看结果")
+                    } else if model.won() {
+                        tr!(en : "Beam", zh : "查看光路")
+                    } else {
+                        tr!(en : "? Hint", zh : "? 提示")
+                    }
+                },
+                capacity: 16,
                 style: control.clone(),
                 normal_color: CLEAR,
-                text_color: ${ control_text_color(!model.solved(), false) }
+                text_color: ${ control_text_color(model.won() || !model.solved(), false) }
             ) [
                 Keycap(3),
-            ] on Tap { model.reveal_hint(); }
+            ] on Tap {
+                if model.won() {
+                    model.toggle_review();
+                } else {
+                    model.reveal_hint();
+                }
+            }
             Button (
                 id: "lumen_restart",
                 size: ButtonSize::Compact,
@@ -431,30 +448,30 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
             left: BOARD_LEFT,
             top: BOARD_TOP,
             frame: (BOARD_WIDTH, BOARD_HEIGHT),
-            visible: ${ model.won() },
+            visible: ${ model.won() && !model.reviewing() },
             bg_color: SCRIM,
             border_radius: 10
         ) [
             TouchAction::None,
         ] {
             Column (
-                left: 69,
-                top: 61,
-                frame: (240, 150),
-                padding: padding(9, 11),
+                left: 38,
+                top: 49,
+                frame: (302, 178),
+                padding: padding(14, 17),
                 gap: 4,
                 align: AlignItems::Center,
-                bg_color: PANEL,
-                border: (ACCENT, 1),
-                border_radius: 10
-            ) {
+                bg_color: CLEAR
+            ) [
+                PanelPage,
+            ] {
                 Text (
                     text: ${ LevelTitle(model.level_index()) },
                     capacity: 32,
                     id: "lumen_result_title",
-                    frame: (216, 16),
-                    font_size: 10,
-                    text_color: ACCENT,
+                    frame: (266, 22),
+                    font_size: 14,
+                    text_color: BACKGROUND,
                     paragraph: ParagraphStyle::label()
                 )
                 View (id: "lumen_result_stars", frame: (150, 40)) [
@@ -472,9 +489,9 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     },
                     capacity: 40,
                     id: "lumen_result_turns",
-                    frame: (216, 14),
+                    frame: (266, 16),
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: BACKGROUND,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
@@ -486,37 +503,51 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     },
                     capacity: 48,
                     id: "lumen_result_tip",
-                    frame: (216, 14),
+                    frame: (266, 16),
                     font_size: 10,
-                    text_color: MUTED,
+                    text_color: SILVER,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (216, 30), gap: 8) {
+                Row (frame: (268, 32), gap: 8) {
                     Button (
                         id: "lumen_replay",
                         size: ButtonSize::Compact,
-                        frame: (84, 30),
+                        frame: (74, 32),
                         font_size: 10,
-                        normal_color: CONTROL,
+                        normal_color: CLEAR,
                         pressed_color: CONTROL_PRESSED,
                         pressed_text_color: BOARD,
                         text_color: TEXT,
                         border_radius: 7
                     ) [
                         Text::label(tr!(en : "↻ Replay", zh : "↻ 再来")),
+                        Keycap(3),
                     ] on Tap { model.reset(); }
+                    Button (
+                        tr!(en : "See beam", zh : "查看光路"),
+                        id: "lumen_review",
+                        size: ButtonSize::Compact,
+                        frame: (82, 32),
+                        normal_color: CLEAR,
+                        pressed_color: CONTROL_PRESSED,
+                        text_color: TEXT
+                    ) [
+                        Keycap(3),
+                    ] on Tap { model.toggle_review(); }
                     Button (
                         text: ${ next_label(model.has_next()) },
                         capacity: 16,
                         id: "lumen_next",
                         size: ButtonSize::Compact,
-                        frame: (124, 30),
+                        frame: (96, 32),
                         font_size: 10,
-                        normal_color: ACCENT,
+                        normal_color: CLEAR,
                         pressed_color: CONTROL_PRESSED,
                         text_color: BACKGROUND,
                         border_radius: 7
-                    ) on Tap { model.next_level(); }
+                    ) [
+                        Keycap(11),
+                    ] on Tap { model.next_level(); }
                 }
             }
         } on Tap { model.finish_motion(); }
@@ -538,11 +569,16 @@ fn level_tile(model: model!(LumenModel), level: usize) -> Entity {
             grow: 1,
             height: 54,
             font_size: 10,
-            normal_color: ${ control_color(true, model.level_index() == level) },
+            normal_color: CLEAR,
             pressed_color: CONTROL_PRESSED,
             text_color: ${ tile_text_color(model.level_index() == level, model.stars()[level]) },
             border_radius: 7
-        ) on Tap { model.select_level(level); }
+        ) [
+            PuzzleKey {
+                model: model.clone(),
+                level,
+            },
+        ] on Tap { model.select_level(level); }
     }
 }
 
@@ -550,19 +586,22 @@ fn level_tile(model: model!(LumenModel), level: usize) -> Entity {
 fn level_set(model: model!(LumenModel), set: usize) -> Entity {
     ui! {
         Row (height: 58, gap: 6, align: AlignItems::Center) {
-            Column (frame: (88, 54), gap: 2, justify: JustifyContent::Center) {
+            Column (frame: (93, 54), gap: 2, justify: JustifyContent::Center) {
+                View (frame: (23, 20)) [
+                    Emblem([9, 10, 6][set], 1),
+                ]
                 Text (
                     SETS[set].name,
                     height: 16,
                     font_size: 10,
-                    text_color: ACCENT,
+                    text_color: BACKGROUND,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     SETS[set].rule,
                     height: 14,
                     font_size: 10,
-                    text_color: MUTED,
+                    text_color: SILVER,
                     paragraph: ParagraphStyle::label_start()
                 )
             }
@@ -584,27 +623,27 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
             top: 0,
             frame: (480, 320),
             visible: ${ model.levels_open() },
-            bg_color: Color::rgba(8, 14, 13, 224)
+            bg_color: Color::rgba(8, 25, 67, 172)
         ) [
             TouchAction::None,
         ] {
             Column (
-                left: 20,
-                top: 22,
-                frame: (440, 276),
-                padding: padding(9, 11),
+                left: 13,
+                top: 16,
+                frame: (454, 288),
+                padding: padding(18, 18),
                 gap: 5,
-                bg_color: PANEL,
-                border: (ACCENT, 1),
-                border_radius: 10
-            ) {
-                Row (height: 24, align: AlignItems::Center, gap: 8) {
+                bg_color: CLEAR
+            ) [
+                PanelPage,
+            ] {
+                Row (height: 32, align: AlignItems::Center, gap: 8) {
                     Text (
                         tr!(en : "PUZZLES", zh : "选关"),
                         grow: 1,
-                        height: 20,
-                        font_size: 10,
-                        text_color: ACCENT,
+                        height: 24,
+                        font_size: 16,
+                        text_color: BACKGROUND,
                         paragraph: ParagraphStyle::label_start()
                     )
                     Text (
@@ -617,21 +656,23 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                         id: "lumen_levels_stars",
                         frame: (90, 18),
                         font_size: 10,
-                        text_color: ACCENT,
+                        text_color: BACKGROUND,
                         paragraph: ParagraphStyle::label_end()
                     )
                     Button (
                         "×",
                         id: "lumen_levels_close",
                         size: ButtonSize::Compact,
-                        frame: (28, 24),
+                        frame: (32, 30),
                         font_size: 10,
-                        normal_color: CONTROL,
+                        normal_color: CLEAR,
                         pressed_color: CONTROL_PRESSED,
                         pressed_text_color: BOARD,
                         text_color: TEXT,
                         border_radius: 6
-                    ) on Tap { model.close_levels(); }
+                    ) [
+                        Keycap(3),
+                    ] on Tap { model.close_levels(); }
                 }
                 level_set (model, 0)
                 level_set (model, 1)
@@ -643,7 +684,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                     ),
                     height: 14,
                     font_size: 10,
-                    text_color: MUTED,
+                    text_color: SILVER,
                     paragraph: ParagraphStyle::label_start()
                 )
             }

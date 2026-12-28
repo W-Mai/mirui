@@ -32,6 +32,9 @@ pub(super) fn keyboard(input: event!(Key), model: model!(LumenModel)) -> bool {
         Some(PhysicalKey::KeyZ) => {
             model.undo();
         }
+        Some(PhysicalKey::KeyH) if model.won() => {
+            model.toggle_review();
+        }
         Some(PhysicalKey::KeyH) => {
             model.reveal_hint();
         }
