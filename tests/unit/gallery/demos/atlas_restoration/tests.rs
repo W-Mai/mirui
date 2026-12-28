@@ -471,8 +471,18 @@ fn first_picture_matches_reference_geometry() {
     let geometry = board_geometry(&model);
     assert_eq!(
         (geometry.x, geometry.y, geometry.cell, geometry.size),
-        (100, 66, 44, 220)
+        (65, 56, 46, 230)
     );
+}
+
+#[test]
+fn all_grids_clear_the_chapter_and_tool_column() {
+    for level in 0..36 {
+        let g = super::geometry::board_geometry_for_level(level);
+        assert!(g.x >= g.row_clues && g.y >= g.column_clues);
+        assert!(g.x + g.size < 328 && g.y + g.size < 291);
+        assert!(g.cell >= 20);
+    }
 }
 
 fn text_of(world: &World, id: &'static str) -> alloc::string::String {

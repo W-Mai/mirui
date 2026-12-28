@@ -605,3 +605,25 @@ fn moves_travel_refusals_bump_and_a_clear_pops_its_stars() {
     assert_eq!(stars.earned(), 3);
     assert_eq!(stars.scales(), [Fixed::ONE; 3]);
 }
+
+#[test]
+fn moving_a_piece_and_undoing_mid_step_leave_no_trails() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    let (game, _) = shell::setup_test_app(&mut app, root);
+    app.set_root(root);
+    app.tick();
+    app.render().unwrap();
+    let direction = with_game(&game, |model| model.level().solution(0).unwrap());
+    game.move_direction(direction);
+    for frame in 0..17 {
+        if frame == 4 {
+            game.undo();
+        }
+        app.tick();
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "frame {frame}");
+    }
+}

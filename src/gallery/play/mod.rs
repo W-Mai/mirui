@@ -1,3 +1,4 @@
+pub(crate) mod art;
 #[cfg(feature = "audio")]
 pub(crate) mod audio;
 pub(crate) mod change;

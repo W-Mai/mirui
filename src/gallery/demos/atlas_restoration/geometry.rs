@@ -2,14 +2,15 @@ use crate::gallery::play::expeditions::picture_level;
 use crate::gallery::play::picture::PictureModel;
 
 /// The area that holds the board and its clues.
-const AREA_LEFT: i32 = 8;
-const AREA_TOP: i32 = 32;
-const AREA_WIDTH: i32 = 388;
-const AREA_HEIGHT: i32 = 260;
-/// The height of one stacked column clue, and the width of one row clue.
-pub(super) const CLUE_LINE: i32 = 12;
-const CLUE_WIDTH: i32 = 11;
-const MAX_CELL: i32 = 44;
+const AREA_LEFT: i32 = 6;
+const AREA_TOP: i32 = 4;
+const AREA_WIDTH: i32 = 316;
+const AREA_HEIGHT: i32 = 284;
+/// Larger figures fit the short clues on the introductory grids.
+pub(super) fn clue_line(size: u8) -> i32 {
+    if size <= 6 { 20 } else { 13 }
+}
+const MAX_CELL: i32 = 49;
 
 #[derive(Clone, Copy)]
 pub(super) struct BoardGeometry {
@@ -38,8 +39,9 @@ pub(super) fn board_geometry_for_level(level_index: u8) -> BoardGeometry {
         rows = rows.max(clues_for_level(level_index, true, line, &mut clues));
         columns = columns.max(clues_for_level(level_index, false, line, &mut clues));
     }
-    let row_clues = i32::try_from(rows).unwrap_or(5) * CLUE_WIDTH + 6;
-    let column_clues = i32::try_from(columns).unwrap_or(5) * CLUE_LINE + 4;
+    let pitch = clue_line(size);
+    let row_clues = i32::try_from(rows).unwrap_or(5) * pitch + 12;
+    let column_clues = i32::try_from(columns).unwrap_or(5) * pitch + 10;
     let cells = i32::from(size);
     let cell = MAX_CELL
         .min((AREA_HEIGHT - column_clues) / cells)

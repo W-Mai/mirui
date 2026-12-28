@@ -1,4 +1,4 @@
-use super::geometry::{CLUE_LINE, board_geometry_for_level, clues_for_level};
+use super::geometry::{board_geometry_for_level, clue_line, clues_for_level};
 use super::input::{
     keyboard, surface_drag_end, surface_drag_move, surface_drag_start, surface_tap,
 };
@@ -6,14 +6,15 @@ use super::input::{
 use super::persistence::install_persistence;
 use super::render::surface_render;
 use super::state::{PictureSurface, PictureTrack, direct_picture, next, select_map_level};
-use super::style::{APRICOT, BG, CELL, DONE, GRID, LAVENDER, MINT, MUTED, PANEL, TEXT};
+use super::style::{APRICOT, BG, BLUE, CELL, DONE, GRID, LAVENDER, MUTED, PANEL, TEXT};
 use crate::core::i18n::Phrase;
+use crate::gallery::play::art::Backdrop;
 use crate::gallery::play::expeditions::{
     ChapterLine, ChapterTitle, ExpeditionModal, ExpeditionPanel, ExpeditionUiModel, LevelNumber,
     LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary, ResultStars, START_CHAPTER, chinese,
     install_expedition_motion, picture_level, result_next, result_title,
 };
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::picture::{
     CHAPTER_MECHANICS, CHAPTER_NAMES, PictureMessage, PictureModel, PictureTool,
 };
@@ -149,7 +150,7 @@ fn row_clue_left(level: u8) -> i32 {
 }
 
 fn row_clue_width(level: u8) -> i32 {
-    board_geometry_for_level(level).row_clues - 4
+    board_geometry_for_level(level).row_clues - 13
 }
 
 fn row_clue_top(level: u8, line: u8) -> i32 {
@@ -168,7 +169,7 @@ fn column_clue_top(level: u8) -> i32 {
 }
 
 fn column_clue_height(level: u8) -> i32 {
-    board_geometry_for_level(level).column_clues - 2
+    board_geometry_for_level(level).column_clues - 11
 }
 
 /// The clues and tools give way to an open panel or result, which would
@@ -177,11 +178,8 @@ fn playing(panel: ExpeditionPanel, modal: ExpeditionModal) -> bool {
     panel == ExpeditionPanel::None && modal == ExpeditionModal::None
 }
 
-/// Where the banner sits: the middle of the board, clear of the clues.
-fn banner_origin(level: u8) -> (i32, i32) {
-    let geometry = board_geometry_for_level(level);
-    let half = geometry.size / 2;
-    (geometry.x + half - 80, geometry.y + half - 30)
+fn clue_font(level: u8) -> u16 {
+    if level_size(level) <= 6 { 14 } else { 10 }
 }
 
 /// The clues of a line that already matches them dim.
@@ -283,663 +281,275 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
 #[compose]
 fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Text (
-            text: tr!(en : "ATLAS RESTORATION", zh : "星图修复局"),
-            id: "picture_title",
-            left: 12,
-            top: 7,
-            frame: (108, 14),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
+        Column (left: 338, top: 3, frame: (134, 48), gap: 7) {
+            Row (height: 23, gap: 4, align: AlignItems::Center) {
+                Text (
+                    text: tr!(en : "ATLAS RESTORATION", zh : "星图修复局"),
+                    id: "picture_title",
+                    grow: 1,
+                    height: 23,
+                    font: TITLE_FACE,
+                    font_size: if chinese() { 14 } else { 11 },
+                    text_color: TEXT,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    text: ${ format_args!("A{:02}", model.level_index() + 1) },
+                    capacity: 4,
+                    id: "picture_level",
+                    width: 22,
+                    height: 22,
+                    font: TITLE_FACE,
+                    font_size: 12,
+                    text_color: TEXT,
+                    paragraph: ParagraphStyle::label_end()
+                )
+            }
+            Row (height: 15, align: AlignItems::Center) {
+                Text (
+                    text: ${ chapter_name(model.level_index()) },
+                    capacity: 24,
+                    id: "picture_chapter",
+                    grow: 1,
+                    height: 14,
+                    font_size: 10,
+                    text_color: GRID,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    text: ${
+                        Readout {
+                            size: level_size(model.level_index()),
+                            hints: model.hints(),
+                        }
+                    },
+                    capacity: 32,
+                    id: "picture_progress",
+                    height: 14,
+                    font_size: 10,
+                    text_color: MUTED,
+                    paragraph: ParagraphStyle::label_end()
+                )
+            }
+        }
     };
     ui! {
-        Text (
-            text: ${ format_args!("A{:02}", model.level_index() + 1) },
-            capacity: 4,
-            id: "picture_level",
-            left: 124,
-            top: 7,
-            frame: (28, 14),
-            font_size: 10,
-            text_color: APRICOT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ chapter_name(model.level_index()) },
-            capacity: 24,
-            id: "picture_chapter",
-            left: 154,
-            top: 7,
-            frame: (110, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                Readout {
-                    size: level_size(model.level_index()),
-                    hints: model.hints(),
-                }
-            },
-            capacity: 32,
-            id: "picture_progress",
-            left: 268,
-            top: 7,
-            frame: (138, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Button (
-            "ⓘ",
-            id: "picture_rules_button",
-            left: 414,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: CELL,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open_rules(); }
-    };
-    ui! {
-        Button (
-            "☰",
-            id: "picture_map_button",
-            left: 446,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: CELL,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open(model.level_index()); }
+        Row (left: 262, top: 291, frame: (61, 26), gap: 5) {
+            Button (
+                "ⓘ",
+                id: "picture_rules_button",
+                width: 28,
+                height: 26,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CELL,
+                pressed_color: BLUE,
+                text_color: TEXT,
+                border_radius: 3
+            ) on Tap { expedition.open_rules(); }
+            Button (
+                "☰",
+                id: "picture_map_button",
+                width: 28,
+                height: 26,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CELL,
+                pressed_color: BLUE,
+                text_color: TEXT,
+                border_radius: 3
+            ) on Tap { expedition.open(model.level_index()); }
+        }
     }
 }
 
-#[compose]
-fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) -> Entity {
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 0,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_0",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 0) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 0) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 1,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_1",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 1) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 1) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 2,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_2",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 2) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 2) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 3,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_3",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 3) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 3) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 4,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_4",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 4) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 4) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 5,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_5",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 5) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 5) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 6,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_6",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 6) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 6) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 7,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_7",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 7) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 7) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 8,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_8",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 8) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 8) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: true,
-                    line: 9,
-                }
-            },
-            capacity: 16,
-            id: "pic_row_9",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ row_clue_left(model.level_index()) },
-            top: ${ row_clue_top(model.level_index(), 9) },
-            width: ${ row_clue_width(model.level_index()) },
-            height: ${ cell_size(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 9) },
-            paragraph: ParagraphStyle::label_end()
-        )
-    }
-}
-
-#[compose]
-fn compose_column_clues(
-    model: model!(PictureModel),
-    expedition: model!(ExpeditionUiModel),
-) -> Entity {
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 0,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_0",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 0) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 16) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 1,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_1",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 1) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 17) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 2,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_2",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 2) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 18) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 3,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_3",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 3) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 19) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 4,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_4",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 4) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 20) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 5,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_5",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 5) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 21) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 6,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_6",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 6) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 22) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 7,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_7",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 7) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 23) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 8,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_8",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 8) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 24) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                ClueLabel {
-                    level: model.level_index(),
-                    row: false,
-                    line: 9,
-                }
-            },
-            capacity: 16,
-            id: "pic_col_9",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: ${ column_clue_left(model.level_index(), 9) },
-            top: ${ column_clue_top(model.level_index()) },
-            width: ${ cell_size(model.level_index()) },
-            height: ${ column_clue_height(model.level_index()) },
-            font_size: 10,
-            text_color: ${ clue_color(model.matched_lines(), 25) },
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Center)
-                .with_vertical_align(TextVerticalAlign::End)
-                .with_line_height(CLUE_LINE)
-        )
-    }
-}
+const ROWS: [&str; 10] = [
+    "pic_row_0",
+    "pic_row_1",
+    "pic_row_2",
+    "pic_row_3",
+    "pic_row_4",
+    "pic_row_5",
+    "pic_row_6",
+    "pic_row_7",
+    "pic_row_8",
+    "pic_row_9",
+];
+const COLUMNS: [&str; 10] = [
+    "pic_col_0",
+    "pic_col_1",
+    "pic_col_2",
+    "pic_col_3",
+    "pic_col_4",
+    "pic_col_5",
+    "pic_col_6",
+    "pic_col_7",
+    "pic_col_8",
+    "pic_col_9",
+];
 
 #[compose]
 fn compose_clues(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) -> Entity {
-    ui!(compose_row_clues(model, expedition));
-    ui!(compose_column_clues(model, expedition))
+    ui! {
+        View (
+            left: 0,
+            top: 0,
+            frame: (327, 290),
+            visible: ${ playing(expedition.panel(), model.modal()) }
+        ) [
+            IgnoreHitTest,
+        ] {
+            walk 0u8..10 with line {
+                Text (
+                    text: ${
+                        ClueLabel {
+                            level: model.level_index(),
+                            row: true,
+                            line,
+                        }
+                    },
+                    capacity: 16,
+                    id: ROWS[usize::from(line)],
+                    visible: ${ line < level_size(model.level_index()) },
+                    left: ${ row_clue_left(model.level_index()) },
+                    top: ${ row_clue_top(model.level_index(), line) },
+                    width: ${ row_clue_width(model.level_index()) },
+                    height: ${ cell_size(model.level_index()) },
+                    font: TITLE_FACE,
+                    font_size: ${ clue_font(model.level_index()) },
+                    text_color: ${ clue_color(model.matched_lines(), u32::from(line)) },
+                    paragraph: ParagraphStyle::label_end()
+                )
+                Text (
+                    text: ${
+                        ClueLabel {
+                            level: model.level_index(),
+                            row: false,
+                            line,
+                        }
+                    },
+                    capacity: 16,
+                    id: COLUMNS[usize::from(line)],
+                    visible: ${ line < level_size(model.level_index()) },
+                    left: ${ column_clue_left(model.level_index(), line) },
+                    top: ${ column_clue_top(model.level_index()) },
+                    width: ${ cell_size(model.level_index()) },
+                    height: ${ column_clue_height(model.level_index()) },
+                    font: TITLE_FACE,
+                    font_size: ${ clue_font(model.level_index()) },
+                    text_color: ${ clue_color(model.matched_lines(), u32::from(line) + 16) },
+                    paragraph: ${
+                        ParagraphStyle::default()
+                            .with_align(TextAlign::Center)
+                            .with_vertical_align(TextVerticalAlign::End)
+                            .with_line_height(clue_line(level_size(model.level_index())))
+                    }
+                )
+            }
+        }
+    }
 }
 
 #[compose]
 fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Button (
-            text: tr!(en : "■ Fill", zh : "■ 填色"),
-            id: "picture_fill",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 404,
-            top: 40,
-            frame: (70, 30),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ if model.tool() == PictureTool::Fill { MINT } else { CELL } },
-            pressed_color: MINT,
-            text_color: ${ if model.tool() == PictureTool::Fill { BG } else { TEXT } },
-            border_radius: 7
-        ) on Tap { model.set_tool(PictureTool::Fill); }
-    };
-    ui! {
-        Button (
-            text: tr!(en : "× Mark", zh : "× 标空"),
-            id: "picture_mark",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 404,
-            top: 76,
-            frame: (70, 30),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ if model.tool() == PictureTool::Mark { LAVENDER } else { CELL } },
-            pressed_color: LAVENDER,
-            text_color: ${ if model.tool() == PictureTool::Mark { BG } else { TEXT } },
-            border_radius: 7
-        ) on Tap { model.set_tool(PictureTool::Mark); }
-    };
-    ui! {
-        Button (
-            "↺",
-            id: "picture_undo",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 404,
-            top: 120,
-            frame: (33, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: CELL,
-            pressed_color: LAVENDER,
-            pressed_text_color: BG,
-            text_color: ${ if model.history_len() > 0 { TEXT } else { MUTED } },
-            border_radius: 7
-        ) on Tap { model.undo(); }
-    };
-    ui! {
-        Button (
-            "↻",
-            id: "picture_restart",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 441,
-            top: 120,
-            frame: (33, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: CELL,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { model.restart(); }
-    };
-    ui! {
-        Button (
-            text: tr!(en : "? Hint", zh : "? 提示"),
-            id: "picture_hint",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 404,
-            top: 156,
-            frame: (70, 30),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: CELL,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: APRICOT,
-            border_radius: 7
-        ) on Tap { model.reveal_hint(); }
-    };
-    ui! {
-        Button (
-            text: tr!(en : "Check", zh : "检查"),
-            id: "picture_check",
-            visible: ${ playing(expedition.panel(), model.modal()) },
-            left: 404,
-            top: 192,
-            frame: (70, 30),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: CELL,
-            pressed_color: MINT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { model.check(); }
+        Column (
+            left: 338,
+            top: 147,
+            frame: (134, 167),
+            gap: 9,
+            visible: ${ playing(expedition.panel(), model.modal()) }
+        ) {
+            Button (
+                text: tr!(en : "■ Fill", zh : "■ 填色"),
+                id: "picture_fill",
+                size: ButtonSize::Compact,
+                height: 30,
+                width: 134,
+                font: TITLE_FACE,
+                font_size: 14,
+                normal_color: ${ if model.tool() == PictureTool::Fill { BLUE } else { BG } },
+                pressed_color: BLUE,
+                text_color: TEXT,
+                pressed_text_color: TEXT,
+                border: (GRID, 1),
+                border_radius: 3
+            ) on Tap { model.set_tool(PictureTool::Fill); }
+            Button (
+                text: tr!(en : "× Mark", zh : "× 标空"),
+                id: "picture_mark",
+                size: ButtonSize::Compact,
+                height: 30,
+                width: 134,
+                font: TITLE_FACE,
+                font_size: 14,
+                normal_color: ${ if model.tool() == PictureTool::Mark { BLUE } else { BG } },
+                pressed_color: BLUE,
+                text_color: TEXT,
+                pressed_text_color: TEXT,
+                border: (GRID, 1),
+                border_radius: 3
+            ) on Tap { model.set_tool(PictureTool::Mark); }
+            Row (height: 30, gap: 5) {
+                Button (
+                    text: "↺",
+                    id: "picture_undo",
+                    size: ButtonSize::Compact,
+                    height: 30,
+                    width: 36,
+                    font_size: 20,
+                    normal_color: BG,
+                    pressed_color: BLUE,
+                    text_color: ${ if model.history_len() > 0 { TEXT } else { MUTED } },
+                    pressed_text_color: TEXT,
+                    border: (GRID, 1),
+                    border_radius: 3
+                ) on Tap { model.undo(); }
+                Button (
+                    text: "↻",
+                    id: "picture_restart",
+                    size: ButtonSize::Compact,
+                    height: 30,
+                    width: 36,
+                    font_size: 20,
+                    normal_color: BG,
+                    pressed_color: BLUE,
+                    text_color: TEXT,
+                    pressed_text_color: TEXT,
+                    border: (GRID, 1),
+                    border_radius: 3
+                ) on Tap { model.restart(); }
+                Button (
+                    text: tr!(en : "? Hint", zh : "? 提示"),
+                    id: "picture_hint",
+                    size: ButtonSize::Compact,
+                    height: 30,
+                    grow: 1,
+                    font_size: 10,
+                    normal_color: BG,
+                    pressed_color: BLUE,
+                    text_color: TEXT,
+                    pressed_text_color: TEXT,
+                    border: (GRID, 1),
+                    border_radius: 3
+                ) on Tap { model.reveal_hint(); }
+            }
+            Button (
+                text: tr!(en : "Check", zh : "检查"),
+                id: "picture_check",
+                size: ButtonSize::Compact,
+                height: 35,
+                width: 134,
+                font: TITLE_FACE,
+                font_size: 14,
+                normal_color: TEXT,
+                pressed_color: BLUE,
+                text_color: BG,
+                pressed_text_color: TEXT,
+                border: (GRID, 1),
+                border_radius: 3
+            ) on Tap { model.check(); }
+        }
     };
     ui! {
         Text (
@@ -951,12 +561,12 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             },
             capacity: 64,
             id: "picture_status",
-            left: 10,
-            top: 296,
-            frame: (462, 18),
+            left: 6,
+            top: 291,
+            frame: (251, 26),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
+            paragraph: ParagraphStyle::default().with_vertical_align(TextVerticalAlign::Center)
         )
     }
 }
@@ -964,21 +574,15 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
 #[compose]
 fn compose_banner(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Column (
+        Row (
             id: "picture_banner",
-            visible: ${
-                expedition.banner() && expedition.panel() == ExpeditionPanel::None
-                    && model.modal() == ExpeditionModal::None
-            },
-            left: ${ banner_origin(model.level_index()).0 },
-            top: ${ banner_origin(model.level_index()).1 },
-            frame: (160, 60),
-            padding: 8,
-            gap: 2,
+            visible: ${ expedition.banner() && playing(expedition.panel(), model.modal()) },
+            left: 6,
+            top: 291,
+            frame: (251, 27),
+            gap: 6,
             align: AlignItems::Center,
-            bg_color: PANEL,
-            border: (APRICOT, 1),
-            border_radius: 9
+            bg_color: BG
         ) [
             IgnoreHitTest,
         ] {
@@ -991,17 +595,16 @@ fn compose_banner(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
                 },
                 capacity: 16,
                 id: "picture_banner_title",
-                height: 26,
-                font_size: 20,
-                text_color: APRICOT,
+                font: TITLE_FACE,
+                font_size: 14,
+                text_color: TEXT,
                 paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ chapter_name(model.level_index()) },
                 capacity: 24,
-                height: 14,
                 font_size: 10,
-                text_color: TEXT,
+                text_color: GRID,
                 paragraph: ParagraphStyle::label()
             )
         }
@@ -1664,6 +1267,7 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/charts.mirx")));
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let model = app.add_model(PictureModel::default()).finish();

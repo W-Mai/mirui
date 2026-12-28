@@ -22,6 +22,17 @@ impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
         Self { paint, transform }
     }
 
+    // Include the rounding fringe of a transformed blit.
+    pub(crate) fn visible(&self, area: Rect) -> bool {
+        self.paint.quad().is_some()
+            || self
+                .transform
+                .apply_rect_bbox(area)
+                .inflate(Fixed::ONE)
+                .intersect(&self.paint.clip())
+                .is_some()
+    }
+
     pub(crate) fn sprite(&mut self, texture: &Texture<'_>, src: Rect, dst: Rect, opacity: u8) {
         self.paint.blit_with(
             texture,

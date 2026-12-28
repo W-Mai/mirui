@@ -5,8 +5,6 @@ use crate::prelude::{Fixed, Point, Rect};
 
 /// The logical size the surface is drawn at.
 pub(super) const SURFACE: (i32, i32) = (480, 320);
-/// Height of the header bar.
-pub(super) const HEADER: i32 = 28;
 /// Distance between neighbouring cells, and the drawn cell inside it.
 const PITCH: i32 = 34;
 const CELL: i32 = 31;
@@ -25,11 +23,6 @@ pub(super) const fn panel_box() -> (i32, i32, i32, i32) {
         PITCH * (COLUMNS - 1) + CELL + PANEL_PAD * 2,
         PITCH * (ROWS - 1) + CELL + PANEL_PAD * 2,
     )
-}
-
-pub(super) fn panel() -> Rect {
-    let (left, top, width, height) = panel_box();
-    Rect::new(left, top, width, height)
 }
 
 /// The drawn square of `cell`.

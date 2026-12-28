@@ -40,6 +40,10 @@ impl Plugin for PlayFontPlugin {
     }
 }
 
+// Noto Sans SC, a single weighted strike shared by the title plates.
+// The default face keeps the compact game labels on their pixel grid.
+pub(crate) const TITLE_FACE: FontToken = FontToken::custom("play-title");
+
 /// Registers the pixel game face for every semantic font role used by the
 /// gallery games.
 ///
@@ -59,6 +63,16 @@ impl Plugin for GameFontPlugin {
         .expect("MIRUI Pixel font must decode")
         .with_pixel_grid(GRID);
         register_every_role(app, font);
+        if let Some(fonts) = app.world.resource::<FontManager>() {
+            let title = Font::from_mirx_with(
+                "Play Title",
+                14,
+                include_bytes!("../demos/assets/play/titles.mirx"),
+                &mirx::reader::PayloadLimits::HOST,
+            )
+            .expect("Play titles must decode");
+            fonts.add_static(TITLE_FACE, title);
+        }
     }
 }
 

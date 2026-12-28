@@ -38,6 +38,45 @@ pub(crate) struct BoardMotion {
     pub(crate) bump: Fixed,
 }
 
+/// Last sampled pose for the board. Submitting damage here keeps the
+/// animated component out of the full-board view's query dependencies.
+#[derive(Default)]
+pub(crate) struct BoardFrame<T> {
+    pub(crate) shown: Option<(T, BoardMotion)>,
+}
+
+impl<T: Copy + Eq> BoardFrame<T> {
+    pub(crate) fn update<const N: usize>(
+        &mut self,
+        row: (T, BoardMotion),
+        bounds: impl Fn(T, BoardMotion) -> [Rect; N],
+        local: Rect,
+        node: Entity,
+        commands: &mut DeferredCommands<'_>,
+    ) {
+        if self.shown == Some(row) {
+            return;
+        }
+        let Some((track, previous)) = self.shown.replace(row) else {
+            // The first paint and changes to the level are already full renders.
+            return;
+        };
+        let before = bounds(track, previous);
+        let after = bounds(row.0, row.1);
+        let fit = fit_logical_canvas(
+            Rect::new(0, 0, local.w, local.h),
+            Transform::IDENTITY,
+            480,
+            320,
+        );
+        for (a, b) in before.into_iter().zip(after) {
+            // A piece can change its appearance as it comes to rest even
+            // when the previous pose rounded to the same pixel.
+            commands.invalidate_local_rect(node, fit.apply_rect_bbox(a.union(&b)));
+        }
+    }
+}
+
 impl Default for BoardMotion {
     fn default() -> Self {
         Self {

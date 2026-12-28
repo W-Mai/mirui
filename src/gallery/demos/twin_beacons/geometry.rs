@@ -5,15 +5,13 @@ use crate::prelude::{Fixed, Point, Rect};
 
 /// The logical size the surface is drawn at.
 pub(super) const SURFACE: (i32, i32) = (480, 320);
-/// Height of the header bar.
-pub(super) const HEADER: i32 = 28;
 /// Distance between neighbouring cells, and the drawn cell inside it.
-pub(super) const PITCH: i32 = 36;
-pub(super) const CELL: i32 = 33;
+pub(super) const PITCH: i32 = 30;
+pub(super) const CELL: i32 = 30;
 /// Top-left corner of each station's 6 x 6 grid.
-const GRID: [(i32, i32); 2] = [(14, 51), (253, 51)];
+const GRID: [(i32, i32); 2] = [(48, 62), (252, 62)];
 /// Margin of the panel drawn around each grid.
-const PANEL_PAD: i32 = 5;
+const PANEL_PAD: i32 = 4;
 /// Width and height of a grid: six cells, five gaps.
 const GRID_SIZE: i32 = PITCH * 5 + CELL;
 

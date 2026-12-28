@@ -6,7 +6,9 @@ mod motion;
 mod swipe;
 mod words;
 
-pub(crate) use motion::{BoardMotion, ResultStars, install_expedition_motion, start_result_stars};
+pub(crate) use motion::{
+    BoardFrame, BoardMotion, ResultStars, install_expedition_motion, start_result_stars,
+};
 pub(crate) use swipe::{SwipeStart, swipe_cancel, swipe_start};
 pub(crate) use words::{
     ChapterLine, ChapterTitle, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary,

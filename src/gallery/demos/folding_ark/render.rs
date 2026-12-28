@@ -1,13 +1,12 @@
-use super::geometry::{HEADER, SURFACE, cell_center, cell_rect, hull_rect, panel};
+use super::geometry::{SURFACE, cell_center, cell_rect, hull_rect};
 use super::state::{FoldSurface, FoldTrack};
-use super::style::{APRICOT, BG, BLUE, FLOOR, GRID, LAVENDER, MINT, PANEL};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::expeditions::{BoardMotion, FoldCell};
+use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
+use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, FoldCell};
 use crate::gallery::play::fold::{FoldModel, HullPose};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
-
-const EDGE: Color = Color::rgb(42, 68, 81);
+use crate::ui::ComputedRect;
 
 /// Where the hull is drawn this frame: rolling over from the cells the
 /// track recorded, pushed toward a refused roll. Also whether it is at
@@ -22,115 +21,142 @@ fn hull_area(model: &FoldModel, shown: Option<(FoldTrack, BoardMotion)>) -> (Rec
     if (track.board.cells, track.board.len) != (cells, len) {
         return (rest, true);
     }
-    let from = hull_rect(track.from.0, track.from.1);
-    let corner = motion.along(Point::new(from.x, from.y), Point::new(rest.x, rest.y));
-    let size = motion.along(Point::new(from.w, from.h), Point::new(rest.w, rest.h));
-    let corner = motion.bumped(corner, track.board.bump);
-    let area = Rect {
-        x: corner.x,
-        y: corner.y,
-        w: size.x,
-        h: size.y,
-    };
     (
-        area,
+        travel(track, motion, rest),
         motion.travel == Fixed::ONE && motion.bump == Fixed::ZERO,
     )
 }
 
-fn inset(area: Rect, by: i32) -> Rect {
-    let by = Fixed::from_int(by);
-    Rect {
-        x: area.x + by,
-        y: area.y + by,
-        w: area.w - by - by,
-        h: area.h - by - by,
-    }
+fn travel(track: FoldTrack, motion: BoardMotion, rest: Rect) -> Rect {
+    let from = hull_rect(track.from.0, track.from.1);
+    let corner = motion.along(Point::new(from.x, from.y), Point::new(rest.x, rest.y));
+    let size = motion.along(Point::new(from.w, from.h), Point::new(rest.w, rest.h));
+    let corner = motion.bumped(corner, track.board.bump);
+    Rect::new(corner.x, corner.y, size.x, size.y)
 }
 
-fn paint_hull(painter: &mut PlayPainter<'_, '_>, model: &FoldModel, area: Rect, at_rest: bool) {
-    painter.fill(inset(area, 2), MINT, Fixed::from_int(6));
-    if !at_rest {
+fn moving_bounds(track: FoldTrack, motion: BoardMotion) -> [Rect; 1] {
+    let rest = hull_rect(track.board.cells, track.board.len);
+    [inset(travel(track, motion, rest), -7)]
+}
+
+fn paint_hull(
+    painter: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    model: &FoldModel,
+    area: Rect,
+    at_rest: bool,
+) {
+    let mut shadow = inset(area, -1);
+    shadow.y += Fixed::from_int(3);
+    painter.fill(shadow, Color::rgba(5, 13, 38, 96), Fixed::from_int(5));
+    let mut hull = inset(area, -1);
+    hull.y -= Fixed::from_int(2);
+    if at_rest && model.pose() == HullPose::Upright {
+        hull.y -= Fixed::from_int(3);
+        hull.h += Fixed::from_int(3);
+        tiles.draw(painter, 7, hull);
         return;
     }
-    if model.pose() == HullPose::Upright {
-        painter.border(inset(area, 9), BG, Fixed::from_int(2), Fixed::from_int(3));
-        return;
-    }
-    // A lying hull shows the seam between its two halves.
-    let (half, edge) = (Fixed::from_int(2), Fixed::from_int(8));
-    let (from, to) = if area.w > area.h {
-        let x = area.x + area.w / half;
-        (
-            Point::new(x, area.y + edge),
-            Point::new(x, area.y + area.h - edge),
-        )
+    if at_rest {
+        let mut half = hull;
+        if hull.w > hull.h {
+            half.w = hull.w / 2;
+            tiles.draw(painter, 6, half);
+            half.x += half.w;
+        } else {
+            half.h = hull.h / 2;
+            tiles.draw(painter, 6, half);
+            half.y += half.h;
+        }
+        tiles.draw(painter, 6, half);
     } else {
-        let y = area.y + area.h / half;
-        (
-            Point::new(area.x + edge, y),
-            Point::new(area.x + area.w - edge, y),
-        )
-    };
-    painter.line(from, to, BG, Fixed::from_int(2));
+        tiles.draw(painter, 6, hull);
+    }
+    let anchor = Point::new(hull.x + hull.w / 2, hull.y + hull.h / 2 - Fixed::ONE);
+    tiles.draw(painter, 8, centered(anchor, 20, 22));
 }
 
-fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &FoldModel, hull: (Rect, bool)) {
+fn paint_map(
+    painter: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    model: &FoldModel,
+    hull: (Rect, bool),
+) {
     let level = model.level();
-    let area = panel();
-    painter.fill(area, PANEL, Fixed::from_int(9));
-    painter.border(area, EDGE, Fixed::ONE, Fixed::from_int(9));
     for cell in 0..70_u8 {
-        let kind = level.cell(cell);
-        if kind == FoldCell::Void {
-            continue;
-        }
         let rect = cell_rect(cell);
-        let fill = match kind {
-            FoldCell::Solid => FLOOR,
-            FoldCell::Fragile => Color::rgb(62, 55, 76),
-            FoldCell::Bridge if model.bridge_on() => BLUE,
-            FoldCell::Bridge => Color::rgb(20, 35, 47),
-            FoldCell::Switch => Color::rgb(45, 81, 74),
-            FoldCell::Void => BG,
+        let tile = match level.cell(cell) {
+            FoldCell::Void => continue,
+            FoldCell::Bridge if !model.bridge_on() => {
+                tiles.overlay(painter, 11, rect, 60);
+                painter.border(
+                    rect,
+                    Color::rgb(117, 176, 224),
+                    Fixed::ONE,
+                    Fixed::from_int(2),
+                );
+                continue;
+            }
+            _ if level.goal() == cell => 4,
+            FoldCell::Solid => match (cell / 20 + cell % 10 / 2) % 5 {
+                1 => 1,
+                3 => 2,
+                _ => 0,
+            },
+            FoldCell::Fragile => 3,
+            FoldCell::Bridge => 11,
+            FoldCell::Switch => 5,
         };
-        painter.fill(rect, fill, Fixed::from_int(5));
-        painter.border(rect, GRID, Fixed::ONE, Fixed::from_int(5));
-        if level.goal() == cell {
-            painter.border(inset(rect, 7), MINT, Fixed::from_int(2), Fixed::from_int(4));
+        let mut face = inset(rect, -1);
+        face.w += Fixed::ONE;
+        face.h += Fixed::ONE;
+        if cell >= 60 || level.cell(cell + 10) == FoldCell::Void {
+            // Show the thickness of the island only along an exposed edge.
+            let mut side = face;
+            side.y += Fixed::from_int(5);
+            painter.fill(side, Color::rgb(151, 113, 72), Fixed::from_int(3));
         }
+        tiles.draw(painter, tile, face);
         for seal in 0..usize::from(level.seal_count()) {
             if level.seal(seal) == Some(cell) && model.seal_bits() & (1 << seal) == 0 {
-                painter.disc(cell_center(cell), Fixed::from_int(6), APRICOT);
+                tiles.draw(painter, 9, centered(cell_center(cell), 24, 24));
             }
         }
-        if kind == FoldCell::Switch {
-            painter.disc(cell_center(cell), Fixed::from_int(5), LAVENDER);
-        }
     }
-    paint_hull(painter, model, hull.0, hull.1);
+    paint_hull(painter, tiles, model, hull.0, hull.1);
+}
+
+#[system(order = PreRender)]
+pub(super) fn sample_motion(
+    boards: query!(Entity, ComputedRect, FoldTrack, BoardMotion),
+    frame: res!(mut BoardFrame<FoldTrack>),
+    commands: commands!(),
+) {
+    for (node, rect, track, motion) in boards {
+        frame.update(
+            (*track, *motion),
+            moving_bounds,
+            rect.0,
+            node,
+            &mut commands,
+        );
+    }
 }
 
 #[crate::view(component = FoldSurface, name = "FoldSurface", priority = 60)]
 pub(super) fn surface_render(
     game: model!(component.game, watch(visual_revision)),
-    entity: entity!(),
-    maps: query!(FoldTrack, BoardMotion),
+    frame: res!(BoardFrame<FoldTrack>),
+    backdrop: res!(Backdrop),
+    tiles: res!(Tiles),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
-    let shown = maps.get(entity).map(|(track, motion)| (*track, *motion));
+    let shown = frame.shown;
     let (width, height) = SURFACE;
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), width, height);
     let mut painter = PlayPainter::new(paint, transform);
-    painter.fill(Rect::new(0, 0, width, height), BG, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, width, HEADER), PANEL, Fixed::ZERO);
-    painter.line(
-        Point::new(0, HEADER),
-        Point::new(width, HEADER),
-        GRID,
-        Fixed::ONE,
-    );
-    let hull = hull_area(game, shown);
-    paint_map(&mut painter, game, hull);
+    backdrop.draw(&mut painter, Rect::new(0, 0, width, height));
+    paint_map(&mut painter, &tiles, game, hull_area(game, shown));
 }

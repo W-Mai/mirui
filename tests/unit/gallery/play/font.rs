@@ -276,3 +276,18 @@ fn play_font_draws_every_size_from_a_whole_strike() {
         );
     }
 }
+
+#[test]
+fn game_title_strike_is_installed_and_covers_its_labels() {
+    let mut app = App::headless(32, 32);
+    app.add_plugin(GameFontPlugin);
+    let fonts = app.world.resource::<FontManager>().unwrap();
+    let face = fonts.resolve(TITLE_FACE.cache_key());
+    assert_eq!(face.family, "Play Title");
+    for c in include_str!("../../../../src/gallery/demos/assets/play/titles.txt")
+        .trim_end()
+        .chars()
+    {
+        assert!(face.map_char(c).is_some(), "missing {c}");
+    }
+}

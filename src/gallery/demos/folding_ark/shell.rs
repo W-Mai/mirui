@@ -2,22 +2,23 @@ use super::geometry::panel_box;
 use super::input::{keyboard, map_tap, swipe_end};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::surface_render;
+use super::render::{sample_motion, surface_render};
 use super::state::{
     FoldHintService, FoldSurface, FoldTrack, MapTarget, direct_fold, next, select_map_level,
 };
 use super::style::{APRICOT, BG, FLOOR, GRID, LAVENDER, MINT, MUTED, PANEL, TEXT};
 use crate::core::i18n::Phrase;
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
 use crate::gallery::play::expeditions::{
-    BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal, ExpeditionPanel,
-    ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary,
-    ResultStars, START_CHAPTER, StepLine, SwipeStart, chinese, fold_level,
+    BoardFrame, BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal,
+    ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE,
+    MapSummary, ResultStars, START_CHAPTER, StepLine, SwipeStart, chinese, fold_level,
     install_expedition_motion, result_next, result_title, swipe_cancel, swipe_start,
 };
 use crate::gallery::play::fold::{
     CHAPTER_MECHANICS, CHAPTER_NAMES, CHAPTER_TIPS, FoldMessage, FoldModel,
 };
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
@@ -28,6 +29,8 @@ use core::fmt;
 const LEVEL: Phrase = tr!(en: "LEVEL", zh: "关");
 const CLEARED: Phrase = tr!(en: "ARK DOCKED", zh: "方舟已归港");
 const NEXT: Phrase = tr!(en: "Next →", zh: "下一海域 →");
+const INK: Color = Color::rgb(12, 36, 55);
+const INK_RED: Color = Color::rgb(153, 33, 27);
 const OVERLAY: Color = Color::rgba(5, 12, 20, 244);
 const DARK: Color = Color::rgb(9, 17, 28);
 
@@ -118,8 +121,8 @@ impl fmt::Display for ResultStats {
 /// The pad key a hint points to lights up.
 fn pad_color(message: FoldMessage, direction: Direction4) -> Color {
     match message {
-        FoldMessage::Hint(hinted, _) if hinted == direction => APRICOT,
-        _ => FLOOR,
+        FoldMessage::Hint(hinted, _) if hinted == direction => INK_RED,
+        _ => INK,
     }
 }
 
@@ -213,93 +216,84 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
 #[compose]
 fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Text (
-            text: tr!(en : "FOLDING ARK", zh : "折叠方舟"),
-            id: "fold_title",
-            left: 12,
-            top: 7,
-            frame: (80, 14),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ format_args!("F{:02}", game.level_index() + 1) },
-            capacity: 4,
-            id: "fold_level",
-            left: 94,
-            top: 7,
-            frame: (28, 14),
-            font_size: 10,
-            text_color: LAVENDER,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ chapter_name(game.level_index()) },
-            capacity: 24,
-            id: "fold_chapter",
-            left: 124,
-            top: 7,
-            frame: (100, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                StepLine {
-                    steps: game.steps(),
-                    par: level_par(game.level_index()),
-                    hints: game.hints(),
-                }
-            },
-            capacity: 48,
-            id: "fold_steps",
-            left: 226,
-            top: 7,
-            frame: (180, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Button (
-            "ⓘ",
-            id: "fold_rules_button",
-            left: 414,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open_rules(); }
-    };
-    ui! {
-        Button (
-            "☰",
-            id: "fold_map_button",
-            left: 446,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open(game.level_index()); }
+        Row (left: 6, top: 3, frame: (468, 28), gap: 4, align: AlignItems::Center) {
+            Row (height: 28, padding: 6, gap: 4, align: AlignItems::Center) [
+                Keycap(10),
+            ] {
+                Text (
+                    text: tr!(en : "FOLDING ARK", zh : "折叠方舟"),
+                    id: "fold_title",
+                    font: TITLE_FACE,
+                    font_size: 14,
+                    text_color: BG,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    text: ${ format_args!("F{:02}", game.level_index() + 1) },
+                    capacity: 4,
+                    id: "fold_level",
+                    width: 23,
+                    font_size: 10,
+                    text_color: INK_RED,
+                    paragraph: ParagraphStyle::label()
+                )
+                Text (
+                    text: ${ chapter_name(game.level_index()) },
+                    capacity: 24,
+                    id: "fold_chapter",
+                    font_size: 10,
+                    text_color: BG,
+                    paragraph: ParagraphStyle::label_start()
+                )
+            }
+            View (grow: 1)
+            Text (
+                text: ${
+                    StepLine {
+                        steps: game.steps(),
+                        par: level_par(game.level_index()),
+                        hints: game.hints(),
+                    }
+                },
+                capacity: 48,
+                id: "fold_steps",
+                height: 27,
+                padding: 6,
+                font_size: 10,
+                text_color: BG,
+                paragraph: ParagraphStyle::label()
+            ) [
+                Keycap(10),
+            ]
+            Button (
+                "ⓘ",
+                id: "fold_rules_button",
+                width: 32,
+                height: 28,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { expedition.open_rules(); }
+            Button (
+                "☰",
+                id: "fold_map_button",
+                width: 32,
+                height: 28,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { expedition.open(game.level_index()); }
+        }
     };
     ui! {
         Text (
@@ -314,129 +308,127 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             visible: ${ level_seals(game.level_index()) != 0 },
             left: 4,
             top: 40,
-            frame: (60, 14),
+            frame: (60, 23),
             font_size: 10,
-            text_color: APRICOT,
+            text_color: BG,
             paragraph: ParagraphStyle::label()
-        )
+        ) [
+            Keycap(10),
+        ]
     }
 }
 
 #[compose]
-fn pad_key(game: model!(FoldModel), direction: Direction4, left: i32) -> Entity {
+fn pad_key(game: model!(FoldModel), direction: Direction4) -> Entity {
     ui! {
         Button (
             text: direction.arrow(),
-            left: left,
-            top: 279,
-            frame: (32, 30),
+            width: 36,
+            height: 35,
             size: ButtonSize::Compact,
             font_size: 20,
-            normal_color: ${ pad_color(game.message(), direction) },
-            pressed_color: MINT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { game.move_direction(direction); }
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ pad_color(game.message(), direction) },
+            pressed_text_color: INK_RED
+        ) [
+            Keycap(10),
+        ] on Tap { game.move_direction(direction); }
     }
 }
 
 #[compose]
 fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
     ui! {
-        Button (
-            "↺",
-            id: "fold_undo",
-            left: 10,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: LAVENDER,
-            pressed_text_color: BG,
-            text_color: ${ if game.steps() > 0 { TEXT } else { MUTED } },
-            border_radius: 7
-        ) on Tap { game.undo(); }
-    };
-    ui! {
-        Button (
-            "↻",
-            id: "fold_restart",
-            left: 48,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { game.restart(); }
-    };
-    ui! {
-        Button (
-            "?",
-            id: "fold_hint",
-            left: 86,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: BG,
-            text_color: APRICOT,
-            border_radius: 7
-        ) on Tap { hints.request(&game); }
-    };
-    ui! {
-        Text (
-            text: ${
-                StatusText {
-                    message: game.message(),
-                    refused: game.board().bump,
-                }
-            },
-            capacity: 64,
-            id: "fold_status",
-            left: 128,
-            top: 276,
-            frame: (196, 36),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Start)
-                .with_vertical_align(TextVerticalAlign::Center)
-        )
-    };
-    ui!(pad_key(game, Direction4::Left, 330));
-    ui!(pad_key(game, Direction4::Up, 366));
-    ui!(pad_key(game, Direction4::Down, 402));
-    ui!(pad_key(game, Direction4::Right, 438))
+        Row (left: 6, top: 278, frame: (468, 36), gap: 5, align: AlignItems::Center) {
+            Button (
+                "↺",
+                id: "fold_undo",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ if game.steps() > 0 { INK } else { Color::rgb(80, 104, 112) } },
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { game.undo(); }
+            Button (
+                "↻",
+                id: "fold_restart",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { game.restart(); }
+            Button (
+                "?",
+                id: "fold_hint",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { hints.request(&game); }
+            Text (
+                text: ${
+                    StatusText {
+                        message: game.message(),
+                        refused: game.board().bump,
+                    }
+                },
+                capacity: 64,
+                id: "fold_status",
+                grow: 1,
+                height: 35,
+                padding: 5,
+                font_size: 10,
+                text_color: BG,
+                paragraph: ParagraphStyle::default()
+                    .with_align(TextAlign::Center)
+                    .with_vertical_align(TextVerticalAlign::Center)
+            ) [
+                Keycap(10),
+            ]
+            pad_key (game, Direction4::Left)
+            pad_key (game, Direction4::Up)
+            pad_key (game, Direction4::Down)
+            pad_key (game, Direction4::Right)
+        }
+    }
 }
 
 #[compose]
 fn compose_banner(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Column (
+        Row (
             id: "fold_banner",
             visible: ${
                 expedition.banner() && expedition.panel() == ExpeditionPanel::None
                     && game.modal() == ExpeditionModal::None
             },
-            left: 140,
-            top: 118,
-            frame: (200, 60),
-            padding: 8,
-            gap: 2,
+            left: 129,
+            top: 278,
+            frame: (179, 36),
+            gap: 6,
             align: AlignItems::Center,
-            bg_color: PANEL,
-            border: (LAVENDER, 1),
-            border_radius: 9
+            justify: JustifyContent::Center
         ) [
             IgnoreHitTest,
+            Keycap(10),
         ] {
             Text (
                 text: ${
@@ -447,17 +439,15 @@ fn compose_banner(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
                 },
                 capacity: 16,
                 id: "fold_banner_title",
-                height: 26,
-                font_size: 20,
-                text_color: LAVENDER,
+                font_size: 10,
+                text_color: INK_RED,
                 paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ chapter_name(game.level_index()) },
                 capacity: 24,
-                height: 14,
                 font_size: 10,
-                text_color: TEXT,
+                text_color: BG,
                 paragraph: ParagraphStyle::label()
             )
         }
@@ -1111,7 +1101,11 @@ where
     ),
 {
     app.add_plugin(GameFontPlugin);
-    app.with_widget(surface_render::view());
+    app.add_resource(BoardFrame::<FoldTrack>::default());
+    app.add_system(sample_motion::system());
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/waves.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/ark.mirx"), 34));
+    app.with_widgets([surface_render::view(), cap_render::view()]);
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let game = app.add_model(FoldModel::default()).finish();

@@ -1,0 +1,111 @@
+//! A scene and its movable parts are separate indexed images. Each game
+//! mounts its own sheets, so a standalone build links only its own pixels.
+use super::paint::PlayPainter;
+use crate::prelude::*;
+use crate::render::NineSlice;
+use crate::render::texture::Texture;
+use crate::ui::theme::WidgetState;
+use crate::ui::view::PaintCtx;
+
+pub(crate) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
+
+pub(crate) fn centered(at: Point, w: i32, h: i32) -> Rect {
+    Rect::new(
+        at.x - Fixed::from_ratio(w, 2),
+        at.y - Fixed::from_ratio(h, 2),
+        w,
+        h,
+    )
+}
+
+pub(crate) fn inset(area: Rect, by: i32) -> Rect {
+    let by = Fixed::from_int(by);
+    Rect::new(area.x + by, area.y + by, area.w - by * 2, area.h - by * 2)
+}
+
+/// A flat MIRX texture borrows both the index plane and the palette.
+pub(crate) struct Backdrop(Texture<'static>);
+
+impl Backdrop {
+    pub(crate) fn open(file: &'static [u8]) -> Self {
+        Self(Texture::from_mirx(file).expect("bundled play background"))
+    }
+
+    pub(crate) fn region(&self, painter: &mut PlayPainter<'_, '_>, src: Rect, dst: Rect) {
+        painter.sprite(&self.0, src, dst, 255);
+    }
+
+    pub(crate) fn draw(&self, painter: &mut PlayPainter<'_, '_>, area: Rect) {
+        let source = Rect::new(0, 0, i32::from(self.0.width), i32::from(self.0.height));
+        self.region(painter, source, area);
+    }
+}
+
+/// Sprites are laid out in equal cells, in reading order.
+pub(crate) struct Tiles {
+    image: Texture<'static>,
+    side: i32,
+    columns: i32,
+}
+
+impl Tiles {
+    pub(crate) fn open(file: &'static [u8], side: i32) -> Self {
+        let image = Texture::from_mirx(file).expect("bundled play sprites");
+        let columns = i32::from(image.width) / side;
+        Self {
+            image,
+            side,
+            columns,
+        }
+    }
+
+    fn source(&self, slot: u8) -> Rect {
+        let i = i32::from(slot);
+        let x = i % self.columns * self.side;
+        let y = i / self.columns * self.side;
+        debug_assert!(y + self.side <= i32::from(self.image.height));
+        Rect::new(x, y, self.side, self.side)
+    }
+
+    pub(crate) fn draw(&self, p: &mut PlayPainter<'_, '_>, slot: u8, area: Rect) {
+        self.overlay(p, slot, area, 255);
+    }
+
+    pub(crate) fn overlay(&self, p: &mut PlayPainter<'_, '_>, slot: u8, area: Rect, opacity: u8) {
+        if opacity != 0 && p.visible(area) {
+            p.sprite(&self.image, self.source(slot), area, opacity);
+        }
+    }
+
+    fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
+        let edge = self.side / 4;
+        paint.blit_nine_slice(
+            &self.image,
+            Some(self.source(slot)),
+            area,
+            NineSlice::hv_px(edge, edge),
+            opacity,
+        );
+    }
+}
+
+/// Decorate an existing widget. Its label, keyboard focus, pressed state
+/// and the full touch target stay with the widget.
+#[component]
+pub(crate) struct Keycap(pub(crate) u8);
+
+#[view(component = Keycap, name = "PlayKeycap", priority = 61)]
+pub(crate) fn cap_render(component: component!(), tiles: res!(Tiles), paint: paint!()) {
+    let mut area = paint.rect();
+    let pressed = paint.state() == WidgetState::Pressed;
+    if pressed {
+        let travel = Fixed::from_int(2);
+        area.y += travel;
+        area.h -= travel;
+    }
+    tiles.cap(paint, component.0, area, if pressed { 196 } else { 255 });
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/gallery/play/art.rs"]
+mod tests;

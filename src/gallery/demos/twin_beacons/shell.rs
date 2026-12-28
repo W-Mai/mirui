@@ -2,19 +2,20 @@ use super::geometry::target_box;
 use super::input::{board_tap, keyboard, swipe_end};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::surface_render;
+use super::render::{sample_motion, surface_render};
 use super::state::{
     StationTarget, TwinHintService, TwinSurface, TwinTrack, direct_twin, next, select_map_level,
 };
 use super::style::{APRICOT, BG, FLOOR, GRID, LAVENDER, MINT, MUTED, PANEL, TEXT, WALL};
 use crate::core::i18n::Phrase;
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
 use crate::gallery::play::expeditions::{
-    BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal, ExpeditionPanel,
-    ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary,
-    ResultStars, START_CHAPTER, StepLine, SwipeStart, chinese, install_expedition_motion,
-    result_next, result_title, swipe_cancel, swipe_start, twin_level,
+    BoardFrame, BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal,
+    ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE,
+    MapSummary, ResultStars, START_CHAPTER, StepLine, SwipeStart, chinese,
+    install_expedition_motion, result_next, result_title, swipe_cancel, swipe_start, twin_level,
 };
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::twin::{
     CHAPTER_MECHANICS, CHAPTER_NAMES, CHAPTER_TIPS, TwinMessage, TwinModel, mapped,
 };
@@ -28,6 +29,8 @@ use core::fmt;
 const STATION: Phrase = tr!(en: "STATION", zh: "站");
 const CLEARED: Phrase = tr!(en: "STATION CLEAR", zh: "本站完成");
 const NEXT: Phrase = tr!(en: "Next →", zh: "下一站 →");
+const INK: Color = Color::rgb(12, 36, 55);
+const INK_RED: Color = Color::rgb(153, 33, 27);
 const OVERLAY: Color = Color::rgba(5, 12, 20, 244);
 
 fn level_par(level: u8) -> u8 {
@@ -109,8 +112,8 @@ impl fmt::Display for ResultStats {
 /// The pad key a hint points to lights up.
 fn pad_color(message: TwinMessage, direction: Direction4) -> Color {
     match message {
-        TwinMessage::Hint(hinted, _) if hinted == direction => APRICOT,
-        _ => FLOOR,
+        TwinMessage::Hint(hinted, _) if hinted == direction => INK_RED,
+        _ => INK,
     }
 }
 
@@ -204,235 +207,224 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
 #[compose]
 fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Text (
-            text: tr!(en : "TWIN BEACONS", zh : "双子信标"),
-            id: "twin_title",
-            left: 12,
-            top: 7,
-            frame: (84, 14),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ format_args!("T{:02}", game.level_index() + 1) },
-            capacity: 4,
-            id: "twin_level",
-            left: 98,
-            top: 7,
-            frame: (28, 14),
-            font_size: 10,
-            text_color: MINT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ chapter_name(game.level_index()) },
-            capacity: 24,
-            id: "twin_chapter",
-            left: 128,
-            top: 7,
-            frame: (100, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                StepLine {
-                    steps: game.steps(),
-                    par: level_par(game.level_index()),
-                    hints: game.hints(),
-                }
-            },
-            capacity: 48,
-            id: "twin_steps",
-            left: 230,
-            top: 7,
-            frame: (176, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_end()
-        )
-    };
-    ui! {
-        Button (
-            "ⓘ",
-            id: "twin_rules_button",
-            left: 414,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: WALL,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open_rules(); }
-    };
-    ui! {
-        Button (
-            "☰",
-            id: "twin_map_button",
-            left: 446,
-            top: 3,
-            frame: (28, 22),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: WALL,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open(game.level_index()); }
+        Row (left: 6, top: 3, frame: (468, 28), gap: 4, align: AlignItems::Center) {
+            Row (height: 28, padding: 6, gap: 4, align: AlignItems::Center) [
+                Keycap(11),
+            ] {
+                Text (
+                    text: tr!(en : "TWIN BEACONS", zh : "双子信标"),
+                    id: "twin_title",
+                    font: TITLE_FACE,
+                    font_size: 14,
+                    text_color: TEXT,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    text: ${ format_args!("T{:02}", game.level_index() + 1) },
+                    capacity: 4,
+                    id: "twin_level",
+                    width: 23,
+                    font_size: 10,
+                    text_color: MINT,
+                    paragraph: ParagraphStyle::label()
+                )
+                Text (
+                    text: ${ chapter_name(game.level_index()) },
+                    capacity: 24,
+                    id: "twin_chapter",
+                    font_size: 10,
+                    text_color: TEXT,
+                    paragraph: ParagraphStyle::label_start()
+                )
+            }
+            View (grow: 1)
+            Text (
+                text: ${
+                    StepLine {
+                        steps: game.steps(),
+                        par: level_par(game.level_index()),
+                        hints: game.hints(),
+                    }
+                },
+                capacity: 48,
+                id: "twin_steps",
+                height: 27,
+                padding: 6,
+                font_size: 10,
+                text_color: TEXT,
+                paragraph: ParagraphStyle::label()
+            ) [
+                Keycap(11),
+            ]
+            Button (
+                "ⓘ",
+                id: "twin_rules_button",
+                width: 32,
+                height: 28,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { expedition.open_rules(); }
+            Button (
+                "☰",
+                id: "twin_map_button",
+                width: 32,
+                height: 28,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { expedition.open(game.level_index()); }
+        }
     }
 }
 
 #[compose]
 fn compose_routes(game: model!(TwinModel)) -> Entity {
     ui! {
-        Text (
-            "A  ↑  →  ↓  ←",
-            id: "twin_route_a",
-            left: 14,
-            top: 31,
-            frame: (110, 13),
-            font_size: 10,
-            text_color: MINT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ BRoute(level_mode(game.level_index())) },
-            capacity: 24,
-            id: "twin_route_b",
-            left: 253,
-            top: 31,
-            frame: (110, 13),
-            font_size: 10,
-            text_color: LAVENDER,
-            paragraph: ParagraphStyle::label_start()
-        )
+        Row (left: 48, top: 35, frame: (384, 20), justify: JustifyContent::SpaceBetween) {
+            Text (
+                "A  ↑  →  ↓  ←",
+                id: "twin_route_a",
+                width: 98,
+                height: 20,
+                font_size: 10,
+                text_color: Color::rgb(16, 56, 157),
+                paragraph: ParagraphStyle::label()
+            ) [
+                Keycap(10),
+            ]
+            Text (
+                text: ${ BRoute(level_mode(game.level_index())) },
+                capacity: 24,
+                id: "twin_route_b",
+                width: 98,
+                height: 20,
+                font_size: 10,
+                text_color: INK_RED,
+                paragraph: ParagraphStyle::label()
+            ) [
+                Keycap(10),
+            ]
+        }
     }
 }
 
 #[compose]
-fn pad_key(game: model!(TwinModel), direction: Direction4, left: i32) -> Entity {
+fn pad_key(game: model!(TwinModel), direction: Direction4) -> Entity {
     ui! {
         Button (
             text: direction.arrow(),
-            left: left,
-            top: 279,
-            frame: (32, 30),
+            width: 36,
+            height: 35,
             size: ButtonSize::Compact,
             font_size: 20,
-            normal_color: ${ pad_color(game.message(), direction) },
-            pressed_color: MINT,
-            pressed_text_color: WALL,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { game.move_direction(direction); }
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ pad_color(game.message(), direction) },
+            pressed_text_color: INK_RED
+        ) [
+            Keycap(10),
+        ] on Tap { game.move_direction(direction); }
     }
 }
 
 #[compose]
 fn compose_controls(game: model!(TwinModel), hints: TwinHintService) -> Entity {
     ui! {
-        Button (
-            "↺",
-            id: "twin_undo",
-            left: 10,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: LAVENDER,
-            pressed_text_color: WALL,
-            text_color: ${ if game.steps() > 0 { TEXT } else { MUTED } },
-            border_radius: 7
-        ) on Tap { game.undo(); }
-    };
-    ui! {
-        Button (
-            "↻",
-            id: "twin_restart",
-            left: 48,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: WALL,
-            text_color: TEXT,
-            border_radius: 7
-        ) on Tap { game.restart(); }
-    };
-    ui! {
-        Button (
-            "?",
-            id: "twin_hint",
-            left: 86,
-            top: 279,
-            frame: (34, 30),
-            size: ButtonSize::Compact,
-            font_size: 20,
-            normal_color: FLOOR,
-            pressed_color: APRICOT,
-            pressed_text_color: WALL,
-            text_color: APRICOT,
-            border_radius: 7
-        ) on Tap { hints.request(&game); }
-    };
-    ui! {
-        Text (
-            text: ${ StatusText(game.message()) },
-            capacity: 64,
-            id: "twin_status",
-            left: 128,
-            top: 276,
-            frame: (196, 36),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::default()
-                .with_align(TextAlign::Start)
-                .with_vertical_align(TextVerticalAlign::Center)
-        )
-    };
-    ui!(pad_key(game, Direction4::Left, 330));
-    ui!(pad_key(game, Direction4::Up, 366));
-    ui!(pad_key(game, Direction4::Down, 402));
-    ui!(pad_key(game, Direction4::Right, 438))
+        Row (left: 6, top: 278, frame: (468, 36), gap: 5, align: AlignItems::Center) {
+            Button (
+                "↺",
+                id: "twin_undo",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ if game.steps() > 0 { INK } else { Color::rgb(80, 104, 112) } },
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { game.undo(); }
+            Button (
+                "↻",
+                id: "twin_restart",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { game.restart(); }
+            Button (
+                "?",
+                id: "twin_hint",
+                width: 36,
+                height: 35,
+                size: ButtonSize::Compact,
+                font_size: 20,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK,
+                pressed_text_color: INK_RED
+            ) [
+                Keycap(10),
+            ] on Tap { hints.request(&game); }
+            Text (
+                text: ${ StatusText(game.message()) },
+                capacity: 64,
+                id: "twin_status",
+                grow: 1,
+                height: 35,
+                padding: 5,
+                font_size: 10,
+                text_color: TEXT,
+                paragraph: ParagraphStyle::default()
+                    .with_align(TextAlign::Center)
+                    .with_vertical_align(TextVerticalAlign::Center)
+            ) [
+                Keycap(11),
+            ]
+            pad_key (game, Direction4::Left)
+            pad_key (game, Direction4::Up)
+            pad_key (game, Direction4::Down)
+            pad_key (game, Direction4::Right)
+        }
+    }
 }
 
 #[compose]
 fn compose_banner(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
-        Column (
+        Row (
             id: "twin_banner",
             visible: ${
                 expedition.banner() && expedition.panel() == ExpeditionPanel::None
                     && game.modal() == ExpeditionModal::None
             },
-            left: 140,
-            top: 118,
-            frame: (200, 60),
-            padding: 8,
-            gap: 2,
+            left: 129,
+            top: 278,
+            frame: (179, 36),
+            gap: 6,
             align: AlignItems::Center,
-            bg_color: PANEL,
-            border: (MINT, 1),
-            border_radius: 9
+            justify: JustifyContent::Center
         ) [
             IgnoreHitTest,
+            Keycap(11),
         ] {
             Text (
                 text: ${
@@ -443,15 +435,13 @@ fn compose_banner(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
                 },
                 capacity: 16,
                 id: "twin_banner_title",
-                height: 26,
-                font_size: 20,
+                font_size: 10,
                 text_color: MINT,
                 paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ chapter_name(game.level_index()) },
                 capacity: 24,
-                height: 14,
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label()
@@ -1119,7 +1109,14 @@ where
     ),
 {
     app.add_plugin(GameFontPlugin);
-    app.with_widget(surface_render::view());
+    app.add_resource(BoardFrame::<TwinTrack>::default());
+    app.add_system(sample_motion::system());
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/shrine.mirx")));
+    app.add_resource(Tiles::open(
+        include_bytes!("../assets/play/beacons.mirx"),
+        32,
+    ));
+    app.with_widgets([surface_render::view(), cap_render::view()]);
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let game = app.add_model(TwinModel::default()).finish();
