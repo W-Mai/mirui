@@ -153,16 +153,20 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             let sheet = Tiles::open(file, side);
             assert_eq!(sheet.image.indexed_format(), Some(IndexedFormat::I8));
             assert!(sheet.image.indexed_palette().is_some());
-            assert_eq!(sheet.source(0), Rect::new(0, 0, side, side));
-            let last = sheet.source(count - 1);
-            assert_eq!(
-                last.x + last.w,
-                Fixed::from_int(i32::from(sheet.image.width))
-            );
-            assert_eq!(
-                last.y + last.h,
-                Fixed::from_int(i32::from(sheet.image.height))
-            );
+            let columns = i32::from(sheet.image.width) / side;
+            let rows = i32::from(sheet.image.height) / side;
+            assert_eq!(columns * rows, i32::from(count));
+            for slot in 0..count {
+                let x = i32::from(slot) % columns * side;
+                let y = i32::from(slot) / columns * side;
+                let src = sheet.source(slot);
+                // Fractional display scales must never sample across the atlas seam.
+                assert_eq!(src.x, Fixed::from_int(x) + Fixed::HALF);
+                assert_eq!(src.y, Fixed::from_int(y) + Fixed::HALF);
+                assert_eq!(src.x + src.w, Fixed::from_int(x + side) - Fixed::HALF);
+                assert_eq!(src.y + src.h, Fixed::from_int(y + side) - Fixed::HALF);
+                assert_eq!(src.pixel_bounds(), (x, y, x + side, y + side));
+            }
         }
     });
     assert_eq!(allocations, 0);

@@ -488,14 +488,14 @@ fn compose_result_overlay(
                     text_color: MINT,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (242, 40), gap: 27, align: AlignItems::Center) {
-                    View (frame: 40) [
+                Row (frame: (230, 40), gap: 33, align: AlignItems::Center) {
+                    View (frame: (28, 40)) [
                         Emblem(0, 1),
                     ]
                     View (id: "twin_result_stars", frame: (108, 34)) [
                         ResultStars::new(APRICOT, FLOOR),
                     ]
-                    View (frame: 40) [
+                    View (frame: (28, 40)) [
                         Emblem(1, 1),
                     ]
                 }

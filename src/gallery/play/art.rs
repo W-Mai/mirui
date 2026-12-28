@@ -64,7 +64,10 @@ impl Tiles {
         let x = i % self.columns * self.side;
         let y = i / self.columns * self.side;
         debug_assert!(y + self.side <= i32::from(self.image.height));
-        Rect::new(x, y, self.side, self.side)
+        // A scaled edge can land exactly on the next texel in a browser.
+        // Center both endpoints inside this tile. Integer pixel bounds (and
+        // therefore software blits and nine-slice cuts) stay unchanged.
+        Rect::new(x, y, self.side, self.side).inset_uniform(Fixed::HALF)
     }
 
     pub(crate) fn draw(&self, p: &mut PlayPainter<'_, '_>, slot: u8, area: Rect) {
