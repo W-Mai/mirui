@@ -2,11 +2,6 @@
 
 use super::contract::{AppNotification, AppSource, Event};
 
-pub(crate) trait AppNotice:
-    Event<Route = AppNotification, Source = AppSource, Options = ()>
-{
-}
-
 macro_rules! notifications {
     ($($kind:ident),+ $(,)?) => {
         $(
@@ -20,8 +15,6 @@ macro_rules! notifications {
                 type Source = AppSource;
                 type Options = ();
             }
-
-            impl AppNotice for $kind {}
         )+
     };
 }
@@ -49,8 +42,6 @@ impl Event for ViewportChanged {
     type Options = ();
 }
 
-impl AppNotice for ViewportChanged {}
-
 /// A change to the surface's safe-area insets, expressed in logical pixels.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +55,6 @@ impl Event for SafeAreaChanged {
     type Source = AppSource;
     type Options = ();
 }
-
-impl AppNotice for SafeAreaChanged {}
 
 /// A change to the surface's display orientation.
 #[mirui::native(event(no_emit))]
@@ -81,8 +70,6 @@ impl Event for DisplayRotationChanged {
     type Options = ();
 }
 
-impl AppNotice for DisplayRotationChanged {}
-
 /// A change to the application's system [`PowerLevel`][crate::app::power::PowerLevel].
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +84,6 @@ impl Event for PowerLevelChanged {
     type Options = ();
 }
 
-impl AppNotice for PowerLevelChanged {}
-
 /// Host input focus, independent of the focused widget and App suspension.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,8 +97,6 @@ impl Event for HostFocusChanged {
     type Options = ();
 }
 
-impl AppNotice for HostFocusChanged {}
-
 /// Host visibility as reported by the platform, independent of App suspension.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,5 +109,3 @@ impl Event for HostVisibilityChanged {
     type Source = AppSource;
     type Options = ();
 }
-
-impl AppNotice for HostVisibilityChanged {}

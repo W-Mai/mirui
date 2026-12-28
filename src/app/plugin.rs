@@ -43,6 +43,22 @@ impl<'a> PluginContext<'a> {
         self
     }
 
+    /// Prepare an independent or host-singleton [`Model`][crate::core::model::Model]
+    /// during plugin installation. Call `.finish()` to register it and obtain its handle.
+    pub fn add_model<M: crate::core::model::Model>(
+        &mut self,
+        value: M,
+    ) -> super::ModelBuilder<'_, M> {
+        super::ModelBuilder::new(self.world, value)
+    }
+
+    /// Returns the host singleton handle for `M`, if registered.
+    pub fn singleton_model<M: crate::core::model::Model>(&self) -> Option<M::Handle> {
+        self.world
+            .resource::<crate::core::model::HostSingletonModel<M>>()
+            .map(|entry| entry.handle().clone())
+    }
+
     pub fn add_system(&mut self, system: System) -> &mut Self {
         let mut setup = Setup {
             world: self.world,

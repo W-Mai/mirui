@@ -384,8 +384,6 @@ impl Event for KeymapTriggered {
     type Options = ();
 }
 
-impl crate::input::event::lifecycle::AppNotice for KeymapTriggered {}
-
 /// Live chord state and active binding table stored as a `World` resource.
 ///
 /// Read directly by [`HelpBar`](crate::ui::widgets::HelpBar) to display context-sensitive

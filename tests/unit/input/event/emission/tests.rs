@@ -326,8 +326,6 @@ impl Event for AlignedAppNotice {
     type Options = ();
 }
 
-impl crate::input::event::lifecycle::AppNotice for AlignedAppNotice {}
-
 #[crate::event]
 fn record_aligned_app(input: event!(AlignedAppNotice), trace: res!(mut Trace)) {
     assert_eq!(

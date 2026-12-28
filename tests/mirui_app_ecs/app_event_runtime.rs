@@ -1065,3 +1065,56 @@ fn rejected_model_and_access_bindings_warn_once_and_leave_valid_callbacks_runnin
     }
     assert!(warnings.iter().all(|message| message.contains("callback")));
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CustomAppPing(u32);
+
+impl mirui::input::event::contract::Event for CustomAppPing {
+    type Route = mirui::input::event::contract::AppNotification;
+    type Source = mirui::input::event::contract::AppSource;
+    type Options = ();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CustomEntityPing(u32);
+
+impl mirui::input::event::contract::Event for CustomEntityPing {
+    type Route = mirui::input::event::contract::EntityNotification;
+    type Source = mirui::input::event::contract::EntitySource;
+    type Options = ();
+}
+
+#[mirui::event]
+fn on_custom_app_ping(ev: event!(CustomAppPing), out: res!(mut Vec<u32>)) {
+    out.push(ev.0);
+}
+
+#[mirui::event]
+fn on_custom_entity_ping(ev: event!(CustomEntityPing), out: res!(mut Vec<u32>)) {
+    out.push(ev.0);
+}
+
+#[test]
+fn generic_emit_app_event_and_broadcast_entity_event_respect_visibility() {
+    let mut app = App::headless(64, 64);
+    app.add_resource(Vec::<u32>::new());
+    app.on_event(CustomAppPing::EVENT, on_custom_app_ping::callback());
+
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        mirui::ui! {
+            Column (id: "visible") {
+                View (id: "hidden") [mirui::ui::Hidden]
+                    on CustomEntityPing::EVENT(on_custom_entity_ping::callback())
+            } on CustomEntityPing::EVENT(on_custom_entity_ping::callback())
+        };
+    });
+    app.step();
+
+    assert_eq!(app.emit_app_event(CustomAppPing(11)), 1);
+    assert_eq!(app.broadcast_entity_event(CustomEntityPing(22)), 1);
+    assert_eq!(
+        app.world.resource::<Vec<u32>>().unwrap().as_slice(),
+        &[11, 22]
+    );
+}

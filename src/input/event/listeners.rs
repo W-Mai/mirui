@@ -484,6 +484,34 @@ impl EventListeners {
             .any(|entry| entry.target == ListenerTarget::App && entry.callback.is_notification()))
     }
 
+    pub(crate) fn collect_entity_listeners(
+        &self,
+        world: &World,
+        kind: TypeId,
+        out: &mut [Option<Entity>],
+    ) -> Result<usize, ListenerError> {
+        self.check_owner(world)?;
+        self.prune_retired_entities(world)?;
+        let entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
+        let mut count = 0usize;
+        for entry in &entries.listeners {
+            if entry.kind != kind {
+                continue;
+            }
+            let ListenerTarget::Entity(entity) = entry.target else {
+                continue;
+            };
+            if !world.is_alive(entity) || out[..count].contains(&Some(entity)) {
+                continue;
+            }
+            if count < out.len() {
+                out[count] = Some(entity);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     pub fn new(world: &mut World) -> Self {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
         Self {

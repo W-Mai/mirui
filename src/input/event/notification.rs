@@ -9,7 +9,6 @@ use crate::ecs::payload::{PayloadArena, PayloadError, PayloadLayout, drop_stored
 use crate::ui::retained::InputLease;
 
 use super::contract::{AppNotification, EntityNotification, Event};
-use super::lifecycle::AppNotice;
 
 /// Logical capacity for each half of notification storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -404,10 +403,10 @@ impl NotificationQueue {
         state.write.push(target, value, capacity)
     }
 
-    pub(crate) fn push_app_notice<E: AppNotice>(
-        &self,
-        value: E,
-    ) -> Result<(), (NotificationError, E)> {
+    pub(crate) fn push_app_notice<E>(&self, value: E) -> Result<(), (NotificationError, E)>
+    where
+        E: Event<Route = AppNotification, Source = super::contract::AppSource, Options = ()>,
+    {
         if self.phase.get() == QueuePhase::Discarding {
             return Err((NotificationError::Busy, value));
         }

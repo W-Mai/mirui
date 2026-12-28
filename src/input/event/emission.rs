@@ -8,8 +8,7 @@ use crate::ecs::commands::{CommandCommitError, CommandError, DeferredCommands};
 use crate::ecs::world::WorldId;
 use crate::ecs::{Entity, World};
 
-use super::contract::{EntityEventSource, EntityNotification, Event};
-use super::lifecycle::AppNotice;
+use super::contract::{AppNotification, AppSource, EntityEventSource, EntityNotification, Event};
 use super::listeners::{EventListeners, ListenerError};
 use super::notification::{
     NotificationCapacity, NotificationError, NotificationFlushError, NotificationQueue,
@@ -200,10 +199,10 @@ fn prepare_app_notice(world: &World) -> Result<&PendingNotifications, CommandErr
     Ok(pending)
 }
 
-pub(crate) fn enqueue_app_notice<E: AppNotice>(
-    world: &mut World,
-    payload: E,
-) -> Result<(), CommandError> {
+pub(crate) fn enqueue_app_notice<E>(world: &mut World, payload: E) -> Result<(), CommandError>
+where
+    E: Event<Route = AppNotification, Source = AppSource, Options = ()>,
+{
     prepare_app_notice(world)?
         .queue
         .push_app_notice(payload)

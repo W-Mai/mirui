@@ -28,7 +28,6 @@ use super::focus::{FocusChanged, FocusObserver};
 use super::hover::{HoverChanged, HoverObservers};
 use super::input::{InputEvent, Key, Magnify, Rotary, SpatialInputPayload, Wheel};
 use super::layout::{SizeChanged, SizeObservers};
-use super::lifecycle::AppNotice;
 use super::listeners::{
     BorrowedEvent, EventListeners, InputBranch, ListenerCapacity, ListenerDecision, ListenerError,
     ListenerSelector, ListenerTarget, SpatialInvoker,
@@ -1102,11 +1101,18 @@ pub(crate) fn flush(
     }
 }
 
-pub(crate) fn notify_app<E: AppNotice>(
+pub(crate) fn notify_app<E>(
     world: &mut World,
     event: E,
     before_dispatch: fn(&mut World),
-) -> Result<usize, RuntimeRunError> {
+) -> Result<usize, RuntimeRunError>
+where
+    E: Event<
+            Route = super::contract::AppNotification,
+            Source = super::contract::AppSource,
+            Options = (),
+        >,
+{
     let Some(runtime) = runtime(world) else {
         return Ok(0);
     };
@@ -1118,6 +1124,48 @@ pub(crate) fn notify_app<E: AppNotice>(
     let limit = limit.checked_add(1).ok_or(RuntimeRunError::SizeOverflow)?;
     enqueue_app_notice(world, event)?;
     runtime.flush(world, limit, before_dispatch)
+}
+
+pub(crate) fn broadcast_entity_event<E>(
+    world: &mut World,
+    event: E,
+    before_dispatch: fn(&mut World),
+) -> Result<usize, RuntimeRunError>
+where
+    E: Event<
+            Route = super::contract::EntityNotification,
+            Source = super::contract::EntitySource,
+            Options = (),
+        >,
+{
+    let Some(runtime) = runtime(world) else {
+        return Ok(0);
+    };
+    runtime.check_owner(world)?;
+    let mut targets: [Option<Entity>; 32] = [None; 32];
+    let count = runtime.listeners.collect_entity_listeners(
+        world,
+        core::any::TypeId::of::<E>(),
+        &mut targets,
+    )?;
+    let mut delivered = 0usize;
+    for entity in targets[..count].iter().flatten().copied() {
+        if !world.is_alive(entity)
+            || crate::ui::branch::is_effectively_hidden(world, entity)
+            || crate::anim::is_exiting_in_tree(world, entity)
+        {
+            continue;
+        }
+        before_dispatch(world);
+        let _ = runtime
+            .listeners
+            .snapshot(world, &event, ListenerTarget::Entity(entity))?
+            .run(world)?;
+        delivered += 1;
+    }
+    let limit = runtime.limits.flush_limit.unwrap_or(0);
+    let flushed = runtime.flush(world, limit, before_dispatch)?;
+    Ok(delivered.saturating_add(flushed))
 }
 
 #[cfg(test)]

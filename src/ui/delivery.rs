@@ -1,8 +1,10 @@
 use super::lifecycle::prepare;
 use crate::ecs::World;
+use crate::input::event::contract::{
+    AppNotification, AppSource, EntityNotification, EntitySource, Event,
+};
 use crate::input::event::focus::FocusState;
 use crate::input::event::gesture::GestureEvent;
-use crate::input::event::lifecycle::AppNotice;
 use crate::input::event::listeners::{InputBranch, ListenerError};
 use crate::input::event::{BubbleControl, multi_tap, runtime};
 
@@ -135,13 +137,29 @@ pub(crate) fn dispatch_input(
     runtime::dispatch_input(world, root, event, now_ms, width, height)
 }
 
-pub(crate) fn notify_app<E: AppNotice>(
-    world: &mut World,
-    event: E,
-) -> Result<usize, runtime::RuntimeRunError> {
+pub(crate) fn notify_app<E>(world: &mut World, event: E) -> Result<usize, runtime::RuntimeRunError>
+where
+    E: Event<Route = AppNotification, Source = AppSource, Options = ()>,
+{
     let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
     prepare(world);
     let result = runtime::notify_app(world, event, prepare);
+    if super::text_input::has_active_or_possible(world) {
+        super::text_input::flush(world);
+    }
+    result
+}
+
+pub(crate) fn broadcast_entity_event<E>(
+    world: &mut World,
+    event: E,
+) -> Result<usize, runtime::RuntimeRunError>
+where
+    E: Event<Route = EntityNotification, Source = EntitySource, Options = ()>,
+{
+    let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
+    prepare(world);
+    let result = runtime::broadcast_entity_event(world, event, prepare);
     if super::text_input::has_active_or_possible(world) {
         super::text_input::flush(world);
     }

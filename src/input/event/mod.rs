@@ -30,6 +30,45 @@ pub(crate) mod view_input;
 pub use capacity::{EventCapacity, EventCapacityError};
 pub use keyboard_state::KeyboardState;
 pub use notification::NotificationError;
+
+/// Deliver an [`AppNotification`][contract::AppNotification] event to all installed
+/// app-level listeners in `world` with zero heap allocations.
+pub(crate) fn emit_app_event<E>(world: &mut World, event: E) -> usize
+where
+    E: contract::Event<
+            Route = contract::AppNotification,
+            Source = contract::AppSource,
+            Options = (),
+        >,
+{
+    match crate::ui::delivery::notify_app(world, event) {
+        Ok(delivered) => delivered,
+        Err(error) => {
+            crate::warn!(target: "mirui::event", "app event delivery skipped: {:?}", error);
+            0
+        }
+    }
+}
+
+/// Broadcast an [`EntityNotification`][contract::EntityNotification] event (such as a
+/// hardware button or sensor trigger) to every live, visible entity listening for `E`
+/// with zero heap allocations.
+pub(crate) fn broadcast_entity_event<E>(world: &mut World, event: E) -> usize
+where
+    E: contract::Event<
+            Route = contract::EntityNotification,
+            Source = contract::EntitySource,
+            Options = (),
+        >,
+{
+    match crate::ui::delivery::broadcast_entity_event(world, event) {
+        Ok(delivered) => delivered,
+        Err(error) => {
+            crate::warn!(target: "mirui::event", "entity event broadcast skipped: {:?}", error);
+            0
+        }
+    }
+}
 pub(crate) use pointer_capture::{
     RawPointerCapture, has_active_raw_pointer_capture, raw_pointer_capture_active,
 };

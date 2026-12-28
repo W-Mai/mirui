@@ -1350,7 +1350,41 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.notify_app(crate::input::event::lifecycle::MemoryWarning);
     }
 
-    fn notify_app<E: crate::input::event::lifecycle::AppNotice>(&mut self, notice: E) {
+    /// Deliver an [`AppNotification`][crate::input::event::contract::AppNotification]
+    /// event to all installed app-level listeners with zero heap allocations.
+    pub fn emit_app_event<E>(&mut self, event: E) -> usize
+    where
+        E: crate::input::event::contract::Event<
+                Route = crate::input::event::contract::AppNotification,
+                Source = crate::input::event::contract::AppSource,
+                Options = (),
+            >,
+    {
+        crate::input::event::emit_app_event(&mut self.world, event)
+    }
+
+    /// Broadcast an [`EntityNotification`][crate::input::event::contract::EntityNotification]
+    /// event (such as a hardware button or sensor trigger) to every live, visible
+    /// entity listening for `E` with zero heap allocations.
+    pub fn broadcast_entity_event<E>(&mut self, event: E) -> usize
+    where
+        E: crate::input::event::contract::Event<
+                Route = crate::input::event::contract::EntityNotification,
+                Source = crate::input::event::contract::EntitySource,
+                Options = (),
+            >,
+    {
+        crate::input::event::broadcast_entity_event(&mut self.world, event)
+    }
+
+    fn notify_app<E>(&mut self, notice: E)
+    where
+        E: crate::input::event::contract::Event<
+                Route = crate::input::event::contract::AppNotification,
+                Source = crate::input::event::contract::AppSource,
+                Options = (),
+            >,
+    {
         if let Err(error) = crate::ui::delivery::notify_app(&mut self.world, notice) {
             crate::warn!("App notification failed: {:?}", error);
         }
