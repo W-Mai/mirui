@@ -13,6 +13,11 @@ pub(super) struct PictureSurface {
     pub(super) expedition: model!(ExpeditionUiModel),
 }
 
+#[crate::component]
+pub(super) struct PicturePrint {
+    pub(super) model: model!(PictureModel),
+}
+
 /// What the board showed last frame, for the director.
 #[crate::component]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

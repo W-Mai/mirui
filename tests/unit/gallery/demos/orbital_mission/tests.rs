@@ -394,3 +394,32 @@ fn shuttle_banks_clockwise_from_up_in_screen_coordinates() {
         );
     }
 }
+
+#[test]
+fn sampling_animates_the_actual_flight_log_without_moving_the_craft() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    reach_the_first_goal(&model);
+    model.scan().unwrap();
+    let docked = with_model(&app.world, OrbitModel::body);
+    app.advance_ms(1);
+    app.render_dirty().unwrap();
+    let initial = app.backend.pixels().to_vec();
+    let mut flashed = false;
+    for _ in 0..12 {
+        app.advance_ms(40);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        flashed |= (115..218).any(|line| {
+            let row = (line * 480 + 285) * 4;
+            partial[row..row + 140 * 4] != initial[row..row + 140 * 4]
+        });
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels());
+        assert_eq!(with_model(&app.world, OrbitModel::body), docked);
+    }
+    assert!(flashed);
+}

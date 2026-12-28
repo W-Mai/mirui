@@ -476,17 +476,31 @@ fn paint_legend(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles) {
     }
 }
 
-/// One pip per room, filled for the rooms already solved.
-fn paint_progress(painter: &mut PlayPainter<'_, '_>, solved: u8) {
+/// A room lights its arch when the walker returns with every fragment.
+/// The final panorama shows all twelve gates open.
+fn paint_progress(p: &mut PlayPainter<'_, '_>, sky: &Backdrop, tiles: &Tiles, solved: u8) {
+    let scene = Rect::new(52, 157, 376, 74);
+    sky.region(p, Rect::new(24, 38, 376, 74), scene);
+    p.fill(scene, BACKGROUND.scale_alpha(92), Fixed::ZERO);
     for room in 0..12_i32 {
-        let area = Rect::new(56 + room * 31, 178, 25, 8);
-        if room < i32::from(solved) {
-            painter.fill(area, ACCENT, Fixed::from_int(2));
+        let x = 54 + room * 31;
+        let open = room < i32::from(solved);
+        let current = room + 1 == i32::from(solved);
+        let floor = Rect::new(x, 214, 31, 15);
+        tiles.draw(p, if room % 4 == 0 { BLOSSOM } else { STONE }, floor);
+        let arch = Rect::new(x + 1, 179, 29, 36);
+        if open {
+            p.fill(arch, ACCENT.scale_alpha(82), Fixed::from_int(12));
+            tiles.draw(p, OPEN, arch);
+            tiles.draw(p, CRYSTAL, Rect::new(x + 11, 163, 9, 14));
+            if current {
+                tiles.draw(p, WALKER, Rect::new(x + 3, 186, 25, 30));
+            }
         } else {
-            painter.fill(area, HEADER, Fixed::from_int(2));
-            painter.border(area, LINE, Fixed::ONE, Fixed::from_int(2));
+            tiles.overlay(p, CLOSED, arch, 210);
         }
     }
+    p.border(scene, LINE, Fixed::ONE, Fixed::ZERO);
 }
 
 #[crate::view(
@@ -496,6 +510,7 @@ fn paint_progress(painter: &mut PlayPainter<'_, '_>, solved: u8) {
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(modal)),
+    sky: res!(Backdrop),
     tiles: res!(Tiles),
     paint: paint!(),
 ) {
@@ -517,6 +532,6 @@ pub(super) fn modal_render(
         paint_legend(&mut painter, &tiles);
     } else {
         let solved = model.result_len() + u8::from(!model.complete());
-        paint_progress(&mut painter, solved);
+        paint_progress(&mut painter, &sky, &tiles, solved);
     }
 }

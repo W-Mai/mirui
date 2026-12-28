@@ -504,6 +504,7 @@ fn paint_star(painter: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, c
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(visual_revision)),
+    tiles: res!(Tiles),
     paint: paint!(),
 ) {
     if model.modal() == PostModal::None {
@@ -527,8 +528,22 @@ pub(super) fn modal_render(
             Color::rgb(178, 198, 222),
             Fixed::ONE,
         );
+        // Two rows of airmail slashes and a perforated stamp on the receipt.
+        for y in [69, 265] {
+            for n in 0..26 {
+                let x = 31 + n * 16;
+                let ink = if n % 2 == 0 { MISS } else { ACCENT };
+                painter.line(
+                    Point::new(x, y + 2),
+                    Point::new(x + 8, y - 2),
+                    ink,
+                    Fixed::from_int(2),
+                );
+            }
+        }
         let center = Point::new(420, 136);
-        let radius = Fixed::from_int(18);
+        tiles.draw(&mut painter, 9, centered(center, 47, 48));
+        let radius = Fixed::from_int(15);
         paint_star(&mut painter, center, radius, STAR_SLOT);
         let scale = model.motion().star();
         if scale > Fixed::ZERO {

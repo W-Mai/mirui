@@ -1,6 +1,6 @@
 use super::geometry::board_geometry;
 use super::motion::Exposure;
-use super::state::PictureSurface;
+use super::state::{PicturePrint, PictureSurface};
 use super::style::{APRICOT, BG, BLUE, CELL, ERROR, GRID, MINT, TEXT};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::Backdrop;
@@ -189,6 +189,36 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
     }
 }
 
+fn chapter_chart(chapter: i32) -> Rect {
+    Rect::new((chapter % 3) * 128, (chapter / 3) * 96, 128, 96)
+}
+
+/// Keep the picture the player just revealed beside the chapter illustration.
+#[crate::view(component = PicturePrint, name = "PicturePrint", priority = 60)]
+pub(super) fn print_render(
+    model: model!(component.model, watch(modal)),
+    charts: res!(Backdrop),
+    paint: paint!(),
+) {
+    let transform = fit_logical_canvas(paint.rect(), paint.transform(), 260, 42);
+    let mut p = PlayPainter::new(paint, transform);
+    let size = model.level().size();
+    let step = 40 / i32::from(size);
+    let start = (42 - step * i32::from(size)) / 2;
+    for index in 0..size * size {
+        if model.cell(index) == PictureCell::Filled {
+            let x = 8 + start + i32::from(index % size) * step;
+            let y = start + i32::from(index / size) * step;
+            p.fill(Rect::new(x, y, step - 1, step - 1), MINT, Fixed::ZERO);
+        }
+    }
+    charts.region(
+        &mut p,
+        chapter_chart(i32::from(model.level_index() / 6)),
+        Rect::new(204, 0, 56, 42),
+    );
+}
+
 #[crate::view(component = PictureSurface, name = "PictureSurface", priority = 60)]
 pub(super) fn surface_render(
     model: model!(component.model, watch(visual_revision)),
@@ -203,7 +233,7 @@ pub(super) fn surface_render(
     let chapter = i32::from(model.level_index() / 6);
     charts.region(
         &mut painter,
-        Rect::new((chapter % 3) * 128, (chapter / 3) * 96, 128, 96),
+        chapter_chart(chapter),
         Rect::new(341, 44, 128, 96),
     );
     painter.fill(Rect::new(328, 5, 1, 310), GRID, Fixed::ZERO);

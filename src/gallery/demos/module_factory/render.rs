@@ -571,12 +571,30 @@ fn paint_star(painter: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, c
 
 /// The card after a finished order: a title band and three stars, the
 /// earned ones growing in one after another.
-fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
+fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel, wheel: &Wheel) {
     let (x, y, w, h) = CARD;
     painter.fill(Rect::new(x, y, w, h), PANEL, Fixed::ZERO);
     painter.border(Rect::new(x, y, w, h), INK, Fixed::from_int(2), Fixed::ZERO);
     painter.fill(Rect::new(x + 3, y + 3, w - 6, 26), INK, Fixed::ZERO);
+    // The two ends of the line mesh as each of the stars lands.
     let earned = i32::from(model.stars_earned());
+    let turn = (0..earned)
+        .map(|i| (model.star_scale(i as usize) * 7).to_int())
+        .sum::<i32>();
+    for (side, axis) in [(1, x + 31), (-1, x + w - 31)] {
+        let large = Point::new(axis, y + 56);
+        let small = Point::new(axis + side * 19, y + 68);
+        wheel.0.draw(
+            painter,
+            (side * turn).rem_euclid(80) as u8,
+            centered(large, 35, 35),
+        );
+        wheel.0.draw(
+            painter,
+            (5 - side * turn * 2).rem_euclid(80) as u8,
+            centered(small, 21, 21),
+        );
+    }
     for index in 0..3 {
         let center = Point::new(x + w / 2 + (index - 1) * 46, y + 60);
         paint_star(painter, center, Fixed::from_int(17), STAR_EMPTY);
@@ -598,6 +616,7 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(visual_revision)),
+    wheel: res!(Wheel),
     paint: paint!(),
 ) {
     if model.modal() == FactoryModal::None {
@@ -612,7 +631,7 @@ pub(super) fn modal_render(
         Fixed::ZERO,
     );
     if model.modal() == FactoryModal::Result {
-        paint_result(&mut painter, model);
+        paint_result(&mut painter, model, &wheel);
         return;
     }
     // A question needs only its two answers; the picker and the manual

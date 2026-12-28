@@ -8,7 +8,9 @@ use super::state::{
 };
 use super::style::{APRICOT, BG, FLOOR, GRID, LAVENDER, MINT, MUTED, PANEL, TEXT, WALL};
 use crate::core::i18n::Phrase;
-use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{
+    Backdrop, CLEAR, Emblem, Keycap, Tiles, cap_render, emblem_render,
+};
 use crate::gallery::play::expeditions::{
     BoardFrame, BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal,
     ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE,
@@ -471,7 +473,7 @@ fn compose_result_overlay(
                 top: 62,
                 frame: (308, 196),
                 padding: 13,
-                gap: 6,
+                gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (MINT, 1),
@@ -486,9 +488,17 @@ fn compose_result_overlay(
                     text_color: MINT,
                     paragraph: ParagraphStyle::label()
                 )
-                View (id: "twin_result_stars", frame: (108, 34)) [
-                    ResultStars::new(APRICOT, FLOOR),
-                ]
+                Row (frame: (242, 40), gap: 27, align: AlignItems::Center) {
+                    View (frame: 40) [
+                        Emblem(0, 1),
+                    ]
+                    View (id: "twin_result_stars", frame: (108, 34)) [
+                        ResultStars::new(APRICOT, FLOOR),
+                    ]
+                    View (frame: 40) [
+                        Emblem(1, 1),
+                    ]
+                }
                 Text (
                     text: ${
                         ResultStats {
@@ -1116,7 +1126,11 @@ where
         include_bytes!("../assets/play/beacons.mirx"),
         32,
     ));
-    app.with_widgets([surface_render::view(), cap_render::view()]);
+    app.with_widgets([
+        surface_render::view(),
+        cap_render::view(),
+        emblem_render::view(),
+    ]);
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let game = app.add_model(TwinModel::default()).finish();

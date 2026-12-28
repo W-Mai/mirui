@@ -754,12 +754,38 @@ pub(super) fn surface_render(
 
 /// The card after a pass: a title band and three stars, the earned ones
 /// growing in one after another.
-fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
+fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel, tiles: &Tiles) {
     let (x, y, w, h) = CARD;
     painter.fill(Rect::new(x, y, w, h), PANEL, Fixed::ZERO);
     painter.border(Rect::new(x, y, w, h), INK, Fixed::from_int(2), Fixed::ZERO);
     painter.fill(Rect::new(x + 3, y + 3, w - 6, 26), INK, Fixed::ZERO);
     let earned = model.verify_result().map_or(0, |result| result.stars);
+    // The input lights first. The output closes on the last earned star.
+    for (side, axis, slot) in [(1, x + 30, 0), (-1, x + w - 30, earned.saturating_sub(1))] {
+        let center = Point::new(axis, y + 60);
+        let brightness = model
+            .star_scale(usize::from(slot))
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        let on = earned > 0 && brightness > Fixed::HALF;
+        painter.fill(
+            centered(Point::new(axis + side * 31, y + 60), 45, 4),
+            INK,
+            Fixed::ONE,
+        );
+        if on {
+            painter.fill(
+                centered(Point::new(axis + side * 31, y + 59), 44, 2),
+                SIGNAL_ON,
+                Fixed::ONE,
+            );
+        }
+        tiles.draw(painter, if on { 4 } else { 5 }, centered(center, 29, 29));
+        tiles.draw(
+            painter,
+            11,
+            centered(Point::new(axis - side * 15, y + 16), 11, 11),
+        );
+    }
     for index in 0..3 {
         let center = Point::new(x + w / 2 + (index - 1) * 46, y + 60);
         paint_star(painter, center, Fixed::from_int(17), STAR_EMPTY);
@@ -781,6 +807,7 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &CircuitModel) {
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(visual_revision)),
+    tiles: res!(Tiles),
     paint: paint!(),
 ) {
     if model.modal() == CircuitModal::None {
@@ -795,7 +822,7 @@ pub(super) fn modal_render(
         Fixed::ZERO,
     );
     if model.modal() == CircuitModal::Result {
-        paint_result(&mut painter, model);
+        paint_result(&mut painter, model, &tiles);
         return;
     }
     painter.fill(Rect::new(25, 46, 430, 236), PANEL, Fixed::ZERO);

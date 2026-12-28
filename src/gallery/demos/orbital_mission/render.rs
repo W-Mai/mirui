@@ -6,8 +6,8 @@ use super::style::{
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::orbit::{
-    CRASH_RADIUS, MAX_NODES, MAX_TELEMETRY, OrbitCue, OrbitGoal, OrbitModal, OrbitModel, OrbitPage,
-    START_RADIUS, TrackPoint,
+    CRASH_RADIUS, MAX_NODES, MAX_TELEMETRY, MISSION_COUNT, OrbitCue, OrbitGoal, OrbitModal,
+    OrbitModel, OrbitPage, OrbitStatus, START_RADIUS, TrackPoint,
 };
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
@@ -595,12 +595,69 @@ pub(super) fn surface_render(
     }
 }
 
+/// The flight log uses the actual trail. Leave a ship's half-width of
+/// margin past the most distant point, even when the orbit was lost.
+fn paint_log(
+    p: &mut PlayPainter<'_, '_>,
+    model: &OrbitModel,
+    sky: &Backdrop,
+    tiles: &Tiles,
+    shuttle: &Shuttle,
+) {
+    let window = Rect::new(285, 115, 140, 103);
+    sky.region(p, Rect::new(208, 117, 140, 103), window);
+    let body = model.body();
+    let end = TrackPoint::from_point(body.position);
+    let route = (0..model.trail_len())
+        .filter_map(|i| model.trail(i))
+        .chain(core::iter::once(end));
+    let extent = route.clone().fold(320, |bound, pt| {
+        bound.max(i32::from(pt.x).abs()).max(i32::from(pt.y).abs())
+    });
+    let center = Point::new(355, 166);
+    let project = |point: TrackPoint| Point {
+        x: center.x + Fixed::from_ratio(i32::from(point.x) * 37, extent),
+        y: center.y + Fixed::from_ratio(i32::from(point.y) * 37, extent),
+    };
+    let mut previous = None;
+    for point in route.map(project) {
+        if let Some(prev) = previous {
+            p.line(prev, point, CYAN, Fixed::from_ratio(3, 2));
+        }
+        previous = Some(point);
+    }
+    tiles.draw(p, 0, centered(center, 21, 21));
+    let craft = project(end);
+    if let Some((_, _, played)) = model.cue_flash() {
+        flash_ring(p, craft, played, (3, 10), VIOLET);
+    }
+    let nose = heading(body.velocity.x.to_fixed(), body.velocity.y.to_fixed());
+    shuttle.0.draw(p, nose, centered(craft, 20, 20));
+    p.border(window, INK, Fixed::ONE, Fixed::ZERO);
+    if model.status() == OrbitStatus::Won {
+        for index in 0..MISSION_COUNT {
+            let point = Point::new(67 + index as i32 * 27, 193);
+            if model.cleared & (1 << index) != 0 {
+                tiles.draw(p, 2, centered(point, 24, 24));
+            } else {
+                p.circle(point, Fixed::from_int(3), LINE);
+            }
+        }
+    }
+}
+
 #[crate::view(
     component = OrbitModalSurface,
     name = "OrbitModalSurface",
     priority = 70
 )]
-pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: paint!()) {
+pub(super) fn modal_render(
+    model: model!(component.model, watch(modal, visual_revision)),
+    sky: res!(Backdrop),
+    tiles: res!(Tiles),
+    shuttle: res!(Shuttle),
+    paint: paint!(),
+) {
     if model.modal() == OrbitModal::None {
         return;
     }
@@ -622,5 +679,6 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: 
     painter.fill(Rect::new(42, 73, 396, 32), INK, Fixed::ZERO);
     if model.modal() == OrbitModal::Result {
         painter.fill(Rect::new(42, 105, 396, 3), VIOLET, Fixed::ZERO);
+        paint_log(&mut painter, model, &sky, &tiles, &shuttle);
     }
 }

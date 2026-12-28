@@ -5,8 +5,10 @@ use super::input::{
 use super::motion::{Exposure, expose};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::surface_render;
-use super::state::{PictureSurface, PictureTrack, direct_picture, next, select_map_level};
+use super::render::{print_render, surface_render};
+use super::state::{
+    PicturePrint, PictureSurface, PictureTrack, direct_picture, next, select_map_level,
+};
 use super::style::{APRICOT, BG, BLUE, CELL, DONE, GRID, LAVENDER, MUTED, PANEL, TEXT};
 use crate::core::i18n::Phrase;
 use crate::gallery::play::art::Backdrop;
@@ -633,7 +635,7 @@ fn compose_result_modal(
                 top: 62,
                 frame: (308, 196),
                 padding: 13,
-                gap: 6,
+                gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (APRICOT, 1),
@@ -648,9 +650,15 @@ fn compose_result_modal(
                     text_color: APRICOT,
                     paragraph: ParagraphStyle::label()
                 )
-                View (id: "picture_result_stars", frame: (108, 34)) [
-                    ResultStars::new(APRICOT, CELL),
-                ]
+                Row (frame: (260, 42), justify: JustifyContent::Center, align: AlignItems::Center) [
+                    PicturePrint {
+                        model: model.clone(),
+                    },
+                ] {
+                    View (id: "picture_result_stars", frame: (108, 34)) [
+                        ResultStars::new(APRICOT, CELL),
+                    ]
+                }
                 Text (
                     text: ${
                         ResultStats {
@@ -1281,6 +1289,6 @@ where
         Key::EVENT,
         keyboard::callback(model.clone(), expedition.clone()),
     );
-    app.with_widget(surface_render::view());
+    app.with_widgets([surface_render::view(), print_render::view()]);
     app.compose(parent, build_widgets(model, expedition));
 }

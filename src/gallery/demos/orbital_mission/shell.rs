@@ -1499,7 +1499,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 top: 150,
                 frame: (370, 14),
                 font_size: 10,
-                text_color: ORANGE,
+                text_color: DEEP,
                 paragraph: ParagraphStyle::label_start()
             )
             View (
