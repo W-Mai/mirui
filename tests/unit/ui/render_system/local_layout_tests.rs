@@ -665,6 +665,71 @@ fn incremental_leaf_prepares_only_its_inputs_and_keeps_untouched_text_alive() {
 }
 
 #[test]
+fn local_absolute_label_recycles_only_its_own_text_storage() {
+    use crate::text::{TextLayoutCapacity, TextLayoutHandle, WorkspaceCapacity};
+    let mut app = App::headless(96, 40);
+    app.require_text_layout_capacity(TextLayoutCapacity {
+        layout_slots: 3,
+        measurements: 3,
+        lines: 3,
+        runs: 3,
+        glyphs: 12,
+        carets: 15,
+        workspace: WorkspaceCapacity {
+            runs: 2,
+            glyphs: 4,
+            scratch_glyphs: 4,
+            lines: 1,
+        },
+    })
+    .unwrap();
+    let root = app.spawn_root().id();
+    // A size observer rules out the paint-only shortcut. Exercise the
+    // single absolute leaf path used by resizable panels.
+    app.compose(root, |cx| {
+        ui! {
+            View (grow: 1.0) {
+                Text (
+                    "100",
+                    id: "value",
+                    position: Position::Absolute,
+                    left: 48,
+                    width: 40,
+                    height: 16,
+                    font_size: 8
+                )
+                Text ("BPM", id: "unit", width: 32, height: 16, font_size: 8)
+            } on SizeChanged { }
+        };
+    });
+    app.render().unwrap();
+    let value = app.find_by_id("value").unwrap();
+    let unit = app.find_by_id("unit").unwrap();
+    let stable = *app.world.get::<TextLayoutHandle>(unit).unwrap();
+    for label in ["101", "102", "103", "104", "105", "106"] {
+        app.world.get_mut::<Text>(value).unwrap().set_content(label);
+        PREPARATIONS.with(|count| count.set(0));
+        let allocations = crate::test_support::tracked_allocations(|| app.render_dirty().unwrap());
+        assert_eq!(allocations, 0);
+        assert!(PREPARATIONS.with(Cell::get) > 0);
+        assert_eq!(app.world.get::<TextLayoutHandle>(unit), Some(&stable));
+        let storage = app
+            .world
+            .resource::<Outputs<TextGeometry>>()
+            .unwrap()
+            .storage();
+        assert_eq!(storage.layouts.get(stable).unwrap().glyphs().len(), 3);
+    }
+    let pixels = app.backend.pixels().to_vec();
+    app.world
+        .resource_mut::<LayoutSnapshot>()
+        .unwrap()
+        .invalidate();
+    app.render().unwrap();
+    assert_eq!(app.backend.pixels(), pixels);
+}
+
+#[test]
 fn parked_dirty_nodes_do_not_block_active_leaf_preparation() {
     let mut app = App::headless(120, 90);
     let root = app.spawn_root().id();

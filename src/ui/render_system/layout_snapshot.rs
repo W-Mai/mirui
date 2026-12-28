@@ -700,6 +700,18 @@ fn prepare_local_layout(
     let Some(style) = world.get::<Style>(target) else {
         return Ok(false);
     };
+    // Local preparation skips the full tree's text frame boundary. Reclaim
+    // the old measurement and layout of this leaf before measuring its new
+    // value. Other labels still need their existing handles for painting.
+    if world.has::<crate::text::TextLayoutHandle>(target)
+        && let Some(cache) = world.resource::<Outputs<TextGeometry>>()
+    {
+        let owner = text_layout_owner(target);
+        cache
+            .storage_mut()
+            .layouts
+            .retire_owners(|key| key == owner);
+    }
     let mut candidate = *node;
     let mut changes = LayoutTreeChanges::default();
     let solved_or_unchanged = {

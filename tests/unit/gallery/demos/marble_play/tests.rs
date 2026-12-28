@@ -1750,3 +1750,5 @@ fn native_touch_strikes_before_lift_and_never_retriggers_on_drag_start() {
     assert_eq!(model.read(MarbleModel::held_pad), None);
     assert_eq!(model.selected_letter(), b'E');
 }
+
+mod sliders;
