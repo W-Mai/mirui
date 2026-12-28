@@ -124,6 +124,13 @@ impl MossModel {
         self.history.len() as u8
     }
 
+    /// Current cell of the live planting or erasing gesture.
+    pub(crate) fn brush_tip(&self) -> Option<(u8, u8)> {
+        self.transaction
+            .as_ref()
+            .map(|stroke| (stroke.last_x, stroke.last_y))
+    }
+
     /// A drag is painting and not committed yet.
     #[cfg(feature = "persistence")]
     pub(crate) const fn stroking(&self) -> bool {

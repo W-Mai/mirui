@@ -616,6 +616,10 @@ where
 {
     app.add_plugin(GameFontPlugin);
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/rain.mirx")));
+    app.add_resource(super::render::Buds(Tiles::open(
+        include_bytes!("../assets/play/sprout.mirx"),
+        24,
+    )));
     app.add_resource(Tiles::open(
         include_bytes!("../assets/play/garden.mirx"),
         22,

@@ -44,9 +44,12 @@ fn lattice(p: &mut PlayPainter<'_, '_>) {
     }
 }
 
+pub(super) struct Buds(pub(super) Tiles);
+
 fn garden(
     p: &mut PlayPainter<'_, '_>,
     tiles: &Tiles,
+    buds: &Buds,
     cells: &MossCells,
     previous: &MossCells,
     bloom: &Bloom,
@@ -65,31 +68,58 @@ fn garden(
             if !p.visible(centered(center, 26, 26)) {
                 continue;
             }
-            if age == 0 {
-                // A fallen leaf marks cells that lived one generation ago.
-                let left = 100 - time.unwrap_or(100);
-                let size = 8 + left * 12 / 100;
-                let alpha = if previous.get(x, y) > 0 {
-                    112 + left
+            let old = previous.get(x, y);
+            let tile = centered(center, 22, 22);
+            let Some(t) = time else {
+                if age == 0 {
+                    tiles.overlay(p, 8, centered(center, 8, 8), 112);
                 } else {
-                    left * 2
-                };
-                tiles.overlay(p, 8, centered(center, size, size), alpha as u8);
+                    tiles.draw(p, slot(x, y, age), tile);
+                }
                 continue;
-            }
-            let t = time.unwrap_or(100);
-            let size = if t < 65 {
-                24 - (65 - t) * (65 - t) * 14 / 4225
-            } else {
-                22 + (100 - t) * 2 / 35
             };
-            tiles.draw(p, slot(x, y, age), centered(center, size, size));
-            if (25..85).contains(&t) {
-                let x = center.x.to_int() + 4;
-                let y = center.y.to_int() - 1 - t / 11;
-                let glint = Color::rgba(255, 255, 244, (230 - 7 * (55 - t).abs()) as u8);
-                p.fill(Rect::new(x - 2, y, 5, 1), glint, Fixed::ZERO);
-                p.fill(Rect::new(x, y - 2, 1, 5), glint, Fixed::ZERO);
+            let heading = bloom.facing(x, y);
+            if age == 0 {
+                // Fold back towards the patch, then leave the one-generation
+                // trace only when this was a live cell in the previous step.
+                let left = 100 - t;
+                let size = 8 + left * 12 / 100;
+                let alpha = if old > 0 { 112 + left } else { left * 2 };
+                if old > 0 && t < 46 {
+                    tiles.overlay(p, slot(x, y, old), tile, ((46 - t) * 255 / 46) as u8);
+                }
+                let fade = if old > 0 { t.min(46) } else { 46 };
+                tiles.overlay(
+                    p,
+                    8,
+                    centered(center, size, size),
+                    (alpha * fade / 46) as u8,
+                );
+                if t < 86 {
+                    let frame = (left / 17) as u8;
+                    buds.0
+                        .overlay(p, frame * 8 + heading, tile, (left * 2) as u8);
+                }
+            } else if age > 1 && old != 0 {
+                tiles.draw(p, slot(x, y, old), tile);
+                tiles.overlay(p, slot(x, y, age), tile, (t * 255 / 100) as u8);
+            } else {
+                // Seed coat, stem, opening leaves, then five petals. A small
+                // fleck of dew travels up from the new blossom.
+                let size = 22 - (72 - t).max(0).pow(2) * 16 / 5184;
+                let alpha = (t * t * 255 / 8500).min(255) as u8;
+                tiles.overlay(p, slot(x, y, age), centered(center, size, size), alpha);
+                let frame = (t * 12 / 92).min(11) as u8;
+                let opacity = ((100 - t) * 8).min(255) as u8;
+                buds.0.overlay(p, frame * 8 + heading, tile, opacity);
+                if (40..93).contains(&t) {
+                    let drift = [2, 4, 6, 5, -2, -5, -6, -4][heading as usize];
+                    let x = center.x.to_int() + drift * (t - 10) / 68;
+                    let y = center.y.to_int() - 2 - (t - 40) / 7;
+                    let dew = Color::rgba(252, 255, 241, (230 - 8 * (65 - t).abs()) as u8);
+                    p.fill(Rect::new(x - 2, y, 5, 1), dew, Fixed::ZERO);
+                    p.fill(Rect::new(x, y - 2, 1, 5), dew, Fixed::ZERO);
+                }
             }
         }
     }
@@ -101,6 +131,7 @@ pub(super) fn surface_render(
     rain: res!(Backdrop),
     tiles: res!(Tiles),
     bloom: res!(Bloom),
+    buds: res!(Buds),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -108,7 +139,14 @@ pub(super) fn surface_render(
     let mut p = PlayPainter::new(paint, transform);
     rain.draw(&mut p, Rect::new(0, 0, 480, 320));
     lattice(&mut p);
-    garden(&mut p, &tiles, model.cells(), model.previous(), &bloom);
+    garden(
+        &mut p,
+        &tiles,
+        &buds,
+        model.cells(),
+        model.previous(),
+        &bloom,
+    );
 }
 
 /// The panel a dialog sits on: the seeds need more room than a question.

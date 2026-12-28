@@ -413,3 +413,88 @@ fn new_cells_open_in_order_and_fast_generations_leave_no_stale_tiles() {
         assert!(partial == app.backend.pixels(), "moss {frame}");
     }
 }
+
+#[test]
+fn turning_a_stroke_preserves_earlier_buds_and_keeps_the_bearing_of_each_step() {
+    use super::motion::Bloom;
+    let mut m = MossModel::default();
+    let mut flowers = Bloom::loaded(&m);
+    m.begin_stroke(0, 0);
+    flowers.sample(&m);
+    flowers.advance(72);
+    let first = flowers.progress(0, 0);
+    m.continue_stroke(2, 0);
+    flowers.sample(&m);
+    assert_eq!(flowers.progress(0, 0), first);
+    assert_eq!(flowers.facing(1, 0), 2);
+    assert_eq!(flowers.facing(2, 0), 2);
+    flowers.advance(36);
+    let second = flowers.progress(2, 0);
+    m.continue_stroke(2, 1);
+    flowers.sample(&m);
+    assert_eq!(flowers.facing(2, 1), 4);
+    assert_eq!(flowers.progress(2, 0), second);
+    assert_eq!(flowers.facing(2, 0), 2);
+    flowers.advance(72);
+    assert!(flowers.progress(0, 0).is_none());
+    assert!(flowers.progress(2, 0).is_some());
+    assert!(flowers.progress(2, 1) < flowers.progress(2, 0));
+    m.end_stroke(true);
+    flowers.sample(&m);
+    assert!(flowers.advance(u16::MAX).is_some());
+    assert_eq!(flowers.advance(16), None);
+    assert_eq!(m.cells().get(0, 0), 0);
+}
+
+#[test]
+fn a_blinker_opens_outwards_and_folded_leaves_seek_the_surviving_stem() {
+    use super::motion::Bloom;
+    let mut m = MossModel::default();
+    m.open_seeds();
+    m.load_seed(1);
+    let mut flowers = Bloom::loaded(&m);
+    m.step();
+    flowers.sample(&m);
+    for (x, y, dir) in [(5, 3, 0), (5, 5, 4), (4, 4, 6), (6, 4, 2)] {
+        assert_eq!(flowers.facing(x, y), dir);
+        assert_eq!(flowers.progress(x, y), Some(0));
+    }
+    // The stationary square changes to its clover coat exactly once.
+    assert_eq!(flowers.progress(9, 8), Some(0));
+    flowers.advance(180);
+    m.step();
+    flowers.sample(&m);
+    assert_eq!(flowers.progress(9, 8), None);
+    assert_eq!(flowers.facing(4, 4), 6);
+    assert_eq!(flowers.facing(6, 4), 2);
+    flowers.advance(50);
+    m.open_seeds();
+    flowers.sample(&m);
+    assert!(flowers.advance(12).is_none());
+}
+
+#[test]
+fn the_fastest_garden_finishes_its_petals_before_the_following_step() {
+    use super::motion::Bloom;
+    let mut m = MossModel::default();
+    m.open_seeds();
+    m.load_seed(1);
+    m.cycle_rate();
+    assert_eq!(m.rate(), 8);
+    m.toggle_running();
+    let mut whole = Bloom::loaded(&m);
+    let mut sliced = Bloom::loaded(&m);
+    m.advance_ms(125);
+    for item in [&mut whole, &mut sliced] {
+        item.sample(&m);
+    }
+    for delta in [1, 11, 2, 66, 12, 30, 2] {
+        sliced.advance(delta);
+    }
+    whole.advance(124);
+    assert_eq!(sliced.progress(5, 3), whole.progress(5, 3));
+    assert!(sliced.progress(5, 3).is_some());
+    assert!(sliced.advance(1).is_some());
+    assert!(sliced.progress(5, 3).is_none());
+    assert!(sliced.advance(1).is_none());
+}
