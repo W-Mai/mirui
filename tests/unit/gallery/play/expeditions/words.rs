@@ -37,3 +37,22 @@ fn shared_labels_read_english_outside_a_world() {
         "查看档案 →"
     );
 }
+
+#[test]
+fn archive_sums_real_stars_and_keeps_each_chapters_score_on_its_own_line() {
+    use crate::gallery::play::expeditions::LevelRecord;
+    let mut records = [LevelRecord::default(); EXPEDITION_LEVELS];
+    records[2].submit(3, 2);
+    records[5].submit(2, 3);
+    records[8].submit(5, 1);
+    let progress = ExpeditionProgress::of(&records);
+    let line = ChapterLine {
+        progress,
+        chapter: 0,
+        name: tr!(en:"FIRST",zh:"初次联动"),
+    };
+    assert_eq!(line.to_string(), "01  FIRST\n2/6   ·   ★ 5/18");
+    let summary = ArchiveScore(progress).to_string();
+    assert!(summary.contains("3 / 36"));
+    assert!(summary.contains("6 / 108"));
+}

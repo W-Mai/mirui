@@ -259,6 +259,7 @@ pub(super) fn switch_render(
 
 #[crate::view(component=ChartSubject,name="ChartSubject",priority=61)]
 pub(super) fn subject_render(
+    component: component!(),
     expedition: model!(component.expedition, watch(chapter)),
     charts: res!(Backdrop),
     paint: paint!(),
@@ -267,7 +268,9 @@ pub(super) fn subject_render(
     let transform = paint.transform();
     charts.region(
         &mut PlayPainter::new(paint, transform),
-        chapter_chart(i32::from(expedition.chapter())),
+        chapter_chart(i32::from(
+            component.chapter.unwrap_or_else(|| expedition.chapter()),
+        )),
         r,
     );
 }

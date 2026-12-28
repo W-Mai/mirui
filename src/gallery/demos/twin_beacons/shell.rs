@@ -13,11 +13,11 @@ use crate::gallery::play::art::{
 };
 use crate::gallery::play::art::{PanelArt, PanelPage, panel_render};
 use crate::gallery::play::expeditions::{
-    BoardFrame, BoardMotion, ChapterLine, ChapterTitle, ChartTabs, Direction4, ExpeditionModal,
-    ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE,
-    MapSummary, ResultStars, RouteLine, START_CHAPTER, StepLine, SwipeStart, chart_tabs_render,
-    chinese, install_expedition_motion, result_next, result_title, route_render, swipe_cancel,
-    swipe_start, twin_level,
+    ArchiveScore, BoardFrame, BoardMotion, ChapterLine, ChapterTitle, ChartTabs, Direction4,
+    ExpeditionModal, ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile,
+    MAP_FOOTER, MAP_TITLE, MapSummary, ResultStars, RouteLine, START_CHAPTER, StepLine, SwipeStart,
+    chart_tabs_render, chinese, install_expedition_motion, result_next, result_title, route_render,
+    swipe_cancel, swipe_start, twin_level,
 };
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::twin::{
@@ -585,7 +585,19 @@ fn compose_map_overlay(game: model!(TwinModel), expedition: model!(ExpeditionUiM
                 PanelPage,
             ] {
                 Row (height: 32, align: AlignItems::Center) {
-                    View (width: 32)
+                    Button (
+                        text: tr!(en : "Log", zh : "档案"),
+                        id: "twin_archive",
+                        size: ButtonSize::Compact,
+                        frame: (52, 32),
+                        font_size: 12,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: TEXT,
+                        pressed_text_color: TEXT
+                    ) [
+                        Keycap(11),
+                    ] on Tap { expedition.open_summary(); }
                     Row (
                         grow: 1,
                         height: 32,
@@ -917,25 +929,55 @@ fn compose_briefing_overlay(
 }
 
 #[compose]
-fn summary_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
+fn chapter_record(
+    game: model!(TwinModel),
+    expedition: model!(ExpeditionUiModel),
+    chapter: u8,
+) -> Entity {
+    const IDS: [&str; 6] = [
+        "twin_summary_line_0",
+        "twin_summary_line_1",
+        "twin_summary_line_2",
+        "twin_summary_line_3",
+        "twin_summary_line_4",
+        "twin_summary_line_5",
+    ];
     ui! {
-        Button (
-            text: ${ format_args!("0{}", chapter + 1) },
-            capacity: 4,
-            size: ButtonSize::Compact,
-            grow: 1,
-            height: 26,
-            font_size: 10,
-            normal_color: CLEAR,
-            pressed_color: CLEAR,
-            text_color: TEXT,
-            pressed_text_color: MINT
-        ) [
-            Keycap(11),
-        ] on Tap { expedition.open(chapter * 6); }
+        View (grow: 1, height: 51) {
+            Button (
+                text: ${
+                    ChapterLine {
+                        progress: game.progress(),
+                        chapter,
+                        name: CHAPTER_NAMES[usize::from(chapter)],
+                    }
+                },
+                id: IDS[usize::from(chapter)],
+                capacity: 48,
+                size: ButtonSize::Compact,
+                padding: Padding {
+                    top: Dimension::px(2),
+                    bottom: Dimension::px(2),
+                    left: Dimension::px(47),
+                    right: Dimension::px(6),
+                },
+                grow: 1,
+                height: 51,
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: TEXT,
+                pressed_text_color: MINT
+            ) [
+                Keycap(11),
+            ] on Tap { expedition.open(chapter * 6); }
+            View (left: 9, top: 10, frame: (30, 30)) [
+                IgnoreHitTest,
+                Emblem([0, 2, 1, 8, 3, 7][usize::from(chapter)], 0),
+            ]
+        }
     }
 }
-
 #[compose]
 fn compose_summary_overlay(
     game: model!(TwinModel),
@@ -952,130 +994,53 @@ fn compose_summary_overlay(
         ) [
             TouchAction::None,
         ] {
-            Column (
-                left: 36,
-                top: 38,
-                frame: (408, 244),
-                padding: 15,
-                gap: 5
-            ) [
+            Column (left: 20, top: 18, frame: (440, 284), padding: 18, gap: 7) [
                 PanelPage,
             ] {
+                Row (height: 30, align: AlignItems::Center) {
+                    View (width: 32)
+                    Text (
+                        text: tr!(en : "EXPEDITION LOG · TWIN BEACONS", zh : "远征档案 · 双子信标"),
+                        grow: 1,
+                        height: 26,
+                        font_size: 16,
+                        text_color: MINT,
+                        paragraph: ParagraphStyle::label()
+                    )
+                    Button (
+                        "×",
+                        id: "twin_archive_back",
+                        frame: (32, 30),
+                        size: ButtonSize::Compact,
+                        font_size: 18,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: TEXT,
+                        pressed_text_color: TEXT
+                    ) [
+                        Keycap(11),
+                    ] on Tap { expedition.close(); }
+                }
                 Text (
-                    text: tr!(en : "EXPEDITION LOG · TWIN BEACONS", zh : "远征档案 · 双子信标"),
-                    height: 25,
-                    width: 378,
-                    font_size: 17,
-                    text_color: MINT,
-                    paragraph: ParagraphStyle::label()
-                )
-                Text (
-                    text: tr!(
-                        en : "All 36 stations done. Tap a chapter to play it again.", zh :
-                        "36 站全部完成。点章节编号可以重新挑战。"
-                    ),
-                    height: 16,
-                    font_size: 10,
+                    text: ${ ArchiveScore(game.progress()) },
+                    capacity: 72,
+                    width: 404,
+                    height: 18,
+                    font_size: 11,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 0,
-                            name: CHAPTER_NAMES[0],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_0",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 1,
-                            name: CHAPTER_NAMES[1],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_1",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 2,
-                            name: CHAPTER_NAMES[2],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_2",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 3,
-                            name: CHAPTER_NAMES[3],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_3",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 4,
-                            name: CHAPTER_NAMES[4],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_4",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: game.progress(),
-                            chapter: 5,
-                            name: CHAPTER_NAMES[5],
-                        }
-                    },
-                    capacity: 48,
-                    id: "twin_summary_line_5",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Row (height: 27, gap: 5) {
-                    summary_tab (expedition, 0)
-                    summary_tab (expedition, 1)
-                    summary_tab (expedition, 2)
-                    summary_tab (expedition, 3)
-                    summary_tab (expedition, 4)
-                    summary_tab (expedition, 5)
+                Row (height: 51, gap: 9) {
+                    chapter_record (game, expedition, 0)
+                    chapter_record (game, expedition, 1)
+                }
+                Row (height: 51, gap: 9) {
+                    chapter_record (game, expedition, 2)
+                    chapter_record (game, expedition, 3)
+                }
+                Row (height: 51, gap: 9) {
+                    chapter_record (game, expedition, 4)
+                    chapter_record (game, expedition, 5)
                 }
             }
         } on Tap { }

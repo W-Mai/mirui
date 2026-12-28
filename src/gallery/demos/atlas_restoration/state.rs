@@ -26,6 +26,7 @@ pub(super) struct PlotSwitch {
 
 #[crate::component]
 pub(super) struct ChartSubject {
+    pub(super) chapter: Option<u8>,
     pub(super) expedition: model!(ExpeditionUiModel),
 }
 

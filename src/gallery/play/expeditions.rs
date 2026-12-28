@@ -13,8 +13,8 @@ pub(crate) use motion::{
 };
 pub(crate) use swipe::{SwipeStart, swipe_cancel, swipe_start};
 pub(crate) use words::{
-    ChapterLine, ChapterTitle, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary,
-    START_CHAPTER, StepLine, chinese, result_next, result_title,
+    ArchiveScore, ChapterLine, ChapterTitle, HintText, LevelNumber, LevelTile, MAP_FOOTER,
+    MAP_TITLE, MapSummary, START_CHAPTER, StepLine, chinese, result_next, result_title,
 };
 
 pub(crate) const EXPEDITION_LEVELS: usize = 36;

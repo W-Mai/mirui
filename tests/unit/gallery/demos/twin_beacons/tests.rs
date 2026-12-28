@@ -730,3 +730,26 @@ fn chart_tabs_switch_chapters_without_activating_locked_stations() {
     assert_eq!(game.level_index(), 1);
     assert_eq!(expedition.panel(), ExpeditionPanel::None);
 }
+
+#[test]
+fn tapping_a_chapter_record_returns_to_its_map_without_changing_the_level() {
+    let (mut world, (game, expedition)) = fixture();
+    expedition.open(0);
+    flush(&mut world);
+    for key in ["twin_archive", "twin_summary_line_3"] {
+        let target = world.find_by_id(key).unwrap();
+        assert!(visible_interactive_descendant(&world, target));
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::Tap {
+                target,
+                x: Fixed::ZERO,
+                y: Fixed::ZERO
+            }
+        ));
+        flush(&mut world);
+    }
+    assert_eq!(expedition.chapter(), 3);
+    assert_eq!(game.level_index(), 0);
+    assert!(!world.has::<Hidden>(world.find_by_id("twin_map").unwrap()));
+}

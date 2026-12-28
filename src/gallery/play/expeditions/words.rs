@@ -151,7 +151,29 @@ impl fmt::Display for ChapterTitle {
     }
 }
 
-/// One chapter of the final log: levels cleared and stars earned.
+/// A player can inspect their progress before the last chapter.
+pub(crate) struct ArchiveScore(pub(crate) ExpeditionProgress);
+
+impl fmt::Display for ArchiveScore {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let cleared = self.0.completed_count();
+        let stars: u8 = (0..6).map(|chapter| self.0.chapter(chapter).1).sum();
+        let max_stars = EXPEDITION_LEVELS * 3;
+        if chinese() {
+            write!(
+                output,
+                "已完成 {cleared} / {EXPEDITION_LEVELS}     ★ {stars} / {max_stars}    ·    点章节进入航图"
+            )
+        } else {
+            write!(
+                output,
+                "{cleared} / {EXPEDITION_LEVELS} cleared     ★ {stars} / {max_stars}    ·    Choose a chapter"
+            )
+        }
+    }
+}
+
+/// Each chapter name and its own score share one tap target.
 pub(crate) struct ChapterLine {
     pub(crate) progress: ExpeditionProgress,
     pub(crate) chapter: u8,
@@ -163,7 +185,7 @@ impl fmt::Display for ChapterLine {
         let (cleared, stars) = self.progress.chapter(self.chapter);
         write!(
             output,
-            "0{}  {}   {cleared}/6   {stars}/18 ★",
+            "0{}  {}\n{cleared}/6   ·   ★ {stars}/18",
             self.chapter + 1,
             self.name
         )

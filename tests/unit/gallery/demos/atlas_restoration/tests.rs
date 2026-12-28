@@ -859,11 +859,35 @@ fn plotter_keys_follow_the_selected_tool_and_chapters_change_the_subject() {
         expedition.select_chapter(i);
         flush(&mut world);
         let subjects = world.query::<ChartSubject>();
-        let (_, subject) = subjects.iter().next().unwrap();
+        let (_, subject) = subjects.iter().find(|(_, s)| s.chapter.is_none()).unwrap();
         assert_eq!(subject.expedition.chapter(), i);
         assert_eq!(
             text_of(&world, "picture_map_chapter_name"),
             crate::gallery::play::picture::CHAPTER_NAMES[usize::from(i)].en
         );
     }
+}
+
+#[test]
+fn tapping_a_chapter_record_returns_to_its_map_without_changing_the_level() {
+    let mut world = fixture();
+    let (game, expedition) = handles(&world);
+    expedition.open(0);
+    flush(&mut world);
+    for key in ["picture_archive", "picture_summary_line_3"] {
+        let target = world.find_by_id(key).unwrap();
+        assert!(visible_interactive_descendant(&world, target));
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::Tap {
+                target,
+                x: Fixed::ZERO,
+                y: Fixed::ZERO
+            }
+        ));
+        flush(&mut world);
+    }
+    assert_eq!(expedition.chapter(), 3);
+    assert_eq!(game.level_index(), 0);
+    assert!(!world.has::<Hidden>(world.find_by_id("picture_map").unwrap()));
 }

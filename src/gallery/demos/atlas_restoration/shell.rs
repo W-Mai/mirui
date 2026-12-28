@@ -17,9 +17,9 @@ use crate::gallery::play::art::{
 };
 use crate::gallery::play::art::{PanelArt, PanelPage, panel_render};
 use crate::gallery::play::expeditions::{
-    ChapterLine, ChapterTitle, ChartTabs, ExpeditionModal, ExpeditionPanel, ExpeditionUiModel,
-    LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary, ResultStars, RouteLine,
-    START_CHAPTER, chart_tabs_render, chinese, install_expedition_motion, picture_level,
+    ArchiveScore, ChapterLine, ChapterTitle, ChartTabs, ExpeditionModal, ExpeditionPanel,
+    ExpeditionUiModel, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE, MapSummary, ResultStars,
+    RouteLine, START_CHAPTER, chart_tabs_render, chinese, install_expedition_motion, picture_level,
     result_next, result_title, route_render,
 };
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
@@ -754,7 +754,19 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                 PanelPage,
             ] {
                 Row (height: 32, align: AlignItems::Center) {
-                    View (width: 32)
+                    Button (
+                        text: tr!(en : "Log", zh : "档案"),
+                        id: "picture_archive",
+                        size: ButtonSize::Compact,
+                        frame: (52, 32),
+                        font_size: 12,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: TEXT,
+                        pressed_text_color: TEXT
+                    ) [
+                        Keycap(0),
+                    ] on Tap { expedition.open_summary(); }
                     Text (
                         text: MAP_TITLE,
                         grow: 1,
@@ -763,6 +775,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                         text_color: TEXT,
                         paragraph: ParagraphStyle::label()
                     )
+                    View (width: 20)
                     Button (
                         "×",
                         size: ButtonSize::Compact,
@@ -822,6 +835,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     View (frame: (64, 48)) [
                         ChartSubject {
                             expedition: expedition.clone(),
+                            chapter: None,
                         },
                     ]
                     Column (grow: 1, gap: 2) {
@@ -1108,25 +1122,58 @@ fn compose_briefing_panel(
 }
 
 #[compose]
-fn summary_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
+fn chapter_record(
+    model: model!(PictureModel),
+    expedition: model!(ExpeditionUiModel),
+    chapter: u8,
+) -> Entity {
+    const IDS: [&str; 6] = [
+        "picture_summary_line_0",
+        "picture_summary_line_1",
+        "picture_summary_line_2",
+        "picture_summary_line_3",
+        "picture_summary_line_4",
+        "picture_summary_line_5",
+    ];
     ui! {
-        Button (
-            text: ${ format_args!("0{}", chapter + 1) },
-            capacity: 4,
-            size: ButtonSize::Compact,
-            grow: 1,
-            height: 26,
-            font_size: 10,
-            normal_color: CLEAR,
-            pressed_color: CLEAR,
-            text_color: TEXT,
-            pressed_text_color: TEXT
-        ) [
-            Keycap(0),
-        ] on Tap { expedition.open(chapter * 6); }
+        View (grow: 1, height: 51) {
+            Button (
+                text: ${
+                    ChapterLine {
+                        progress: model.progress(),
+                        chapter,
+                        name: CHAPTER_NAMES[usize::from(chapter)],
+                    }
+                },
+                id: IDS[usize::from(chapter)],
+                capacity: 48,
+                size: ButtonSize::Compact,
+                padding: Padding {
+                    top: Dimension::px(2),
+                    bottom: Dimension::px(2),
+                    left: Dimension::px(47),
+                    right: Dimension::px(6),
+                },
+                grow: 1,
+                height: 51,
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: TEXT,
+                pressed_text_color: APRICOT
+            ) [
+                Keycap(3),
+            ] on Tap { expedition.open(chapter * 6); }
+            View (left: 9, top: 10, frame: (40, 30)) [
+                IgnoreHitTest,
+                ChartSubject {
+                    expedition: expedition.clone(),
+                    chapter: Some(chapter),
+                },
+            ]
+        }
     }
 }
-
 #[compose]
 fn compose_summary_panel(
     model: model!(PictureModel),
@@ -1143,133 +1190,56 @@ fn compose_summary_panel(
         ) [
             TouchAction::None,
         ] {
-            Column (
-                left: 36,
-                top: 38,
-                frame: (408, 244),
-                padding: 15,
-                gap: 5
-            ) [
+            Column (left: 20, top: 18, frame: (440, 284), padding: 18, gap: 7) [
                 PanelPage,
             ] {
+                Row (height: 30, align: AlignItems::Center) {
+                    View (width: 32)
+                    Text (
+                        text: tr!(
+                            en : "EXPEDITION LOG · ATLAS RESTORATION", zh :
+                            "远征档案 · 星图修复局"
+                        ),
+                        grow: 1,
+                        height: 26,
+                        font_size: 16,
+                        text_color: TEXT,
+                        paragraph: ParagraphStyle::label()
+                    )
+                    Button (
+                        "×",
+                        id: "picture_archive_back",
+                        frame: (32, 30),
+                        size: ButtonSize::Compact,
+                        font_size: 18,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: TEXT,
+                        pressed_text_color: TEXT
+                    ) [
+                        Keycap(0),
+                    ] on Tap { expedition.close(); }
+                }
                 Text (
-                    text: tr!(
-                        en : "EXPEDITION LOG · ATLAS RESTORATION", zh :
-                        "远征档案 · 星图修复局"
-                    ),
-                    height: 25,
-                    width: 378,
-                    font_size: 17,
-                    text_color: APRICOT,
-                    paragraph: ParagraphStyle::label()
-                )
-                Text (
-                    text: tr!(
-                        en : "All 36 atlases restored. Tap a chapter to play it again.", zh :
-                        "36 幅图谱全部复原。点章节编号可以重新挑战。"
-                    ),
-                    height: 16,
-                    font_size: 10,
+                    text: ${ ArchiveScore(model.progress()) },
+                    capacity: 72,
+                    width: 404,
+                    height: 18,
+                    font_size: 11,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 0,
-                            name: CHAPTER_NAMES[0],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_0",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 1,
-                            name: CHAPTER_NAMES[1],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_1",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 2,
-                            name: CHAPTER_NAMES[2],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_2",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 3,
-                            name: CHAPTER_NAMES[3],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_3",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 4,
-                            name: CHAPTER_NAMES[4],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_4",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        ChapterLine {
-                            progress: model.progress(),
-                            chapter: 5,
-                            name: CHAPTER_NAMES[5],
-                        }
-                    },
-                    capacity: 48,
-                    id: "picture_summary_line_5",
-                    height: 17,
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Row (height: 27, gap: 5) {
-                    summary_tab (expedition, 0)
-                    summary_tab (expedition, 1)
-                    summary_tab (expedition, 2)
-                    summary_tab (expedition, 3)
-                    summary_tab (expedition, 4)
-                    summary_tab (expedition, 5)
+                Row (height: 51, gap: 9) {
+                    chapter_record (model, expedition, 0)
+                    chapter_record (model, expedition, 1)
+                }
+                Row (height: 51, gap: 9) {
+                    chapter_record (model, expedition, 2)
+                    chapter_record (model, expedition, 3)
+                }
+                Row (height: 51, gap: 9) {
+                    chapter_record (model, expedition, 4)
+                    chapter_record (model, expedition, 5)
                 }
             }
         } on Tap { }
