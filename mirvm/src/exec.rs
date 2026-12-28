@@ -3330,7 +3330,7 @@ fn op_native_call(
         frame.reserve(rets)?;
         return Ok(());
     }
-    let Some(thunk) = rt.native_thunk(module_id, inst.imm) else {
+    let Some(target) = rt.native_target(module_id, inst.imm) else {
         trap!(TrapCode::Native(crate::native::Trap::Unlinked));
     };
     if params + rets > crate::format::MAX_NATIVE_CALL_SLOTS {
@@ -3394,7 +3394,7 @@ fn op_native_call(
         if let Some(event) = event {
             cx = cx.with_event(event);
         }
-        mirui::__macro_support::with_world_scope(w, || thunk(&mut cx, args, out))
+        mirui::__macro_support::with_world_scope(w, || target.call(&mut cx, args, out))
     } else {
         let mut cx = NativeCx::with_access(world.reborrow(), granted).with_vm(&mut bridge);
         if let Some(entity) = at.ctx.self_entity {
@@ -3403,7 +3403,7 @@ fn op_native_call(
         if let Some(event) = event {
             cx = cx.with_event(event);
         }
-        thunk(&mut cx, args, out)
+        target.call(&mut cx, args, out)
     };
     // A closure that trapped stops the whole callback with its own trap.
     let failed = bridge.failed.take();

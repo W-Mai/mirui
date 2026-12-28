@@ -115,7 +115,7 @@ const fn fields(h: u64, list: &[FieldDesc]) -> u64 {
     let mut h = u32_(h, list.len() as u32);
     let mut i = 0;
     while i < list.len() {
-        h = ty(str_(h, list[i].name), &list[i].ty);
+        h = byte(ty(str_(h, list[i].name), &list[i].ty), list[i].flags.0);
         i += 1;
     }
     h
@@ -285,7 +285,7 @@ const fn model(h: u64, m: &ModelDesc) -> u64 {
         fields(type_params(str_(h, m.name), m.generics), m.fields),
         m.methods,
     );
-    fn_list(fn_list(h, m.constructors), m.prepared)
+    byte(fn_list(fn_list(h, m.constructors), m.prepared), m.flags.0)
 }
 
 const fn compose(h: u64, c: &ComposeDesc) -> u64 {

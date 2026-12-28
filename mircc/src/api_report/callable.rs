@@ -156,6 +156,7 @@ pub(super) fn describe(namespace: &str, call: C, listing: Listing) -> (&'static 
             format!("{}.{}", component.name, field.name),
         ),
         C::ModelGet { model, field } => ("model get", format!("{}.{}", model.name, field.name)),
+        C::ModelSingleton(model) => ("model singleton", model.name.into()),
         C::ModelMethod { model, item } => ("model method", qualified(model.name, &function(item))),
         C::ModelNew { model, item } => ("model new", qualified(model.name, &function(item))),
         C::ModelPrepared { model, item } => {

@@ -2626,6 +2626,17 @@ impl VmRuntime {
         Ok(self)
     }
 
+    /// Register a runtime-loaded [`mirui::api::ApiDescription`] backed by a
+    /// stateful [`crate::native::DynamicNativeHandler`].
+    pub fn with_dynamic_native_api(
+        mut self,
+        desc: &'static mirui::api::ApiDescription,
+        handler: alloc::boxed::Box<dyn crate::native::DynamicNativeHandler>,
+    ) -> Result<Self, crate::native::NativeLinkError> {
+        self.registry.register_dynamic_native(desc, handler)?;
+        Ok(self)
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder for self-contained
     /// `.mirx` extension assets (`BundleAssetKind::Ext`).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {
@@ -2849,15 +2860,15 @@ impl VmRuntime {
         }
     }
 
-    pub(crate) fn native_thunk(
+    pub(crate) fn native_target(
         &self,
         module_id: ModuleId,
         index: u16,
-    ) -> Option<crate::native::NativeThunk> {
+    ) -> Option<crate::native::NativeTarget> {
         let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
         self.registry
             .natives()
-            .thunk(*links.get(usize::from(index))?)
+            .target(*links.get(usize::from(index))?)
     }
 
     pub(crate) fn native_required_caps(&self, module_id: ModuleId, index: u16) -> mirui::api::Caps {
@@ -5123,8 +5134,8 @@ impl VmRuntime {
         options: &[Val],
         record: Option<Rc<CaptureRecord>>,
     ) -> Result<(), VmError> {
-        let thunk = self
-            .native_thunk(target.module_id, index)
+        let target_fn = self
+            .native_target(target.module_id, index)
             .ok_or(VmError::ImportNotLinked { index })?;
         let caps = self
             .get_module(target.module_id)
@@ -5136,15 +5147,17 @@ impl VmRuntime {
         let mut args = [Val::UNIT; 1 + mirui_schema::api::MAX_EVENT_OPTION_SLOTS];
         args[0] = Val::from_entity(entity);
         args[1..=options.len()].copy_from_slice(options);
-        thunk(&mut cx, &args[..=options.len()], &mut []).map_err(|trap| {
-            VmError::Trap(alloc::boxed::Box::new(crate::error::TrapInfo {
-                code: crate::error::TrapCode::Native(trap),
-                module: target.module_id.0,
-                function: target.fn_id.0,
-                pc: 0,
-                message: None,
-            }))
-        })
+        target_fn
+            .call(&mut cx, &args[..=options.len()], &mut [])
+            .map_err(|trap| {
+                VmError::Trap(alloc::boxed::Box::new(crate::error::TrapInfo {
+                    code: crate::error::TrapCode::Native(trap),
+                    module: target.module_id.0,
+                    function: target.fn_id.0,
+                    pc: 0,
+                    message: None,
+                }))
+            })
     }
 
     /// The ops that run no bytecode: they never mount a nested blueprint, so

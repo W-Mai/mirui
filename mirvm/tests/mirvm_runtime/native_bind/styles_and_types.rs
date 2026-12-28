@@ -1249,3 +1249,289 @@ fn paired_transform_props_apply_like_native() {
         }
     );
 }
+
+#[test]
+fn host_singleton_model_with_owned_child_and_observed_fields() {
+    use mirui::api::{CallableRef, FieldFlags, ModelFlags};
+    use mirui::prelude::*;
+
+    mod ext_singleton {
+        use mirui::prelude::*;
+
+        #[model(export)]
+        pub struct SubPanel {
+            #[observe]
+            pub brightness: u8,
+            pub tag: u32,
+        }
+
+        #[model]
+        impl SubPanel {
+            pub fn set_brightness(&mut self, value: u8) {
+                self.brightness = value;
+            }
+        }
+
+        #[model(export, singleton)]
+        pub struct DeviceRoot {
+            #[observe]
+            pub ready: bool,
+            pub panel: model!(owned SubPanel),
+        }
+
+        #[model]
+        impl DeviceRoot {}
+
+        mirui::native_manifest! {
+            pub ExtSingleton;
+            namespace = "ext_singleton";
+            version = 1;
+            models: [SubPanel, DeviceRoot];
+        }
+    }
+
+    let mut r = Bindings::with_mirui();
+    r.register::<ext_singleton::ExtSingleton>().unwrap();
+    let ns = "ext_singleton";
+
+    let root_desc = r.find_model(ns, "DeviceRoot").unwrap();
+    assert!(root_desc.is_host_singleton());
+    assert_eq!(root_desc.flags, ModelFlags::HOST_SINGLETON);
+    assert_eq!(root_desc.fields[0].name, "ready");
+    assert_eq!(root_desc.fields[0].flags, FieldFlags::OBSERVED);
+    assert_eq!(root_desc.fields[1].name, "panel");
+    assert_eq!(root_desc.fields[1].flags, FieldFlags::OWNED_CHILD);
+
+    let sub_desc = r.find_model(ns, "SubPanel").unwrap();
+    assert!(!sub_desc.is_host_singleton());
+    assert_eq!(sub_desc.fields[0].name, "brightness");
+    assert_eq!(sub_desc.fields[0].flags, FieldFlags::OBSERVED);
+    assert_eq!(sub_desc.fields[1].name, "tag");
+    assert_eq!(sub_desc.fields[1].flags, FieldFlags::NONE);
+
+    let singleton_entry = r.find_model_singleton(ns, "DeviceRoot").unwrap();
+    let singleton_idx = link(&r, ns, singleton_entry.id.unwrap());
+    let panel_get_idx = link(
+        &r,
+        ns,
+        r.find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::ModelGet { model, field } if model.name == "DeviceRoot" && field.name == "panel"),
+        )
+        .unwrap()
+        .id
+        .unwrap(),
+    );
+    let brightness_get_idx = link(
+        &r,
+        ns,
+        r.find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::ModelGet { model, field } if model.name == "SubPanel" && field.name == "brightness"),
+        )
+        .unwrap()
+        .id
+        .unwrap(),
+    );
+    let set_brightness_idx = link(
+        &r,
+        ns,
+        r.find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "SubPanel" && item.name == "set_brightness"),
+        )
+        .unwrap()
+        .id
+        .unwrap(),
+    );
+
+    let mut app = App::headless(32, 32);
+    let mut handles = HandleTable::new();
+    let mut out = [Val::UNIT];
+
+    // Before host registration, ModelSingleton traps cleanly with MissingResource.
+    {
+        let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+        assert_eq!(
+            r.call(singleton_idx, &mut cx, &[], &mut out),
+            Err(mirvm::native::Trap::MissingResource)
+        );
+    }
+
+    // Standard `app.add_model(...).finish()` automatically publishes the singleton handle.
+    let host_root = app
+        .add_model(ext_singleton::DeviceRoot {
+            ready: true,
+            panel: ext_singleton::SubPanel {
+                brightness: 120,
+                tag: 7,
+            }
+            .into(),
+        })
+        .finish();
+    assert!(app.singleton_model::<ext_singleton::DeviceRoot>().is_some());
+
+    // Fetch singleton handle -> traverse owned child -> read observed field -> mutate via method.
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    r.call(singleton_idx, &mut cx, &[], &mut out).unwrap();
+    let root_slot = out[0];
+
+    r.call(panel_get_idx, &mut cx, &[root_slot], &mut out)
+        .unwrap();
+    let panel_slot = out[0];
+
+    r.call(brightness_get_idx, &mut cx, &[panel_slot], &mut out)
+        .unwrap();
+    assert_eq!(out[0], Val::u32(120));
+
+    r.call(
+        set_brightness_idx,
+        &mut cx,
+        &[panel_slot, Val::u32(200)],
+        &mut [],
+    )
+    .unwrap();
+    assert_eq!(host_root.panel().brightness(), 200);
+}
+
+#[test]
+fn dynamic_native_handler_dispatches_statefully_and_respects_policies() {
+    use mirui::api::{ApiDescription, FnDesc, ModuleDesc, ParamDesc, Receiver, TyRef};
+    use mirui::prelude::App;
+    use mirvm::native::{DynamicNativeHandler, NativeRegistry, Trap};
+
+    const DYN_API: ApiDescription = ApiDescription {
+        namespace: "dyn_counter",
+        mount: "",
+        version: 1,
+        modules: &[ModuleDesc {
+            path: "",
+            consts: &[],
+            fns: &[
+                FnDesc {
+                    name: "add",
+                    receiver: Receiver::None,
+                    params: &[ParamDesc {
+                        name: "delta",
+                        ty: TyRef::I32,
+                    }],
+                    ret: TyRef::I32,
+                    caps: Caps::PURE,
+                    is_const: false,
+                    erased: &[],
+                },
+                FnDesc {
+                    name: "io_read",
+                    receiver: Receiver::None,
+                    params: &[],
+                    ret: TyRef::I32,
+                    caps: Caps::IO,
+                    is_const: false,
+                    erased: &[],
+                },
+            ],
+        }],
+        ..ApiDescription::EMPTY
+    }
+    .sealed();
+
+    struct CounterHandler(i32);
+    impl DynamicNativeHandler for CounterHandler {
+        fn call(
+            &mut self,
+            local_id: u16,
+            _cx: &mut NativeCx<'_>,
+            args: &[Val],
+            out: &mut [Val],
+        ) -> Result<(), Trap> {
+            match local_id {
+                0 => {
+                    let delta = args[0].as_i32().map_err(|_| Trap::BadSlot { index: 0 })?;
+                    self.0 += delta;
+                    out[0] = Val::i32(self.0);
+                    Ok(())
+                }
+                1 => {
+                    out[0] = Val::i32(self.0);
+                    Ok(())
+                }
+                _ => Err(Trap::Unlinked),
+            }
+        }
+    }
+
+    let mut reg = NativeRegistry::new();
+    reg.register_dynamic_api(&DYN_API, Box::new(CounterHandler(10)))
+        .unwrap();
+    let linked = reg
+        .link(
+            &[mirvm::native::NativeDependency {
+                namespace: "dyn_counter",
+                version: 1,
+                fingerprint: DYN_API.fingerprint,
+            }],
+            &[
+                mirvm::native::NativeImport {
+                    dependency: 0,
+                    local_id: 0,
+                },
+                mirvm::native::NativeImport {
+                    dependency: 0,
+                    local_id: 1,
+                },
+            ],
+        )
+        .unwrap();
+
+    // Dynamic APIs intentionally return None from static `thunk()`.
+    assert!(reg.thunk(linked[0]).is_none());
+
+    let mut out = [Val::UNIT];
+    let mut pure_cx = NativeCx::pure();
+    reg.call(linked[0], &mut pure_cx, &[Val::i32(5)], &mut out)
+        .unwrap();
+    assert_eq!(out[0], Val::i32(15));
+    reg.call(linked[0], &mut pure_cx, &[Val::i32(7)], &mut out)
+        .unwrap();
+    assert_eq!(out[0], Val::i32(22));
+
+    // CallPolicy IO gate is still enforced for dynamic handlers.
+    assert_eq!(
+        reg.call(linked[1], &mut pure_cx, &[], &mut out),
+        Err(Trap::CapabilityDenied {
+            required: Caps::IO.0
+        })
+    );
+    let mut app = App::headless(16, 16);
+    let mut io_cx = NativeCx::new(&mut app.world, Caps::IO);
+    reg.call(linked[1], &mut io_cx, &[], &mut out).unwrap();
+    assert_eq!(out[0], Val::i32(22));
+}
+
+#[test]
+fn mirui_full_manifest_roundtrips_checked_wire_and_encode_window() {
+    use mirui::api::{Mirui, NativeApi, wire};
+
+    let desc = Mirui::BINDING.description;
+    let encoded = wire::encode(desc);
+    let decoded = wire::decode_checked(&encoded, wire::DecodeLimits::DEFAULT)
+        .expect("full Mirui manifest fits within default DecodeLimits");
+    assert_eq!(*decoded, *desc);
+
+    let mut buf = [0u8; 2048];
+    let mut reassembled = Vec::with_capacity(encoded.len());
+    let mut offset = 0u32;
+    let mut expected_crc = None;
+    while (offset as usize) < encoded.len() {
+        let win = wire::encode_window(desc, offset, &mut buf);
+        assert_eq!(win.total_len as usize, encoded.len());
+        if let Some(prev) = expected_crc {
+            assert_eq!(win.crc32, prev);
+        } else {
+            expected_crc = Some(win.crc32);
+        }
+        reassembled.extend_from_slice(&buf[..win.written]);
+        offset += win.written as u32;
+    }
+    assert_eq!(reassembled, encoded);
+}

@@ -13,14 +13,8 @@ const DESC: ApiDescription = ApiDescription {
         kind: TypeKind::Struct {
             shape: Shape::Named,
             fields: &[
-                FieldDesc {
-                    name: "x",
-                    ty: TyRef::I32,
-                },
-                FieldDesc {
-                    name: "y",
-                    ty: TyRef::I32,
-                },
+                FieldDesc::new("x", TyRef::I32),
+                FieldDesc::new("y", TyRef::I32),
             ],
         },
         derives: Derives::COPY,
@@ -156,10 +150,7 @@ fn constant_and_runtime_ids_skip_empty_rows_and_non_prop_parameters() {
             kind: ComponentKind::Component,
             params: &[],
             builders: DESC.impls[0].fns,
-            fields: &[FieldDesc {
-                name: "x",
-                ty: TyRef::I32,
-            }],
+            fields: &[FieldDesc::new("x", TyRef::I32)],
             supports_id_ref: false,
             run_before_props: false,
         }],
@@ -169,10 +160,12 @@ fn constant_and_runtime_ids_skip_empty_rows_and_non_prop_parameters() {
             fields: &[FieldDesc {
                 name: "x",
                 ty: TyRef::I32,
+                flags: FieldFlags::OBSERVED,
             }],
             methods: DESC.impls[0].fns,
             constructors: DESC.modules[0].fns,
             prepared: DESC.impls[0].fns,
+            flags: ModelFlags::HOST_SINGLETON,
         }],
         composes: &[ComposeDesc {
             name: "Row",
@@ -229,6 +222,7 @@ fn constant_and_runtime_ids_skip_empty_rows_and_non_prop_parameters() {
             ComponentField { write: false, .. },
             ComponentField { write: true, .. },
             ModelGet { .. },
+            ModelSingleton(_),
             ModelMethod { .. },
             ModelNew { .. },
             ModelPrepared { .. },

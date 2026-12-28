@@ -496,6 +496,7 @@ mod native_api {
             methods: &[],
             constructors: &[],
             prepared: &[],
+            flags: api::ModelFlags::NONE,
         };
     }
 

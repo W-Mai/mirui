@@ -193,6 +193,8 @@ pub trait Model: ModelMethods + Sized + 'static {
     type Children: ModelChildren<Self>;
     #[doc(hidden)]
     type Persistence: PersistenceState;
+    /// Whether registering this model installs a host singleton handle resource in `World`.
+    const IS_SINGLETON: bool = false;
 
     #[doc(hidden)]
     fn handle(access: ModelRef<Self>) -> Self::Handle;
@@ -225,6 +227,25 @@ pub trait Model: ModelMethods + Sized + 'static {
 /// Maps a declaration type to the value stored by a bound callback or component.
 pub trait BindType {
     type Shared: SharedValue;
+}
+
+/// World resource holding the active handle of a host-singleton [`Model`].
+///
+/// Installed automatically when registering a model with `M::IS_SINGLETON == true`
+/// (e.g. `#[model(export, singleton)]`).
+#[doc(hidden)]
+pub struct HostSingletonModel<M: Model> {
+    handle: M::Handle,
+}
+
+impl<M: Model> HostSingletonModel<M> {
+    pub fn new(handle: M::Handle) -> Self {
+        Self { handle }
+    }
+
+    pub fn handle(&self) -> &M::Handle {
+        &self.handle
+    }
 }
 
 /// An invalid registered model identity captured by a binding.

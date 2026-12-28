@@ -172,6 +172,16 @@ impl ModuleRegistry {
         self.natives.register_parts(desc, thunks)
     }
 
+    /// Register a runtime-loaded [`mirui::api::ApiDescription`] backed by a
+    /// stateful [`crate::native::DynamicNativeHandler`].
+    pub fn register_dynamic_native(
+        &mut self,
+        desc: &'static mirui::api::ApiDescription,
+        handler: alloc::boxed::Box<dyn crate::native::DynamicNativeHandler>,
+    ) -> Result<(), crate::native::NativeLinkError> {
+        self.natives.register_dynamic_api(desc, handler)
+    }
+
     /// Registered dependencies and thunks. With `native-catalog`, this also
     /// implements [`mirui::api::ApiCatalog`] for reflection.
     pub fn natives(&self) -> &crate::native::NativeRegistry {

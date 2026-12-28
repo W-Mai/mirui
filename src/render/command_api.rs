@@ -57,7 +57,7 @@ const REF_SLOTS: usize = 1;
 const SLICE_SLOTS: usize = 2;
 
 const fn field(name: &'static str, ty: TyRef) -> FieldDesc {
-    FieldDesc { name, ty }
+    FieldDesc::new(name, ty)
 }
 
 const fn variant(name: &'static str, index: i64, fields: &'static [FieldDesc]) -> VariantDesc {

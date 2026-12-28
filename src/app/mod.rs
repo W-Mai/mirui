@@ -348,6 +348,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         ModelBuilder::new(&mut self.world, value)
     }
 
+    /// Returns the host singleton handle for `M`, if a singleton model of type `M` has been registered.
+    pub fn singleton_model<M: crate::core::model::Model>(&self) -> Option<M::Handle> {
+        self.world
+            .resource::<crate::core::model::HostSingletonModel<M>>()
+            .map(|entry| entry.handle().clone())
+    }
+
     /// Access synchronous persistence operations. Install `PersistencePlugin` before registering persistent Models.
     #[cfg(feature = "persistence")]
     pub fn persistence(&mut self) -> crate::core::persistence::Persistence<'_> {

@@ -2594,7 +2594,7 @@ fn field_list(
             name.clone()
         };
         let cfg = crate::function_attrs::cfg_attrs(&f.attrs);
-        descs.push(quote!(#(#cfg)* #p::FieldDesc { name: #described, ty: #tr }));
+        descs.push(quote!(#(#cfg)* #p::FieldDesc { name: #described, ty: #tr, flags: #p::FieldFlags::NONE }));
         list.push((name, f.ty.clone(), access));
     }
     Ok((shape, quote!(&[#(#descs),*]), list))
@@ -4035,7 +4035,8 @@ fn component_fragment(
     let mut field_descs = Vec::new();
     for (fname, ty, access) in in_place {
         let tr = ty_ref(ty)?;
-        field_descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr }));
+        field_descs
+            .push(quote!(#p::FieldDesc { name: #fname, ty: #tr, flags: #p::FieldFlags::NONE }));
         thunks.push((
             format_ident!("__field_{}", fname),
             quote! {
@@ -4570,36 +4571,122 @@ fn panic_gate(name: &Ident, block: &syn::Block, args: &Args) -> Option<(Ident, T
     ))
 }
 
+pub(crate) enum NativeModelField {
+    Value {
+        name: String,
+        ty: Type,
+        observed_index: Option<usize>,
+    },
+    OwnedChild {
+        name: String,
+        child_ty: Type,
+    },
+}
+
 /// Native side of `#[model(export)]`: the handle crosses the boundary as an
 /// opaque handle typed by the model, and every exported field gets a reader.
-pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type)]) -> TokenStream {
+pub(crate) fn model_export(
+    name: &Ident,
+    handle: &Ident,
+    singleton: bool,
+    fields: &[NativeModelField],
+) -> TokenStream {
     let p = p();
     let ns = std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "crate".into());
     let model_name = name.to_string();
     let mut descs = Vec::new();
     let mut thunks = Vec::new();
     let mut types = Vec::new();
-    for (fname, ty) in fields {
-        let field = format_ident!("{}", fname);
-        let tr = ty_ref_of(ty, true).unwrap_or_else(Error::into_compile_error);
-        descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr }));
-        let (cd, sl) = (codec(ty, true), slots_of(ty, true));
+    for entry in fields {
+        match entry {
+            NativeModelField::Value {
+                name: fname,
+                ty,
+                observed_index,
+            } => {
+                let field = format_ident!("{}", fname);
+                let tr = ty_ref_of(ty, true).unwrap_or_else(Error::into_compile_error);
+                let flags = if observed_index.is_some() {
+                    quote!(#p::FieldFlags::OBSERVED)
+                } else {
+                    quote!(#p::FieldFlags::NONE)
+                };
+                descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr, flags: #flags }));
+                let (cd, sl) = (codec(ty, true), slots_of(ty, true));
+                let read_expr = match observed_index {
+                    Some(idx) => quote! {
+                        ::mirui::core::model::ModelHandle::read_observed(&__h, #idx, |__d| {
+                            #cd::clone_value(&__d.#field)
+                        })
+                    },
+                    None => quote! {
+                        ::mirui::core::model::ModelHandle::read(&__h, |__d| {
+                            #cd::clone_value(&__d.#field)
+                        })
+                    },
+                };
+                thunks.push((
+                    format_ident!("__get_{}", fname),
+                    quote! {
+                        #p::__check_slots!(__A, __args => 1, __out => #sl);
+                        let __h = <#handle as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                        if !::mirui::core::model::ModelHandle::ready(&__h, false) {
+                            return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                        }
+                        let __v: #ty = #read_expr;
+                        #cd::write::<__A>(__v, __cx, __out)
+                    },
+                ));
+                types.push(ty.clone());
+            }
+            NativeModelField::OwnedChild {
+                name: fname,
+                child_ty,
+            } => {
+                let field = format_ident!("{}", fname);
+                let child_handle: Type =
+                    syn::parse_quote!(<#child_ty as ::mirui::core::model::Model>::Handle);
+                let tr = ty_ref_of(&child_handle, true).unwrap_or_else(Error::into_compile_error);
+                descs.push(quote!(#p::FieldDesc {
+                    name: #fname,
+                    ty: #tr,
+                    flags: #p::FieldFlags::OWNED_CHILD,
+                }));
+                let (cd, sl) = (codec(&child_handle, true), slots_of(&child_handle, true));
+                thunks.push((
+                    format_ident!("__get_{}", fname),
+                    quote! {
+                        #p::__check_slots!(__A, __args => 1, __out => #sl);
+                        let __h = <#handle as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                        if !::mirui::core::model::ModelHandle::ready(&__h, false) {
+                            return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                        }
+                        let __child: #child_handle = __h.#field();
+                        #cd::write::<__A>(__child, __cx, __out)
+                    },
+                ));
+                types.push(child_handle);
+            }
+        }
+    }
+    if singleton {
         thunks.push((
-            format_ident!("__get_{}", fname),
+            format_ident!("__singleton"),
             quote! {
-                #p::__check_slots!(__A, __args => 1, __out => #sl);
-                let __h = <#handle as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-                if !::mirui::core::model::ModelHandle::ready(&__h, false) {
-                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
-                }
-                let __v: #ty = ::mirui::core::model::ModelHandle::read(&__h, |__d| {
-                    #cd::clone_value(&__d.#field)
-                });
-                #cd::write::<__A>(__v, __cx, __out)
+                #p::__check_slots!(__A, __args => 0, __out => 1);
+                let __h: #handle = __A::world(__cx)?
+                    .resource::<::mirui::core::model::HostSingletonModel<#name>>()
+                    .map(|__s| ::core::clone::Clone::clone(__s.handle()))
+                    .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?;
+                <#handle as #p::ApiValue>::write::<__A>(__h, __cx, __out)
             },
         ));
-        types.push(ty.clone());
     }
+    let model_flags = if singleton {
+        quote!(#p::ModelFlags::HOST_SINGLETON)
+    } else {
+        quote!(#p::ModelFlags::NONE)
+    };
     let marker = format_ident!("__native_model_{}", name);
     let frag = deferred_fragment(
         &marker,
@@ -4611,6 +4698,7 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
             methods: &[],
             constructors: &[],
             prepared: &[],
+            flags: #model_flags,
         }),
         thunks,
         &types,

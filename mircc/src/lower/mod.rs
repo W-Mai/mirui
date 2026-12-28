@@ -1506,6 +1506,7 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::ResourceTryGet(_)
         | C::EventPayload(_)
         | C::ModelGet { .. }
+        | C::ModelSingleton(_)
         | C::ComponentGet(_)
         | C::ComponentQuery(_)
         | C::ComponentField { write: false, .. } => Caps::READ_WORLD,

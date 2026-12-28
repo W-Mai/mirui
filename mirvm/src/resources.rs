@@ -1186,6 +1186,19 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Register a runtime-loaded [`mirui::api::ApiDescription`] backed by a
+    /// stateful [`crate::native::DynamicNativeHandler`].
+    pub fn with_dynamic_native_api(
+        mut self,
+        desc: &'static mirui::api::ApiDescription,
+        handler: Box<dyn crate::native::DynamicNativeHandler>,
+    ) -> Self {
+        self.registry_configs.push(Box::new(move |reg| {
+            let _ = reg.register_dynamic_native(desc, handler);
+        }));
+        self
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder in `VmRuntime`'s
     /// [`ModuleRegistry`] (matching [`VmRuntime::with_asset`]).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {

@@ -20,10 +20,17 @@ impl<M: Model<Persistence = ()>> ModelRegistration<M> for () {
     }
 }
 
+fn install_singleton<M: Model>(world: &mut World, handle: &M::Handle) {
+    if M::IS_SINGLETON {
+        world.insert_resource(super::HostSingletonModel::<M>::new(handle.clone()));
+    }
+}
+
 pub(crate) fn install<M: Model>(world: &mut World, value: M) -> M::Handle {
     let (registration, handle) = super::register(world, value);
     let entity = world.spawn_empty();
     world.insert(entity, registration);
+    install_singleton::<M>(world, &handle);
     handle
 }
 
@@ -43,11 +50,13 @@ where
         if world.resource::<PersistenceRegistry>().is_none() {
             return install(world, value);
         }
-        world
+        let handle = world
             .with_resource_box::<PersistenceRegistry, _>(move |registry, world| {
                 registry.register_model(world, value, key)
             })
-            .expect("persistence registry is installed")
+            .expect("persistence registry is installed");
+        install_singleton::<M>(world, &handle);
+        handle
     }
 }
 

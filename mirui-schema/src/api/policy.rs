@@ -109,7 +109,8 @@ impl CallPolicy {
             | C::ResourceTryGet(_)
             | C::EventPayload(_)
             | C::ComponentNew(_)
-            | C::ModelGet { .. } => Read,
+            | C::ModelGet { .. }
+            | C::ModelSingleton(_) => Read,
             C::EventEmit(_) | C::ComponentInsert(_) | C::ComponentRemove(_) => Stage,
             C::ResourceSet(_)
             | C::EventBind(_)

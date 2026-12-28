@@ -109,6 +109,9 @@ pub enum CallableRef {
         model: &'static ModelDesc,
         field: &'static FieldDesc,
     },
+    /// Reads the host-registered singleton handle of a model from `World`;
+    /// no arguments, result is the model handle.
+    ModelSingleton(&'static ModelDesc),
     /// Calls a model method; the receiver is the model handle.
     ModelMethod {
         model: &'static ModelDesc,
@@ -381,6 +384,12 @@ const fn model_entry(model: &'static ModelDesc, mut i: usize) -> Option<Callable
         });
     }
     i -= model.fields.len();
+    if model.is_host_singleton() {
+        if i == 0 {
+            return Some(C::ModelSingleton(model));
+        }
+        i -= 1;
+    }
     if i < model.methods.len() {
         return Some(C::ModelMethod {
             model,
@@ -798,6 +807,22 @@ pub trait ApiCatalog {
             .models
             .iter()
             .find(|m| m.name == name)
+    }
+
+    fn find_model_singleton(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static ModelDesc>> {
+        let d = self.description(namespace)?;
+        d.callables().find_map(|(id, c)| match c {
+            CallableRef::ModelSingleton(m) if m.name == name => Some(CatalogEntry {
+                namespace: d.namespace,
+                id: Some(id),
+                item: m,
+            }),
+            _ => None,
+        })
     }
 
     fn find_compose(

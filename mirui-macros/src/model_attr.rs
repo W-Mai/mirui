@@ -126,20 +126,38 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let generics = &item.generics;
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
     let export_flag = options.export;
+    let singleton_flag = options.singleton;
     let mut observed = Vec::new();
     let mut exported_fields: Vec<String> = Vec::new();
     let mut native_fields = Vec::new();
     for field in &mut item.fields {
         let export_skipped = parse_export_marker(field)?;
         field.attrs.retain(|attr| !attr.path().is_ident("export"));
+        let is_observed = parse_observe_marker(field)?;
+        let observed_index = if is_observed {
+            Some(observed.len())
+        } else {
+            None
+        };
         if !export_skipped && let Some(ident) = &field.ident {
             exported_fields.push(ident.to_string());
-            let owned_child = owned_fields.iter().any(|owned| &owned.name == ident);
-            if !owned_child && !field.attrs.iter().any(|attr| attr.path().is_ident("cfg")) {
-                native_fields.push((ident.to_string(), field.ty.clone()));
+            let has_cfg = field.attrs.iter().any(|attr| attr.path().is_ident("cfg"));
+            if !has_cfg {
+                if let Some(owned) = owned_fields.iter().find(|owned| &owned.name == ident) {
+                    native_fields.push(crate::native_attr::NativeModelField::OwnedChild {
+                        name: ident.to_string(),
+                        child_ty: owned.ty.clone(),
+                    });
+                } else {
+                    native_fields.push(crate::native_attr::NativeModelField::Value {
+                        name: ident.to_string(),
+                        ty: field.ty.clone(),
+                        observed_index,
+                    });
+                }
             }
         }
-        if !parse_observe_marker(field)? {
+        if !is_observed {
             continue;
         }
         let field_name = field.ident.as_ref().expect("observed fields are named");
@@ -375,7 +393,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         .map(|options| persistence::expand(&item, &model_generics, &persisted, options));
 
     let native = (export_flag && generics.params.is_empty())
-        .then(|| crate::native_attr::model_export(name, &handle, &native_fields));
+        .then(|| crate::native_attr::model_export(name, &handle, singleton_flag, &native_fields));
     let allow_dead_code = export_flag.then(|| quote!(#[allow(dead_code)]));
     if export_flag {
         item.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
@@ -406,6 +424,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
 
         impl #impl_generics ::mirui::core::model::Model for #name #type_generics #model_where {
             #persistence_state
+            const IS_SINGLETON: bool = #singleton_flag;
             type Handle = #handle #type_generics;
             type Owned = #owned_name #type_generics;
             type Children = #children_type;

@@ -8,10 +8,12 @@
 //! callable's capability bits allow.
 
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::cell::RefCell;
 
 use mirui::__macro_support::DeferredCommands;
 use mirui::api::{ApiDescription, CallPolicy, Caps, NativeAbi, NativeApi, NativeTrap, Thunk};
@@ -28,6 +30,46 @@ pub use support::{NativeIssue, NativeMismatch, NativeSupport};
 
 /// Generated thunk for one callable entry of an API description.
 pub type NativeThunk = fn(cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap>;
+
+/// Stateful dispatcher for runtime-loaded `.mrapi` APIs (such as preview stubs).
+///
+/// Static [`NativeThunk`] tables never pass through this trait and pay zero
+/// dynamic dispatch or `RefCell` overhead.
+pub trait DynamicNativeHandler {
+    fn call(
+        &mut self,
+        local_id: u16,
+        cx: &mut NativeCx<'_>,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap>;
+}
+
+pub(crate) enum NativeTarget {
+    Static(NativeThunk),
+    Dynamic {
+        handler: Rc<RefCell<Box<dyn DynamicNativeHandler>>>,
+        local_id: u16,
+    },
+}
+
+impl NativeTarget {
+    #[inline]
+    pub(crate) fn call(
+        &self,
+        cx: &mut NativeCx<'_>,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap> {
+        match self {
+            Self::Static(thunk) => thunk(cx, args, out),
+            Self::Dynamic { handler, local_id } => handler
+                .try_borrow_mut()
+                .map_err(|_| Trap::Callback)?
+                .call(*local_id, cx, args, out),
+        }
+    }
+}
 
 /// Why a native call stopped the current callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1324,11 +1366,16 @@ impl NativeRange {
     }
 }
 
+enum NativeDispatch {
+    Static(Cow<'static, [NativeThunk]>),
+    Dynamic(Rc<RefCell<Box<dyn DynamicNativeHandler>>>),
+}
+
 struct NativeTable {
     dependency: NativeDependency<'static>,
     range: NativeRange,
     policies: Cow<'static, [CallPolicy]>,
-    thunks: Cow<'static, [NativeThunk]>,
+    dispatch: NativeDispatch,
 }
 
 pub(crate) enum DependencyMismatch {
@@ -1410,6 +1457,37 @@ impl NativeRegistry {
         Ok(())
     }
 
+    /// Register a runtime-loaded [`ApiDescription`] backed by a stateful
+    /// [`DynamicNativeHandler`] (zero overhead for static `NativeThunk` tables).
+    pub fn register_dynamic_api(
+        &mut self,
+        desc: &'static ApiDescription,
+        handler: Box<dyn DynamicNativeHandler>,
+    ) -> Result<(), NativeLinkError> {
+        let dependency = NativeDependency::from_description(desc);
+        let count = desc.callable_count();
+        self.validate(dependency.namespace, desc.is_sealed(), count, count)?;
+        let mut policies = Vec::with_capacity(count);
+        policies.extend(desc.callables().map(|(_, call)| CallPolicy::for_call(call)));
+        let base = self
+            .tables
+            .last()
+            .map_or(0, |last| last.range.base + last.range.count);
+        self.tables.push(NativeTable {
+            dependency,
+            range: NativeRange {
+                ids: &[],
+                base,
+                count: count as u32,
+            },
+            policies: Cow::Owned(policies),
+            dispatch: NativeDispatch::Dynamic(Rc::new(RefCell::new(handler))),
+        });
+        #[cfg(feature = "native-catalog")]
+        self.descriptions.push(desc);
+        Ok(())
+    }
+
     fn validate(
         &self,
         namespace: &str,
@@ -1464,7 +1542,7 @@ impl NativeRegistry {
                 count: thunks.len() as u32,
             },
             policies,
-            thunks,
+            dispatch: NativeDispatch::Static(thunks),
         });
     }
 
@@ -1572,10 +1650,31 @@ impl NativeRegistry {
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
         let (table, local) = self.entry(index)?;
-        Some(table.thunks[local])
+        match &table.dispatch {
+            NativeDispatch::Static(thunks) => Some(thunks[local]),
+            NativeDispatch::Dynamic(_) => None,
+        }
     }
 
-    /// Call the thunk at a linked runtime index.
+    pub(crate) fn target(&self, index: u32) -> Option<NativeTarget> {
+        let (table, local) = self.entry(index)?;
+        match &table.dispatch {
+            NativeDispatch::Static(thunks) => Some(NativeTarget::Static(thunks[local])),
+            NativeDispatch::Dynamic(handler) => {
+                let local_id = if table.range.ids.is_empty() {
+                    local as u16
+                } else {
+                    table.range.ids[local]
+                };
+                Some(NativeTarget::Dynamic {
+                    handler: Rc::clone(handler),
+                    local_id,
+                })
+            }
+        }
+    }
+
+    /// Call the thunk or dynamic handler at a linked runtime index.
     pub fn call(
         &self,
         index: u32,
@@ -1584,12 +1683,24 @@ impl NativeRegistry {
         out: &mut [Val],
     ) -> Result<(), Trap> {
         let (table, local) = self.entry(index).ok_or(Trap::Unlinked)?;
-        let thunk = table.thunks[local];
         let required = table.policies[local].required_caps();
         if !required.is_pure() {
             cx.check(required)?;
         }
-        thunk(cx, args, out)
+        match &table.dispatch {
+            NativeDispatch::Static(thunks) => thunks[local](cx, args, out),
+            NativeDispatch::Dynamic(handler) => {
+                let local_id = if table.range.ids.is_empty() {
+                    local as u16
+                } else {
+                    table.range.ids[local]
+                };
+                handler
+                    .try_borrow_mut()
+                    .map_err(|_| Trap::Callback)?
+                    .call(local_id, cx, args, out)
+            }
+        }
     }
 }
 

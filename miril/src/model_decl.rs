@@ -19,6 +19,7 @@ pub struct ModelOptions {
     pub watches: Vec<(syn::Ident, syn::Expr)>,
     pub persistence: Option<PersistenceOptions>,
     pub export: bool,
+    pub singleton: bool,
 }
 
 pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
@@ -27,6 +28,7 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
         watches: Vec::new(),
         persistence: None,
         export: false,
+        singleton: false,
     };
     let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
@@ -38,6 +40,15 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
                 return Err(syn::Error::new_spanned(
                     meta,
                     "`#[model(export)]` does not take arguments",
+                ));
+            }
+            syn::Meta::Path(path) if path.is_ident("singleton") => {
+                options.singleton = true;
+            }
+            meta if meta.path().is_ident("singleton") => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "`#[model(singleton)]` does not take arguments",
                 ));
             }
             meta if meta.path().is_ident("persistence") => {
@@ -86,7 +97,7 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
             other => {
                 return Err(syn::Error::new_spanned(
                     other,
-                    "expected change, watch, or persistence",
+                    "expected change, watch, persistence, export, or singleton",
                 ));
             }
         }

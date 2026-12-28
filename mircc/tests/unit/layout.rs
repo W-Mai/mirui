@@ -178,14 +178,8 @@ fn enums() {
 }
 
 static VEC2_FIELDS: [FieldDesc; 2] = [
-    FieldDesc {
-        name: "x",
-        ty: TyRef::F32,
-    },
-    FieldDesc {
-        name: "y",
-        ty: TyRef::I64,
-    },
+    FieldDesc::new("x", TyRef::F32),
+    FieldDesc::new("y", TyRef::I64),
 ];
 static VEC2: TypeDesc = TypeDesc {
     name: "Vec2",
@@ -202,10 +196,10 @@ static HANDLE: TypeDesc = TypeDesc {
     kind: TypeKind::Opaque { slots: 3 },
     derives: Derives::NONE,
 };
-static NAMED_FIELD: [FieldDesc; 1] = [FieldDesc {
-    name: "h",
-    ty: TyRef::Named(TypePath::new("test", "Handle")),
-}];
+static NAMED_FIELD: [FieldDesc; 1] = [FieldDesc::new(
+    "h",
+    TyRef::Named(TypePath::new("test", "Handle")),
+)];
 static EV_VARIANTS: [VariantDesc; 2] = [
     VariantDesc {
         name: "A",

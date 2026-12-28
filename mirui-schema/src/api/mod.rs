@@ -15,7 +15,6 @@
 mod catalog;
 mod fingerprint;
 mod policy;
-#[cfg(feature = "alloc")]
 pub mod wire;
 
 #[cfg(feature = "alloc")]
@@ -30,7 +29,7 @@ pub use policy::{Access, CallPolicy, NativeBinding};
 use crate::widget::DefaultStyle;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 1;
+pub const API_FORMAT_VERSION: u16 = 2;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -146,12 +145,43 @@ impl Caps {
     }
 }
 
+/// Metadata flags on a described field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FieldFlags(pub u8);
+
+impl FieldFlags {
+    pub const NONE: Self = Self(0);
+    /// Field is annotated with `#[observe]` on a model.
+    pub const OBSERVED: Self = Self(1 << 0);
+    /// Field is a nested `model!(owned Child)` child model.
+    pub const OWNED_CHILD: Self = Self(1 << 1);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FieldDesc {
     /// The field's name; `#name` for a field private to its crate, which
     /// crosses with the value but which no code outside the crate names.
     pub name: &'static str,
     pub ty: TyRef,
+    pub flags: FieldFlags,
+}
+
+impl FieldDesc {
+    pub const fn new(name: &'static str, ty: TyRef) -> Self {
+        Self {
+            name,
+            ty,
+            flags: FieldFlags::NONE,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -575,6 +605,25 @@ impl ComponentDesc {
     }
 }
 
+/// Metadata flags on an exported model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ModelFlags(pub u8);
+
+impl ModelFlags {
+    pub const NONE: Self = Self(0);
+    /// Host registers a singleton instance of this model in `World`,
+    /// resolved via [`CallableRef::ModelSingleton`].
+    pub const HOST_SINGLETON: Self = Self(1 << 0);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModelDesc {
     pub name: &'static str,
@@ -591,6 +640,7 @@ pub struct ModelDesc {
     /// (`d.set_text(..)`); a `&mut self` method writes the updated local to
     /// its first result slot.
     pub prepared: &'static [FnDesc],
+    pub flags: ModelFlags,
 }
 
 impl ModelDesc {
@@ -598,6 +648,11 @@ impl ModelDesc {
     /// prepared local into a framework model (`field: d.into()`).
     pub const fn adoptable(&self) -> bool {
         !self.constructors.is_empty()
+    }
+
+    /// Whether hosts provide a singleton handle for this model in `World`.
+    pub const fn is_host_singleton(&self) -> bool {
+        self.flags.contains(ModelFlags::HOST_SINGLETON)
     }
 }
 

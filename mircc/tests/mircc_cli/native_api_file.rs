@@ -12,10 +12,7 @@ static DESC: ApiDescription = ApiDescription {
         generics: &[],
         kind: TypeKind::Struct {
             shape: Shape::Named,
-            fields: &[FieldDesc {
-                name: "turns",
-                ty: TyRef::Option(&TyRef::I32),
-            }],
+            fields: &[FieldDesc::new("turns", TyRef::Option(&TyRef::I32))],
         },
         derives: Derives::COPY,
     }],
