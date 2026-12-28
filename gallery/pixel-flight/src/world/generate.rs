@@ -119,9 +119,9 @@ fn fill_land(
             let h = hash8(i as u32);
             let d = elevation[i] - sea;
             if d < Fixed::ZERO {
-                let depth = -d
-                    + (Fixed::from_int((h) as i32) - Fixed::from_int(128))
-                        * Fixed::from_ratio(4, 100000);
+                // Multiply before converting: the per-step coefficient on
+                // its own is smaller than one fixed-point fraction.
+                let depth = -d + Fixed::from_ratio(i32::from(h) - 128, 25_000);
                 materials[i] = if depth > Fixed::from_ratio(7, 100) {
                     0
                 } else if depth > Fixed::from_ratio(3, 100) {
@@ -237,6 +237,82 @@ fn add_trees(
     }
 }
 
+/// Settle the low terraces beside the sea after the trees have grown.
+/// The painted roofs, white walls and lookout towers are baked directly
+/// into the two original planes. Terrain sampling and flight clearance
+/// see the same ground, including across the map seam.
+fn settle_coast(heights: &mut [u8], materials: &mut [u8], side: usize) {
+    use crate::presentation::palette::terrain::{LANTERN, PLASTER, TILE_SHADE, TILE_SUN};
+    let step = if side < 256 { 4 } else { 48 };
+    let water = if side < 256 { 1 } else { 18 };
+    for row in (0..side).step_by(step) {
+        for col in (0..side).step_by(step) {
+            let seed = hash8((row * side + col) as u32);
+            let x = (col + usize::from(seed) % step) as i32;
+            let y = (row + usize::from(hash8(u32::from(seed))) % step) as i32;
+            let cell = |dx: i32, dy: i32| index(x + dx, y + dy, side);
+            let site = cell(0, 0);
+            if !(4..=8).contains(&materials[site]) || heights[site] > 10 {
+                continue;
+            }
+            if ![(water, 0), (-water, 0), (0, water), (0, -water)]
+                .into_iter()
+                .any(|(dx, dy)| materials[cell(dx, dy)] < 4)
+            {
+                continue;
+            }
+            let beacon = seed.is_multiple_of(3);
+            // A Compact cell is already as wide as a whole roof.
+            if side < 256 {
+                heights[site] += if beacon { 19 } else { 7 };
+                materials[site] = if beacon { LANTERN } else { TILE_SUN };
+                continue;
+            }
+            for (dx, dy) in [(0, 0), (11, 3), (-10, 6), (2, -10), (13, -7), (-8, -6)] {
+                let center = cell(dx, dy);
+                if !(4..=8).contains(&materials[center]) || heights[center] > 12 {
+                    continue;
+                }
+                let tower = beacon && dx == 0 && dy == 0;
+                let base = heights[center] + 4;
+                let angle = hash8(center as u32) % 2;
+                for u in -4i32..=4 {
+                    for v in -4i32..=4 {
+                        let address = if angle == 0 {
+                            cell(dx + u, dy + v)
+                        } else {
+                            cell(dx + v, dy + u)
+                        };
+                        if !(4..=11).contains(&materials[address]) {
+                            continue;
+                        }
+                        let (height, tile) = if tower {
+                            match u * u + v * v {
+                                0..=1 => (23, LANTERN),
+                                2..=6 => (20, TILE_SHADE),
+                                7..=10 => (16, PLASTER),
+                                11..=16 => (6, TILE_SUN),
+                                _ => continue,
+                            }
+                        } else if v.abs() <= 2 && u.abs() <= 3 {
+                            (
+                                6 - v.unsigned_abs() as u8,
+                                if v > 0 { TILE_SHADE } else { TILE_SUN },
+                            )
+                        } else if v.abs() <= 3 {
+                            (0, PLASTER)
+                        } else {
+                            continue;
+                        };
+                        heights[address] = base + height;
+                        materials[address] = tile;
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn generate_ground(
     random: &mut Random,
     side: usize,
@@ -251,6 +327,7 @@ fn generate_ground(
         fill_land(&elevation, &mut heights, &mut materials, side, sea);
         add_trees(&elevation, &mut heights, &mut materials, side, sea);
     }
+    settle_coast(&mut heights, &mut materials, side);
     let grid = TerrainGrid::repeating([side as u16; 2], Fixed::from_int(1 << sample_shift))
         .expect("bounded flight grid");
     HeightField::from_planes(grid, heights, materials)

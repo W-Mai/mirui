@@ -5,7 +5,8 @@ use super::{jet, world::World};
 use alloc::{boxed::Box, vec::Vec};
 use mirui::{
     anim::Spring,
-    types::{Fixed, Fixed64},
+    input::event::input::PointerKind,
+    types::{Fixed, Fixed64, Point},
 };
 #[path = "simulation.rs"]
 mod simulation;
@@ -72,13 +73,13 @@ impl Default for Settings {
             altitude: Fixed::from_int(110),
             ceiling: Fixed::from_int(300),
             clearance: Fixed::from_int(7),
-            jet_scale: Fixed::from_ratio(6, 10),
+            jet_scale: Fixed::from_ratio(79, 100),
             spread: Fixed::ONE,
             transition: Fixed::from_ratio(14, 10),
             camera_follow: Fixed::from_ratio(6, 10),
             chase_distance: Fixed::from_ratio(26, 10),
-            chase_angle: Fixed::from_int(12),
-            chase_size: Fixed::from_ratio(19, 100),
+            chase_angle: Fixed::from_int(16),
+            chase_size: Fixed::from_ratio(21, 100),
             afterburner: Fixed::ONE,
             clouds: Fixed::from_ratio(45, 100),
             stunts: true,
@@ -180,7 +181,27 @@ pub struct Smoke {
     pub strength: Fixed,
     pub life: Fixed,
 }
-#[doc = " Independent physical key bits keep aliases and simultaneous presses correct."]
+/// Contacts that start on the controls keep their target for the
+/// duration of the gesture, even while the aircraft banks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pad {
+    Stick,
+    Boost,
+    Roll,
+    Camera,
+    Pause,
+}
+
+pub(crate) type Finger = (PointerKind, u8);
+
+#[derive(Clone, Copy)]
+pub(crate) struct PilotContact {
+    pub(crate) finger: Finger,
+    pub(crate) origin: Point,
+    pub(crate) point: Point,
+}
+
+/// Independent physical key bits keep aliases and simultaneous presses correct.
 #[derive(Default)]
 pub struct Controls {
     pub keys: u16,
@@ -189,6 +210,10 @@ pub struct Controls {
     pub holding: bool,
     pub hold_time: Fixed,
     pub keyboard: bool,
+    pub(crate) contact: Option<(Finger, Pad)>,
+    pub(crate) pilot: Option<PilotContact>,
+    pub(crate) stick_id: Option<Finger>,
+    pub(crate) stick: [Fixed; 2],
 }
 impl Controls {
     pub fn release_all(&mut self) {

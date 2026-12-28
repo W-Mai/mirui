@@ -23,7 +23,8 @@ const GREEN: [u32; 6] = [
 const WHITE: u32 = 0xffff_ffff;
 const BLACK: u32 = 0xff00_0000;
 const HUD: u32 = 0xffa4_ff78;
-const GLASS: u32 = 0xffff_e2aa;
+const GLASS: u32 = 0xff5e_391d;
+const READOUT: u32 = 0xff4c_2e07;
 const GLINT: u32 = 0xffff_f6e8;
 const DIGITS: [[u8; 5]; 10] = [
     [7, 5, 5, 5, 7],
@@ -662,9 +663,9 @@ impl Cockpit {
                         canvas.get(at),
                         GLASS,
                         if sheen {
-                            Fixed::from_int(30)
+                            Fixed::from_int(44)
                         } else {
-                            Fixed::from_int(10)
+                            Fixed::from_int(80)
                         } * alpha
                             / Fixed::from_int(256),
                     ),
@@ -841,16 +842,23 @@ impl Cockpit {
                 HUD,
             );
         }
+        // Keep speed and altitude legible against sunlit cloud banks.
+        let readout_y = pivot - half - 8;
+        let speed_x = cx - r(62) - 6;
+        let altitude_x = cx + r(62) - 10;
+        for (x, width) in [(speed_x, 3 * 4), (altitude_x, 5 * 4)] {
+            hud.rect(x - 1, readout_y - 1, x + width, readout_y + 6, READOUT);
+        }
         hud.number(
-            cx - r(62) - 6,
-            pivot - half - 8,
+            speed_x,
+            readout_y,
             ((instruments.speed * Fixed::from_ratio(42, 10)).round()).trunc_to_int() as u32,
             3,
             HUD,
         );
         hud.number(
-            cx + r(62) - 10,
-            pivot - half - 8,
+            altitude_x,
+            readout_y,
             ((instruments.position[2] * Fixed::from_int(120)).round()).trunc_to_int() as u32,
             5,
             HUD,

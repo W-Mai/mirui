@@ -39,10 +39,10 @@ impl Daylight {
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub day: Daylight,
-    pub top: [u32; 17],
-    pub wall: [u32; 17],
-    pub top_shade: [u32; 17],
-    pub wall_shade: [u32; 17],
+    pub top: [u32; terrain::TOP.len()],
+    pub wall: [u32; terrain::TOP.len()],
+    pub top_shade: [u32; terrain::TOP.len()],
+    pub wall_shade: [u32; terrain::TOP.len()],
     pub cloud_top: [u32; 8],
     pub cloud_wall: [u32; 8],
     pub cloud_under: u32,

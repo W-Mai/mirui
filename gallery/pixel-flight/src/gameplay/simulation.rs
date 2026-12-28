@@ -75,7 +75,8 @@ impl Flight {
         );
         let pushing = ready
             && ((self.controls.holding && self.controls.hold_time >= Fixed::from_ratio(2, 10))
-                || self.controls.keys & 768 != 0);
+                || self.controls.keys & 768 != 0
+                || matches!(self.controls.contact, Some((_, crate::flight::Pad::Boost))));
         follow(
             &mut self.boost,
             if pushing { Fixed::ONE } else { Fixed::ZERO },
@@ -140,6 +141,11 @@ impl Flight {
             return (Fixed::ZERO, false);
         }
         let rate = limits.turn_rate;
+        if self.controls.stick_id.is_some() {
+            let [turn, dive] = self.controls.stick;
+            self.altitude_goal -= dive * limits.climb_rate * dt;
+            return (turn * rate, true);
+        }
         if self.controls.keyboard {
             let bits = self.controls.keys;
             self.altitude_goal +=

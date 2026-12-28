@@ -1,9 +1,9 @@
 use super::Flame;
 use mirui::types::{Color, Fixed};
 
-const CORE: Color = Color::rgb(255, 242, 187);
-const BODY: Color = Color::rgb(255, 157, 49);
-const EDGE: Color = Color::rgb(244, 75, 21);
+const CORE: Color = Color::rgb(218, 255, 255);
+const BODY: Color = Color::rgb(52, 244, 255);
+const EDGE: Color = Color::rgb(25, 139, 255);
 
 pub(super) struct ScreenFlame {
     pub(super) flame: Flame,
@@ -131,7 +131,7 @@ impl PixelFlame {
             };
         Some((
             base,
-            Color::rgb(channel(glow, 255), channel(glow, 108), channel(glow, 32)),
+            Color::rgb(channel(glow, 25), channel(glow, 189), channel(glow, 255)),
         ))
     }
 }

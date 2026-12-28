@@ -248,6 +248,14 @@ impl<const PLACED: bool, const DEPTH_ONLY: bool> TerrainSurface
                 }
             }
             wall = top;
+        } else if material == usize::from(crate::presentation::palette::terrain::LANTERN) {
+            // A pair of short flashes makes the beacons easy to distinguish
+            // from ordinary red roofs, even in a banked night turn.
+            let phase = prepared.water[0] & 63;
+            if phase < 5 || (10..15).contains(&phase) {
+                top = pal.sun_color;
+                wall = pal.sun_glow;
+            }
         }
         [top, wall]
     }
@@ -311,6 +319,38 @@ pub(super) fn draw_world<const PLACED: bool, const DEPTH_ONLY: bool>(
     }
     .draw(canvas, &mut surface);
 }
+// A turn spans four banks of clouds. All coordinates are in frame space
+// so consecutive tiles see the same horizon, regardless of paint order.
+static CLOUD_BANK: &[u8; 128 * 80] = include_bytes!(concat!(env!("OUT_DIR"), "/cumulus.i4"));
+
+fn cloud_sample(palette: &Palette, x: i32, rise: i32) -> Option<u32> {
+    // Leave small blue gaps between banks with different heights. Only
+    // one nibble lookup is needed per pixel, even at the horizon.
+    let u = x & 255;
+    let (column, height) = match (x >> 8) & 3 {
+        0 => (u, rise),
+        1 => (255 - u, rise * 5 / 4),
+        2 => (u + (u >> 2), rise * 3 / 2),
+        _ => (255 - u - (u >> 1), rise * 7 / 4),
+    };
+    if height > 70 || !(0..256).contains(&column) {
+        return None;
+    }
+    let column = column as usize;
+    let row = (70 - height) as usize;
+    let byte = CLOUD_BANK[row * 128 + column / 2];
+    let index = if column & 1 == 0 {
+        byte & 15
+    } else {
+        byte >> 4
+    };
+    match index {
+        0 => None,
+        1..=7 => Some(palette.cloud_wall[usize::from(index)]),
+        _ => Some(palette.cloud_top[usize::from(index - 8)]),
+    }
+}
+
 pub(super) fn draw_sky(
     canvas: &mut SceneCanvas<'_, '_>,
     p: &Projection,
@@ -351,26 +391,30 @@ pub(super) fn draw_sky(
                     ));
                 }
             }
-            (horizon, star_offset, disk)
+            let phase = (p.yaw * 512 / Fixed::PI).round().to_int();
+            let slope = Fixed::from_ratio(210, frame_height.max(1) as i32);
+            (horizon, star_offset, disk, phase, slope)
         },
-        |&(horizon, _, _), y| {
+        |&(horizon, _, _, _, slope), y| {
             (Fixed::from_int(y) < horizon).then(|| {
-                let t = (horizon - Fixed::from_int(y))
-                    / (Fixed::from_int(frame_height as i32) * Fixed::from_ratio(75, 100))
-                    * Fixed::from_int(7);
-                let band = t.trunc_to_int();
-                let threshold = (t - Fixed::from_int(band) - Fixed::from_ratio(7, 10))
-                    * Fixed::from_ratio(34, 10)
-                    * Fixed::from_int(16);
-                (band as usize, threshold)
+                let rise = horizon - Fixed::from_int(y);
+                let t = (rise * Fixed::from_ratio(13, frame_height.max(1) as i32))
+                    .min(Fixed::from_int(7));
+                let band = t.trunc_to_int() as usize;
+                let sky = blend(
+                    pal.sky[band],
+                    pal.sky[(band + 1).min(7)],
+                    t - Fixed::from_int(band as i32),
+                );
+                let cloud = (rise * slope).trunc_to_int();
+                (band, sky, cloud)
             })
         },
-        |&(_, star_offset, disk), &gradient, x, y| {
+        |&(_, star_offset, disk, phase, slope), &gradient, x, y| {
             let mut color = pal.haze;
-            if let Some((base, threshold)) = gradient {
+            if let Some((band, sky, cloud)) = gradient {
                 let dither = Fixed::from_int(BAYER[((y & 3) * 4 + (x & 3)) as usize] as i32);
-                let band = base + usize::from(threshold > dither);
-                color = pal.sky[band.min(7)];
+                color = sky;
                 if pal.day == Daylight::Night
                     && band > 1
                     && world::hash8((((x + star_offset) & 4095) * 73 + y * 9973) as u32) < 2
@@ -388,6 +432,17 @@ pub(super) fn draw_sky(
                         && (Fixed::from_ratio(19, 10) - distance) * Fixed::from_int(14) > dither
                     {
                         color = pal.sun_glow;
+                    }
+                }
+                if (0..=70).contains(&cloud) {
+                    let column =
+                        ((Fixed::from_int(x) - p.camera.center[0]) * slope).trunc_to_int() + phase;
+                    if let Some(sample) = cloud_sample(pal, column, cloud) {
+                        color = if cloud < 6 {
+                            blend(pal.haze, sample, Fixed::from_ratio(cloud, 6))
+                        } else {
+                            sample
+                        };
                     }
                 }
             } else if p.camera.perspective.is_zero() {

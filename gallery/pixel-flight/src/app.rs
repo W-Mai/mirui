@@ -12,6 +12,7 @@ use mirui::{
 use mirui_sprite_stack::SpriteStackPlugin;
 
 pub(crate) mod input;
+mod pad;
 mod view;
 use input::{flight_view_state, focus, key, visibility};
 use view::build_widgets;

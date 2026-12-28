@@ -402,3 +402,149 @@ impl FlightModelHandle {
         });
     }
 }
+
+#[test]
+fn touch_flight_drags_cancel_and_release_without_leaking_into_taps() {
+    use crate::flight::Pad;
+    use mirui::input::event::input::{InputEvent, PointerButton, PointerKind};
+    let mut app = App::headless(320, 240);
+    app.advance_clock_ns(0);
+    let root = app.spawn_root().id();
+    let game = setup_compact_app(&mut app, root);
+    app.advance_ms(0);
+    for _ in 0..50 {
+        game.advance(50, 320, 240, None);
+    }
+    app.prepare_text_layout().unwrap();
+    app.render().unwrap();
+    let kind = PointerKind::Touch;
+    let button = PointerButton::Primary;
+    let down = |x, y| InputEvent::PointerDown {
+        kind,
+        id: 0,
+        button,
+        x: Fixed::from_int(x),
+        y: Fixed::from_int(y),
+    };
+    let drag = |x, y| InputEvent::PointerMove {
+        kind,
+        id: 0,
+        x: Fixed::from_int(x),
+        y: Fixed::from_int(y),
+    };
+    let up = |x, y| InputEvent::PointerUp {
+        kind,
+        id: 0,
+        button,
+        x: Fixed::from_int(x),
+        y: Fixed::from_int(y),
+    };
+    let cancel = |x, y| InputEvent::PointerCancel {
+        kind,
+        id: 0,
+        x: Fixed::from_int(x),
+        y: Fixed::from_int(y),
+    };
+    let held = || game.read(|m| m.flight.controls.contact.map(|(_, pad)| pad));
+    app.send_input(down(266, 21));
+    assert_eq!(held(), Some(Pad::Camera));
+    app.send_input(up(266, 21));
+    assert_eq!(game.view(), CameraView::Chase);
+    app.send_input(down(299, 21)).send_input(up(299, 21));
+    assert!(game.paused());
+    let pose = game.player_position();
+    app.send_input(down(266, 21))
+        .send_input(up(266, 21))
+        .advance_ms(32);
+    assert_eq!(game.view(), CameraView::Chase);
+    assert_eq!(game.player_position(), pose);
+    game.key(PhysicalKey::KeyP, true, false);
+    assert!(!game.paused());
+    app.send_input(down(33, 207))
+        .send_input(drag(93, 174))
+        .advance_ms(16);
+    assert!(game.read(|m| m.flight.controls.stick_id.is_some()));
+    let [x, y] = game.read(|m| m.flight.controls.stick);
+    assert!(x.is_positive() && y < Fixed::ZERO);
+    app.send_input(InputEvent::PointerDown {
+        kind,
+        id: 1,
+        button,
+        x: Fixed::from_int(293),
+        y: Fixed::from_int(213),
+    })
+    .advance_ms(32);
+    assert_eq!(held(), Some(Pad::Boost));
+    assert_eq!(game.read(|m| m.flight.controls.stick), [x, y]);
+    app.send_input(up(93, 174)).advance_ms(16);
+    assert_eq!(held(), Some(Pad::Boost));
+    app.send_input(InputEvent::PointerCancel {
+        kind,
+        id: 1,
+        x: Fixed::from_int(293),
+        y: Fixed::from_int(213),
+    });
+    assert!(held().is_none());
+    assert_eq!(game.read(|m| m.flight.controls.stick), [Fixed::ZERO; 2]);
+    app.send_input(down(33, 207))
+        .send_input(drag(76, 125))
+        .send_input(cancel(76, 125))
+        .advance_ms(16);
+    assert!(held().is_none());
+    assert!(game.read(|m| m.flight.controls.stick_id.is_none()));
+    app.send_input(down(293, 213)).advance_ms(48);
+    assert!(game.read(|m| m.flight.boost.is_positive()));
+    app.send_input(cancel(293, 213));
+    assert!(held().is_none());
+    app.send_input(down(248, 213)).send_input(up(134, 100));
+    assert!(game.read(|m| m.flight.jets[0].stunt < Fixed::ZERO));
+    app.send_input(down(116, 62))
+        .send_input(drag(186, 92))
+        .send_input(up(186, 92));
+    assert!(game.read(|m| m.flight.jets[0].stunt < Fixed::ZERO));
+    app.send_input(down(33, 207)).send_input(drag(4, 206));
+    app.send_input(InputEvent::PointerDown {
+        kind,
+        id: 1,
+        button,
+        x: Fixed::from_int(248),
+        y: Fixed::from_int(213),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind,
+        id: 1,
+        button,
+        x: Fixed::from_int(248),
+        y: Fixed::from_int(213),
+    });
+    assert!(game.read(|m| m.flight.controls.stick_id.is_some()));
+    app.send_input(up(4, 206));
+    assert!(game.read(|m| m.flight.jets[0].stunt >= Fixed::ZERO));
+    app.send_input(down(293, 213));
+    game.set_focus(false);
+    assert!(held().is_none());
+    game.set_focus(true);
+    app.send_input(up(293, 213));
+    app.send_input(down(104, 64))
+        .send_input(drag(178, 68))
+        .advance_ms(16);
+    app.send_input(up(178, 68)).advance_ms(16);
+    assert!(!game.read(|m| m.flight.controls.holding));
+}
+
+#[test]
+fn tiny_screen_stacks_the_camera_beside_the_instruments() {
+    use crate::flight::Pad;
+    use mirui::types::{Point, Rect};
+    let rect = Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(128),
+        Fixed::from_int(128),
+    );
+    let deck = super::pad::Deck::new(rect);
+    let hit = |x: i32, y: i32| deck.hit(Point::new(Fixed::from_int(x), Fixed::from_int(y)));
+    assert_eq!(hit(112, 16), Some(Pad::Pause));
+    assert_eq!(hit(112, 44), Some(Pad::Camera));
+    assert_eq!(hit(85, 23), None);
+}

@@ -11,9 +11,48 @@ use std::path::Path;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/jet.mirx");
+    println!("cargo:rerun-if-changed=assets/cumulus.mirx");
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    prepare_clouds(include_bytes!("assets/cumulus.mirx"), &output)
+        .expect("invalid Pixel Flight cloud strip or unwritable build output");
     prepare(include_bytes!("assets/jet.mirx"), &output)
         .expect("invalid Pixel Flight jet.mirx or unwritable build output");
+}
+
+// Store only the relief of the distant clouds. Each nibble selects a
+// light level from the current time of day. Zero means uninterrupted sky.
+fn prepare_clouds(bytes: &[u8], output: &Path) -> Result<(), String> {
+    let reader = Reader::open(bytes).map_err(|e| format!("{e:?}"))?;
+    let image = reader
+        .open_primary::<mirx::image::ImageView<'_>>(&PayloadLimits::HOST)
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("missing cloud image")?;
+    let surface = image.raw().ok_or("expected an indexed cloud strip")?;
+    let layout = surface.surface();
+    if layout.width() != 256 || layout.height() != 80 || layout.sample_layout() != SampleLayout::I8
+    {
+        return Err("expected the 256 by 80 cloud strip".into());
+    }
+    let mut shades = [0u8; 256];
+    let palette = image.color_table().ok_or("missing cloud palette")?;
+    for (shade, rgba) in shades.iter_mut().zip(palette.as_bytes().chunks_exact(4)) {
+        if rgba[3] > 104 {
+            *shade = 1 + (rgba[0].saturating_sub(128) / 9).min(14);
+        }
+    }
+    let plane = surface.plane(0).ok_or("missing cloud index plane")?;
+    let mut packed = [0u8; 128 * 80];
+    for y in 0..80 {
+        let row = plane
+            .row(y)
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("missing cloud row")?;
+        for (x, pair) in row[..256].chunks_exact(2).enumerate() {
+            packed[y as usize * 128 + x] =
+                shades[usize::from(pair[0])] | shades[usize::from(pair[1])] << 4;
+        }
+    }
+    std::fs::write(output.join("cumulus.i4"), packed).map_err(|e| e.to_string())
 }
 
 // Pixel Flight indexes four lighting materials, with up to sixteen shades per material.

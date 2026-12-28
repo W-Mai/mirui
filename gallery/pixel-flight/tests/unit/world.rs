@@ -79,3 +79,20 @@ fn seeded_fields_are_bounded_wrapped_and_deterministic() {
     assert!(a.clouds.iter().any(|c| *c != 0));
     assert!(a.material((a.spawn[0]).trunc_to_int(), (a.spawn[1]).trunc_to_int()) <= 2);
 }
+
+#[test]
+fn the_coastal_route_has_tiled_roofs_and_lanterns_in_both_profiles() {
+    use crate::presentation::palette::terrain::{LANTERN, TILE_SUN};
+    for side in [64, SIDE] {
+        let map = World::with_size(7, Fixed::from_ratio(33, 100), side, 32, 16);
+        let cells = map.ground.materials();
+        assert!(cells.contains(&LANTERN), "no lighthouse in {side}");
+        assert!(cells.contains(&TILE_SUN), "no village in {side}");
+        assert!(
+            map.ground
+                .levels()
+                .iter()
+                .all(|&level| usize::from(level) < MAX_HEIGHT)
+        );
+    }
+}

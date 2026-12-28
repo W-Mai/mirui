@@ -23,6 +23,7 @@ pub struct FlightModel {
     pub(crate) focused: bool,
     pub(crate) visible: bool,
     pub(crate) autoplay: bool,
+    paused: bool,
     pub(crate) view_elapsed_ms: u16,
 }
 impl FlightModel {
@@ -49,6 +50,7 @@ impl FlightModel {
             focused: true,
             visible: true,
             autoplay: false,
+            paused: false,
             view_elapsed_ms: 0,
         }
     }
@@ -65,6 +67,7 @@ impl FlightModel {
             return;
         }
         self.autoplay = enabled;
+        self.paused = false;
         self.view_elapsed_ms = 0;
         self.flight.controls.release_all();
     }
@@ -72,6 +75,19 @@ impl FlightModel {
     pub fn autoplay(&self) -> bool {
         self.autoplay
     }
+    #[observe]
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Pause manual flight without moving the aircraft or switching cameras.
+    pub fn toggle_pause(&mut self) {
+        if !self.autoplay && self.focused && self.visible {
+            self.flight.controls.release_all();
+            self.paused = !self.paused;
+        }
+    }
+
     #[observe]
     pub fn revision(&self) -> u64 {
         self.revision
@@ -107,7 +123,7 @@ impl FlightModel {
         self.hint_time = Fixed::ZERO;
     }
     pub fn press(&mut self) {
-        if !self.autoplay {
+        if !self.autoplay && !self.paused && self.focused && self.visible {
             self.flight.controls.press();
         }
     }
@@ -138,6 +154,13 @@ impl FlightModel {
         repeat: bool,
     ) -> bool {
         if self.autoplay || !self.focused || !self.visible {
+            return false;
+        }
+        if physical == PhysicalKey::KeyP && pressed && !repeat {
+            self.toggle_pause();
+            return true;
+        }
+        if self.paused {
             return false;
         }
         let bit = match physical {
@@ -207,7 +230,11 @@ impl FlightModel {
         dimensions: [Fixed; 2],
         pointer: Option<[Fixed; 2]>,
     ) {
-        if !self.focused || !self.visible || dimensions.iter().any(|value| !value.is_positive()) {
+        if self.paused
+            || !self.focused
+            || !self.visible
+            || dimensions.iter().any(|value| !value.is_positive())
+        {
             return;
         }
         let ([scene_width, scene_height], pointer) = self.profile.frame_input(dimensions, pointer);

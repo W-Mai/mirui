@@ -30,16 +30,15 @@ fn advance<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     model: &FlightModelHandle,
     frames: usize,
-    size: (u16, u16),
     times: &mut Vec<f64>,
 ) {
     let first = times.len();
     for _ in 0..frames {
         let start = Instant::now();
-        model.advance(16, size.0, size.1, None);
-
-        // Drive the actual backend every frame, not only the final readback.
-        match app.render_dirty() {
+        // Animation sync attaches the ground and the aircraft to the
+        // camera's stage. A model-only tick would leave both absent.
+        app.advance_clock_ns(16_000_000);
+        match app.try_step() {
             Ok(_) => {}
             Err(RenderError::SurfaceUnavailable) => {}
             Err(e) => panic!("flight replay: {e:?}"),
@@ -48,7 +47,7 @@ fn advance<B: Surface, F: RendererFactory<B>>(
     }
     let mean = times[first..].iter().sum::<f64>() / frames as f64;
     println!(
-        "target {:?}, {frames} frames: simulation and render_dirty wall mean {mean:.3} ms",
+        "target {:?}, {frames} frames: simulation and draw wall mean {mean:.3} ms",
         model.view()
     );
 }
@@ -59,6 +58,7 @@ fn capture<B: Surface, F: RendererFactory<B>>(
     compact: bool,
 ) {
     use mirui::input::event::input::PhysicalKey;
+    app.advance_clock_ns(0);
     let root = app.spawn_root().id();
     let model = if compact {
         pixel_flight::setup_compact_app(&mut app, root)
@@ -67,6 +67,7 @@ fn capture<B: Surface, F: RendererFactory<B>>(
     };
     app.prepare_text_layout()
         .expect("prepare flight hint layout");
+    app.update_tick();
     save(&mut app, &output.join("initial.png"));
     if env::var_os("MIRUI_FLIGHT_GEOMETRY").is_some() {
         for (entity, _) in app.world.query::<mirui::ui::widgets::Text>().iter() {
@@ -87,7 +88,7 @@ fn capture<B: Surface, F: RendererFactory<B>>(
             ("auto-cockpit", 750, View::Cockpit),
             ("auto-loop", 750, View::Overhead),
         ] {
-            advance(&mut app, &model, frames, size, &mut times);
+            advance(&mut app, &model, frames, &mut times);
             assert_eq!(model.view(), view, "automatic camera schedule");
             save(&mut app, &output.join(format!("{name}.png")));
         }
@@ -100,53 +101,53 @@ fn capture<B: Surface, F: RendererFactory<B>>(
         ("cockpit", View::Cockpit),
     ] {
         model.select_view(view);
-        advance(&mut app, &model, 240, size, &mut times);
+        advance(&mut app, &model, 240, &mut times);
         save(&mut app, &output.join(format!("{name}.png")));
     }
     model.select_view(View::Overhead);
-    advance(&mut app, &model, 20, size, &mut times);
+    advance(&mut app, &model, 20, &mut times);
     save(&mut app, &output.join("transition.png"));
     model.select_view(View::Chase);
-    advance(&mut app, &model, 8, size, &mut times);
+    advance(&mut app, &model, 8, &mut times);
     model.select_view(View::Cockpit);
-    advance(&mut app, &model, 8, size, &mut times);
+    advance(&mut app, &model, 8, &mut times);
     save(&mut app, &output.join("retarget.png"));
     model.select_view(View::Overhead);
-    advance(&mut app, &model, 240, size, &mut times);
+    advance(&mut app, &model, 240, &mut times);
     model.press();
     model.release(false);
-    advance(&mut app, &model, 24, size, &mut times);
+    advance(&mut app, &model, 24, &mut times);
     save(&mut app, &output.join("roll.png"));
     model.key(PhysicalKey::ShiftLeft, true, false);
-    advance(&mut app, &model, 90, size, &mut times);
+    advance(&mut app, &model, 90, &mut times);
     save(&mut app, &output.join("boost.png"));
     model.key(PhysicalKey::ShiftLeft, false, false);
     model.key(PhysicalKey::KeyF, true, false);
     model.key(PhysicalKey::KeyF, true, false);
-    advance(&mut app, &model, 120, size, &mut times);
+    advance(&mut app, &model, 120, &mut times);
     save(&mut app, &output.join("wingmen.png"));
     model.key(PhysicalKey::KeyE, true, false);
-    advance(&mut app, &model, 60, size, &mut times);
+    advance(&mut app, &model, 60, &mut times);
     save(&mut app, &output.join("expanded.png"));
     model.key(PhysicalKey::KeyE, true, false);
     model.key(PhysicalKey::KeyT, true, false);
     model.select_view(View::Chase);
-    advance(&mut app, &model, 240, size, &mut times);
+    advance(&mut app, &model, 240, &mut times);
     save(&mut app, &output.join("sunset.png"));
     model.key(PhysicalKey::KeyT, true, false);
-    advance(&mut app, &model, 60, size, &mut times);
+    advance(&mut app, &model, 60, &mut times);
     save(&mut app, &output.join("night.png"));
     times.sort_by(f64::total_cmp);
     let sum: f64 = times.iter().sum();
     println!(
-        "{} simulation and render_dirty wall samples: mean {:.3} ms, p95 {:.3} ms, p99 {:.3} ms; CPU resident {} bytes",
+        "{} simulation and draw wall samples: mean {:.3} ms, p95 {:.3} ms, p99 {:.3} ms; CPU resident {} bytes",
         times.len(),
         sum / times.len() as f64,
         times[times.len() * 95 / 100],
         times[times.len() * 99 / 100],
         model.resident_bytes()
     );
-    println!("render_dirty includes backend submission and any synchronous display waits");
+    println!("Draw includes backend submission and any synchronous display waits");
     if let Some(control) = app.backend.size_control() {
         for target in [(128, 128), (320, 240), (256, 128), (128, 256), size] {
             control
@@ -160,7 +161,7 @@ fn capture<B: Surface, F: RendererFactory<B>>(
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert_eq!(control.state_untracked().actual, target);
-            advance(&mut app, &model, 24, target, &mut times);
+            advance(&mut app, &model, 24, &mut times);
             save(
                 &mut app,
                 &output.join(format!("resize-{}x{}.png", target.0, target.1)),

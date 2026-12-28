@@ -1,4 +1,4 @@
-use super::input::{FlightViewState, cancel, press, release};
+use super::input::{FlightViewState, cancel, press, release, steering};
 use crate::{
     Profile,
     flight::View as CameraView,
@@ -37,11 +37,11 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
             resolution: profile.resolution(),
             clip_children: true,
             direction: FlexDirection::Column,
-            justify: JustifyContent::FlexEnd,
+            justify: JustifyContent::FlexStart,
             padding: Padding {
-                bottom: Dimension::px(if profile == Profile::Compact { 2 } else { 18 }),
-                left: Dimension::px(if profile == Profile::Compact { 2 } else { 18 }),
-                right: Dimension::px(if profile == Profile::Compact { 2 } else { 18 }),
+                top: Dimension::px(if profile == Profile::Compact { 5 } else { 10 }),
+                left: Dimension::px(if profile == Profile::Compact { 3 } else { 9 }),
+                right: Dimension::px(if profile == Profile::Compact { 60 } else { 96 }),
                 ..Padding::all(0)
             }
         ) [
@@ -55,7 +55,9 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
         ] {
             Text (
                 ${ hint(model.view(), profile, model.autoplay()) },
-                width: Dimension::FULL,
+                bg_color: ${ Color::rgba(8, 32, 75, model.hint_color().a / 4 * 3) },
+                padding: Padding::all(if profile == Profile::Compact { 2 } else { 4 }),
+                border_radius: 4,
                 font: if profile == Profile::Compact { FontToken::Default } else { FLIGHT_FONT },
                 font_size: if profile == Profile::Compact { 8 } else { 12 },
                 text_color: ${ model.hint_color() },
@@ -63,7 +65,11 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
             ) [
                 mirui::ui::IgnoreHitTest,
             ]
-        } on Pressed(press::callback(model.clone())) on Released(release::callback(model.clone())) on PressCancelled(cancel::callback(model))
+        }
+            on PointerDown(press::callback())
+            on PointerMove(steering::callback())
+            on PointerUp(release::callback())
+            on PointerCancel(cancel::callback(model))
     };
 }
 fn hint(view: CameraView, profile: Profile, autoplay: bool) -> &'static str {
@@ -79,20 +85,14 @@ fn hint(view: CameraView, profile: Profile, autoplay: bool) -> &'static str {
     }
     if profile == Profile::Compact {
         return match view {
-            CameraView::Overhead => "TOP / SPACE",
-            CameraView::Chase => "CHASE / SPACE",
-            CameraView::Cockpit => "COCKPIT / SPACE",
+            CameraView::Overhead => "TOP",
+            CameraView::Chase => "CHASE",
+            CameraView::Cockpit => "COCKPIT",
         };
     }
     match view {
-        CameraView::Overhead => {
-            "MOVE TO STEER · CLICK TO ROLL · HOLD / SHIFT TO BOOST · SPACE FOR CHASE VIEW"
-        }
-        CameraView::Chase => {
-            "POINT TO TURN, CLIMB AND DIVE · CLICK TO ROLL · HOLD / SHIFT TO BOOST · SPACE FOR COCKPIT"
-        }
-        CameraView::Cockpit => {
-            "ARROWS / WASD TO FLY · CLICK TO ROLL · HOLD / SHIFT TO BOOST · SPACE FOR OVERHEAD"
-        }
+        CameraView::Overhead => "TAP ROLL · HOLD BOOST · SPACE CHASE",
+        CameraView::Chase => "POINT TO CLIMB OR DIVE · SPACE COCKPIT",
+        CameraView::Cockpit => "ARROWS / WASD · SPACE OVERHEAD",
     }
 }

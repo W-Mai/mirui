@@ -13,13 +13,13 @@ struct Atmosphere {
 }
 
 const DAY: Atmosphere = Atmosphere {
-    sky: [0xC6E8FA, 0x7ABEF0, 0x3E8EDE],
-    haze: 0xBCE0F6,
+    sky: [0xC5ECFF, 0x4CA6FF, 0x2857C5],
+    haze: 0xB0DDFF,
     light_direction: [Fixed::HALF, Fixed::from_ratio(32, 100)],
     light_disc: 0xFFF4C8,
     light_glow: 0xFFDE96,
-    aircraft_outline: 0x0D0F1A,
-    water_glint: [0x78BEEC, 0xECFAFF],
+    aircraft_outline: 0x284582,
+    water_glint: [0x67DEFC, 0xFFFFF8],
     foam: 0xF0FCFF,
 };
 
@@ -45,10 +45,10 @@ const NIGHT: Atmosphere = Atmosphere {
     foam: 0x6E8CC8,
 };
 
-const CLOUD_TOP: [u32; 2] = [0xDAE6F7, 0xFFFFFF];
-const CLOUD_WALL: [u32; 2] = [0x9EB6DE, 0xCADAF0];
-const CLOUD_UNDER: u32 = 0x8AA0C8;
-const TRAIL: [u32; 3] = [0xFFFFFF, 0xD6E8FA, 0xAACCF0];
+const CLOUD_TOP: [u32; 2] = [0xCFDDFF, 0xFFFCFC];
+const CLOUD_WALL: [u32; 2] = [0x829DEA, 0xCED3FF];
+const CLOUD_UNDER: u32 = 0x788BD8;
+const TRAIL: [u32; 3] = [0xFFFFFF, 0xDBF7FF, 0xBCD1FF];
 
 pub(super) static PALETTES: [Palette; 3] = [
     bake(Daylight::Day, DAY, &aircraft::DAY),
@@ -57,10 +57,10 @@ pub(super) static PALETTES: [Palette; 3] = [
 ];
 
 const fn bake(day: Daylight, air: Atmosphere, jets: &'static [[u32; 96]; 3]) -> Palette {
-    let mut top = [0; 17];
-    let mut wall = [0; 17];
-    let mut top_shade = [0; 17];
-    let mut wall_shade = [0; 17];
+    let mut top = [0; terrain::TOP.len()];
+    let mut wall = [0; terrain::TOP.len()];
+    let mut top_shade = [0; terrain::TOP.len()];
+    let mut wall_shade = [0; terrain::TOP.len()];
     let mut i = 0;
     while i < top.len() {
         let upper = grade(terrain::TOP[i], day, ONE);
@@ -90,7 +90,7 @@ const fn bake(day: Daylight, air: Atmosphere, jets: &'static [[u32; 96]; 3]) -> 
             mix([midpoint, zenith], height * 2 - ONE)
         };
         sky[i] = packed(colors);
-        let cap = if i < 2 { i as i32 * (ONE / 2) } else { ONE };
+        let cap = height;
         cloud_top[i] = packed(grade(mix(CLOUD_TOP, cap), day, cloud_grade));
         cloud_wall[i] = packed(grade(mix(CLOUD_WALL, height), day, cloud_grade));
         i += 1;
