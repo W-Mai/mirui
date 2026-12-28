@@ -5,10 +5,10 @@ use alloc::vec::Vec;
 use std::collections::VecDeque;
 
 use crate::wire::{
-    Ack, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell, FrameHeader,
-    LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind, Pong, QueryLayout,
-    RenderStatus, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage, WireReader,
-    WireVal,
+    Ack, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell, DisplayChanged,
+    FrameHeader, LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind, Pong,
+    QueryLayout, RenderStatus, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage,
+    WireReader, WireVal,
 };
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
@@ -27,6 +27,7 @@ pub struct DeviceInfo {
     pub device_name: String,
     pub scale_q8: u16,
     pub color_format: WireColorFormat,
+    pub rotation: u8,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
     pub shell: Option<DeviceShell>,
@@ -40,6 +41,7 @@ impl DeviceInfo {
             logical_h: self.viewport_h,
             scale_q8: self.scale_q8,
             color_format: self.color_format,
+            rotation: self.rotation,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
         }
@@ -115,6 +117,8 @@ pub enum HostEvent {
     RenderStatus {
         error: Option<String>,
     },
+    /// Live display geometry, rotation, format, or safe-area update for the current session.
+    DisplayChanged(DeviceDisplay),
     Log {
         level: u8,
         msg: String,
@@ -182,6 +186,7 @@ impl EventInbox {
                     device_name: m.device_name.to_string(),
                     scale_q8: m.scale_q8,
                     color_format: m.color_format,
+                    rotation: m.rotation,
                     safe_insets: m.safe_insets,
                     screen_radius: m.screen_radius,
                     shell: m.shell,
@@ -255,6 +260,12 @@ impl EventInbox {
                 self.events.push_back(HostEvent::RenderStatus {
                     error: (!m.error.is_empty()).then(|| m.error.to_string()),
                 });
+                None
+            }
+            DisplayChanged::ID => {
+                let m = DisplayChanged::decode_body(&mut r)?;
+                self.events
+                    .push_back(HostEvent::DisplayChanged(m.display()));
                 None
             }
             Log::ID => {

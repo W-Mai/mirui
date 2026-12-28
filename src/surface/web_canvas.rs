@@ -20,9 +20,9 @@ use web_sys::{
 use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
 use super::{
-    BackbufferPersistence, DisplayInfo, HostCapabilities, InputDeviceKind, InputEvent, PointerKind,
-    PresentFilter, PresentationOptions, PresentationSurfaceBuilder, ResolvedPresentation,
-    SafeAreaInsets, ScalePolicy, Surface, VirtualFit, resolve_presentation,
+    BackbufferPersistence, DisplayInfo, DisplayRotation, HostCapabilities, InputDeviceKind,
+    InputEvent, PointerKind, PresentFilter, PresentationOptions, PresentationSurfaceBuilder,
+    ResolvedPresentation, SafeAreaInsets, ScalePolicy, Surface, VirtualFit, resolve_presentation,
 };
 use crate::render::ProjectiveFallback;
 use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
@@ -191,6 +191,7 @@ impl WebCanvasSurfaceBuilder {
             safe_area,
             safe_area_override: Cell::new(None),
             scale_override: Cell::new(None),
+            rotation: Cell::new(DisplayRotation::Deg0),
             event_queue,
             logical_size,
             presentation,
@@ -307,6 +308,7 @@ pub struct WebCanvasSurface {
     safe_area: SafeAreaProbe,
     safe_area_override: Cell<Option<SafeAreaInsets>>,
     scale_override: Cell<Option<Fixed>>,
+    rotation: Cell<DisplayRotation>,
     event_queue: EventQueue,
     logical_size: LogicalSize,
     presentation: SharedPresentation,
@@ -652,9 +654,28 @@ impl Surface for WebCanvasSurface {
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.safe_area_override
+        let base = self
+            .safe_area_override
             .get()
-            .unwrap_or_else(|| self.safe_area.cached.get())
+            .unwrap_or_else(|| self.safe_area.cached.get());
+        self.rotation.get().rotate_safe_area(base)
+    }
+
+    fn display_rotation(&self) -> DisplayRotation {
+        self.rotation.get()
+    }
+
+    fn set_display_rotation(&mut self, rotation: DisplayRotation) -> bool {
+        let prev = self.rotation.get();
+        if prev != rotation {
+            if prev.is_transposed() != rotation.is_transposed()
+                && let Some((w, h)) = self.logical_size.get()
+            {
+                self.logical_size.set(Some((h, w)));
+            }
+            self.rotation.set(rotation);
+        }
+        true
     }
 
     fn host_capabilities(&self) -> HostCapabilities {

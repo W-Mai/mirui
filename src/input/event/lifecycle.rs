@@ -67,6 +67,22 @@ impl Event for SafeAreaChanged {
 
 impl AppNotice for SafeAreaChanged {}
 
+/// A change to the surface's display orientation.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayRotationChanged {
+    pub old: crate::surface::DisplayRotation,
+    pub new: crate::surface::DisplayRotation,
+}
+
+impl Event for DisplayRotationChanged {
+    type Route = AppNotification;
+    type Source = AppSource;
+    type Options = ();
+}
+
+impl AppNotice for DisplayRotationChanged {}
+
 /// Host input focus, independent of the focused widget and App suspension.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

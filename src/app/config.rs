@@ -592,6 +592,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             &mut world,
             backend.display_info(),
             backend.safe_area_insets(),
+            backend.display_rotation(),
             backend.host_capabilities(),
             backend.viewport(),
         );
@@ -643,6 +644,9 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             text_raster_scratch_extent: None,
             text_raster_scratch_preparation_error: None,
         };
+        if let Some(control) = app.backend.rotation_control() {
+            app.world.insert_resource(control);
+        }
         #[cfg(feature = "std")]
         if let Some(control) = app.backend.window_mode_control() {
             app.world.insert_resource(control);
@@ -674,11 +678,13 @@ fn init_world_surface_resources(
     world: &mut World,
     info: crate::surface::DisplayInfo,
     safe_area: crate::surface::SafeAreaInsets,
+    rotation: crate::surface::DisplayRotation,
     host_caps: crate::surface::HostCapabilities,
     viewport: crate::types::Viewport,
 ) {
     world.insert_resource(info);
     world.insert_resource(crate::surface::SafeAreaSignal::new(safe_area));
+    world.insert_resource(crate::surface::DisplayRotationSignal::new(rotation));
     world.insert_resource(host_caps);
     world.insert_resource(crate::surface::InputDeviceSignal::new(host_caps.last_input));
     world.insert_resource(RenderViewport(viewport));

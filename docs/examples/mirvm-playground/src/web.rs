@@ -232,6 +232,24 @@ impl MirvmPlayground {
         let _ = self.host.app.prepare_text_layout();
     }
 
+    /// Set simulated display rotation (`0` = 0°, `1` = 90° CW, `2` = 180°, `3` = 270° CW).
+    pub fn set_display_rotation(&mut self, rotation: u8) -> bool {
+        let Some(rot) = mirui::surface::DisplayRotation::from_u8(rotation) else {
+            return false;
+        };
+        let ok = self.host.app.set_display_rotation(rot);
+        if ok {
+            self.host.app.request_redraw();
+            let _ = self.host.app.prepare_text_layout();
+        }
+        ok
+    }
+
+    /// Current display rotation (`0..=3`).
+    pub fn display_rotation(&self) -> u8 {
+        self.host.app.display_rotation() as u8
+    }
+
     pub fn set_time_scale(&mut self, scale: f64) {
         self.host.set_time_scale(scale);
     }

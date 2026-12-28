@@ -396,8 +396,8 @@ pub mod prelude {
     };
     pub use crate::input::event::layout::{LayoutSelectors, LayoutSize, SizeChanged};
     pub use crate::input::event::lifecycle::{
-        HostFocusChanged, HostInteraction, HostVisibilityChanged, MemoryWarning, Quit, Resumed,
-        SafeAreaChanged, Started, Suspended, ViewportChanged,
+        DisplayRotationChanged, HostFocusChanged, HostInteraction, HostVisibilityChanged,
+        MemoryWarning, Quit, Resumed, SafeAreaChanged, Started, Suspended, ViewportChanged,
     };
     pub use crate::input::event::press::{
         PressCancelReason, PressCancelled, PressSelectors, Pressed, Released,
@@ -421,7 +421,9 @@ pub mod prelude {
     ))]
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
     pub use crate::surface::{
-        HostCapabilities, InputDeviceKind, InputDeviceSignal, PresentFilter, PresentationOptions,
+        DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
+        DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState, HostCapabilities,
+        InputDeviceKind, InputDeviceSignal, PresentFilter, PresentationOptions,
         PresentationSurfaceBuilder, SafeAreaInsets, SafeAreaSignal, ScalePolicy, Surface,
         VirtualFit,
     };

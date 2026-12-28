@@ -87,6 +87,7 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.strU8('Mock-ESP32', 48);
               w.u16(256); // scale_q8 = 1.0x
               w.u8(COLOR_FORMAT.RGB565_SWAPPED); // color_format
+              w.u8(0); // rotation
               w.u16(0); w.u16(0); w.u16(0); w.u16(0); // safe_insets
               w.u16(0); // screen_radius
               w.u8(0); // has_shell = 0
@@ -643,6 +644,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
     w.strU8('HiDPI Square DevKit', 48);
     w.u16(512); // 2.0x HiDPI
     w.u8(COLOR_FORMAT.RGB565); // color_format
+    w.u8(1); // rotation 90°
     w.u16(10); w.u16(8); w.u16(12); w.u16(6); // safe_insets
     w.u16(36); // screen_radius
     w.u8(1); // has_shell
@@ -664,6 +666,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   assert.equal(decoded.scale, 2);
   assert.equal(decoded.color_format, COLOR_FORMAT.RGB565);
   assert.equal(decoded.color_format_label, 'RGB565');
+  assert.equal(decoded.rotation, 1);
   assert.deepEqual(decoded.safe_insets, [10, 8, 12, 6]);
   assert.equal(decoded.screen_radius, 36);
   assert.deepEqual(decoded.shell, {
@@ -686,4 +689,28 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   const badFmt = frame.slice();
   badFmt[scaleOff + 2] = 99;
   assert.equal(decodeDeviceFrame(badFmt), null);
+  const badRot = frame.slice();
+  badRot[scaleOff + 3] = 4;
+  assert.equal(decodeDeviceFrame(badRot), null);
+
+  // DisplayChanged roundtrip & bounds checks
+  const dcFrame = encodeFrame(MSG.DISPLAY_CHANGED, 11, (w) => {
+    w.u16(240);
+    w.u16(320);
+    w.u16(512);
+    w.u8(COLOR_FORMAT.RGB565);
+    w.u8(3);
+    w.u16(4); w.u16(8); w.u16(12); w.u16(16);
+    w.u16(24);
+  });
+  const dc = decodeDeviceFrame(dcFrame);
+  assert.ok(dc);
+  assert.equal(dc.type, 'display_changed');
+  assert.equal(dc.w, 240);
+  assert.equal(dc.h, 320);
+  assert.equal(dc.scale, 2);
+  assert.equal(dc.rotation, 3);
+  assert.deepEqual(dc.safe_insets, [4, 8, 12, 16]);
+  assert.equal(dc.screen_radius, 24);
+  assert.equal(decodeDeviceFrame(dcFrame.subarray(0, dcFrame.length - 1)), null);
 });

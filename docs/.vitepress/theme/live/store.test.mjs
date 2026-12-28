@@ -504,10 +504,27 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     physicalH: 480,
     colorFormat: 3,
     colorFormatLabel: 'RGB565',
+    rotation: 0,
     safeInsets: [10, 8, 12, 6],
     screenRadius: 36,
   });
   assert.deepEqual(store.deviceShell.value, shell);
+
+  // Live DisplayChanged updates viewport, rotation, and rotated safe insets mid-session.
+  s.emit({
+    type: 'display_changed',
+    w: 240,
+    h: 320,
+    scale_q8: 512,
+    color_format: 3,
+    rotation: 1,
+    safe_insets: [8, 12, 6, 10],
+    screen_radius: 36,
+  });
+  assert.deepEqual(store.viewport.value, { w: 240, h: 320 });
+  assert.equal(store.deviceDisplay.value.rotation, 1);
+  assert.deepEqual(store.deviceDisplay.value.safeInsets, [8, 12, 6, 10]);
+
   await store.disconnect();
   assert.equal(store.protocolVersion.value, 0);
   assert.equal(store.deviceDisplay.value, null);

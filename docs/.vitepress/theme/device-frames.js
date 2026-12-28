@@ -83,6 +83,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
   const colorFormat = Number.isInteger(display.colorFormat) ? display.colorFormat : COLOR_FORMAT.RGBA8888;
   const formatLabel = display.colorFormatLabel || colorFormatLabel(colorFormat);
   const renderMode = renderModeForColorFormat(colorFormat);
+  const rotation = Number.isInteger(display.rotation) && display.rotation >= 0 && display.rotation <= 3
+    ? display.rotation
+    : 0;
   const safeInsets = Array.isArray(display.safeInsets) && display.safeInsets.length === 4
     ? display.safeInsets
     : [0, 0, 0, 0];
@@ -106,6 +109,7 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       colorFormat,
       colorFormatLabel: formatLabel,
       renderMode,
+      rotation,
       safeInsets,
       screen: screenRadius || base.screen,
       inset: hasCustomInset ? shell.bezel_insets : base.inset,
@@ -137,6 +141,7 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       colorFormat,
       colorFormatLabel: formatLabel,
       renderMode,
+      rotation,
       safeInsets,
       inset,
       radius: Number(shell.housing_radius) || Math.max(screenRadius + Math.min(...inset), 16),

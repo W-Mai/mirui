@@ -490,6 +490,7 @@ impl<L: LiveLink> LiveHost<L> {
         let report = self.poll_incoming(app, now_ms, custom);
         if !report.transfer_active {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+            self.session.maybe_emit_display_changed(app, &mut tx);
             self.session.poll_logs(&mut tx, now_ms);
         }
         report
@@ -672,6 +673,7 @@ impl<L: LiveLink> LiveHost<L> {
 
         let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
         if !report.transfer_active {
+            self.session.maybe_emit_display_changed(app, &mut tx);
             self.session.emit_render_status(&mut tx);
         }
         self.session.maybe_emit_telemetry(

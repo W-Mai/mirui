@@ -39,6 +39,7 @@ function device(fault = '') {
         w.strU8(name);
         w.u16(256);
         w.u8(3); // RGB565
+        w.u8(0); // rotation
         w.u16(0); w.u16(0); w.u16(0); w.u16(0);
         w.u16(0);
         w.u8(0);
@@ -234,6 +235,7 @@ test('queryApiDesc streams paginated .mrapi bytes with CRC, retry, and rejection
           w.strU8('dev');
           w.u16(256);
           w.u8(3);
+          w.u8(0);
           w.u16(0); w.u16(0); w.u16(0); w.u16(0);
           w.u16(0);
           w.u8(0);

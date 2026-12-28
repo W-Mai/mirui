@@ -80,7 +80,7 @@ export class LiveWireClient {
   }
 
   _handleDeviceMsg(msg) {
-    if ((msg.type === 'render_status' || msg.type === 'log') && this.welcome?._seq !== msg._seq) return;
+    if ((msg.type === 'render_status' || msg.type === 'log' || msg.type === 'display_changed') && this.welcome?._seq !== msg._seq) return;
     if (msg.type === 'caps_manifest' || (msg.type === 'ack' && msg.req_type === MSG.QUERY_CAPS)) {
       const w = this.pageWaiter;
       if (!w || w.kind !== 'caps') return;

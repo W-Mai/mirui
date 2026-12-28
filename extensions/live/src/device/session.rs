@@ -14,9 +14,10 @@ use super::LiveLimits;
 use super::channel::DeviceTx;
 use super::logs::LogRelay;
 use crate::wire::{
-    ApiDescPage, Caps, CapsManifest, DeviceShell, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION,
-    Ping, Pong, QueryApiDesc, QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome,
-    WireColorFormat, WireMessage, WireReader, encode_message,
+    ApiDescPage, Caps, CapsManifest, DeviceDisplay, DeviceShell, DisplayChanged, FrameHeader,
+    Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryApiDesc, QueryCaps, RenderStatus,
+    SetPlayback, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage, WireReader,
+    encode_message,
 };
 
 // Gate every access. An empty Option alone can keep the relay and its
@@ -36,6 +37,7 @@ pub(crate) struct SessionService {
     device_name: String,
     screen_radius: u16,
     shell: Option<DeviceShell>,
+    last_display: Option<DeviceDisplay>,
     exported_apis: Vec<&'static ApiDescription>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -62,6 +64,7 @@ impl SessionService {
             device_name: String::from("mirui-device"),
             screen_radius: 0,
             shell: None,
+            last_display: None,
             exported_apis: Vec::new(),
             free_heap_fn: None,
             paused: false,
@@ -176,6 +179,52 @@ impl SessionService {
         }
     }
 
+    fn snapshot_display<B: Surface, F: RendererFactory<B>>(
+        &self,
+        app: &App<B, F>,
+    ) -> DeviceDisplay {
+        let viewport = app.viewport();
+        let (logical_w, logical_h) = viewport.logical_size();
+        let scale_q8 = u16::try_from(viewport.scale().to_bits().max(1)).unwrap_or(u16::MAX);
+        let color_format = WireColorFormat::from(app.backend.display_info().format);
+        let rotation = app.display_rotation() as u8;
+        let insets = app.backend.safe_area_insets();
+        let clamp_inset =
+            |v: mirui::types::Fixed| v.round().to_int().clamp(0, i32::from(u16::MAX)) as u16;
+        let safe_insets = [
+            clamp_inset(insets.top),
+            clamp_inset(insets.right),
+            clamp_inset(insets.bottom),
+            clamp_inset(insets.left),
+        ];
+        DeviceDisplay {
+            logical_w,
+            logical_h,
+            scale_q8,
+            color_format,
+            rotation,
+            safe_insets,
+            screen_radius: self.screen_radius,
+        }
+    }
+
+    pub(crate) fn maybe_emit_display_changed<B: Surface, F: RendererFactory<B>, L: LiveLink>(
+        &mut self,
+        app: &App<B, F>,
+        tx: &mut DeviceTx<'_, L>,
+    ) {
+        let Some(seq) = self.hello_seq else {
+            return;
+        };
+        let current = self.snapshot_display(app);
+        if self.last_display == Some(current) {
+            return;
+        }
+        if tx.try_send(seq, &DisplayChanged::from_display(current)) {
+            self.last_display = Some(current);
+        }
+    }
+
     pub(crate) fn maybe_emit_telemetry<L: LiveLink>(
         &mut self,
         tx: &mut DeviceTx<'_, L>,
@@ -227,21 +276,7 @@ impl SessionService {
                     logs.reset(false);
                 }
                 if let Some(msg) = Hello::decode_body(&mut r).filter(|_| r.remaining().is_empty()) {
-                    let viewport = app.viewport();
-                    let (viewport_w, viewport_h) = viewport.logical_size();
-                    let scale_q8 =
-                        u16::try_from(viewport.scale().to_bits().max(1)).unwrap_or(u16::MAX);
-                    let color_format = WireColorFormat::from(app.backend.display_info().format);
-                    let insets = app.backend.safe_area_insets();
-                    let clamp_inset = |v: mirui::types::Fixed| {
-                        v.round().to_int().clamp(0, i32::from(u16::MAX)) as u16
-                    };
-                    let safe_insets = [
-                        clamp_inset(insets.top),
-                        clamp_inset(insets.right),
-                        clamp_inset(insets.bottom),
-                        clamp_inset(insets.left),
-                    ];
+                    let display = self.snapshot_display(app);
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
                     let max_frame = link_max.min(msg.max_frame.max(64));
                     let max_chunk = limits
@@ -263,8 +298,8 @@ impl SessionService {
                         &Welcome {
                             session: if compatible { session } else { 0 },
                             proto_version: PROTOCOL_VERSION,
-                            viewport_w,
-                            viewport_h,
+                            viewport_w: display.logical_w,
+                            viewport_h: display.logical_h,
                             max_frame,
                             max_chunk,
                             max_module_bytes: limits.max_module_bytes as u32,
@@ -272,10 +307,11 @@ impl SessionService {
                             caps,
                             free_heap: self.free_heap_u32(),
                             device_name: &self.device_name,
-                            scale_q8,
-                            color_format,
-                            safe_insets,
-                            screen_radius: self.screen_radius,
+                            scale_q8: display.scale_q8,
+                            color_format: display.color_format,
+                            rotation: display.rotation,
+                            safe_insets: display.safe_insets,
+                            screen_radius: display.screen_radius,
                             shell: self.shell,
                         },
                     );
@@ -284,6 +320,7 @@ impl SessionService {
                         self.max_chunk = max_chunk;
                         self.page_limit = page_limit;
                         self.hello_seq = Some(hdr.seq);
+                        self.last_display = Some(display);
                         if LOGS_ENABLED && let Some(logs) = &mut self.logs {
                             logs.reset(true);
                         }

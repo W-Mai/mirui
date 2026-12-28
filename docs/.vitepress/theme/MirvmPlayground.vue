@@ -604,6 +604,7 @@ const compactPresets = computed(() =>
 // Stage controls
 const autoReload = ref(true);
 const deviceFrame = ref('free');
+const displayRotation = ref(0); // 0 = 0°, 1 = 90° CW, 2 = 180°, 3 = 270° CW
 const manualRenderMode = ref('web');
 const renderModeOverride = ref(false);
 const liveDeviceFrame = computed(() =>
@@ -678,6 +679,26 @@ function syncSafeAreaToPlayground() {
     insets[2] || 0,
     insets[3] || 0,
   );
+}
+
+function rotateStage90() {
+  const prev = displayRotation.value;
+  const next = (prev + 1) % 4;
+  displayRotation.value = next;
+  const transposedChanged = (prev % 2) !== (next % 2);
+  if (transposedChanged) {
+    const curW = stageCanvasSize.value.w;
+    const curH = stageCanvasSize.value.h;
+    if (curW > 0 && curH > 0 && curW !== curH) {
+      applyStageViewportSize(curH, curW);
+    }
+  }
+  if (playground && typeof playground.set_display_rotation === 'function') {
+    playground.set_display_rotation(next);
+  }
+  nextTick(() => {
+    if (playground && rafId === undefined) draw();
+  });
 }
 const userResized = ref(false);
 const shareToast = ref('');
@@ -2612,9 +2633,11 @@ function setDeviceFrame(id) {
   const f = id === 'live' ? liveDeviceFrame.value : DEVICE_FRAMES[id];
   if (!f) {
     deviceFrame.value = 'free';
+    displayRotation.value = 0;
     renderModeOverride.value = false;
     userResized.value = false;
     applyStageViewportSize(null, null);
+    playground?.set_display_rotation?.(0);
     syncSafeAreaToPlayground();
     syncRenderTargetToPlayground();
     return;
@@ -2622,9 +2645,13 @@ function setDeviceFrame(id) {
   deviceFrame.value = id;
   if (id === 'live') {
     renderModeOverride.value = false;
+    displayRotation.value = Number(f.rotation) || 0;
+  } else {
+    displayRotation.value = 0;
   }
   userResized.value = false;
   applyStageViewportSize(f.w, f.h);
+  playground?.set_display_rotation?.(displayRotation.value);
   syncSafeAreaToPlayground();
   syncRenderTargetToPlayground();
   if (id === 'watch' && activePreset.value === 'orbit') {
@@ -2655,6 +2682,7 @@ watch(liveDeviceFrame, (next, prev) => {
       || next.h !== prev.h
       || next.scale !== prev.scale
       || next.colorFormat !== prev.colorFormat
+      || next.rotation !== prev.rotation
       || next.screen !== prev.screen
       || JSON.stringify(next.safeInsets) !== JSON.stringify(prev.safeInsets);
     if (!prev || (deviceFrame.value === 'live' && specChanged)) {
@@ -4631,6 +4659,19 @@ onBeforeUnmount(() => {
 
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
               <MirvmDevicePicker :device="deviceFrame" :live-frame="liveDeviceFrame" :zh="zh" @select="setDeviceFrame" />
+              <button
+                type="button"
+                class="mv-dock-icon standalone"
+                :class="{ active: displayRotation !== 0 }"
+                :title="zh ? `旋转画布 90°（当前 ${displayRotation * 90}°）` : `Rotate display 90° (${displayRotation * 90}°)`"
+                :aria-label="zh ? '旋转画布 90°' : 'Rotate display 90°'"
+                @click="rotateStage90"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M12.6 5.2A5.2 5.2 0 1 0 13.1 9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+                  <path d="M10.4 5.2h2.6V2.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
               <span class="mv-dock-sep" aria-hidden="true"></span>
               <label class="mv-dock-render" :class="{ sw: effectiveRenderMode !== 'web' }" :title="renderDockTooltip">
                 <select

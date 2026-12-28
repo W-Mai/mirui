@@ -3,8 +3,8 @@ use core::fmt;
 
 use super::transport::{PixelTransport, TransferFrame, TransportRing};
 use super::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
-    RedrawStrategy, SafeAreaInsets, Surface, SurfaceMeta,
+    BackbufferPersistence, DisplayInfo, DisplayRotation, FramebufferAccess, HostCapabilities,
+    InputEvent, RedrawStrategy, SafeAreaInsets, Surface, SurfaceMeta, logical_from_physical,
 };
 use crate::render::RenderError;
 use crate::render::factory::{DefaultRenderer, SwRendererFactory};
@@ -147,6 +147,7 @@ pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     storage: S,
     meta: SurfaceMeta,
     safe_area: SafeAreaInsets,
+    rotation: DisplayRotation,
     flush: F,
     input: I,
 }
@@ -185,12 +186,19 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
+    /// Set the initial clockwise display rotation.
+    pub const fn rotation(mut self, rotation: DisplayRotation) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
     /// Attach an input polling callback or [`InputSource`].
     pub fn input<J: InputSource>(self, input: J) -> FramebufSurfaceBuilder<F, J, S> {
         FramebufSurfaceBuilder {
             storage: self.storage,
             meta: self.meta,
             safe_area: self.safe_area,
+            rotation: self.rotation,
             flush: self.flush,
             input,
         }
@@ -208,6 +216,7 @@ impl<F: FlushHandler, I, S> FramebufSurfaceBuilder<F, I, S> {
             storage: self.storage,
             meta: self.meta,
             safe_area: self.safe_area,
+            rotation: self.rotation,
             flush: FallibleFlush(flush),
             input: self.input,
         }
@@ -250,6 +259,7 @@ impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage>
             buf,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
         }
@@ -274,6 +284,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
             buf: self.storage,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
         })
@@ -300,6 +311,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
             buf: self.storage,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
         })
@@ -318,8 +330,36 @@ pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     buf: S,
     meta: SurfaceMeta,
     safe_area: SafeAreaInsets,
+    rotation: DisplayRotation,
     flush_cb: F,
     input: I,
+}
+
+impl<F, I, S> FramebufSurface<F, I, S> {
+    #[inline]
+    fn rotated_physical_dims(&self) -> (u16, u16) {
+        self.rotation.rotate_size(self.meta.width, self.meta.height)
+    }
+
+    #[inline]
+    fn rotated_display_info(&self) -> DisplayInfo {
+        let (pw, ph) = self.rotated_physical_dims();
+        let (lw, lh) = logical_from_physical(pw, ph, self.meta.scale);
+        DisplayInfo::new(lw, lh, self.meta.scale, self.meta.format)
+    }
+
+    /// Return the current clockwise display rotation.
+    #[inline]
+    pub const fn rotation(&self) -> DisplayRotation {
+        self.rotation
+    }
+
+    /// Update the clockwise display rotation in-place without reallocating the
+    /// backing framebuffer.
+    #[inline]
+    pub fn set_rotation(&mut self, rotation: DisplayRotation) {
+        self.rotation = rotation;
+    }
 }
 
 impl FramebufSurface<fn(&[u8], PhysicalRect)> {
@@ -348,6 +388,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
         }
@@ -371,6 +412,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
         }
@@ -400,6 +442,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
         }
@@ -431,6 +474,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 BackbufferPersistence::DoubleBuffered,
             ),
             safe_area: SafeAreaInsets::default(),
+            rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
         }
@@ -510,11 +554,21 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
     for FramebufSurface<F, I, S>
 {
     fn display_info(&self) -> DisplayInfo {
-        self.meta.display_info()
+        self.rotated_display_info()
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        self.meta.physical_size()
+        let (pw, ph) = self.rotated_physical_dims();
+        (u32::from(pw), u32::from(ph))
+    }
+
+    fn display_rotation(&self) -> DisplayRotation {
+        self.rotation
+    }
+
+    fn set_display_rotation(&mut self, rotation: DisplayRotation) -> bool {
+        self.rotation = rotation;
+        true
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
@@ -539,7 +593,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.safe_area
+        self.rotation.rotate_safe_area(self.safe_area)
     }
 }
 
@@ -548,13 +602,9 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> FramebufferA
 {
     fn framebuffer(&mut self) -> Texture<'_> {
         let len = self.meta.frame_bytes();
-        Texture::new(
-            &mut self.buf.as_mut()[..len],
-            self.meta.width,
-            self.meta.height,
-            self.meta.format,
-        )
-        .expect("valid pixel storage")
+        let (pw, ph) = self.rotated_physical_dims();
+        Texture::new(&mut self.buf.as_mut()[..len], pw, ph, self.meta.format)
+            .expect("valid pixel storage")
     }
 }
 
@@ -562,11 +612,24 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
     for FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>
 {
     fn display_info(&self) -> DisplayInfo {
-        self.meta.display_info()
+        self.rotated_display_info()
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        self.meta.physical_size()
+        let (pw, ph) = self.rotated_physical_dims();
+        (u32::from(pw), u32::from(ph))
+    }
+
+    fn display_rotation(&self) -> DisplayRotation {
+        self.rotation
+    }
+
+    fn set_display_rotation(&mut self, rotation: DisplayRotation) -> bool {
+        if self.rotation != rotation {
+            self.rotation = rotation;
+            self.buf.needs_redraw = true;
+        }
+        true
     }
 
     fn begin_flush(&mut self) -> Result<(), RenderError> {
@@ -596,7 +659,8 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
         if !self.buf.ring.is_slot_checked_out(self.buf.drawing_slot) {
             return Err(RenderError::InvalidScope);
         }
-        let screen = PhysicalRect::from_size(self.meta.width, self.meta.height);
+        let (pw, ph) = self.rotated_physical_dims();
+        let screen = PhysicalRect::from_size(pw, ph);
         let Some(clipped) = area.intersection(screen) else {
             return Ok(());
         };
@@ -622,8 +686,9 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
             self.buf.ring.release_checked_out(self.buf.drawing_slot);
             return Ok(());
         }
-        let buffer_rect = PhysicalRect::from_size(self.meta.width, self.meta.height);
-        let stride_bytes = usize::from(self.meta.width) * self.meta.format.bytes_per_pixel();
+        let (pw, ph) = self.rotated_physical_dims();
+        let buffer_rect = PhysicalRect::from_size(pw, ph);
+        let stride_bytes = usize::from(pw) * self.meta.format.bytes_per_pixel();
         let frame = TransferFrame::new(
             self.meta.format,
             buffer_rect,
@@ -686,7 +751,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.safe_area
+        self.rotation.rotate_safe_area(self.safe_area)
     }
 }
 
@@ -695,6 +760,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> FramebufferAccess
 {
     fn framebuffer(&mut self) -> Texture<'_> {
         let len = self.meta.frame_bytes();
+        let (pw, ph) = self.rotated_physical_dims();
         let (bytes, drain_err) = self
             .buf
             .ring
@@ -704,18 +770,18 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> FramebufferAccess
             self.buf.needs_redraw = true;
             self.buf.deferred_error.get_or_insert(err);
         }
-        Texture::new(bytes, self.meta.width, self.meta.height, self.meta.format)
-            .expect("valid pixel storage")
+        Texture::new(bytes, pw, ph, self.meta.format).expect("valid pixel storage")
     }
 
     fn try_framebuffer(&mut self) -> Result<Texture<'_>, RenderError> {
         let len = self.meta.frame_bytes();
+        let (pw, ph) = self.rotated_physical_dims();
         let (bytes, drain_err) = self.buf.ring.slot_slice_mut(self.buf.drawing_slot, len)?;
         if let Some(err) = drain_err {
             self.buf.needs_redraw = true;
             return Err(err);
         }
-        Texture::new(bytes, self.meta.width, self.meta.height, self.meta.format)
+        Texture::new(bytes, pw, ph, self.meta.format)
     }
 
     fn all_buffers(&mut self) -> Vec<Texture<'_>> {

@@ -30,8 +30,8 @@ use mirui::render::web_canvas::{WebCanvasRenderer, WebCanvasRendererFactory};
 use mirui::render::{PlaneLayout, PosedGlyphs, PreparedDraw, ProjectiveFallback};
 use mirui::surface::web_canvas::{WebCanvasError, WebCanvasSurface};
 use mirui::surface::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
-    PresentFilter, SafeAreaInsets, Surface, SurfaceSizeControl, WindowModeControl,
+    BackbufferPersistence, DisplayInfo, DisplayRotation, FramebufferAccess, HostCapabilities,
+    InputEvent, PresentFilter, SafeAreaInsets, Surface, SurfaceSizeControl, WindowModeControl,
 };
 use mirui::types::{Color, Fixed, PhysicalRect, Point, Rect, Transform, Viewport};
 use mirui::ui::clipboard::{ClipboardDispatch, ClipboardRead, ClipboardWrite};
@@ -182,6 +182,19 @@ impl Surface for PlaygroundSurface {
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
         self.inner.safe_area_insets()
+    }
+
+    fn display_rotation(&self) -> DisplayRotation {
+        self.inner.display_rotation()
+    }
+
+    fn set_display_rotation(&mut self, rotation: DisplayRotation) -> bool {
+        let changed = self.inner.display_rotation() != rotation;
+        let ok = self.inner.set_display_rotation(rotation);
+        if ok && changed {
+            self.dirty_config.set(true);
+        }
+        ok
     }
 
     fn host_capabilities(&self) -> HostCapabilities {

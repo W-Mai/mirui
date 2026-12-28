@@ -977,6 +977,42 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .cloned()
     }
 
+    /// Returns the runtime display-rotation controller installed by the surface, if supported.
+    pub fn rotation_control(&self) -> Option<crate::surface::DisplayRotationControl> {
+        self.world
+            .resource::<crate::surface::DisplayRotationControl>()
+            .cloned()
+    }
+
+    /// Current display rotation reported by the backing surface.
+    pub fn display_rotation(&self) -> crate::surface::DisplayRotation {
+        self.backend.display_rotation()
+    }
+
+    /// Apply a display rotation synchronously when the surface supports it, or
+    /// forward the request through [`Self::rotation_control`] otherwise.
+    pub fn set_display_rotation(&mut self, rotation: crate::surface::DisplayRotation) -> bool {
+        if self.backend.set_display_rotation(rotation) {
+            let viewport = self.backend.viewport();
+            self.sync_surface_geometry(viewport);
+            return true;
+        }
+        if let Some(ctrl) = self.rotation_control() {
+            return ctrl.request_rotation(rotation).is_ok();
+        }
+        false
+    }
+
+    pub(super) fn apply_pending_display_rotation(&mut self) -> bool {
+        if let Some(pending) = self
+            .world
+            .remove_resource::<crate::surface::rotation::PendingDisplayRotation>()
+        {
+            return self.set_display_rotation(pending.0);
+        }
+        false
+    }
+
     /// Request a clean application shutdown at the next input or frame boundary.
     pub fn request_exit(&mut self) {
         self.world.insert_resource(crate::app::lifecycle::AppExit);
@@ -1152,6 +1188,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     fn apply_suspend_request(&mut self) {
+        self.apply_pending_display_rotation();
         if let Some(request) = self
             .world
             .remove_resource::<crate::app::lifecycle::SuspendRequest>()

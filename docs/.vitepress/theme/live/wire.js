@@ -85,6 +85,7 @@ export const MSG = {
   CAPS_MANIFEST: 0x8a,
   RENDER_STATUS: 0x8b,
   API_DESC_PAGE: 0x8c,
+  DISPLAY_CHANGED: 0x8d,
 };
 
 export const STATUS = {
@@ -316,11 +317,13 @@ const DEVICE_DECODERS = {
       free_heap: r.u32(),
       device_name: r.strU8(),
     };
-    if (msg.device_name === null || !r.has(14)) return null;
+    if (msg.device_name === null || !r.has(15)) return null;
     const scale_q8 = r.u16();
     if (!scale_q8) return null;
     const color_format = r.u8();
     if (color_format === null || color_format > COLOR_FORMAT.RGB565_SWAPPED) return null;
+    const rotation = r.u8();
+    if (rotation === null || rotation > 3) return null;
     const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     const screen_radius = r.u16();
     const has_shell = r.u8();
@@ -344,10 +347,37 @@ const DEVICE_DECODERS = {
     msg.scale = scale_q8 / 256;
     msg.color_format = color_format;
     msg.color_format_label = colorFormatLabel(color_format);
+    msg.rotation = rotation;
     msg.safe_insets = safe_insets;
     msg.screen_radius = screen_radius;
     msg.shell = shell;
     return msg;
+  },
+  [MSG.DISPLAY_CHANGED]: (r) => {
+    if (!r.has(18)) return null;
+    const w = r.u16();
+    const h = r.u16();
+    const scale_q8 = r.u16();
+    if (!scale_q8) return null;
+    const color_format = r.u8();
+    if (color_format === null || color_format > COLOR_FORMAT.RGB565_SWAPPED) return null;
+    const rotation = r.u8();
+    if (rotation === null || rotation > 3) return null;
+    const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
+    const screen_radius = r.u16();
+    if (r.pos !== r.bytes.length) return null;
+    return {
+      type: 'display_changed',
+      w,
+      h,
+      scale_q8,
+      scale: scale_q8 / 256,
+      color_format,
+      color_format_label: colorFormatLabel(color_format),
+      rotation,
+      safe_insets,
+      screen_radius,
+    };
   },
   [MSG.CAPS_MANIFEST]: (r) => {
     if (!r.has(17)) return null;

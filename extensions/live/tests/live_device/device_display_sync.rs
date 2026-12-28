@@ -2,13 +2,14 @@ use std::collections::VecDeque;
 
 use mirui::app::App;
 use mirui::render::texture::ColorFormat;
-use mirui::surface::SafeAreaInsets;
 use mirui::surface::framebuf::FramebufSurface;
+use mirui::surface::{DisplayRotation, SafeAreaInsets};
 use mirui::types::Fixed;
 use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode};
 use mirui_live::wire::{
-    DeviceShell, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION, PointerEventKind,
-    ShellFittings, ShellKind, Welcome, WireColorFormat, decode_message, encode_message,
+    DeviceShell, DisplayChanged, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION,
+    PointerEventKind, ShellFittings, ShellKind, Welcome, WireColorFormat, decode_message,
+    encode_message,
 };
 use mirvm::{ModelSlotId, Val, VmRuntime};
 
@@ -64,6 +65,7 @@ impl LiveLink for MemoryLink {
 
 #[test]
 fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let surface = FramebufSurface::builder(480, 480, |_, _| {})
         .format(ColorFormat::RGB565)
         .scale(Fixed::from_int(2))
@@ -103,10 +105,30 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     assert_eq!(welcome.viewport_h, 240);
     assert_eq!(welcome.scale_q8, 512);
     assert_eq!(welcome.color_format, WireColorFormat::Rgb565);
+    assert_eq!(welcome.rotation, 0);
     assert_eq!(welcome.safe_insets, [10, 8, 12, 6]);
     assert_eq!(welcome.screen_radius, 36);
     assert_eq!(welcome.shell, Some(shell));
     assert_eq!(welcome.device_name, "HiDPI Square DevKit");
+
+    // Live mid-session display rotation emits DisplayChanged with rotated safe insets & angle.
+    assert!(app.set_display_rotation(DisplayRotation::Deg90));
+    live.poll(&mut app, 10);
+    let raw_dc = live
+        .link_mut()
+        .tx
+        .pop_front()
+        .expect("DisplayChanged frame");
+    let (dc_seq, dc) = decode_message::<DisplayChanged>(&raw_dc).expect("valid DisplayChanged");
+    assert_eq!(dc_seq, 11);
+    assert_eq!(dc.logical_w, 240);
+    assert_eq!(dc.logical_h, 240);
+    assert_eq!(dc.rotation, 1);
+    assert_eq!(dc.safe_insets, [8, 12, 6, 10]);
+
+    // No duplicate DisplayChanged when nothing changed.
+    live.poll(&mut app, 20);
+    assert!(live.link_mut().tx.is_empty());
 }
 
 #[test]

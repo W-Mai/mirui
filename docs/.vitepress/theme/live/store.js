@@ -228,6 +228,8 @@ export function createLiveLinkStore(providers, options = {}) {
       const colorFormat = Number.isInteger(rawFmt) && rawFmt >= 0 && rawFmt <= COLOR_FORMAT.RGB565_SWAPPED
         ? rawFmt
         : COLOR_FORMAT.RGBA8888;
+      const rawRot = Number(msg.rotation);
+      const rotation = Number.isInteger(rawRot) && rawRot >= 0 && rawRot <= 3 ? rawRot : 0;
       const safeInsets = Array.isArray(msg.safe_insets) && msg.safe_insets.length === 4
         ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
         : [0, 0, 0, 0];
@@ -244,6 +246,7 @@ export function createLiveLinkStore(providers, options = {}) {
           physicalH: Math.round(h * scale),
           colorFormat,
           colorFormatLabel: colorFormatLabel(colorFormat),
+          rotation,
           safeInsets,
           screenRadius,
         };
@@ -278,6 +281,37 @@ export function createLiveLinkStore(providers, options = {}) {
       recordLog(msg);
     } else if (msg.type === 'render_status') {
       if (connected.value) renderError.value = msg.error || '';
+    } else if (msg.type === 'display_changed') {
+      if (!connected.value || !msg.w || !msg.h) return;
+      const w = Number(msg.w);
+      const h = Number(msg.h);
+      const scaleQ8 = Number(msg.scale_q8) > 0 ? Number(msg.scale_q8) : (deviceDisplay.value?.scaleQ8 || 256);
+      const scale = scaleQ8 / 256;
+      const rawFmt = Number(msg.color_format);
+      const colorFormat = Number.isInteger(rawFmt) && rawFmt >= 0 && rawFmt <= COLOR_FORMAT.RGB565_SWAPPED
+        ? rawFmt
+        : (deviceDisplay.value?.colorFormat ?? COLOR_FORMAT.RGBA8888);
+      const rawRot = Number(msg.rotation);
+      const rotation = Number.isInteger(rawRot) && rawRot >= 0 && rawRot <= 3 ? rawRot : 0;
+      const safeInsets = Array.isArray(msg.safe_insets) && msg.safe_insets.length === 4
+        ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
+        : [0, 0, 0, 0];
+      const screenRadius = Math.max(0, Number(msg.screen_radius) || 0);
+      viewport.value = { w, h };
+      deviceDisplay.value = {
+        w,
+        h,
+        scaleQ8,
+        scale,
+        physicalW: Math.round(w * scale),
+        physicalH: Math.round(h * scale),
+        colorFormat,
+        colorFormatLabel: colorFormatLabel(colorFormat),
+        rotation,
+        safeInsets,
+        screenRadius,
+      };
+      resetDeviceLayout();
     } else if (msg.type === 'telemetry') {
       fps.value = Number(msg.fps || 0);
       heapKb.value = Math.round(Number(msg.free_heap || 0) / 1024);

@@ -138,6 +138,11 @@ mod size_control;
 pub use size_control::{
     SurfaceSizeControl, SurfaceSizeError, SurfaceSizeHost, SurfaceSizeRequest, SurfaceSizeState,
 };
+pub mod rotation;
+pub use rotation::{
+    DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
+    DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
+};
 #[cfg(feature = "std")]
 mod window_mode;
 #[cfg(feature = "std")]
@@ -403,6 +408,23 @@ pub trait Surface {
     /// Optional logical content-size control. Fixed displays do not create a controller.
     fn size_control(&mut self) -> Option<SurfaceSizeControl> {
         None
+    }
+
+    /// Current logical display rotation relative to the physical panel.
+    fn display_rotation(&self) -> DisplayRotation {
+        DisplayRotation::Deg0
+    }
+
+    /// Optional runtime display-rotation controller.
+    fn rotation_control(&mut self) -> Option<DisplayRotationControl> {
+        None
+    }
+
+    /// Directly apply a new [`DisplayRotation`] on surfaces that support
+    /// synchronous orientation changes (such as [`framebuf::FramebufSurface`] or
+    /// `WebCanvasSurface`). Returns `true` if applied.
+    fn set_display_rotation(&mut self, _rotation: DisplayRotation) -> bool {
+        false
     }
 
     /// Optional runtime window-mode control (windowed / borderless fullscreen).

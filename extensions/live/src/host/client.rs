@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
-    Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, Log,
-    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping, Pointer,
-    PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens, SelectPreview,
-    SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray, StatusCode,
-    TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header, encode_message,
+    Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DisplayChanged, FrameHeader, Hello, LinkError,
+    LiveLink, Log, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping,
+    Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens,
+    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray,
+    StatusCode, TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header,
+    encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -188,7 +189,9 @@ impl<L: LiveLink> HostClient<L> {
                     }
                     // A direct device diagnostic before the first handshake uses sequence zero.
                     let bootstrap = self.hello_seq.is_none() && hdr.seq == 0;
-                    if (hdr.msg_id == RenderStatus::ID || (hdr.msg_id == Log::ID && !bootstrap))
+                    if (hdr.msg_id == RenderStatus::ID
+                        || hdr.msg_id == DisplayChanged::ID
+                        || (hdr.msg_id == Log::ID && !bootstrap))
                         && (self.hello_seq != Some(hdr.seq) || self.device_info.is_none())
                     {
                         continue;

@@ -155,6 +155,8 @@ pub struct DeviceDisplay {
     pub scale_q8: u16,
     /// Native display framebuffer color format.
     pub color_format: WireColorFormat,
+    /// Clockwise logical display rotation (`0` = 0°, `1` = 90°, `2` = 180°, `3` = 270°).
+    pub rotation: u8,
     /// Logical safe-area insets `[top, right, bottom, left]`.
     pub safe_insets: [u16; 4],
     /// Physical screen glass corner radius in logical pixels (`0` = sharp rect, `w/2` = circle).
@@ -168,9 +170,98 @@ impl Default for DeviceDisplay {
             logical_h: 128,
             scale_q8: 256,
             color_format: WireColorFormat::Rgba8888,
+            rotation: 0,
             safe_insets: [0; 4],
             screen_radius: 0,
         }
+    }
+}
+
+/// Live Device -> Host notification emitted when the device display geometry,
+/// scale, color format, safe area, or rotation changes mid-session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayChanged {
+    pub logical_w: u16,
+    pub logical_h: u16,
+    pub scale_q8: u16,
+    pub color_format: WireColorFormat,
+    pub rotation: u8,
+    pub safe_insets: [u16; 4],
+    pub screen_radius: u16,
+}
+
+impl DisplayChanged {
+    #[inline]
+    pub const fn from_display(d: DeviceDisplay) -> Self {
+        Self {
+            logical_w: d.logical_w,
+            logical_h: d.logical_h,
+            scale_q8: d.scale_q8,
+            color_format: d.color_format,
+            rotation: d.rotation,
+            safe_insets: d.safe_insets,
+            screen_radius: d.screen_radius,
+        }
+    }
+
+    #[inline]
+    pub const fn display(&self) -> DeviceDisplay {
+        DeviceDisplay {
+            logical_w: self.logical_w,
+            logical_h: self.logical_h,
+            scale_q8: self.scale_q8,
+            color_format: self.color_format,
+            rotation: self.rotation,
+            safe_insets: self.safe_insets,
+            screen_radius: self.screen_radius,
+        }
+    }
+}
+
+impl WireMessage<'_> for DisplayChanged {
+    const ID: u8 = 0x8D;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        if self.scale_q8 == 0 || self.rotation > 3 {
+            return None;
+        }
+        w.u16(self.logical_w)?;
+        w.u16(self.logical_h)?;
+        w.u16(self.scale_q8)?;
+        w.u8(self.color_format as u8)?;
+        w.u8(self.rotation)?;
+        for inset in self.safe_insets {
+            w.u16(inset)?;
+        }
+        w.u16(self.screen_radius)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        let logical_w = r.u16()?;
+        let logical_h = r.u16()?;
+        let scale_q8 = r.u16()?;
+        if scale_q8 == 0 {
+            return None;
+        }
+        let color_format = WireColorFormat::from_u8(r.u8()?)?;
+        let rotation = r.u8()?;
+        if rotation > 3 {
+            return None;
+        }
+        let safe_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
+        let screen_radius = r.u16()?;
+        if !r.remaining().is_empty() {
+            return None;
+        }
+        Some(Self {
+            logical_w,
+            logical_h,
+            scale_q8,
+            color_format,
+            rotation,
+            safe_insets,
+            screen_radius,
+        })
     }
 }
 
@@ -262,6 +353,7 @@ pub struct Welcome<'a> {
     pub device_name: &'a str,
     pub scale_q8: u16,
     pub color_format: WireColorFormat,
+    pub rotation: u8,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
     pub shell: Option<DeviceShell>,
@@ -275,6 +367,7 @@ impl Welcome<'_> {
             logical_h: self.viewport_h,
             scale_q8: self.scale_q8,
             color_format: self.color_format,
+            rotation: self.rotation,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
         }
@@ -285,6 +378,9 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
     const ID: u8 = 0x81;
 
     fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        if self.rotation > 3 {
+            return None;
+        }
         w.u32(self.session)?;
         w.u8(self.proto_version)?;
         w.u16(self.viewport_w)?;
@@ -298,6 +394,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
         w.str_u8(self.device_name, 48)?;
         w.u16(self.scale_q8.max(1))?;
         w.u8(self.color_format as u8)?;
+        w.u8(self.rotation)?;
         for inset in self.safe_insets {
             w.u16(inset)?;
         }
@@ -336,6 +433,10 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             return None;
         }
         let color_format = WireColorFormat::from_u8(r.u8()?)?;
+        let rotation = r.u8()?;
+        if rotation > 3 {
+            return None;
+        }
         let safe_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
         let screen_radius = r.u16()?;
         let shell = match r.u8()? {
@@ -374,6 +475,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             device_name,
             scale_q8,
             color_format,
+            rotation,
             safe_insets,
             screen_radius,
             shell,

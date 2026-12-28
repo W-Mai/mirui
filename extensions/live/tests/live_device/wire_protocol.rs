@@ -245,6 +245,7 @@ fn all_domain_wire_messages_roundtrip() {
             device_name: "ESP32-C3",
             scale_q8: 256,
             color_format: mirui_live::wire::WireColorFormat::Rgb565Swapped,
+            rotation: 0,
             safe_insets: [0, 0, 0, 0],
             screen_radius: 0,
             shell: None,
@@ -267,6 +268,7 @@ fn all_domain_wire_messages_roundtrip() {
             device_name: "HiDPI Square DevKit",
             scale_q8: 512,
             color_format: mirui_live::wire::WireColorFormat::Rgb565,
+            rotation: 1,
             safe_insets: [10, 10, 10, 10],
             screen_radius: 36,
             shell: Some(mirui_live::wire::DeviceShell {
@@ -956,6 +958,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         device_name: "SquareKit",
         scale_q8: 512,
         color_format: WireColorFormat::Rgb565,
+        rotation: 2,
         safe_insets: [10, 10, 10, 10],
         screen_radius: 36,
         shell: Some(DeviceShell {
@@ -974,7 +977,8 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
     // Header (3) + fixed Welcome prefix (26) + name len (1) + "SquareKit" (9) = 39.
     let scale_off = 3 + 26 + 1 + "SquareKit".len();
     let fmt_off = scale_off + 2;
-    let has_shell_off = fmt_off + 1 + 8 + 2;
+    let rot_off = fmt_off + 1;
+    let has_shell_off = rot_off + 1 + 8 + 2;
     let shell_kind_off = has_shell_off + 1;
 
     // scale_q8 == 0 rejected
@@ -986,6 +990,11 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
     // invalid color_format == 99 rejected
     let mut bad = buf;
     bad[fmt_off] = 99;
+    assert!(decode_message::<Welcome>(&bad[..n]).is_none());
+
+    // invalid rotation == 4 rejected
+    let mut bad = buf;
+    bad[rot_off] = 4;
     assert!(decode_message::<Welcome>(&bad[..n]).is_none());
 
     // has_shell == 2 rejected
@@ -1000,4 +1009,20 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
 
     // truncated shell payload rejected
     assert!(decode_message::<Welcome>(&buf[..n - 1]).is_none());
+
+    // DisplayChanged roundtrip and validation
+    use mirui_live::wire::DisplayChanged;
+    let dc = DisplayChanged {
+        logical_w: 240,
+        logical_h: 320,
+        scale_q8: 512,
+        color_format: WireColorFormat::Rgb565,
+        rotation: 3,
+        safe_insets: [4, 8, 12, 16],
+        screen_radius: 20,
+    };
+    let dn = encode_message(14, &dc, &mut buf).unwrap();
+    assert_eq!(decode_message::<DisplayChanged>(&buf[..dn]), Some((14, dc)));
+    assert!(decode_message::<DisplayChanged>(&buf[..dn - 1]).is_none());
+    assert!(encode_message(14, &DisplayChanged { rotation: 4, ..dc }, &mut buf).is_none());
 }

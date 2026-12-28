@@ -180,10 +180,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .expect("App always owns SafeAreaSignal");
         let old_safe_area = safe_area_signal.get_untracked();
         let safe_area_changed = safe_area_signal.publish(safe_area);
+        let rotation = self.backend.display_rotation();
+        let rotation_signal = self
+            .world
+            .resource::<crate::surface::DisplayRotationSignal>()
+            .expect("App always owns DisplayRotationSignal");
+        let old_rotation = rotation_signal.get_untracked();
+        let rotation_changed = rotation_signal.publish(rotation);
         if let Some(info) = self.world.resource_mut::<crate::surface::DisplayInfo>() {
             *info = self.backend.display_info();
         }
-        if viewport_changed || safe_area_changed {
+        if viewport_changed || safe_area_changed || rotation_changed {
             self.on_surface_geometry_changed(
                 old_viewport,
                 viewport,
@@ -191,6 +198,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 old_safe_area,
                 safe_area,
                 safe_area_changed,
+                old_rotation,
+                rotation,
+                rotation_changed,
             );
             return true;
         }
@@ -199,6 +209,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     #[cold]
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn on_surface_geometry_changed(
         &mut self,
         old_viewport: crate::types::Viewport,
@@ -207,6 +218,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         old_safe_area: crate::surface::SafeAreaInsets,
         safe_area: crate::surface::SafeAreaInsets,
         safe_area_changed: bool,
+        old_rotation: crate::surface::DisplayRotation,
+        rotation: crate::surface::DisplayRotation,
+        rotation_changed: bool,
     ) {
         // Geometry from the previous viewport is stale, but its layout
         // storage can be reused when the same root is recomputed.
@@ -220,8 +234,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if let Some(root) = self.render_root() {
             self.world.mark_subtree_dirty(root);
         }
-        if viewport_changed {
+        if viewport_changed || rotation_changed {
             self.invalidate_all_buffers();
+        }
+        if viewport_changed {
             self.notify_app(crate::input::event::lifecycle::ViewportChanged {
                 old: old_viewport,
                 new: viewport,
@@ -231,6 +247,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.notify_app(crate::input::event::lifecycle::SafeAreaChanged {
                 old: old_safe_area,
                 new: safe_area,
+            });
+        }
+        if rotation_changed {
+            self.notify_app(crate::input::event::lifecycle::DisplayRotationChanged {
+                old: old_rotation,
+                new: rotation,
             });
         }
     }
@@ -244,6 +266,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         viewport: crate::types::Viewport,
         already_flushed: bool,
     ) {
+        let viewport = if self.apply_pending_display_rotation() {
+            self.backend.viewport()
+        } else {
+            viewport
+        };
         if let Some(fonts) = self.world.resource::<crate::render::font::FontManager>() {
             fonts.fallback_value().get().on_frame_start();
             fonts.visit_resident(crate::render::font::Font::on_frame_start);
