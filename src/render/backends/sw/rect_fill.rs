@@ -78,9 +78,7 @@ impl SwRenderer<'_> {
             ) else {
                 return;
             };
-            let solid_opaque = effective_opa == 255
-                && !(self.target.alpha_mode == crate::render::texture::AlphaMode::Blend
-                    && color.a < 255);
+            let solid_opaque = effective_opa == 255;
             let fill_color = Color::rgba(color.r, color.g, color.b, effective_opa);
             if solid_opaque
                 && self

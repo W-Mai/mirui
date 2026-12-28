@@ -26,6 +26,7 @@ struct PreparedFrame {
     size: FrameSize,
     overlay: bool,
     bg_rgba: u32,
+    target_format: Option<mirui::render::texture::ColorFormat>,
     content: Option<Weak<RefCell<dyn content::FrameSource>>>,
 }
 
@@ -35,11 +36,13 @@ impl PreparedFrame {
         stamp: u64,
         size: [u16; 2],
         bg_rgba: u32,
+        target_format: Option<mirui::render::texture::ColorFormat>,
         attachments: Attachments<'_>,
     ) -> bool {
         self.stamp == stamp
             && self.viewport == size
             && self.bg_rgba == bg_rgba
+            && self.target_format == target_format
             && self.overlay == attachments.overlay.is_some()
             && match (&self.content, attachments.content) {
                 (None, None) => true,
@@ -85,10 +88,11 @@ impl Output {
         let dimension =
             |v: Fixed| u16::try_from(v.ceil().to_int()).map_err(|_| RenderError::InvalidGeometry);
         let size = [dimension(rect.w)?, dimension(rect.h)?];
+        let target_format = paint.opaque_output_format(4).ok();
         if self
             .ready
             .as_ref()
-            .is_none_or(|ready| !ready.matches(stamp, size, bg_rgba, attachments))
+            .is_none_or(|ready| !ready.matches(stamp, size, bg_rgba, target_format, attachments))
         {
             let frame_size = resolution.fit(size);
             let pixels @ [width, height] = frame_size.pixels().map(usize::from);
@@ -171,8 +175,7 @@ impl Output {
                 self.content_output = None;
                 let prefer_rgb565 = overlay.is_none()
                     && bg_rgba != 0
-                    && paint.opaque_output_format(4).ok()
-                        == Some(mirui::render::texture::ColorFormat::RGB565);
+                    && target_format == Some(mirui::render::texture::ColorFormat::RGB565);
                 let storage = self
                     .storage
                     .get_or_insert_with(|| Storage::StageOnly(Box::default()));
@@ -199,6 +202,7 @@ impl Output {
                 size: frame_size,
                 overlay: attachments.overlay.is_some(),
                 bg_rgba,
+                target_format,
                 content: attachments.content.map(ViewportContent::identity),
             });
         }

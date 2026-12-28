@@ -62,23 +62,26 @@ fn write_span_u16(
     depth_slice: &mut [Fixed],
     mut step: impl FnMut(&mut Fixed) -> Option<u16>,
 ) {
-    // SAFETY: reinterpreting an aligned `[u8]` interior as `[u16]` is valid
-    // because all `u16` bit patterns are valid.
-    let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u16>() };
-    if head.is_empty() && tail.is_empty() {
-        for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
-            if let Some(px) = step(d_slot) {
-                *c_slot = px;
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: reinterpreting an aligned `[u8]` interior as `[u16]` is valid
+        // because all `u16` bit patterns are valid; little-endian matches `to_le_bytes`.
+        let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u16>() };
+        if head.is_empty() && tail.is_empty() {
+            for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
+                if let Some(px) = step(d_slot) {
+                    *c_slot = px;
+                }
             }
+            return;
         }
-    } else {
-        for (d_slot, c_chunk) in depth_slice
-            .iter_mut()
-            .zip(color_bytes.as_chunks_mut::<2>().0)
-        {
-            if let Some(px) = step(d_slot) {
-                *c_chunk = px.to_le_bytes();
-            }
+    }
+    for (d_slot, c_chunk) in depth_slice
+        .iter_mut()
+        .zip(color_bytes.as_chunks_mut::<2>().0)
+    {
+        if let Some(px) = step(d_slot) {
+            *c_chunk = px.to_le_bytes();
         }
     }
 }
@@ -89,23 +92,26 @@ fn write_span_u32(
     depth_slice: &mut [Fixed],
     mut step: impl FnMut(&mut Fixed) -> Option<u32>,
 ) {
-    // SAFETY: reinterpreting an aligned `[u8]` interior as `[u32]` is valid
-    // because all `u32` bit patterns are valid.
-    let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u32>() };
-    if head.is_empty() && tail.is_empty() {
-        for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
-            if let Some(px) = step(d_slot) {
-                *c_slot = px;
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: reinterpreting an aligned `[u8]` interior as `[u32]` is valid
+        // because all `u32` bit patterns are valid; little-endian matches `to_le_bytes`.
+        let (head, mid, tail) = unsafe { color_bytes.align_to_mut::<u32>() };
+        if head.is_empty() && tail.is_empty() {
+            for (d_slot, c_slot) in depth_slice.iter_mut().zip(mid.iter_mut()) {
+                if let Some(px) = step(d_slot) {
+                    *c_slot = px;
+                }
             }
+            return;
         }
-    } else {
-        for (d_slot, c_chunk) in depth_slice
-            .iter_mut()
-            .zip(color_bytes.as_chunks_mut::<4>().0)
-        {
-            if let Some(px) = step(d_slot) {
-                *c_chunk = px.to_le_bytes();
-            }
+    }
+    for (d_slot, c_chunk) in depth_slice
+        .iter_mut()
+        .zip(color_bytes.as_chunks_mut::<4>().0)
+    {
+        if let Some(px) = step(d_slot) {
+            *c_chunk = px.to_le_bytes();
         }
     }
 }
@@ -123,6 +129,9 @@ pub(crate) fn draw_quad_f32<const WBUF: bool, const RGB565: bool>(
     corners: [[f32; 3]; 4],
     color: u32,
 ) {
+    const {
+        assert!(WBUF || !RGB565, "RGB565 quad rasterization requires WBUF");
+    }
     if WBUF && RGB565 {
         draw_quad_f32_wbuf_565(tile, fp, corners, color);
     } else if WBUF {
@@ -391,7 +400,7 @@ fn solid_tri_f32_scanline_body<const WBUF: bool, const RGB565: bool>(
     let pitch = tile.color.pitch;
     let ox = tile.color.origin[0];
     let oy = tile.color.origin[1];
-    let color_native = u32::from_le_bytes(color.to_le_bytes());
+    let color_native = color;
     let c565 = if RGB565 { rgba_le_to_rgb565(color) } else { 0 };
 
     for py in y_start..y_end {
@@ -504,6 +513,12 @@ pub(crate) fn draw_textured_quad_f32<const WBUF: bool, const RGB565: bool>(
     tex_w: usize,
     tex_h: usize,
 ) {
+    const {
+        assert!(
+            WBUF || !RGB565,
+            "RGB565 textured quad rasterization requires WBUF"
+        );
+    }
     if WBUF && RGB565 {
         draw_textured_quad_f32_wbuf_565(tile, fp, corners, uvs, tex, tex_w, tex_h);
     } else if WBUF {
@@ -675,6 +690,12 @@ fn textured_tri_f32_scanline<const WBUF: bool, const RGB565: bool>(
     tex_w: usize,
     tex_h: usize,
 ) {
+    const {
+        assert!(
+            WBUF || !RGB565,
+            "RGB565 textured quad rasterization requires WBUF"
+        );
+    }
     if WBUF && RGB565 {
         textured_tri_f32_wbuf_565_inner(tile, fp, a, b, c, tex, tex_w, tex_h);
     } else if WBUF {

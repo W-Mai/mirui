@@ -1,5 +1,5 @@
 // Direct browser Web Bluetooth (BLE) transport over Nordic UART Service (NUS).
-// Protocol-only: discovers any BLE peripheral advertising NUS (`6e400001-...`) speaking `mirui-live` v3.
+// Protocol-only: discovers any BLE peripheral advertising NUS (`6e400001-...`) speaking `mirui-live`.
 
 import { LiveWireClient } from '../client.js';
 

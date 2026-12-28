@@ -33,23 +33,27 @@ fn allocate_workspace(w: usize, h: usize) -> Result<Workspace, RenderError> {
 
 #[inline]
 fn fill_rgb565_bytes(bytes: &mut [u8], c565: u16) {
-    let pair = (u32::from(c565) << 16) | u32::from(c565);
     let le = c565.to_le_bytes();
-    // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
-    // writes is valid because `u32` has no invalid bit patterns.
-    let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
-    if !mid.is_empty() && head.len().is_multiple_of(2) && tail.len().is_multiple_of(2) {
-        mid.fill(pair);
-        for px in head.as_chunks_mut::<2>().0 {
-            *px = le;
+    #[cfg(target_endian = "little")]
+    {
+        let pair = (u32::from(c565) << 16) | u32::from(c565);
+        // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
+        // writes is valid because `u32` has no invalid bit patterns and little-endian
+        // matches `c565.to_le_bytes()`.
+        let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
+        if !mid.is_empty() && head.len().is_multiple_of(2) && tail.len().is_multiple_of(2) {
+            mid.fill(pair);
+            for px in head.as_chunks_mut::<2>().0 {
+                *px = le;
+            }
+            for px in tail.as_chunks_mut::<2>().0 {
+                *px = le;
+            }
+            return;
         }
-        for px in tail.as_chunks_mut::<2>().0 {
-            *px = le;
-        }
-    } else {
-        for px in bytes.as_chunks_mut::<2>().0 {
-            *px = le;
-        }
+    }
+    for px in bytes.as_chunks_mut::<2>().0 {
+        *px = le;
     }
 }
 
@@ -60,15 +64,19 @@ fn fill_rgba_bytes(bytes: &mut [u8], bg_rgba: u32) {
         return;
     }
     let le = bg_rgba.to_le_bytes();
-    // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
-    // writes is valid because `u32` has no invalid bit patterns.
-    let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
-    if head.is_empty() && tail.is_empty() {
-        mid.fill(u32::from_le_bytes(le));
-    } else {
-        for px in bytes.as_chunks_mut::<4>().0 {
-            *px = le;
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: reinterpreting aligned `[u8]` interior as `[u32]` for bulk 32-bit
+        // writes is valid because `u32` has no invalid bit patterns and little-endian
+        // matches `bg_rgba.to_le_bytes()`.
+        let (head, mid, tail) = unsafe { bytes.align_to_mut::<u32>() };
+        if head.is_empty() && tail.is_empty() {
+            mid.fill(bg_rgba);
+            return;
         }
+    }
+    for px in bytes.as_chunks_mut::<4>().0 {
+        *px = le;
     }
 }
 

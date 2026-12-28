@@ -264,7 +264,7 @@ fn all_domain_wire_messages_roundtrip() {
             window_size: 8,
             caps: Caps::HOT_RELOAD.union(Caps::MODEL_MIRROR),
             free_heap: 2_000_000,
-            device_name: "ESP32-S31 Mosaico",
+            device_name: "HiDPI Square DevKit",
             scale_q8: 512,
             color_format: mirui_live::wire::WireColorFormat::Rgb565,
             safe_insets: [10, 10, 10, 10],
@@ -904,7 +904,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         window_size: 4,
         caps: Caps::HOT_RELOAD,
         free_heap: 100_000,
-        device_name: "Mosaico",
+        device_name: "SquareKit",
         scale_q8: 512,
         color_format: WireColorFormat::Rgb565,
         safe_insets: [10, 10, 10, 10],
@@ -922,8 +922,8 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
     let n = encode_message(9, &msg, &mut buf).unwrap();
     assert_eq!(decode_message::<Welcome>(&buf[..n]), Some((9, msg)));
 
-    // Header (3) + fixed Welcome prefix (26) + name len (1) + "Mosaico" (7) = 37.
-    let scale_off = 3 + 26 + 1 + "Mosaico".len();
+    // Header (3) + fixed Welcome prefix (26) + name len (1) + "SquareKit" (9) = 39.
+    let scale_off = 3 + 26 + 1 + "SquareKit".len();
     let fmt_off = scale_off + 2;
     let has_shell_off = fmt_off + 1 + 8 + 2;
     let shell_kind_off = has_shell_off + 1;

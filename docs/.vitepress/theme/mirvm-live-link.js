@@ -1,4 +1,4 @@
-// Browser-native `mirui-live` v3 live-link instance for the mirui docs Playground.
+// Browser-native `mirui-live` live-link instance for the mirui docs Playground.
 // Supports Web Serial, WebHID, and Web Bluetooth (BLE NUS) directly from the browser
 // with zero native bridge and zero chip/vendor detection (protocol-only).
 

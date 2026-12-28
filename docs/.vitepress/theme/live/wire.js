@@ -1,4 +1,4 @@
-// Binary wire codecs for `mirui-live` protocol v3 (matching `extensions/live/src/wire/*`).
+// Binary wire codecs for the `mirui-live` protocol (matching `extensions/live/src/wire/*`).
 
 export const PROTOCOL_VERSION = 3;
 export const DEFAULT_MAX_CHUNK = 224;

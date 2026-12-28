@@ -32,6 +32,7 @@ mod preflight;
 pub use preflight::check_device_json;
 pub mod presets;
 pub mod project;
+mod sw_present;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]

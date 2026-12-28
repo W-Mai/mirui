@@ -40,39 +40,10 @@ use wasm_bindgen::Clamped;
 use web_sys::{HtmlCanvasElement, ImageData};
 
 use crate::preflight::Drawing;
+use crate::sw_present::{RenderBackendMode, unpack_fb_region_to_rgba};
 
 const PROJECTIVE_FALLBACK_BYTES: usize = 8 * 1024 * 1024;
 const SW_SDF_CACHE_BYTES: usize = 96 * 1024;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum RenderBackendMode {
-    #[default]
-    WebCanvas,
-    Software(ColorFormat),
-}
-
-impl RenderBackendMode {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "web" | "canvas" | "canvas2d" => Some(Self::WebCanvas),
-            "sw:rgba8888" | "rgba8888" => Some(Self::Software(ColorFormat::RGBA8888)),
-            "sw:bgra8888" | "bgra8888" => Some(Self::Software(ColorFormat::BGRA8888)),
-            "sw:rgb888" | "rgb888" => Some(Self::Software(ColorFormat::RGB888)),
-            "sw:rgb565" | "rgb565" => Some(Self::Software(ColorFormat::RGB565)),
-            "sw:rgb565_swapped" | "sw:rgb565be" | "rgb565_swapped" | "rgb565be" => {
-                Some(Self::Software(ColorFormat::RGB565Swapped))
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn color_format(self) -> ColorFormat {
-        match self {
-            Self::WebCanvas => ColorFormat::RGBA8888,
-            Self::Software(fmt) => fmt,
-        }
-    }
-}
 
 /// Browser `<canvas>` surface that can serve either native Canvas 2D draws or
 /// genuine CPU framebuffer draws in any `mirui` [`ColorFormat`].
@@ -126,7 +97,19 @@ impl PlaygroundSurface {
         self.dirty_config.set(true);
     }
 
+    pub(crate) fn release_sw_buffers(&mut self) {
+        if !self.fb.is_empty() || self.fb.capacity() > 0 {
+            self.fb = Vec::new();
+            self.fb_size = (0, 0);
+        }
+        if !self.rgba_scratch.is_empty() || self.rgba_scratch.capacity() > 0 {
+            self.rgba_scratch = Vec::new();
+        }
+    }
+
     fn ensure_fb(&mut self, fmt: ColorFormat) -> Result<(u16, u16), RenderError> {
+        // Ensure DOM canvas dimensions reflect any pending `scale_override` before sizing `fb`.
+        self.inner.display_info();
         let (pw32, ph32) = self.inner.physical_size();
         let pw = u16::try_from(pw32.max(1)).map_err(|_| RenderError::InvalidGeometry)?;
         let ph = u16::try_from(ph32.max(1)).map_err(|_| RenderError::InvalidGeometry)?;
@@ -146,117 +129,20 @@ impl PlaygroundSurface {
 
     fn flush_sw_region(&mut self, area: PhysicalRect, fmt: ColorFormat) -> Result<(), RenderError> {
         let (fb_w, fb_h) = self.fb_size;
-        if fb_w == 0 || fb_h == 0 || area.is_empty() {
-            return Ok(());
-        }
-        let Some(bounds) = PhysicalRect::new(0, 0, fb_w, fb_h) else {
-            return Ok(());
-        };
-        let Some(clipped) = area.intersection(bounds) else {
+        let Some((clipped, needed)) =
+            unpack_fb_region_to_rgba(&self.fb, fb_w, fb_h, fmt, area, &mut self.rgba_scratch)?
+        else {
             return Ok(());
         };
-        let ax = usize::from(clipped.x());
-        let ay = usize::from(clipped.y());
-        let aw = usize::from(clipped.width());
-        let ah = usize::from(clipped.height());
-        let needed = aw
-            .checked_mul(ah)
-            .and_then(|px| px.checked_mul(4))
-            .ok_or(RenderError::InvalidGeometry)?;
-        if self.rgba_scratch.len() < needed {
-            self.rgba_scratch.resize(needed, 0);
-        }
-
-        let fb_w_usize = usize::from(fb_w);
-        let bpp = fmt.bytes_per_pixel();
-        let src_stride = fb_w_usize * bpp;
-        let dst = &mut self.rgba_scratch[..needed];
-        let src = &self.fb;
-
-        match fmt {
-            ColorFormat::RGBA8888 => {
-                let row_bytes = aw * 4;
-                for row in 0..ah {
-                    let s0 = (ay + row) * src_stride + ax * 4;
-                    let d0 = row * row_bytes;
-                    dst[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
-                }
-            }
-            ColorFormat::BGRA8888 => {
-                for row in 0..ah {
-                    let s_row = (ay + row) * src_stride + ax * 4;
-                    let d_row = row * aw * 4;
-                    for col in 0..aw {
-                        let s = s_row + col * 4;
-                        let d = d_row + col * 4;
-                        dst[d] = src[s + 2];
-                        dst[d + 1] = src[s + 1];
-                        dst[d + 2] = src[s];
-                        dst[d + 3] = src[s + 3];
-                    }
-                }
-            }
-            ColorFormat::RGB888 => {
-                for row in 0..ah {
-                    let s_row = (ay + row) * src_stride + ax * 3;
-                    let d_row = row * aw * 4;
-                    for col in 0..aw {
-                        let s = s_row + col * 3;
-                        let d = d_row + col * 4;
-                        dst[d] = src[s];
-                        dst[d + 1] = src[s + 1];
-                        dst[d + 2] = src[s + 2];
-                        dst[d + 3] = 255;
-                    }
-                }
-            }
-            ColorFormat::RGB565 => {
-                for row in 0..ah {
-                    let s_row = (ay + row) * src_stride + ax * 2;
-                    let d_row = row * aw * 4;
-                    for col in 0..aw {
-                        let s = s_row + col * 2;
-                        let px = u16::from_le_bytes([src[s], src[s + 1]]);
-                        let r5 = ((px >> 11) & 0x1F) as u8;
-                        let g6 = ((px >> 5) & 0x3F) as u8;
-                        let b5 = (px & 0x1F) as u8;
-                        let d = d_row + col * 4;
-                        dst[d] = (r5 << 3) | (r5 >> 2);
-                        dst[d + 1] = (g6 << 2) | (g6 >> 4);
-                        dst[d + 2] = (b5 << 3) | (b5 >> 2);
-                        dst[d + 3] = 255;
-                    }
-                }
-            }
-            ColorFormat::RGB565Swapped => {
-                for row in 0..ah {
-                    let s_row = (ay + row) * src_stride + ax * 2;
-                    let d_row = row * aw * 4;
-                    for col in 0..aw {
-                        let s = s_row + col * 2;
-                        let px = u16::from_be_bytes([src[s], src[s + 1]]);
-                        let r5 = ((px >> 11) & 0x1F) as u8;
-                        let g6 = ((px >> 5) & 0x3F) as u8;
-                        let b5 = (px & 0x1F) as u8;
-                        let d = d_row + col * 4;
-                        dst[d] = (r5 << 3) | (r5 >> 2);
-                        dst[d + 1] = (g6 << 2) | (g6 >> 4);
-                        dst[d + 2] = (b5 << 3) | (b5 >> 2);
-                        dst[d + 3] = 255;
-                    }
-                }
-            }
-        }
-
         let image = ImageData::new_with_u8_clamped_array_and_sh(
             Clamped(&self.rgba_scratch[..needed]),
-            aw as u32,
-            ah as u32,
+            u32::from(clipped.width()),
+            u32::from(clipped.height()),
         )
         .map_err(|_| RenderError::BackendFailure)?;
         self.inner
             .ctx()
-            .put_image_data(&image, ax as f64, ay as f64)
+            .put_image_data(&image, f64::from(clipped.x()), f64::from(clipped.y()))
             .map_err(|_| RenderError::BackendFailure)?;
         Ok(())
     }
@@ -392,6 +278,7 @@ impl FullFrameFactory<PlaygroundSurface> for PlaygroundRendererFactory {
     ) -> PlaygroundRenderer<'a> {
         match backend.mode() {
             RenderBackendMode::WebCanvas => {
+                backend.release_sw_buffers();
                 PlaygroundRenderer::Web(self.web.make(&mut backend.inner, transform))
             }
             RenderBackendMode::Software(_) => PlaygroundRenderer::Sw {
@@ -407,9 +294,12 @@ impl FullFrameFactory<PlaygroundSurface> for PlaygroundRendererFactory {
         transform: &Viewport,
     ) -> Result<PlaygroundRenderer<'a>, RenderError> {
         match backend.mode() {
-            RenderBackendMode::WebCanvas => Ok(PlaygroundRenderer::Web(
-                self.web.make(&mut backend.inner, transform),
-            )),
+            RenderBackendMode::WebCanvas => {
+                backend.release_sw_buffers();
+                Ok(PlaygroundRenderer::Web(
+                    self.web.make(&mut backend.inner, transform),
+                ))
+            }
             RenderBackendMode::Software(_) => Ok(PlaygroundRenderer::Sw {
                 inner: self.sw.try_make(backend, transform)?,
                 drawing: Rc::clone(&self.drawing),

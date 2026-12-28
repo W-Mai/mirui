@@ -467,3 +467,121 @@ fn sampled_models_use_all_layers_and_reuse_their_projection_across_viewport_band
     let frame = app.snapshot().unwrap().unwrap();
     assert_ne!(frame.read_pixels().unwrap().get_pixel(24, 28), GREEN);
 }
+
+#[test]
+fn viewport_renders_rgb565_and_re_rasterizes_on_live_target_format_switch() {
+    use core::cell::Cell;
+    use mirui::render::RenderError;
+    use mirui::render::texture::{ColorFormat, Texture};
+    use mirui::surface::{
+        BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, Surface,
+    };
+    use mirui::types::{Color, PhysicalRect};
+
+    struct SwitchableFormatSurface {
+        w: u16,
+        h: u16,
+        format: Cell<ColorFormat>,
+        fb: Vec<u8>,
+    }
+
+    impl SwitchableFormatSurface {
+        fn new(w: u16, h: u16, format: ColorFormat) -> Self {
+            Self {
+                w,
+                h,
+                format: Cell::new(format),
+                fb: vec![0; usize::from(w) * usize::from(h) * 4],
+            }
+        }
+    }
+
+    impl Surface for SwitchableFormatSurface {
+        fn display_info(&self) -> DisplayInfo {
+            DisplayInfo::new(self.w, self.h, Fixed::ONE, self.format.get())
+        }
+        fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+        fn persistence(&self) -> BackbufferPersistence {
+            BackbufferPersistence::Persistent
+        }
+    }
+
+    impl FramebufferAccess for SwitchableFormatSurface {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            let fmt = self.format.get();
+            let bytes = usize::from(self.w) * usize::from(self.h) * fmt.bytes_per_pixel();
+            Texture::new(&mut self.fb[..bytes], self.w, self.h, fmt).unwrap()
+        }
+    }
+
+    #[mirui::compose]
+    fn scene(stage: model!(StackStage)) -> Entity {
+        ui! {
+            StackViewport (
+                width: 32,
+                height: 32,
+                bg_color: Color::rgb(12, 24, 48),
+                stage: stage,
+                camera: Camera {
+                    scale: Fixed::from_int(2),
+                    focal_distance: Some(Fixed::from_int(20)),
+                    ..Camera::overhead()
+                },
+            )
+        }
+    }
+
+    let surface = SwitchableFormatSurface::new(32, 32, ColorFormat::RGBA8888);
+    let mut app = App::builder(surface)
+        .renderer(mirui::render::SwRendererFactory::affine())
+        .build();
+    app.add_plugin(SpriteStackPlugin);
+    let grid = TerrainGrid::finite([2, 2], Fixed::from_int(2)).unwrap();
+    let field = app
+        .add_model(
+            HeightField::generate(grid, &COLORS, |_| TerrainCell {
+                level: 0,
+                material: 0,
+            })
+            .unwrap(),
+        )
+        .finish();
+    let stage = app.add_model(StackStage::bounded(1)).finish();
+    let visual = StackVisual::from_model(&field, move |field| StackVisual::new(field.clone()));
+    app.add_resource(FixtureVisual(Some(visual)));
+    app.add_system(mount_fixture::system(stage.clone()));
+    let root = app.spawn_root().id();
+    app.compose(root, scene(stage));
+
+    // Frame 1: RGBA8888 target.
+    app.tick();
+    assert_eq!(app.backend.display_info().format, ColorFormat::RGBA8888);
+    let rgba_fb = app.backend.fb[..32 * 32 * 4].to_vec();
+    assert!(
+        rgba_fb
+            .chunks_exact(4)
+            .any(|p| p[0] > 180 && p[1] < 40 && p[2] < 40),
+        "expected red terrain in RGBA8888 output"
+    );
+
+    // Switch live to RGB565 with NO model/stamp mutation -> PreparedFrame must re-rasterize.
+    app.backend.format.set(ColorFormat::RGB565);
+    app.backend.fb.fill(0);
+    app.request_redraw();
+    app.tick();
+    assert_eq!(app.backend.display_info().format, ColorFormat::RGB565);
+    let rgb565_fb = &app.backend.fb[..32 * 32 * 2];
+    let has_red_565 = rgb565_fb.chunks_exact(2).any(|p| {
+        let px = u16::from_le_bytes([p[0], p[1]]);
+        let r5 = (px >> 11) & 0x1F;
+        let g6 = (px >> 5) & 0x3F;
+        let b5 = px & 0x1F;
+        r5 >= 22 && g6 <= 8 && b5 <= 6
+    });
+    assert!(has_red_565, "expected red terrain pixels in RGB565 output");
+}

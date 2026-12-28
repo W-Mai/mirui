@@ -90,7 +90,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     let mut link = MemoryLink::new();
     link.push_hello(11);
     let mut live = LiveHost::new(link)
-        .with_device_name("ESP32-S31 Mosaico")
+        .with_device_name("HiDPI Square DevKit")
         .with_screen_radius(36)
         .with_shell(shell);
     live.attach(&mut app);
@@ -106,7 +106,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     assert_eq!(welcome.safe_insets, [10, 8, 12, 6]);
     assert_eq!(welcome.screen_radius, 36);
     assert_eq!(welcome.shell, Some(shell));
-    assert_eq!(welcome.device_name, "ESP32-S31 Mosaico");
+    assert_eq!(welcome.device_name, "HiDPI Square DevKit");
 }
 
 #[test]

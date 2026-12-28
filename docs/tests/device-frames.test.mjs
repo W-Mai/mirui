@@ -76,7 +76,7 @@ test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', ()
     housing_rgba: [232, 228, 216, 255],
     accent_rgba: [48, 52, 60, 255],
     fittings: 3,
-  }, 'ESP32-S31 Mosaico');
+  }, 'HiDPI Square DevKit');
   expect(parametric.visualKind).toBe('parametric');
   expect(parametric.scaleTag).toBe('2x');
   expect(parametric.scaleQ8).toBe(512);

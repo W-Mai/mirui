@@ -703,3 +703,182 @@ fn extreme_large_q48_16_uvs_never_overflow_in_perspective_or_ortho() {
         }
     }
 }
+
+#[test]
+fn rgba_le_to_rgb565_matches_bit_truncation() {
+    assert_eq!(
+        rgba_le_to_rgb565(u32::from_le_bytes([0, 0, 0, 255])),
+        0x0000
+    );
+    assert_eq!(
+        rgba_le_to_rgb565(u32::from_le_bytes([255, 255, 255, 255])),
+        0xFFFF
+    );
+    assert_eq!(
+        rgba_le_to_rgb565(u32::from_le_bytes([255, 0, 0, 255])),
+        0xF800
+    );
+    assert_eq!(
+        rgba_le_to_rgb565(u32::from_le_bytes([0, 255, 0, 255])),
+        0x07E0
+    );
+    assert_eq!(
+        rgba_le_to_rgb565(u32::from_le_bytes([0, 0, 255, 255])),
+        0x001F
+    );
+}
+
+#[test]
+fn draw_quad_f32_rgb565_wbuf_matches_rgba_reference() {
+    let projection = Projection {
+        perspective: Fixed64::from_ratio(1, 20),
+        slope: Fixed::from_ratio(1, 2),
+        scale: Fixed::from_int(3),
+        center: [Fixed::from_int(24), Fixed::from_int(24)],
+    };
+    let fp = FastProj::from_projection(&projection);
+    let corners = [
+        [-4.0f32, 2.0, -3.0],
+        [4.0, 2.0, -3.0],
+        [4.0, 8.0, 4.0],
+        [-4.0, 8.0, 4.0],
+    ];
+    let color = u32::from_le_bytes([212, 124, 52, 255]);
+    let expected_565 = rgba_le_to_rgb565(color);
+
+    let mut rgba_frame = Frame::new(48, 48).unwrap();
+    let mut rgb565_frame =
+        Frame::with_format(48, 48, mirui::render::texture::ColorFormat::RGB565).unwrap();
+    let mut workspace = Workspace::new(48, 48).unwrap();
+
+    workspace.with_canvas(&mut rgba_frame, |tile| {
+        tile.clear_depth();
+        tile.color.bytes.fill(0);
+        draw_quad_f32::<true, false>(tile, &fp, corners, color);
+    });
+    workspace
+        .render_rows_rgb565(&mut rgb565_frame, |tile| {
+            tile.clear_depth();
+            tile.color.bytes.fill(0);
+            draw_quad_f32::<true, true>(tile, &fp, corners, color);
+            Ok(())
+        })
+        .unwrap();
+
+    let rgba_view = rgba_frame.texture.read_pixels().unwrap();
+    let rgb565_view = rgb565_frame.texture.read_pixels().unwrap();
+    let rgba_px = rgba_view.bytes();
+    let rgb565_px = rgb565_view.bytes();
+    let mut covered = 0usize;
+    for i in 0..(48 * 48) {
+        let r = rgba_px[i * 4];
+        let g = rgba_px[i * 4 + 1];
+        let b = rgba_px[i * 4 + 2];
+        let a = rgba_px[i * 4 + 3];
+        let actual = u16::from_le_bytes([rgb565_px[i * 2], rgb565_px[i * 2 + 1]]);
+        if a == 255 {
+            covered += 1;
+            assert_eq!(actual, expected_565, "pixel {i}");
+            assert_eq!(actual, rgba_le_to_rgb565(u32::from_le_bytes([r, g, b, a])));
+        } else {
+            assert_eq!(actual, 0, "uncovered pixel {i}");
+        }
+    }
+    assert!(covered > 40, "expected >40 covered pixels, got {covered}");
+}
+
+#[test]
+fn draw_textured_quad_f32_rgb565_wbuf_matches_rgba_reference() {
+    let projection = Projection {
+        perspective: Fixed64::from_ratio(1, 20),
+        slope: Fixed::from_ratio(1, 2),
+        scale: Fixed::from_int(3),
+        center: [Fixed::from_int(24), Fixed::from_int(24)],
+    };
+    let fp = FastProj::from_projection(&projection);
+    let corners = [
+        [-4.0f32, 3.0, 0.0],
+        [4.0, 3.0, 0.0],
+        [4.0, 9.0, 0.0],
+        [-4.0, 9.0, 0.0],
+    ];
+    let uvs = [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let tex_rgba = [
+        u32::from_le_bytes([240, 40, 20, 255]),
+        u32::from_le_bytes([32, 220, 48, 255]),
+        u32::from_le_bytes([0, 0, 0, 255]), // opaque black (sentinel bit keeps non-zero)
+        0,                                  // transparent texel must be skipped
+    ];
+    let tex_rgb565 = tex_rgba.map(|px| {
+        if px == 0 {
+            0
+        } else {
+            0x0001_0000 | u32::from(rgba_le_to_rgb565(px))
+        }
+    });
+
+    let mut rgba_frame = Frame::new(48, 48).unwrap();
+    let mut rgb565_frame =
+        Frame::with_format(48, 48, mirui::render::texture::ColorFormat::RGB565).unwrap();
+    let mut workspace = Workspace::new(48, 48).unwrap();
+
+    workspace.with_canvas(&mut rgba_frame, |tile| {
+        tile.clear_depth();
+        tile.color.bytes.fill(0);
+        draw_textured_quad_f32::<true, false>(tile, &fp, corners, uvs, &tex_rgba, 2, 2);
+    });
+    workspace
+        .render_rows_rgb565(&mut rgb565_frame, |tile| {
+            tile.clear_depth();
+            tile.color.bytes.fill(0);
+            draw_textured_quad_f32::<true, true>(tile, &fp, corners, uvs, &tex_rgb565, 2, 2);
+            Ok(())
+        })
+        .unwrap();
+
+    let rgba_view = rgba_frame.texture.read_pixels().unwrap();
+    let rgb565_view = rgb565_frame.texture.read_pixels().unwrap();
+    let rgba_px = rgba_view.bytes();
+    let rgb565_px = rgb565_view.bytes();
+    let mut covered = 0usize;
+    for i in 0..(48 * 48) {
+        let px = u32::from_le_bytes([
+            rgba_px[i * 4],
+            rgba_px[i * 4 + 1],
+            rgba_px[i * 4 + 2],
+            rgba_px[i * 4 + 3],
+        ]);
+        let actual = u16::from_le_bytes([rgb565_px[i * 2], rgb565_px[i * 2 + 1]]);
+        if px != 0 {
+            covered += 1;
+            assert_eq!(actual, rgba_le_to_rgb565(px), "pixel {i}");
+        } else {
+            assert_eq!(actual, 0, "transparent pixel {i}");
+        }
+    }
+    assert!(covered > 30, "expected >30 opaque texels, got {covered}");
+}
+
+#[test]
+fn write_span_helpers_handle_aligned_and_unaligned_slices() {
+    let mut buf16 = [0u8; 10];
+    let mut depth16 = [Fixed::MAX; 4];
+    // Offset by 1 byte to force unaligned fallback path.
+    write_span_u16(&mut buf16[1..9], &mut depth16, |d| {
+        *d = Fixed::ZERO;
+        Some(0xF81F)
+    });
+    for chunk in buf16[1..9].chunks_exact(2) {
+        assert_eq!(chunk, 0xF81Fu16.to_le_bytes());
+    }
+
+    let mut buf32 = [0u8; 18];
+    let mut depth32 = [Fixed::MAX; 4];
+    write_span_u32(&mut buf32[1..17], &mut depth32, |d| {
+        *d = Fixed::ZERO;
+        Some(0x1122_3344)
+    });
+    for chunk in buf32[1..17].chunks_exact(4) {
+        assert_eq!(chunk, 0x1122_3344u32.to_le_bytes());
+    }
+}

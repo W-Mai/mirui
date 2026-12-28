@@ -1,4 +1,4 @@
-// Transport-agnostic browser client speaking `mirui-live` v3 binary wire protocol
+// Transport-agnostic browser client speaking the `mirui-live` binary wire protocol
 // over WebSerial, WebHID, or Web Bluetooth (BLE) without any local bridge daemon.
 
 import { CobsStreamDecoder, crc32, encodeCobsCrc16 } from './cobs.js';

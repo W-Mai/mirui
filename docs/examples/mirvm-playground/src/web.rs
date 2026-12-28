@@ -1,5 +1,6 @@
 use crate::preflight::Drawing;
-use crate::web_backend::{PlaygroundRendererFactory, PlaygroundSurface, RenderBackendMode};
+use crate::sw_present::{RenderBackendMode, scale_from_q8};
+use crate::web_backend::{PlaygroundRendererFactory, PlaygroundSurface};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -206,6 +207,9 @@ impl MirvmPlayground {
             return false;
         };
         self.host.app.backend.set_mode(parsed);
+        if matches!(parsed, RenderBackendMode::WebCanvas) {
+            self.host.app.backend.release_sw_buffers();
+        }
         self.host.app.request_redraw();
         let _ = self.host.app.prepare_text_layout();
         true
@@ -214,12 +218,10 @@ impl MirvmPlayground {
     /// Override physical backing scale factor using Q8.8 fixed-point (`256 = 1x`,
     /// `512 = 2x`, `0 = follow browser DPR`).
     pub fn set_scale_override(&mut self, scale_q8: u16) {
-        let scale = if scale_q8 == 0 {
-            None
-        } else {
-            Some(mirui::types::Fixed::from_ratio(i32::from(scale_q8), 256))
-        };
-        self.host.app.backend.set_scale_override(scale);
+        self.host
+            .app
+            .backend
+            .set_scale_override(scale_from_q8(scale_q8));
         self.host.app.request_redraw();
         let _ = self.host.app.prepare_text_layout();
     }

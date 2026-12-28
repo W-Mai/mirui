@@ -126,7 +126,7 @@ export const webSerialTransport = {
           chosen = granted[0] || null;
           if (!chosen) return;
         } else {
-          // Protocol-only: no vendor/chip filter, allow any serial device speaking mirui-live v3.
+          // Protocol-only: no vendor/chip filter, allow any serial device speaking mirui-live.
           chosen = await navigator.serial.requestPort();
         }
         if (chosen) await openPort(chosen);

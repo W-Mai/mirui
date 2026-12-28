@@ -492,7 +492,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     safe_insets: [10, 8, 12, 6],
     screen_radius: 36,
     shell,
-    device_name: 'ESP32-S31 Mosaico',
+    device_name: 'HiDPI Square DevKit',
   });
   assert.equal(store.protocolVersion.value, PROTOCOL_VERSION);
   assert.deepEqual(store.deviceDisplay.value, {

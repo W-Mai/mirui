@@ -1,4 +1,4 @@
-// Protocol-driven reactive store for `mirui-live` v3 browser & bridge transports.
+// Protocol-driven reactive store for `mirui-live` browser & bridge transports.
 // Hardware-agnostic: device name, viewport dimensions, capabilities, and heap telemetry
 // all come from the device's `Welcome` / `Telemetry` wire frames.
 

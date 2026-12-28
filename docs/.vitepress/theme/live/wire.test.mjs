@@ -628,7 +628,7 @@ test('LiveWireClient coalesces queued PointerMove frames and drops stale moves o
   await client.close();
 });
 
-test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and parametric shell', () => {
+test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametric shell', () => {
   const frame = encodeFrame(MSG.WELCOME, 11, (w) => {
     w.u32(42);
     w.u8(PROTOCOL_VERSION);
@@ -640,7 +640,7 @@ test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and param
     w.u8(8);
     w.u32(0x1ff);
     w.u32(2048000);
-    w.strU8('ESP32-S31 Mosaico', 48);
+    w.strU8('HiDPI Square DevKit', 48);
     w.u16(512); // 2.0x HiDPI
     w.u8(COLOR_FORMAT.RGB565); // color_format
     w.u16(10); w.u16(8); w.u16(12); w.u16(6); // safe_insets
@@ -678,7 +678,7 @@ test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and param
 
   // Truncated shell, zero scale_q8, or invalid color_format must be rejected cleanly.
   assert.equal(decodeDeviceFrame(frame.subarray(0, frame.length - 1)), null);
-  const scaleOff = 3 + 26 + 1 + 'ESP32-S31 Mosaico'.length;
+  const scaleOff = 3 + 26 + 1 + 'HiDPI Square DevKit'.length;
   const badScale = frame.slice();
   badScale[scaleOff] = 0;
   badScale[scaleOff + 1] = 0;
