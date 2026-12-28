@@ -1,9 +1,9 @@
 use super::geometry::board_geometry;
 use super::motion::Exposure;
-use super::state::{PicturePrint, PictureSurface};
+use super::state::{ChartSubject, PicturePrint, PictureSurface, PlotSwitch};
 use super::style::{APRICOT, BG, BLUE, CELL, ERROR, GRID, MINT, TEXT};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, centered};
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::picture::{PictureCell, PictureMessage, PictureModel};
 use crate::prelude::{Color, Fixed, Point, Rect};
@@ -61,8 +61,8 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
     star(painter, left - 7, top - 7, 9, TEXT);
     for tick in 0..i32::from(size) {
         let offset = tick * cell_size + cell_size / 2;
-        painter.fill(Rect::new(left + offset, top - 11, 1, 4), TEXT, Fixed::ZERO);
-        painter.fill(Rect::new(left - 11, top + offset, 4, 1), TEXT, Fixed::ZERO);
+        painter.fill(Rect::new(left + offset, top - 9, 1, 2), GRID, Fixed::ZERO);
+        painter.fill(Rect::new(left - 9, top + offset, 2, 1), GRID, Fixed::ZERO);
     }
     let checked = matches!(model.message(), PictureMessage::Checked(errors) if errors != 0);
     for cell in 0..size * size {
@@ -245,6 +245,31 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure
 
 fn chapter_chart(chapter: i32) -> Rect {
     Rect::new((chapter % 3) * 128, (chapter / 3) * 96, 128, 96)
+}
+
+#[crate::view(component=PlotSwitch,name="PlotSwitch",priority=61)]
+pub(super) fn switch_render(
+    component: component!(),
+    model: model!(component.model, watch(tool)),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
+    tiles.key(paint, u8::from(model.tool() == component.tool));
+}
+
+#[crate::view(component=ChartSubject,name="ChartSubject",priority=61)]
+pub(super) fn subject_render(
+    expedition: model!(component.expedition, watch(chapter)),
+    charts: res!(Backdrop),
+    paint: paint!(),
+) {
+    let r = paint.rect();
+    let transform = paint.transform();
+    charts.region(
+        &mut PlayPainter::new(paint, transform),
+        chapter_chart(i32::from(expedition.chapter())),
+        r,
+    );
 }
 
 /// Keep the picture the player just revealed beside the chapter illustration.

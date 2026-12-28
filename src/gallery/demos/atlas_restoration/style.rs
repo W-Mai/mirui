@@ -1,11 +1,9 @@
 use crate::prelude::Color;
 
 pub(super) const BG: Color = Color::rgb(3, 6, 14);
-pub(super) const PANEL: Color = Color::rgb(11, 17, 36);
 pub(super) const CELL: Color = Color::rgb(17, 27, 52);
 pub(super) const GRID: Color = Color::rgb(173, 192, 230);
 pub(super) const MINT: Color = Color::rgb(145, 180, 255);
-pub(super) const LAVENDER: Color = Color::rgb(183, 204, 255);
 pub(super) const APRICOT: Color = Color::rgb(254, 194, 85);
 pub(super) const TEXT: Color = Color::rgb(248, 250, 255);
 pub(super) const MUTED: Color = Color::rgb(169, 185, 216);

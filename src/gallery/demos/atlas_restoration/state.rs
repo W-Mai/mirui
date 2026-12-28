@@ -4,7 +4,7 @@ use crate::gallery::play::expeditions::{
     BoardMotion, BoardShot, ExpeditionModal, ExpeditionPanel, ExpeditionUiModel, ResultStars,
     start_result_stars,
 };
-use crate::gallery::play::picture::PictureModel;
+use crate::gallery::play::picture::{PictureModel, PictureTool};
 use crate::prelude::*;
 
 #[crate::component]
@@ -16,6 +16,17 @@ pub(super) struct PictureSurface {
 #[crate::component]
 pub(super) struct PicturePrint {
     pub(super) model: model!(PictureModel),
+}
+
+#[crate::component]
+pub(super) struct PlotSwitch {
+    pub(super) model: model!(PictureModel),
+    pub(super) tool: PictureTool,
+}
+
+#[crate::component]
+pub(super) struct ChartSubject {
+    pub(super) expedition: model!(ExpeditionUiModel),
 }
 
 /// What the board showed last frame, for the director.

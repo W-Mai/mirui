@@ -829,3 +829,41 @@ fn a_diagonal_mark_and_its_eraser_track_the_hand_in_opposite_directions() {
     assert!(exposure.advance(500).is_some());
     assert!(exposure.advance(16).is_none());
 }
+
+#[test]
+fn plotter_keys_follow_the_selected_tool_and_chapters_change_the_subject() {
+    use super::state::{ChartSubject, PlotSwitch};
+    use crate::gallery::play::picture::PictureTool;
+    let mut world = fixture();
+    let (model, expedition) = handles(&world);
+    for (key, tool) in [
+        ("picture_mark", PictureTool::Mark),
+        ("picture_fill", PictureTool::Fill),
+    ] {
+        let target = world.find_by_id(key).unwrap();
+        assert_eq!(world.get::<PlotSwitch>(target).unwrap().tool, tool);
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::Tap {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                target
+            }
+        ));
+        flush(&mut world);
+        assert_eq!(model.tool(), tool);
+    }
+    expedition.open(0);
+    flush(&mut world);
+    for i in 0..6u8 {
+        expedition.select_chapter(i);
+        flush(&mut world);
+        let subjects = world.query::<ChartSubject>();
+        let (_, subject) = subjects.iter().next().unwrap();
+        assert_eq!(subject.expedition.chapter(), i);
+        assert_eq!(
+            text_of(&world, "picture_map_chapter_name"),
+            crate::gallery::play::picture::CHAPTER_NAMES[usize::from(i)].en
+        );
+    }
+}
