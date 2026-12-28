@@ -1,7 +1,8 @@
-use super::style::{ACTIVE, ALERT, BOARD_HEIGHT, BOARD_WIDTH, INK, TEXT, TRACK};
+use super::layout::layout;
+use super::style::{ACTIVE, ALERT, INK, TEXT, TRACK};
 use crate::core::i18n::{Locale, locale};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::marble::MarbleModel;
+use crate::gallery::play::marble::{MarbleModel, Page};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::tr;
@@ -29,13 +30,37 @@ impl fmt::Display for SettingLabel {
 }
 
 #[crate::component]
-struct MarbleSettingsPanel;
+struct MarbleSettingsPanel {
+    model: model!(MarbleModel),
+}
 
-const LEFT: i32 = 32;
-const WIDTH: i32 = BOARD_WIDTH - 2 * LEFT;
+struct Settings {
+    left: i32,
+    width: i32,
+    height: i32,
+}
+
+fn settings(viewport: (u16, u16)) -> Settings {
+    let l = layout(viewport);
+    let left = if l.compact { 16 } else { 32 };
+    Settings {
+        left,
+        width: l.width - 2 * left,
+        height: l.page_height(Page::Settings),
+    }
+}
+
+impl Settings {
+    // Both switches and the native slider hit boxes use the same row centers.
+    fn y(&self, row: i32) -> i32 {
+        self.height * row / 264
+    }
+    fn label(&self, row: i32) -> i32 {
+        self.y(row) - if self.height < 220 { 29 } else { 36 }
+    }
+}
+
 pub(super) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
-const GRAVITY_Y: i32 = 60;
-const TEMPO_Y: i32 = 128;
 const MAX_GRAVITY: Fixed = Fixed::from_ratio(16, 10);
 const MIN_TEMPO: Fixed = Fixed::from_int(55);
 const MAX_TEMPO: Fixed = Fixed::from_int(160);
@@ -92,13 +117,22 @@ pub(super) fn ruler_render(
     name = "MarbleSettingsPanel",
     priority = 60
 )]
-pub(super) fn settings_panel_render(paint: paint!()) {
+pub(super) fn settings_panel_render(
+    model: model!(component.model, watch(viewport)),
+    paint: paint!(),
+) {
     paint.set_background_handled(true);
-    let transform = fit_logical_canvas(paint.rect(), paint.transform(), BOARD_WIDTH, BOARD_HEIGHT);
+    let metrics = settings(model.viewport);
+    let width = layout(model.viewport).width;
+    let transform = fit_logical_canvas(paint.rect(), paint.transform(), width, metrics.height);
     let mut painter = PlayPainter::new(paint, transform);
-    painter.fill(Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT), INK, Fixed::ZERO);
+    painter.fill(Rect::new(0, 0, width, metrics.height), INK, Fixed::ZERO);
     for y in [153, 201] {
-        painter.fill(Rect::new(LEFT, y, WIDTH, 1), TRACK, Fixed::ZERO);
+        painter.fill(
+            Rect::new(metrics.left, metrics.y(y), metrics.width, 1),
+            TRACK,
+            Fixed::ZERO,
+        );
     }
 }
 
@@ -107,18 +141,22 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_settings_panel",
-            frame: (BOARD_WIDTH, BOARD_HEIGHT),
+            frame: Dimension::FULL,
             clip_children: true
         ) [
-            MarbleSettingsPanel,
+            MarbleSettingsPanel {
+                model: model.clone(),
+            },
         ] {
             Text (
                 text: ${ SettingLabel::Gravity(model.gravity().to_fixed()) },
                 capacity: 18,
                 id: "marble_setting_gravity",
-                left: LEFT,
-                top: 24,
-                frame: (240, 18),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.label(60), width : s.width)
+                },
+                height: 18,
                 font_size: 12,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -127,9 +165,11 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 text: ${ SettingLabel::Tempo(model.bpm()) },
                 capacity: 16,
                 id: "marble_setting_bpm",
-                left: LEFT,
-                top: 92,
-                frame: (240, 18),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.label(128), width : s.width)
+                },
+                height: 18,
                 font_size: 12,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -137,9 +177,11 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             Text (
                 tr!(en : "TRAILS", zh : "轨迹"),
                 id: "marble_setting_trails",
-                left: LEFT,
-                top: 168,
-                frame: (260, 18),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.y(177) - 9, width : s.width - 64)
+                },
+                height: 18,
                 font_size: 12,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -147,18 +189,22 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             Text (
                 tr!(en : "HIT EFFECTS", zh : "撞击效果"),
                 id: "marble_setting_feedback",
-                left: LEFT,
-                top: 216,
-                frame: (260, 18),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.y(225) - 9, width : s.width - 64)
+                },
+                height: 18,
                 font_size: 12,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )
             Slider (
                 id: "marble_setting_gravity_control",
-                left: LEFT,
-                top: GRAVITY_Y - 14,
-                frame: (WIDTH, 28),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.y(60) - 14, width : s.width)
+                },
+                height: 28,
                 min: Fixed::ZERO,
                 max: MAX_GRAVITY,
                 value: ${ model.gravity().to_fixed() },
@@ -173,9 +219,11 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             ] on ValueChanged { model.set_gravity(Fixed64::from_fixed(event.new)); }
             Slider (
                 id: "marble_setting_bpm_control",
-                left: LEFT,
-                top: TEMPO_Y - 14,
-                frame: (WIDTH, 28),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left, top : s.y(128) - 14, width : s.width)
+                },
+                height: 28,
                 min: MIN_TEMPO,
                 max: MAX_TEMPO,
                 value: ${ Fixed::from_int(i32::from(model.bpm())) },
@@ -187,9 +235,11 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             ] on ValueChanged { model.set_bpm(Fixed64::from_fixed(event.new)); }
             Switch (
                 id: "marble_setting_trails_control",
-                left: LEFT + WIDTH - 54,
-                top: 165,
-                frame: (54, 24),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left + s.width - 54, top : s.y(177) - 14)
+                },
+                frame: (54, 28),
                 on: ${ model.trails() },
                 on_color: ACTIVE,
                 off_color: TRACK,
@@ -201,9 +251,11 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             }
             Switch (
                 id: "marble_setting_feedback_control",
-                left: LEFT + WIDTH - 54,
-                top: 213,
-                frame: (54, 24),
+                style: ${
+                    let s = settings(model.viewport());
+                    style!(left : s.left + s.width - 54, top : s.y(225) - 14)
+                },
+                frame: (54, 28),
                 on: ${ model.feedback() },
                 on_color: ACTIVE,
                 off_color: TRACK,

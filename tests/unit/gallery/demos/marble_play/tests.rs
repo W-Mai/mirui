@@ -1,18 +1,17 @@
 #[cfg(feature = "audio")]
 use super::audio::audio_bank;
 use super::board::{MarbleBoard, board_render, event_point, paint_play_board};
+use super::painter::BoardPainter;
 use super::scenes::scene_board_render;
 use super::settings::{ruler_render, settings_panel_render};
 use super::shell::build_widgets;
-use super::style::{BOARD_HEIGHT, BOARD_WIDTH};
 use super::{TEXT_LAYOUT_CAPACITY, VIEWPORT, marble_tick_system, setup_app};
 #[cfg(feature = "audio")]
 use crate::audio::{AudioHandle, AudioOutputState};
 use crate::ecs::{DeltaTimeMs, SystemScheduler, World};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::change::ChangeSet;
-use crate::gallery::play::marble::{MarbleModel, MarbleModelHandle, Page, THEMES};
-use crate::gallery::play::paint::PlayPainter;
+use crate::gallery::play::marble::{Field, MarbleModel, MarbleModelHandle, Page, THEMES};
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
 use crate::types::{Fixed64, Transform};
@@ -23,6 +22,9 @@ use crate::ui::branch::is_hidden_in_tree;
 use crate::ui::view::ViewRegistry;
 use crate::ui::widgets::{Button, Slider, Switch, Text};
 use crate::ui::{Children, IdMap};
+
+const BOARD_WIDTH: i32 = Field::REFERENCE.width;
+const BOARD_HEIGHT: i32 = Field::REFERENCE.height;
 
 type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
@@ -57,7 +59,7 @@ fn multi_source_board_render(
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), BOARD_WIDTH, BOARD_HEIGHT);
-    let mut painter = PlayPainter::new(paint, transform);
+    let mut painter = BoardPainter::new(paint, transform);
     paint_play_board(&mut painter, game, game.theme());
     painter.fill(
         Rect::new(16, 16, 24, 24),
@@ -133,7 +135,9 @@ fn composition_uses_real_text_and_button_widgets() {
     assert_eq!(world.query::<MarbleBoard>().collect().len(), 1);
     for (id, capacity) in [
         ("marble_pause", 4),
+        #[cfg(feature = "audio")]
         ("marble_audio", 8),
+        #[cfg(feature = "audio")]
         ("marble_record", 12),
         ("marble_status", 48),
         ("marble_setting_gravity", 18),
@@ -154,6 +158,8 @@ fn default_event_storage_routes_controls_through_real_setup() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
+    assert!(app.find_by_id("marble_audio").is_none());
+    assert!(app.find_by_id("marble_record").is_none());
     let board = app.world.find_by_id("marble_play_board").unwrap();
     let model = app.world.get::<MarbleBoard>(board).unwrap().model.clone();
     model.set_page(Page::Settings);
@@ -1092,7 +1098,7 @@ fn pointer_mapping_reverses_centered_uniform_canvas_fit() {
     let rect = Rect::new(10, 20, 960, 600);
     let fit = fit_logical_canvas(rect, Transform::IDENTITY, BOARD_WIDTH, BOARD_HEIGHT);
     let painted = fit.apply_point(Point::new(120, 80));
-    let mapped = event_point(rect, painted.x, painted.y).unwrap();
+    let mapped = event_point(Field::REFERENCE, rect, painted.x, painted.y).unwrap();
 
     assert_eq!(mapped.x, Fixed64::from_int(120));
     assert_eq!(mapped.y, Fixed64::from_int(132));
@@ -1285,6 +1291,13 @@ fn chinese_mode_translates_the_bars_and_pages() {
 
 #[test]
 fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
+    for size in [(240, 240), (320, 240), (240, 320), VIEWPORT] {
+        compare_marble_strips(size);
+    }
+}
+
+fn compare_marble_strips((width, height): (u16, u16)) {
+    use crate::core::model::ModelHandle;
     use crate::gallery::play::marble::Vec2;
     use crate::render::{SwRasterizer, texture::ColorFormat};
     use crate::surface::{band::BandSurface, framebuf::FramebufSurface};
@@ -1304,7 +1317,7 @@ fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
             .clone()
     }
 
-    let (width, height) = VIEWPORT;
+    let board_height = super::layout::layout((width, height)).page_height(Page::Play);
     let format = ColorFormat::RGB565Swapped;
     let stride = usize::from(width) * format.bytes_per_pixel();
     let surface = FramebufSurface::builder(width, height, |_, _| {})
@@ -1340,7 +1353,8 @@ fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
         for model in [&a, &b] {
             match step {
                 1 => {
-                    model.tap_board(Vec2::new(143, 125));
+                    let pos = model.read(|game| game.selected_pad().pos);
+                    model.tap_board(pos);
                     model.advance_ms(48);
                 }
                 2 => {
@@ -1378,11 +1392,21 @@ fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
                 11 | 12 => {
                     // Place the pad against each edge and let its waves expand
                     // through the clip. Neither bar should need a repaint.
-                    let (from, to) = if step == 11 { (125, 287) } else { (287, 81) };
-                    model.begin_board_drag(Vec2::new(143, from));
-                    model.move_board_drag(Vec2::new(143, to));
+                    let start = model.read(|game| game.selected_pad().pos);
+                    let edge = if step == 11 {
+                        model.field().bottom()
+                    } else {
+                        0
+                    };
+                    let end = Vec2 {
+                        x: start.x,
+                        y: Fixed64::from_int(edge),
+                    };
+                    model.begin_board_drag(start);
+                    model.move_board_drag(end);
                     model.end_board_drag(false);
-                    model.tap_board(Vec2::new(143, to));
+                    let pos = model.read(|game| game.selected_pad().pos);
+                    model.tap_board(pos);
                 }
                 _ => {}
             }
@@ -1399,15 +1423,183 @@ fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
             strips.advance_clock_ns(16_000_000).try_step().unwrap();
             assert!(
                 full.backend.pixels() == display.borrow().as_slice(),
-                "step {step}, frame {frame}"
+                "{width}x{height} at step {step}, frame {frame}"
             );
             let sent = transferred.replace(0);
             if (step == 0 && frame == 4) || (step == 1 && frame == 0) {
                 assert!(
-                    sent > 0 && sent < stride * BOARD_HEIGHT as usize,
-                    "motion retransmitted the board"
+                    sent > 0 && sent < stride * board_height as usize,
+                    "motion retransmitted the board at {width}x{height}"
                 );
             }
         }
+    }
+}
+
+#[test]
+fn touch_controls_and_board_follow_the_same_game_across_device_sizes() {
+    use crate::core::i18n::Locale;
+    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
+    use crate::surface::framebuf::FramebufSurface;
+
+    #[track_caller]
+    fn settle(app: &mut TestApp) {
+        for _ in 0..3 {
+            if let Err(err) = app.advance_clock_ns(16_000_000).try_step() {
+                panic!(
+                    "{err:?} at {:?}, text failure {:?}",
+                    app.backend.viewport().logical_size(),
+                    app.last_text_layout_failure(),
+                );
+            }
+        }
+    }
+
+    fn tap(app: &mut TestApp, id: &str, percent: (i32, i32)) {
+        let entity = app.find_by_id(id).unwrap();
+        assert!(!is_hidden_in_tree(&app.world, entity), "{id}");
+        let r = app.rect_of(entity).unwrap();
+        let (width, height) = app.backend.viewport().logical_size();
+        assert!(
+            r.x >= 0
+                && r.y >= 0
+                && r.w >= 22
+                && r.h >= 22
+                && r.x + r.w <= i32::from(width)
+                && r.y + r.h <= i32::from(height),
+            "{id} at {width}x{height} {r:?}"
+        );
+        let x = r.x + r.w * Fixed::from_ratio(percent.0, 100);
+        let y = r.y + r.h * Fixed::from_ratio(percent.1, 100);
+        let kind = PointerKind::Touch;
+        let button = PointerButton::Primary;
+        app.send_input(InputEvent::PointerDown {
+            kind,
+            id: 1,
+            button,
+            x,
+            y,
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind,
+            id: 1,
+            button,
+            x,
+            y,
+        });
+        settle(app);
+    }
+
+    let mut app = App::builder(FramebufSurface::headless(240, 240))
+        .manual_clock()
+        .rasterizer(SwRasterizer::BASIC)
+        .build();
+    #[cfg(feature = "audio")]
+    app.add_plugin(crate::app::plugins::AudioPlugin::new(
+        crate::audio::SilentAudioSink::default(),
+        audio_bank(),
+    ));
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.set_root(root);
+    settle(&mut app);
+    let board = app.find_by_id("marble_play_board").unwrap();
+    let model = app.world.get::<MarbleBoard>(board).unwrap().model.clone();
+    let mid = (50, 50);
+    #[cfg(feature = "audio")]
+    {
+        tap(&mut app, "marble_audio", mid);
+        assert!(!app.audio().unwrap().state().unwrap().muted);
+        tap(&mut app, "marble_record", mid);
+        assert!(model.recording());
+        tap(&mut app, "marble_record", mid);
+    }
+    let mut last = model.scene();
+    for (width, height) in [(240, 240), (320, 240), (240, 320), (480, 320)] {
+        app.set_locale(if height > width {
+            Locale::ZhCn
+        } else {
+            Locale::EnUs
+        });
+        app.resize(width, height);
+        settle(&mut app);
+        assert_eq!(model.viewport(), (width, height));
+        assert_eq!(model.scene(), last);
+        if width < 480 {
+            let rect = |id: &str| app.rect_of(app.find_by_id(id).unwrap()).unwrap();
+            let settings = rect("marble_nav_settings");
+            let drop = rect("marble_drop");
+            let first = rect(if cfg!(feature = "audio") {
+                "marble_audio"
+            } else {
+                "marble_pause"
+            });
+            assert!(settings.x + settings.w >= i32::from(width) - 5);
+            assert!(first.x <= 5 && drop.x + drop.w >= i32::from(width) - 5);
+        }
+        tap(&mut app, "marble_play_board", (69, 27));
+        assert_eq!(model.selected_letter(), b'B');
+        tap(&mut app, "marble_drop", mid);
+        assert_eq!(model.ball_count(), 6);
+        tap(&mut app, "marble_pause", mid);
+        assert!(model.paused());
+        tap(&mut app, "marble_nav_edit", mid);
+        assert_eq!(model.page(), Page::Edit);
+        tap(&mut app, "marble_properties", mid);
+        assert!(model.inspector());
+        tap(&mut app, "marble_color_5", mid);
+        assert_eq!(
+            model.selected_color(),
+            crate::gallery::play::marble::PALETTE[5]
+        );
+        let pitch = model.selected_pitch();
+        tap(&mut app, "marble_pitch_up", mid);
+        assert_ne!(model.selected_pitch(), pitch);
+        // The outgoing and incoming labels share a fixed cache during
+        // reflow, including the inspector and localized audio controls.
+        app.set_locale(Locale::ZhCn);
+        settle(&mut app);
+        app.set_locale(Locale::EnUs);
+        settle(&mut app);
+        app.resize(height, width);
+        settle(&mut app);
+        assert!(model.inspector());
+        assert_eq!(model.selected_letter(), b'B');
+        assert!(model.paused());
+        assert_eq!(model.ball_count(), 6);
+        tap(&mut app, "marble_inspector_close", mid);
+        assert!(!model.inspector());
+        tap(&mut app, "marble_nav_settings", mid);
+        app.resize(width, height);
+        settle(&mut app);
+        let trails = model.trails();
+        tap(&mut app, "marble_setting_trails_control", mid);
+        assert_eq!(model.trails(), !trails);
+        tap(&mut app, "marble_setting_bpm_control", (90, 50));
+        assert!(model.bpm() > 130);
+        tap(&mut app, "marble_nav_scenes", mid);
+        // A narrow row becomes a large card while its caption is visible.
+        app.resize(240, 240);
+        settle(&mut app);
+        app.resize(480, 320);
+        settle(&mut app);
+        app.set_locale(Locale::ZhCn);
+        settle(&mut app);
+        app.set_locale(Locale::EnUs);
+        settle(&mut app);
+        app.resize(width, height);
+        settle(&mut app);
+        last = if last == 1 { 2 } else { 1 };
+        tap(
+            &mut app,
+            if last == 1 {
+                "marble_scene_card_1"
+            } else {
+                "marble_scene_card_2"
+            },
+            mid,
+        );
+        assert_eq!(model.scene(), last);
+        assert_eq!(model.page(), Page::Play);
     }
 }

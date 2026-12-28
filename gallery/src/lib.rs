@@ -289,7 +289,8 @@ register_demos! {
         "Marble Play",
         "Play",
         marble_play,
-        source = demo_sources::MARBLE_PLAY
+        source = demo_sources::MARBLE_PLAY,
+        preferred_size = mirui::gallery::demos::marble_play::VIEWPORT
     ),
     ("lumen_lab",            "Lumen Lab",            "Play",        lumen_lab, source = demo_sources::LUMEN_LAB),
     ("pixel_loom",           "Pixel Loom",           "Play",        pixel_loom, source = demo_sources::PIXEL_LOOM),

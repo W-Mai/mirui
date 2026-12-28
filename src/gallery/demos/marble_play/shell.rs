@@ -12,24 +12,28 @@ use super::audio::submit_pad_sound;
 use super::audio::{audio_label, audio_visible};
 use super::board::marble_play_page;
 use super::inspector::marble_inspector;
+use super::layout::{self, layout};
 use super::scenes::marble_scenes_page;
 use super::settings::marble_settings_page;
-use super::style::{
-    ACTIVE, ALERT, BOARD_HEIGHT, BOARD_WIDTH, CONTROL, INK, MUTED, TEXT, symmetric_padding,
-};
+use super::style::{ACTIVE, ALERT, CONTROL, INK, MUTED, TEXT, symmetric_padding};
 
 /// The status line: a toast while one shows, otherwise what the page does.
-fn marble_status(page: Page, paused: bool, add_mode: bool, toast: Phrase) -> Phrase {
+fn marble_status(page: Page, paused: bool, add_mode: bool, toast: Phrase, compact: bool) -> Phrase {
     if !toast.en.is_empty() {
         return toast;
     }
     match page {
         Page::Play if paused => tr!(en: "PAUSED", zh: "已暂停"),
+        Page::Play if compact => tr!(en:"DRAG TO TILT",zh:"拖动改变重力"),
         Page::Play => tr!(en: "DRAG TO TILT · TAP A PAD", zh: "拖动改变重力 · 点一下音盘"),
         Page::Edit if add_mode => {
             tr!(en: "TAP EMPTY SPACE TO PLACE A PAD", zh: "点空白处放一个音盘")
         }
+        Page::Edit if compact => tr!(en:"DRAG",zh:"拖动"),
         Page::Edit => tr!(en: "DRAG A PAD TO MOVE IT", zh: "拖动音盘来移动"),
+        Page::Scenes if compact => {
+            tr!(en:"A SCENE RESETS PADS AND MARBLES",zh:"换场景会重置音盘和弹珠")
+        }
         Page::Scenes => tr!(en: "PICK A SCENE", zh: "选一个场景"),
         Page::Settings => tr!(en: "CHANGES APPLY AT ONCE", zh: "设置立即生效"),
     }
@@ -96,126 +100,133 @@ type MarbleAudio = Option<AudioHandle>;
 type MarbleAudio = ();
 
 #[compose]
-fn compose_tabs(model: model!(MarbleModel)) -> Entity {
+fn tab(
+    model: model!(MarbleModel),
+    page: Page,
+    id: &'static str,
+    label: Phrase,
+    width: i32,
+) -> Entity {
     ui! {
         Button (
-            tr!(en : "PLAY", zh : "运行"),
-            id: "marble_nav_play",
+            label,
+            id: id,
             size: ButtonSize::Compact,
-            frame: (40, 24),
+            min_width: width,
+            grow: 1,
+            height: Dimension::FULL,
             font_size: 10,
-            normal_color: ${ nav_color(model.page(), Page::Play) },
+            normal_color: ${ nav_color(model.page(), page) },
             pressed_color: ACTIVE,
             text_color: TEXT,
             pressed_text_color: TEXT,
             border_radius: 3
-        ) on Tap { model.set_page(Page::Play); }
-    };
-    ui! {
-        Button (
-            tr!(en : "EDIT", zh : "编辑"),
-            id: "marble_nav_edit",
-            size: ButtonSize::Compact,
-            frame: (40, 24),
-            font_size: 10,
-            normal_color: ${ nav_color(model.page(), Page::Edit) },
-            pressed_color: ACTIVE,
-            text_color: TEXT,
-            pressed_text_color: TEXT,
-            border_radius: 3
-        ) on Tap { model.set_page(Page::Edit); }
-    };
-    ui! {
-        Button (
-            tr!(en : "SCENES", zh : "场景"),
-            id: "marble_nav_scenes",
-            size: ButtonSize::Compact,
-            frame: (52, 24),
-            font_size: 10,
-            normal_color: ${ nav_color(model.page(), Page::Scenes) },
-            pressed_color: ACTIVE,
-            text_color: TEXT,
-            pressed_text_color: TEXT,
-            border_radius: 3
-        ) on Tap { model.set_page(Page::Scenes); }
-    };
-    ui! {
-        Button (
-            tr!(en : "SETTINGS", zh : "设置"),
-            id: "marble_nav_settings",
-            size: ButtonSize::Compact,
-            frame: (62, 24),
-            font_size: 10,
-            normal_color: ${ nav_color(model.page(), Page::Settings) },
-            pressed_color: ACTIVE,
-            text_color: TEXT,
-            pressed_text_color: TEXT,
-            border_radius: 3
-        ) on Tap { model.set_page(Page::Settings); }
+        ) on Tap { model.set_page(page); }
     }
 }
 
 #[compose]
-fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
-    #[cfg(feature = "audio")]
-    let audio_state = audio.as_ref().and_then(AudioHandle::state_signal);
-    #[cfg(not(feature = "audio"))]
-    let audio_state = false;
-    #[cfg(feature = "audio")]
-    let audio_label_state = audio_state.clone();
-    #[cfg(not(feature = "audio"))]
-    let audio_label_state = audio_state;
-    #[cfg(feature = "audio")]
-    let audio_button_state = audio_state.clone();
-    #[cfg(not(feature = "audio"))]
-    let audio_button_state = audio_state;
-    #[cfg(not(feature = "audio"))]
-    let _ = &audio;
-
+fn compose_header(model: model!(MarbleModel)) -> Entity {
     ui! {
         Row (
-            height: 28,
-            padding: symmetric_padding(2, 6),
+            style: ${ layout(model.viewport()).header() },
+            padding: symmetric_padding(2, 4),
             align: AlignItems::Center,
-            gap: 3,
+            gap: layout::GAP,
             bg_color: INK
         ) {
             Text (
                 tr!(en : "MARBLE PLAY", zh : "弹珠乐园"),
-                frame: (66, 14),
+                visible: ${ !layout(model.viewport()).compact },
+                frame: (layout::TITLE, 14),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )
-            compose_tabs (model)
-            View (grow: 1, height: 24)
-            Button (
-                id: "marble_audio",
-                size: ButtonSize::Compact,
-                frame: (44, 24),
-                font_size: 10,
-                normal_color: CONTROL,
-                pressed_color: ACTIVE,
-                pressed_text_color: TEXT,
-                text_color: TEXT,
-                text: ${ audio_label(&audio_label_state) },
-                capacity: 8,
-                visible: ${ audio_visible(&audio_button_state) },
-                border_radius: 3
-            ) on Tap {
-                #[cfg(not(feature = "audio"))]
-                let _ = &model;
-                #[cfg(feature = "audio")]
-                if let Some(audio) = &audio {
-                    let enable = audio.state().is_some_and(|state| state.muted);
-                    if audio.set_muted(!enable) && enable {
-                        submit_pad_sound(
-                            audio,
-                            model.selected_pitch(),
-                            model.selected_timbre(),
-                            190,
-                            0,
-                        );
+            tab (
+                model,
+                Page::Play,
+                "marble_nav_play",
+                tr!(en : "PLAY", zh : "运行"),
+                layout::PLAY
+            )
+            tab (
+                model,
+                Page::Edit,
+                "marble_nav_edit",
+                tr!(en : "EDIT", zh : "编辑"),
+                layout::EDIT
+            )
+            tab (
+                model,
+                Page::Scenes,
+                "marble_nav_scenes",
+                tr!(en : "SCENES", zh : "场景"),
+                layout::SCENES
+            )
+            tab (
+                model,
+                Page::Settings,
+                "marble_nav_settings",
+                tr!(en : "SETTINGS", zh : "设置"),
+                layout::SETTINGS
+            )
+        }
+    }
+}
+
+#[compose]
+fn compose_actions(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
+    #[cfg(feature = "audio")]
+    let audio_state = audio.as_ref().and_then(AudioHandle::state_signal);
+    #[cfg(not(feature = "audio"))]
+    let audio_state = false;
+    #[cfg(not(feature = "audio"))]
+    let _ = &audio;
+
+    // The sink is fixed at mount. Devices without audio need no sound
+    // buttons, text buffers, listeners or reactive bindings for recording.
+    let sound = audio_visible(&audio_state);
+    ui! {
+        Row (
+            id: "marble_actions",
+            style: ${ layout(model.viewport()).dock(model.page(), sound) },
+            visible: ${ layout(model.viewport()).actions(model.page()) },
+            padding: symmetric_padding(2, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexEnd,
+            gap: layout::GAP
+        ) {
+            if sound {
+                Button (
+                    id: "marble_audio",
+                    size: ButtonSize::Compact,
+                    min_width: layout::AUDIO,
+                    grow: 1,
+                    height: Dimension::FULL,
+                    font_size: 10,
+                    normal_color: CONTROL,
+                    pressed_color: ACTIVE,
+                    pressed_text_color: TEXT,
+                    text_color: TEXT,
+                    text: ${ audio_label(&audio_state) },
+                    capacity: 8,
+                    border_radius: 3
+                ) on Tap {
+                    #[cfg(not(feature = "audio"))]
+                    let _ = &model;
+                    #[cfg(feature = "audio")]
+                    if let Some(audio) = &audio {
+                        let enable = audio.state().is_some_and(|state| state.muted);
+                        if audio.set_muted(!enable) && enable {
+                            submit_pad_sound(
+                                audio,
+                                model.selected_pitch(),
+                                model.selected_timbre(),
+                                190,
+                                0,
+                            );
+                        }
                     }
                 }
             }
@@ -224,7 +235,9 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     tr!(en : "ADJUST", zh : "调整"),
                     id: "marble_properties",
                     size: ButtonSize::Compact,
-                    frame: (50, 24),
+                    min_width: layout::ADJUST,
+                    grow: 1,
+                    height: Dimension::FULL,
                     font_size: 10,
                     normal_color: CONTROL,
                     pressed_color: ACTIVE,
@@ -236,7 +249,9 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     tr!(en : "+ PAD", zh : "+ 音盘"),
                     id: "marble_add",
                     size: ButtonSize::Compact,
-                    frame: (46, 24),
+                    min_width: layout::ADD,
+                    grow: 1,
+                    height: Dimension::FULL,
                     font_size: 10,
                     normal_color: ${ if model.add_mode() { ACTIVE } else { CONTROL } },
                     pressed_color: ACTIVE,
@@ -248,7 +263,9 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     tr!(en : "REMOVE", zh : "移除"),
                     id: "marble_remove",
                     size: ButtonSize::Compact,
-                    frame: (52, 24),
+                    min_width: layout::REMOVE,
+                    grow: 1,
+                    height: Dimension::FULL,
                     font_size: 10,
                     normal_color: CONTROL,
                     pressed_color: ALERT,
@@ -263,7 +280,9 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     capacity: 4,
                     id: "marble_pause",
                     size: ButtonSize::Compact,
-                    frame: (28, 24),
+                    min_width: layout::PAUSE,
+                    grow: 1,
+                    height: Dimension::FULL,
                     font_size: 10,
                     normal_color: CONTROL,
                     pressed_color: ACTIVE,
@@ -271,33 +290,38 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     text_color: TEXT,
                     border_radius: 3
                 ) on Tap { model.toggle_pause(); }
-                Button (
-                    text: ${
-                        if model.recording() {
-                            tr!(en : "DONE", zh : "完成")
-                        } else if model.looping() {
-                            tr!(en : "STOP", zh : "停止")
-                        } else {
-                            tr!(en : "● REC", zh : "● 录制")
-                        }
-                    },
-                    capacity: 12,
-                    id: "marble_record",
-                    size: ButtonSize::Compact,
-                    frame: (46, 24),
-                    font_size: 10,
-                    normal_color: ${ if model.recording() { ALERT } else { CONTROL } },
-                    pressed_color: ALERT,
-                    pressed_text_color: INK,
-                    text_color: ${ if model.recording() { INK } else { TEXT } },
-                    visible: ${ audio_visible(&audio_state) },
-                    border_radius: 3
-                ) on Tap { model.toggle_recording(); }
+                if sound {
+                    Button (
+                        text: ${
+                            if model.recording() {
+                                tr!(en : "DONE", zh : "完成")
+                            } else if model.looping() {
+                                tr!(en : "STOP", zh : "停止")
+                            } else {
+                                tr!(en : "● REC", zh : "● 录制")
+                            }
+                        },
+                        capacity: 12,
+                        id: "marble_record",
+                        size: ButtonSize::Compact,
+                        min_width: layout::RECORD,
+                        grow: 1,
+                        height: Dimension::FULL,
+                        font_size: 10,
+                        normal_color: ${ if model.recording() { ALERT } else { CONTROL } },
+                        pressed_color: ALERT,
+                        pressed_text_color: INK,
+                        text_color: ${ if model.recording() { INK } else { TEXT } },
+                        border_radius: 3
+                    ) on Tap { model.toggle_recording(); }
+                }
                 Button (
                     tr!(en : "+ MARBLE", zh : "+ 弹珠"),
                     id: "marble_drop",
                     size: ButtonSize::Compact,
-                    frame: (58, 24),
+                    min_width: layout::DROP,
+                    grow: 1,
+                    height: Dimension::FULL,
                     font_size: 10,
                     normal_color: CONTROL,
                     pressed_color: ACTIVE,
@@ -310,17 +334,35 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
     }
 }
 
+fn show_readout(page: Page, paused: bool, adding: bool, toast: Phrase) -> bool {
+    toast.en.is_empty()
+        && match page {
+            Page::Play => !paused,
+            Page::Edit => !adding,
+            _ => false,
+        }
+}
+
 #[compose]
 fn compose_status(model: model!(MarbleModel)) -> Entity {
     ui! {
         Row (
-            height: 28,
-            padding: symmetric_padding(2, 12),
+            width: Dimension::FULL,
+            height: ${ layout(model.viewport()).status },
+            padding: symmetric_padding(2, 8),
             align: AlignItems::Center,
             gap: 8
         ) {
             Text (
-                text: ${ marble_status(model.page(), model.paused(), model.add_mode(), model.toast()) },
+                text: ${
+                    marble_status(
+                        model.page(),
+                        model.paused(),
+                        model.add_mode(),
+                        model.toast(),
+                        layout(model.viewport()).compact,
+                    )
+                },
                 capacity: 48,
                 id: "marble_status",
                 grow: 1,
@@ -342,7 +384,15 @@ fn compose_status(model: model!(MarbleModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "marble_readout",
-                frame: (196, 14),
+                visible: ${
+                    !layout(model.viewport()).compact
+                        || show_readout(model.page(), model.paused(), model.add_mode(), model.toast())
+                },
+                width: ${
+                    let l = layout(model.viewport());
+                    if l.compact { if model.page() == Page::Edit { 166 } else { 140 } } else { 196 }
+                },
+                height: 14,
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_end()
@@ -359,28 +409,42 @@ pub(super) fn build_widgets(
     #[cfg(not(feature = "audio"))]
     let audio = ();
 
-    // Clip the board from its parent so waves cannot spill onto either bar.
+    // Clip from the parent so the waves cannot paint over either bar.
     ui! {
         Column (
-            frame: (480, 320),
+            id: "marble_shell",
+            style: StylePreset::FILL,
+            clip_children: true,
             bg_color: INK
         ) {
-            compose_header (model, audio)
-            match ${ model.page() } {
-                Page::Play | Page::Edit => {
-                    Column (frame: (BOARD_WIDTH, BOARD_HEIGHT), clip_children: true) {
+            compose_header (model)
+            Column (
+                id: "marble_content",
+                width: Dimension::FULL,
+                height: ${ layout(model.viewport()).page_height(model.page()) },
+                clip_children: true
+            ) {
+                match ${ model.page() } {
+                    Page::Play | Page::Edit => {
                         marble_play_page (model)
                     }
-                }
-                Page::Scenes => {
-                    marble_scenes_page (model)
-                }
-                Page::Settings => {
-                    marble_settings_page (model)
+                    Page::Scenes => {
+                        marble_scenes_page (model)
+                    }
+                    Page::Settings => {
+                        marble_settings_page (model)
+                    }
                 }
             }
             compose_status (model)
+            compose_actions (model, audio)
             marble_inspector (model)
+        } on SizeChanged {
+            let size = (
+                event.new.width.round().to_int().max(1) as u16,
+                event.new.height.round().to_int().max(1) as u16,
+            );
+            model.resize(size, layout(size).field());
         }
     };
 }

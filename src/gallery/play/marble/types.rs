@@ -16,7 +16,7 @@ pub(crate) const WORLD_TOP: i64 = 59;
 pub(crate) const WORLD_BOTTOM: i64 = 309;
 
 pub(crate) const MARBLE_COLORS: [u32; 3] = [0xfafbff, 0xff6d81, 0x8db7ff];
-pub(crate) const PALETTE: [u32; 6] = [0x375fff, 0x966eff, 0xff304e, 0xff609e, 0x489afe, 0x6753ff];
+pub(crate) const PALETTE: [u32; 6] = [0x375fff, 0x966eff, 0xff304e, 0xff609e, 0x489afe, 0xb0bedf];
 pub(crate) const PAD_PITCHES: [u8; 10] = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

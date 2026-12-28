@@ -1,9 +1,9 @@
 //! Invalidate the old and new extents of moving parts. Each board keeps its
 //! own coverage so two views can show the same game at different sizes.
-use super::board::{BOARD_MODEL_Y_ORIGIN, FLOOR_Y, MarbleBoard, selection_width};
-use super::style::{BOARD_HEIGHT, BOARD_WIDTH};
+use super::board::{MarbleBoard, beat_x, compass_x, floor_y, selection_width};
 use crate::core::model::{ModelHandle, with_model_read_only};
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::marble::ORIGIN_Y;
 use crate::gallery::play::marble::{MAX_BALLS, MAX_PADS, MarbleModel, PALETTE, Page, Vec2};
 use crate::prelude::*;
 use crate::types::Transform;
@@ -41,7 +41,7 @@ fn bounds(at: Vec2, margin: impl Into<Fixed>) -> Rect {
     let margin = margin.into();
     Rect::new(
         at.x.to_fixed() - margin,
-        at.y.to_fixed() - Fixed::from_int(BOARD_MODEL_Y_ORIGIN) - margin,
+        at.y.to_fixed() - Fixed::from_int(ORIGIN_Y) - margin,
         margin * 2,
         margin * 2,
     )
@@ -131,17 +131,21 @@ pub(super) fn marble_damage_system(
         {
             continue;
         }
-        let now = with_model_read_only(|| board.model.read(Motion::capture));
+        let (now, field) = with_model_read_only(|| {
+            board
+                .model
+                .read(|model| (Motion::capture(model), model.field))
+        });
         let fit = fit_logical_canvas(
             Rect::new(0, 0, rect.0.w, rect.0.h),
             Transform::IDENTITY,
-            BOARD_WIDTH,
-            BOARD_HEIGHT,
+            field.width,
+            field.height,
         );
         // Clip expanding waves before submission. Filling this fixed set here
         // bounds deferred command storage even when every pad is active.
         let mut areas = RegionSet::<EXACT_DIRTY_REGION_CAPACITY>::new();
-        let visible = Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+        let visible = Rect::new(0, 0, field.width, field.height);
         let mut mark = |area: Rect| {
             if let Some(local) = area.intersect(&visible) {
                 areas.insert(local);
@@ -169,13 +173,13 @@ pub(super) fn marble_damage_system(
                 }
             }
             if old.flash || now.flash {
-                mark(Rect::new(28, FLOOR_Y - 2, 424, 6));
+                mark(Rect::new(28, floor_y(field) - 2, field.width - 56, 6));
             }
             if old.beat != now.beat {
-                mark(Rect::new(166, 6, 114, 8));
+                mark(Rect::new(beat_x(field) - 4, 6, 114, 8));
             }
             if old.tilt != now.tilt || old.target != now.target {
-                mark(Rect::new(418, 1, 34, 34));
+                mark(Rect::new(compass_x(field) - 17, 1, 34, 34));
             }
         }
         for area in areas.as_slice() {

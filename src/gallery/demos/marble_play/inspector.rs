@@ -1,3 +1,4 @@
+use super::layout::layout;
 use super::settings::{CLEAR, Ruler};
 use super::style::{ACTIVE, ALERT, CONTROL, MUTED, PANEL, TEXT, TRACK, color};
 use crate::gallery::play::marble::{MarbleModel, PAD_PITCHES, PALETTE};
@@ -23,6 +24,48 @@ fn pitch_label(pitch: u8) -> &'static str {
         .unwrap_or("—")
 }
 
+struct PadValue {
+    radius: bool,
+    number: Fixed,
+}
+
+impl core::fmt::Display for PadValue {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.radius {
+            write!(
+                out,
+                "{}  {}",
+                tr!(en:"SIZE",zh:"大小"),
+                self.number.to_int()
+            )
+        } else {
+            write!(
+                out,
+                "{}  {:.2}",
+                tr!(en:"BOUNCE",zh:"弹性"),
+                self.number.to_f32()
+            )
+        }
+    }
+}
+
+#[compose]
+fn swatch(model: model!(MarbleModel), index: usize, id: &'static str) -> Entity {
+    ui! {
+        Button (
+            id: id,
+            size: ButtonSize::Custom,
+            grow: 1,
+            height: 28,
+            normal_color: color(PALETTE[index]),
+            pressed_color: color(PALETTE[index]),
+            outline_color: SWATCH_RING,
+            outline_width: ${ swatch_border(model.selected_color(), index) },
+            border_radius: 3
+        ) on Tap { model.set_color(index); }
+    }
+}
+
 #[compose]
 pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
     ui! {
@@ -31,22 +74,22 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
             visible: ${ model.inspector() },
             left: 0,
             top: 0,
-            frame: (480, 292),
+            frame: Dimension::FULL,
             bg_color: Color::rgba(0, 0, 0, 166)
         ) [
             TouchAction::None,
         ] {
             Column (
-                left: 213,
-                top: 34,
-                frame: (253, 252),
-                padding: 10,
-                gap: 4,
+                id: "marble_editor_panel",
+                style: ${ layout(model.viewport()).inspector() },
+                padding: 8,
+                gap: 3,
+                justify: JustifyContent::SpaceBetween,
                 bg_color: PANEL,
                 border: (TRACK, 1),
                 border_radius: 3
             ) {
-                Row (height: 22, align: AlignItems::Center) {
+                Row (height: 28, align: AlignItems::Center) {
                     Text (
                         tr!(en : "PAD SETTINGS", zh : "音盘设置"),
                         grow: 1,
@@ -59,7 +102,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "×",
                         id: "marble_inspector_close",
                         size: ButtonSize::Compact,
-                        frame: (26, 24),
+                        frame: (32, 28),
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: ACTIVE,
@@ -68,71 +111,15 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         border_radius: 3
                     ) on Tap { model.set_inspector(false); }
                 }
-                Text (
-                    tr!(en : "COLOR", zh : "颜色"),
-                    height: 13,
-                    font_size: 10,
-                    text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Row (height: 20, gap: 8) {
-                    Button (
-                        "",
-                        size: ButtonSize::Custom,
-                        grow: 1,
-                        height: 20,
-                        normal_color: color(PALETTE[0]),
-                        pressed_color: color(PALETTE[0]),
-                        outline_color: SWATCH_RING,
-                        outline_width: ${ swatch_border(model.selected_color(), 0) },
-                        border_radius: 3
-                    ) on Tap { model.set_color(0); }
-                    Button (
-                        "",
-                        size: ButtonSize::Custom,
-                        grow: 1,
-                        height: 20,
-                        normal_color: color(PALETTE[1]),
-                        pressed_color: color(PALETTE[1]),
-                        outline_color: SWATCH_RING,
-                        outline_width: ${ swatch_border(model.selected_color(), 1) },
-                        border_radius: 3
-                    ) on Tap { model.set_color(1); }
-                    Button (
-                        "",
-                        size: ButtonSize::Custom,
-                        grow: 1,
-                        height: 20,
-                        normal_color: color(PALETTE[2]),
-                        pressed_color: color(PALETTE[2]),
-                        outline_color: SWATCH_RING,
-                        outline_width: ${ swatch_border(model.selected_color(), 2) },
-                        border_radius: 3
-                    ) on Tap { model.set_color(2); }
-                    Button (
-                        "",
-                        size: ButtonSize::Custom,
-                        grow: 1,
-                        height: 20,
-                        normal_color: color(PALETTE[3]),
-                        pressed_color: color(PALETTE[3]),
-                        outline_color: SWATCH_RING,
-                        outline_width: ${ swatch_border(model.selected_color(), 3) },
-                        border_radius: 3
-                    ) on Tap { model.set_color(3); }
-                    Button (
-                        "",
-                        size: ButtonSize::Custom,
-                        grow: 1,
-                        height: 20,
-                        normal_color: color(PALETTE[4]),
-                        pressed_color: color(PALETTE[4]),
-                        outline_color: SWATCH_RING,
-                        outline_width: ${ swatch_border(model.selected_color(), 4) },
-                        border_radius: 3
-                    ) on Tap { model.set_color(4); }
+                Row (height: 28, gap: 6) {
+                    swatch (model, 0, "marble_color_0")
+                    swatch (model, 1, "marble_color_1")
+                    swatch (model, 2, "marble_color_2")
+                    swatch (model, 3, "marble_color_3")
+                    swatch (model, 4, "marble_color_4")
+                    swatch (model, 5, "marble_color_5")
                 }
-                Row (height: 24, align: AlignItems::Center, gap: 6) {
+                Row (height: 28, align: AlignItems::Center, gap: 6) {
                     Text (
                         tr!(en : "PITCH", zh : "音高"),
                         frame: (50, 18),
@@ -144,7 +131,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "-",
                         id: "marble_pitch_down",
                         size: ButtonSize::Compact,
-                        frame: (34, 22),
+                        frame: (38, 28),
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: ACTIVE,
@@ -166,7 +153,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "+",
                         id: "marble_pitch_up",
                         size: ButtonSize::Compact,
-                        frame: (34, 22),
+                        frame: (38, 28),
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: ACTIVE,
@@ -175,7 +162,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         border_radius: 3
                     ) on Tap { model.adjust_pitch(1); }
                 }
-                Row (height: 24, align: AlignItems::Center, gap: 6) {
+                Row (height: 28, align: AlignItems::Center, gap: 6) {
                     Text (
                         tr!(en : "SOUND", zh : "音色"),
                         frame: (50, 18),
@@ -189,7 +176,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         id: "marble_timbre",
                         size: ButtonSize::Compact,
                         grow: 1,
-                        height: 22,
+                        height: 28,
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: ACTIVE,
@@ -199,7 +186,13 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     ) on Tap { model.cycle_timbre(); }
                 }
                 Text (
-                    tr!(en : "BOUNCE", zh : "弹性"),
+                    text: ${
+                        PadValue {
+                            radius: false,
+                            number: model.selected_bounce().to_fixed(),
+                        }
+                    },
+                    capacity: 18,
                     height: 13,
                     font_size: 10,
                     text_color: MUTED,
@@ -207,7 +200,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 )
                 Slider (
                     id: "marble_bounce",
-                    frame: (Dimension::FULL, 20),
+                    frame: (Dimension::FULL, 26),
                     min: Fixed::from_ratio(7, 10),
                     max: Fixed::from_ratio(14, 10),
                     value: ${ model.selected_bounce().to_fixed() },
@@ -218,7 +211,13 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Ruler { ink: ACTIVE, divisions: 7 },
                 ] on ValueChanged { model.set_bounce(Fixed64::from_fixed(event.new)); }
                 Text (
-                    tr!(en : "SIZE", zh : "大小"),
+                    text: ${
+                        PadValue {
+                            radius: true,
+                            number: model.selected_radius().to_fixed(),
+                        }
+                    },
+                    capacity: 12,
                     height: 13,
                     font_size: 10,
                     text_color: MUTED,
@@ -226,7 +225,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 )
                 Slider (
                     id: "marble_radius",
-                    frame: (Dimension::FULL, 20),
+                    frame: (Dimension::FULL, 26),
                     min: Fixed::from_int(13),
                     max: Fixed::from_int(23),
                     value: ${ model.selected_radius().to_fixed() },

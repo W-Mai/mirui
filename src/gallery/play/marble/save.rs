@@ -1,6 +1,7 @@
 //! The saved layout: the scene, its settings and every pad. Marbles, a
 //! recorded loop and the hit count start fresh.
 
+use super::field::Field;
 use super::model::MarbleModel;
 use super::presets;
 use super::types::{MAX_PADS, PAD_PITCHES, PALETTE, Pad, PadTimbre, THEMES, Vec2};
@@ -119,12 +120,12 @@ fn decode_pad(slot: usize, record: &[u8]) -> Result<Option<Pad>, ExpeditionSaveE
         timbre: TIMBRES[usize::from(timbre)],
         last_hit: Fixed64::from_int(-99),
     };
-    pad.pos = MarbleModel::bounded(
-        &pad,
+    pad.pos = Field::REFERENCE.bounded(
         Vec2 {
             x: Fixed64::from_ratio(i64::from(x), 16),
             y: Fixed64::from_ratio(i64::from(y), 16),
         },
+        pad.radius - Fixed64::ONE,
     );
     Ok(Some(pad))
 }
@@ -146,9 +147,10 @@ impl MarbleModel {
             let Some(pad) = pad else {
                 continue;
             };
+            let pos = Field::REFERENCE.map_from(self.field, pad.pos, pad.radius - Fixed64::ONE);
             record[0] = pad.letter;
-            record[1..3].copy_from_slice(&sixteenths(pad.pos.x).to_le_bytes());
-            record[3..5].copy_from_slice(&sixteenths(pad.pos.y).to_le_bytes());
+            record[1..3].copy_from_slice(&sixteenths(pos.x).to_le_bytes());
+            record[3..5].copy_from_slice(&sixteenths(pos.y).to_le_bytes());
             record[5] = pad.radius.to_int().clamp(13, 23) as u8;
             record[6] = PALETTE
                 .iter()
@@ -176,6 +178,11 @@ impl MarbleModel {
         self.trails = layout.trails;
         self.feedback = layout.feedback;
         self.pads = layout.pads;
+        for pad in self.pads.iter_mut().flatten() {
+            pad.pos = self
+                .field
+                .map_from(Field::REFERENCE, pad.pos, pad.radius - Fixed64::ONE);
+        }
         self.selected = self
             .pads
             .iter()

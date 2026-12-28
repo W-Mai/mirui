@@ -1,34 +1,69 @@
-use super::style::{BOARD_HEIGHT, BOARD_WIDTH, MUTED, TEXT, color, mix};
+use super::layout::layout;
+use super::painter::BoardPainter;
+use super::style::{INK, MUTED, PANEL, TEXT, TRACK, color, mix};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::marble::{MarbleModel, PALETTE, THEMES};
-use crate::gallery::play::paint::PlayPainter;
+use crate::gallery::play::marble::{MarbleModel, PALETTE, Page, THEMES};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::ui::widgets::ParagraphStyle;
 
-const SCENE_CARD_LEFT: i32 = 18;
-const SCENE_CARD_TOP: i32 = 24;
-const SCENE_CARD_STRIDE: i32 = 151;
-const SCENE_CARD_WIDTH: i32 = 140;
-const SCENE_CARD_HEIGHT: i32 = 216;
-/// The small board drawn at the top of each card.
-const PREVIEW_INSET: i32 = 10;
-const PREVIEW_HEIGHT: i32 = 128;
-/// Card-relative top of the scene's name and of its gravity line.
-const NAME_TOP: i32 = 148;
-const SUBTITLE_TOP: i32 = 176;
-
-const fn scene_card_x(index: usize) -> i32 {
-    SCENE_CARD_LEFT + index as i32 * SCENE_CARD_STRIDE
+struct Card {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    row: bool,
 }
 
-fn scene_card_rect(index: usize) -> Rect {
-    Rect::new(
-        scene_card_x(index),
-        SCENE_CARD_TOP,
-        SCENE_CARD_WIDTH,
-        SCENE_CARD_HEIGHT,
-    )
+impl Card {
+    fn style(&self) -> StylePreset {
+        let padding = Padding {
+            left: Dimension::px(if self.row { 88 } else { 14 }),
+            top: Dimension::px(self.text_top()),
+            right: Dimension::px(6),
+            bottom: Dimension::ZERO,
+        };
+        let gap = if self.row { 4 } else { 14 };
+        style!(
+            left: self.x,
+            top: self.y,
+            frame: (self.width, self.height),
+            padding: padding,
+            gap: gap
+        )
+    }
+
+    fn text_top(&self) -> i32 {
+        if self.row {
+            self.height / 2 - 17
+        } else {
+            self.height - 68
+        }
+    }
+}
+
+fn card(viewport: (u16, u16), index: usize) -> Card {
+    let l = layout(viewport);
+    let h = l.page_height(Page::Scenes);
+    if l.width < 450 || h < 228 {
+        let height = (h - 28) / 3;
+        Card {
+            x: 8,
+            y: 8 + index as i32 * (height + 6),
+            width: l.width - 16,
+            height,
+            row: true,
+        }
+    } else {
+        let width = (l.width - 60) / 3;
+        Card {
+            x: 18 + index as i32 * (width + 11),
+            y: 24,
+            width,
+            height: h - 48,
+            row: false,
+        }
+    }
 }
 
 #[crate::component]
@@ -36,68 +71,99 @@ struct MarbleSceneBoard {
     model: model!(MarbleModel),
 }
 
-fn paint_scene_cards(painter: &mut PlayPainter<'_, '_>, selected: usize) {
-    painter.fill(
-        Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT),
-        super::style::INK,
-        Fixed::ZERO,
-    );
+#[crate::view(component = MarbleSceneBoard,name = "MarbleSceneBoard",priority = 60)]
+pub(super) fn scene_board_render(
+    model: model!(component.model, watch(scene, viewport)),
+    paint: paint!(),
+) {
+    paint.set_background_handled(true);
+    let l = layout(model.viewport);
+    let height = l.page_height(Page::Scenes);
+    let transform = fit_logical_canvas(paint.rect(), paint.transform(), l.width, height);
+    let mut p = BoardPainter::new(paint, transform);
+    p.fill(Rect::new(0, 0, l.width, height), INK, Fixed::ZERO);
     for (index, theme) in THEMES.into_iter().enumerate() {
-        let x = scene_card_x(index);
-        let area = scene_card_rect(index);
-        painter.fill(area, super::style::PANEL, Fixed::from_int(3));
-        painter.border(
+        let c = card(model.viewport, index);
+        let area = Rect::new(c.x, c.y, c.width, c.height);
+        p.fill(area, PANEL, Fixed::from_int(3));
+        p.border(
             area,
-            if index == selected {
+            if index == model.scene {
                 color(theme.accent)
             } else {
-                super::style::TRACK
+                TRACK
             },
             Fixed::ONE,
             Fixed::from_int(3),
         );
-        let top = SCENE_CARD_TOP + PREVIEW_INSET;
-        painter.fill(
-            Rect::new(
-                x + PREVIEW_INSET,
-                top,
-                SCENE_CARD_WIDTH - 2 * PREVIEW_INSET,
-                PREVIEW_HEIGHT,
-            ),
-            color(theme.bg),
-            Fixed::ZERO,
-        );
+        let (left, top, w, h) = if c.row {
+            (c.x + 5, c.y + 5, 73, c.height - 10)
+        } else {
+            (c.x + 10, c.y + 10, c.width - 20, c.height - 88)
+        };
+        p.fill(Rect::new(left, top, w, h), color(theme.bg), Fixed::ZERO);
+        let dy = if c.row { 5 } else { 17 };
         for dot in 0..3 {
+            let delta = if dot == 1 { dy } else { -dy };
+            let x = left + w / 2 + (dot - 1) * if c.row { 19 } else { 33 };
+            let y = top + h / 2 + delta - if c.row { 0 } else { 5 };
             super::art::pad(
-                painter,
-                Point::new(x + 37 + dot * 33, top + 42 + (dot % 2) * 34),
+                &mut p,
+                Point::new(x, y),
                 Fixed::from_int(13),
                 PALETTE[(index + dot as usize) % 5],
             );
         }
-        painter.fill(
-            Rect::new(x + 22, top + PREVIEW_HEIGHT - 13, SCENE_CARD_WIDTH - 44, 2),
-            mix(theme.bg, theme.accent, Fixed::from_ratio(30, 100)),
-            Fixed::ZERO,
-        );
-        painter.fill(
-            Rect::new(x + 14, SCENE_CARD_TOP + NAME_TOP + 18, 24, 2),
-            color(theme.accent),
-            Fixed::ONE,
-        );
+        if !c.row {
+            p.fill(
+                Rect::new(left + 12, top + h - 13, w - 24, 2),
+                mix(theme.bg, theme.accent, Fixed::from_ratio(30, 100)),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(c.x + 14, c.y + c.text_top() + 18, 24, 2),
+                color(theme.accent),
+                Fixed::ONE,
+            );
+        }
     }
 }
 
-#[crate::view(
-    component = MarbleSceneBoard,
-    name = "MarbleSceneBoard",
-    priority = 60
-)]
-pub(super) fn scene_board_render(model: model!(component.model, watch(scene)), paint: paint!()) {
-    paint.set_background_handled(true);
-    let transform = fit_logical_canvas(paint.rect(), paint.transform(), BOARD_WIDTH, BOARD_HEIGHT);
-    let mut painter = PlayPainter::new(paint, transform);
-    paint_scene_cards(&mut painter, model.scene);
+#[compose]
+fn scene_card(
+    model: model!(MarbleModel),
+    index: usize,
+    id: &'static str,
+    name: &'static str,
+    detail: &'static str,
+) -> Entity {
+    ui! {
+        Column (
+            id: id,
+            style: ${ card(model.viewport(), index).style() }
+        ) [
+            TouchAction::None,
+        ] {
+            Text (
+                THEMES[index].name,
+                id: name,
+                width: Dimension::FULL,
+                height: 14,
+                font_size: 10,
+                text_color: TEXT,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                THEMES[index].subtitle,
+                id: detail,
+                width: Dimension::FULL,
+                height: 13,
+                font_size: 10,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label_start()
+            )
+        } on Tap { model.reset_scene(index); }
+    }
 }
 
 #[compose]
@@ -105,100 +171,34 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_scene_board",
-            frame: (BOARD_WIDTH, BOARD_HEIGHT),
+            frame: Dimension::FULL,
             clip_children: true
         ) [
             MarbleSceneBoard {
                 model: model.clone(),
             },
         ] {
-            View (
-                id: "marble_scene_card_0",
-                left: scene_card_x(0),
-                top: SCENE_CARD_TOP,
-                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
-            ) [
-                TouchAction::None,
-            ] {
-                Text (
-                    THEMES[0].name,
-                    id: "marble_scene_0_name",
-                    left: 14,
-                    top: NAME_TOP,
-                    frame: (112, 14),
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    THEMES[0].subtitle,
-                    id: "marble_scene_0_sub",
-                    left: 14,
-                    top: SUBTITLE_TOP,
-                    frame: (112, 13),
-                    font_size: 10,
-                    text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
-                )
-            } on Tap { model.reset_scene(0); }
-            View (
-                id: "marble_scene_card_1",
-                left: scene_card_x(1),
-                top: SCENE_CARD_TOP,
-                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
-            ) [
-                TouchAction::None,
-            ] {
-                Text (
-                    THEMES[1].name,
-                    id: "marble_scene_1_name",
-                    left: 14,
-                    top: NAME_TOP,
-                    frame: (112, 14),
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    THEMES[1].subtitle,
-                    id: "marble_scene_1_sub",
-                    left: 14,
-                    top: SUBTITLE_TOP,
-                    frame: (112, 13),
-                    font_size: 10,
-                    text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
-                )
-            } on Tap { model.reset_scene(1); }
-            View (
-                id: "marble_scene_card_2",
-                left: scene_card_x(2),
-                top: SCENE_CARD_TOP,
-                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
-            ) [
-                TouchAction::None,
-            ] {
-                Text (
-                    THEMES[2].name,
-                    id: "marble_scene_2_name",
-                    left: 14,
-                    top: NAME_TOP,
-                    frame: (112, 14),
-                    font_size: 10,
-                    text_color: TEXT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    THEMES[2].subtitle,
-                    id: "marble_scene_2_sub",
-                    left: 14,
-                    top: SUBTITLE_TOP,
-                    frame: (112, 13),
-                    font_size: 10,
-                    text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
-                )
-            } on Tap { model.reset_scene(2); }
+            scene_card (
+                model,
+                0,
+                "marble_scene_card_0",
+                "marble_scene_0_name",
+                "marble_scene_0_sub"
+            )
+            scene_card (
+                model,
+                1,
+                "marble_scene_card_1",
+                "marble_scene_1_name",
+                "marble_scene_1_sub"
+            )
+            scene_card (
+                model,
+                2,
+                "marble_scene_card_2",
+                "marble_scene_2_name",
+                "marble_scene_2_sub"
+            )
         }
     }
 }

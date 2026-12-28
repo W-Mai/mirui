@@ -730,7 +730,9 @@ split_demo_sources! {
         parts: [
             "style.rs",
             "audio.rs",
+            "layout.rs",
             "art.rs",
+            "painter.rs",
             "motion.rs",
             "board.rs",
             "scenes.rs",

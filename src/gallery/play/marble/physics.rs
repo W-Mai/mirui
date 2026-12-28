@@ -1,7 +1,8 @@
+use super::field::Field;
 use super::model::MarbleModel;
 use super::types::{
     Ball, MARBLE_COLORS, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, Particle, Ring, TRAIL_LEN,
-    Vec2, WORLD_BOTTOM, WORLD_LEFT, WORLD_RIGHT, WORLD_TOP,
+    Vec2, WORLD_LEFT, WORLD_TOP,
 };
 use crate::tr;
 use crate::types::Fixed64;
@@ -145,9 +146,9 @@ impl MarbleModel {
             }
             ball.pos.x += ball.velocity.x * STEP;
             ball.pos.y += ball.velocity.y * STEP;
-            Self::collide_walls(ball, self.gravity, &mut self.flash);
-            for rail in RAILS {
-                Self::collide_rail(ball, rail);
+            Self::collide_walls(ball, self.gravity, &mut self.flash, self.field);
+            for i in 0..RAILS.len() {
+                Self::collide_rail(ball, self.field.rail(i));
             }
             for (slot, pad) in self.pads.iter().enumerate() {
                 let Some(pad) = pad else { continue };
@@ -201,14 +202,7 @@ impl MarbleModel {
         }
         self.collide_balls();
         for ball in self.balls.iter_mut().flatten() {
-            ball.pos.x = ball.pos.x.clamp(
-                Fixed64::from_int(WORLD_LEFT),
-                Fixed64::from_int(WORLD_RIGHT),
-            );
-            ball.pos.y = ball.pos.y.clamp(
-                Fixed64::from_int(WORLD_TOP),
-                Fixed64::from_int(WORLD_BOTTOM),
-            );
+            ball.pos = self.field.bounded(ball.pos, Fixed64::ZERO);
         }
         for (slot, count) in collisions.into_iter().enumerate() {
             for _ in 0..count {
@@ -217,25 +211,26 @@ impl MarbleModel {
         }
     }
 
-    fn collide_walls(ball: &mut Ball, gravity: Fixed64, flash: &mut Fixed64) {
+    fn collide_walls(ball: &mut Ball, gravity: Fixed64, flash: &mut Fixed64, field: Field) {
         let restitution = Fixed64::from_ratio(96, 100);
         if ball.pos.x < Fixed64::from_int(WORLD_LEFT) {
             ball.pos.x = Fixed64::from_int(WORLD_LEFT);
             ball.velocity.x = ball.velocity.x.abs() * restitution;
         }
-        if ball.pos.x > Fixed64::from_int(WORLD_RIGHT) {
-            ball.pos.x = Fixed64::from_int(WORLD_RIGHT);
+        if ball.pos.x > Fixed64::from_int(field.right()) {
+            ball.pos.x = Fixed64::from_int(field.right());
             ball.velocity.x = -ball.velocity.x.abs() * restitution;
         }
         if ball.pos.y < Fixed64::from_int(WORLD_TOP) {
             ball.pos.y = Fixed64::from_int(WORLD_TOP);
             ball.velocity.y = ball.velocity.y.abs() * restitution;
         }
-        if ball.pos.y > Fixed64::from_int(WORLD_BOTTOM) {
-            ball.pos.y = Fixed64::from_int(WORLD_BOTTOM);
+        if ball.pos.y > Fixed64::from_int(field.bottom()) {
+            ball.pos.y = Fixed64::from_int(field.bottom());
             let boost = Fixed64::from_int(115) + gravity * Fixed64::from_int(26);
             ball.velocity.y = -(ball.velocity.y.abs() * restitution).max(boost);
-            ball.velocity.x += (Fixed64::from_int(240) - ball.pos.x) * Fixed64::from_ratio(17, 100);
+            ball.velocity.x += (Fixed64::from_int(i64::from(field.width)) / 2 - ball.pos.x)
+                * Fixed64::from_ratio(17, 100);
             *flash = Fixed64::from_ratio(6, 10);
         }
     }

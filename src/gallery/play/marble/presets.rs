@@ -1,4 +1,5 @@
 use super::super::change::ChangeSet;
+use super::field::Field;
 use super::model::MarbleModel;
 use super::transport::MAX_SOUND_EVENTS;
 use super::types::{
@@ -79,7 +80,11 @@ pub(super) fn reset_scene(model: &mut MarbleModel, index: usize) -> ChangeSet {
         model.pads[slot] = Some(Pad {
             id: slot as u32 + 1,
             letter: b'A' + slot as u8,
-            pos: Vec2::new(x, y),
+            pos: model.field.map_from(
+                Field::REFERENCE,
+                Vec2::new(x, y),
+                Fixed64::from_int(radius - 1),
+            ),
             radius: Fixed64::from_int(radius),
             color,
             bounce: Fixed64::from_ratio(11, 10),
@@ -112,7 +117,7 @@ pub(super) fn reset_scene(model: &mut MarbleModel, index: usize) -> ChangeSet {
         (48, 244, 83, -60),
         (300, 227, -60, -79),
     ] {
-        let _ = model.spawn_at(Vec2::new(x, y), Vec2::new(vx, vy));
+        let _ = model.spawn_at(model.field.initial(x, y), Vec2::new(vx, vy));
     }
     model.page = super::types::Page::Play;
     model.inspector = false;

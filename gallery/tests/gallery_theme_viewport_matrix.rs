@@ -285,7 +285,17 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     fixed_palette!(continuum_compact, [(128, 128)]);
     compact!(kinetic_console);
     fixed_palette!(signal_scope);
-    fixed_palette!(marble_play);
+    fixed_palette!(
+        marble_play,
+        [
+            (240, 240),
+            (320, 240),
+            (240, 320),
+            (480, 320),
+            (320, 480),
+            (480, 480)
+        ]
+    );
     fixed_palette!(lumen_lab);
     fixed_palette!(pixel_loom);
     fixed_palette!(moss_study);

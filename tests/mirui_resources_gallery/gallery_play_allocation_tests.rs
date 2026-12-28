@@ -163,6 +163,73 @@ fn warmed_marble_frame_stays_inside_allocation_budget() {
 }
 
 #[test]
+fn compact_marble_hits_reuse_warmed_strip_and_input_storage() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::render::{SwRasterizer, texture::ColorFormat};
+    use mirui::surface::{PointerButton, band::BandSurface};
+    use std::cell::Cell;
+
+    let sent = Cell::new(0);
+    let mut strip = [0; 240 * 16 * 2];
+    let panel = BandSurface::single(
+        &mut strip[..],
+        240,
+        240,
+        ColorFormat::RGB565Swapped,
+        |bytes, _| sent.set(sent.get() + bytes.len()),
+    )
+    .build()
+    .unwrap();
+    let mut app = App::builder(panel)
+        .config(mirui::app::AppConfig::mcu_standard())
+        .manual_clock()
+        .rasterizer(SwRasterizer::BASIC)
+        .build();
+    let root = app.spawn_root().id();
+    mirui::gallery::demos::marble_play::setup_app(&mut app, root);
+    // FileStorage opens the archive on the periodic save tick. Measure input and
+    // rendering here. The memory-backed test also exercises the save itself.
+    #[cfg(feature = "persistence")]
+    app.persistence().autosave(0).unwrap();
+
+    let mut play = |frame: usize| {
+        if frame % 6 == 1 {
+            // Alternate taps between the first two pads.
+            let x = Fixed::from_int(if frame % 12 == 1 { 74 } else { 162 });
+            let y = Fixed::from_int(76);
+            let kind = PointerKind::Touch;
+            let button = PointerButton::Primary;
+            app.send_input(InputEvent::PointerDown {
+                kind,
+                id: 1,
+                button,
+                x,
+                y,
+            });
+            app.send_input(InputEvent::PointerUp {
+                kind,
+                id: 1,
+                button,
+                x,
+                y,
+            });
+        }
+        app.advance_clock_ns(16_000_000).try_step().unwrap();
+    };
+    for frame in 0..24 {
+        play(frame);
+    }
+    sent.set(0);
+    let allocations = tracked_allocations(|| {
+        for frame in 24..96 {
+            play(frame);
+        }
+    });
+    assert!(sent.get() > 0);
+    assert_eq!(allocations, 0);
+}
+
+#[test]
 fn first_marble_page_switch_accounts_for_tap_flush_and_render_allocations() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
     let mut app = embedded_app(width, height);

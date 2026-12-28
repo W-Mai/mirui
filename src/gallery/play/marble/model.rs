@@ -1,9 +1,9 @@
+use super::field::{Field, ORIGIN_Y};
 use super::presets;
 use super::transport::{MAX_RECORDED_NOTES, MAX_SOUND_EVENTS, RecordedNote};
 use super::types::{
     Ball, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, MarbleSound, PAD_PITCHES, PALETTE, Pad,
-    PadTimbre, Page, Particle, Ring, THEMES, Theme, Vec2, WORLD_BOTTOM, WORLD_LEFT, WORLD_RIGHT,
-    WORLD_TOP,
+    PadTimbre, Page, Particle, Ring, THEMES, Theme, Vec2,
 };
 use crate::core::i18n::Phrase;
 use crate::gallery::play::change::ChangeSet;
@@ -30,6 +30,10 @@ struct Drag {
 )]
 #[derive(Debug)]
 pub(crate) struct MarbleModel {
+    #[observe]
+    pub(crate) viewport: (u16, u16),
+    #[observe]
+    pub(crate) field: Field,
     #[observe]
     pub(crate) page: Page,
     #[observe]
@@ -94,6 +98,8 @@ impl Default for MarbleModel {
 impl MarbleModel {
     pub(crate) fn new() -> Self {
         let mut model = Self {
+            viewport: (480, 320),
+            field: Field::REFERENCE,
             page: Page::Play,
             paused: false,
             scene: 0,
@@ -176,27 +182,27 @@ impl MarbleModel {
     }
 
     fn pad_at(&self, point: Vec2) -> Option<usize> {
-        (0..MAX_PADS).rev().find(|&slot| {
-            self.pads[slot]
-                .map(|pad| {
-                    Vec2::fixed(pad.pos.x - point.x, pad.pos.y - point.y).length()
-                        < pad.radius + Fixed64::from_int(5)
-                })
-                .unwrap_or(false)
-        })
-    }
-
-    pub(super) fn bounded(pad: &Pad, position: Vec2) -> Vec2 {
-        Vec2::fixed(
-            position.x.clamp(
-                Fixed64::from_int(WORLD_LEFT - 1) + pad.radius,
-                Fixed64::from_int(WORLD_RIGHT + 1) - pad.radius,
-            ),
-            position.y.clamp(
-                Fixed64::from_int(WORLD_TOP - 1) + pad.radius,
-                Fixed64::from_int(WORLD_BOTTOM + 1) - pad.radius,
-            ),
-        )
+        // Keep a 32-pixel touch target even for a small pad on a square
+        // display. A halo must never steal a tap from a visible pad.
+        let min_radius = Fixed64::from_ratio(
+            i64::from(self.field.width) * 16,
+            i64::from(self.viewport.0.max(1)),
+        );
+        let mut closest = None;
+        for (slot, pad) in self.pads.iter().enumerate().rev() {
+            let Some(pad) = pad else { continue };
+            let distance = Vec2::fixed(pad.pos.x - point.x, pad.pos.y - point.y).length();
+            if distance <= pad.radius {
+                return Some(slot);
+            }
+            let gap = distance - pad.radius;
+            if (gap < Fixed64::from_int(5) || distance <= min_radius)
+                && closest.is_none_or(|(_, best)| gap < best)
+            {
+                closest = Some((slot, gap));
+            }
+        }
+        closest.map(|(slot, _)| slot)
     }
 
     pub(crate) fn cancel_input(&mut self) {
@@ -246,6 +252,33 @@ impl MarbleModel {
     #[observe]
     pub(crate) fn selected_timbre(&self) -> PadTimbre {
         self.selected_pad().timbre
+    }
+
+    pub(crate) fn resize(&mut self, viewport: (u16, u16), field: Field) -> ChangeSet {
+        if self.viewport == viewport && self.field == field {
+            return ChangeSet::NONE;
+        }
+        self.cancel_input();
+        let from = self.field;
+        for pad in self.pads.iter_mut().flatten() {
+            pad.pos = field.map_from(from, pad.pos, pad.radius - Fixed64::ONE);
+        }
+        let remap = |point| field.map_from(from, point, Fixed64::ZERO);
+        for ball in self.balls.iter_mut().flatten() {
+            ball.pos = remap(ball.pos);
+            for point in &mut ball.trail[..ball.trail_len] {
+                *point = remap(*point);
+            }
+        }
+        for ring in self.rings.iter_mut().flatten() {
+            ring.pos = remap(ring.pos);
+        }
+        for particle in self.particles.iter_mut().flatten() {
+            particle.pos = remap(particle.pos);
+        }
+        self.field = field;
+        self.viewport = viewport;
+        ChangeSet::MODEL | ChangeSet::LAYOUT | ChangeSet::VISUAL
     }
 
     pub(crate) fn reset_scene(&mut self, index: usize) -> ChangeSet {
@@ -302,7 +335,7 @@ impl MarbleModel {
         }
         let vx = Fixed64::from_int(65) + Fixed64::from_ratio(i64::from(self.random() % 36), 1);
         let vy = Fixed64::from_int(-15) + Fixed64::from_ratio(i64::from(self.random() % 36), 1);
-        if self.spawn_at(Vec2::new(53, 73), Vec2::fixed(vx, vy)) {
+        if self.spawn_at(self.field.initial(53, 73), Vec2::fixed(vx, vy)) {
             ChangeSet::MODEL | ChangeSet::VISUAL
         } else {
             ChangeSet::VISUAL
@@ -330,7 +363,7 @@ impl MarbleModel {
             timbre: PadTimbre::Mallet,
             last_hit: Fixed64::from_int(-99),
         };
-        pad.pos = Self::bounded(&pad, position);
+        pad.pos = self.field.bounded(position, pad.radius - Fixed64::ONE);
         if self.pads.iter().flatten().any(|other| {
             Vec2::fixed(other.pos.x - pad.pos.x, other.pos.y - pad.pos.y).length()
                 < other.radius + pad.radius + Fixed64::from_int(5)
@@ -410,7 +443,7 @@ impl MarbleModel {
                     .clamp(Fixed64::from_int(13), Fixed64::from_ratio(235, 10))
                     .to_int(),
             );
-            pad.pos = Self::bounded(pad, pad.pos);
+            pad.pos = self.field.bounded(pad.pos, pad.radius - Fixed64::ONE);
         }
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::PERSISTENCE
     }
@@ -432,12 +465,14 @@ impl MarbleModel {
     }
 
     pub(crate) fn set_color(&mut self, index: usize) -> ChangeSet {
-        if index < 5 {
-            if let Some(pad) = self.pads[self.selected].as_mut() {
-                pad.color = PALETTE[index];
-            }
-            self.pulse(self.selected, false);
-        }
+        let Some(&color) = PALETTE.get(index) else {
+            return ChangeSet::NONE;
+        };
+        let Some(pad) = self.pads[self.selected].as_mut() else {
+            return ChangeSet::NONE;
+        };
+        pad.color = color;
+        self.pulse(self.selected, false);
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::PERSISTENCE
     }
 
@@ -502,8 +537,8 @@ impl MarbleModel {
     pub(crate) fn begin_board_drag(&mut self, point: Vec2) -> ChangeSet {
         if self.inspector
             || !matches!(self.page, Page::Play | Page::Edit)
-            || point.y < Fixed64::from_int(52)
-            || point.y > Fixed64::from_int(WORLD_BOTTOM + 7)
+            || point.y < Fixed64::from_int(i64::from(ORIGIN_Y))
+            || point.y > Fixed64::from_int(self.field.bottom() + 7)
         {
             return ChangeSet::NONE;
         }
@@ -541,9 +576,9 @@ impl MarbleModel {
         if self.page == Page::Edit {
             if let (Some(slot), Some(mut transaction)) = (drag.slot, drag.position) {
                 if let Some(pad) = self.pads[slot].as_mut() {
-                    let next = Self::bounded(
-                        pad,
+                    let next = self.field.bounded(
                         Vec2::fixed(point.x - drag.offset.x, point.y - drag.offset.y),
+                        pad.radius - Fixed64::ONE,
                     );
                     pad.pos = transaction.update(next);
                     drag.position = Some(transaction);

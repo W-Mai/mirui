@@ -36,6 +36,29 @@ fn the_pads_come_back_after_a_restart() {
 }
 
 #[test]
+fn playing_on_a_compact_board_reuses_the_saved_layout() {
+    use crate::surface::framebuf::FramebufSurface;
+
+    let mut app = App::builder(FramebufSurface::headless(240, 240))
+        .manual_clock()
+        .build();
+    install_persistence(&mut app);
+    let mut game = MarbleModel::new();
+    game.resize((240, 240), super::super::layout::layout((240, 240)).field());
+    let pad = game.selected_pad().pos;
+    let model = app.add_model(game).finish();
+    app.persistence().save_all().unwrap();
+    for _ in 0..3 {
+        model.tap_board(pad);
+        model.advance_ms(48);
+        assert_eq!(app.persistence().status(&model), PersistenceStatus::Pending);
+        let allocations = tracked_allocations(|| app.persistence().save_all().unwrap());
+        assert_eq!(allocations, 0);
+        assert_eq!(app.persistence().status(&model), PersistenceStatus::Clean);
+    }
+}
+
+#[test]
 fn a_broken_save_keeps_the_first_scene_and_is_not_overwritten() {
     let mut storage = MemoryStorage::new();
     storage.write("marble_play/layout", b"broken").unwrap();

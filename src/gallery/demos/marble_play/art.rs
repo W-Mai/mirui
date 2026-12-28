@@ -1,9 +1,9 @@
 //! The playfield is small and its shapes repeat. Keep their coverage and
 //! highlights as packed, read-only indices. Colour changes select a palette,
 //! and the software renderer can copy only the rows in the current strip.
-use super::board::{BOARD_MODEL_Y_ORIGIN, Rows};
-use crate::gallery::play::marble::{MARBLE_COLORS, PALETTE, RAILS};
-use crate::gallery::play::paint::PlayPainter;
+use super::board::Rows;
+use super::painter::BoardPainter;
+use crate::gallery::play::marble::{Field, MARBLE_COLORS, ORIGIN_Y, PALETTE, RAILS};
 use crate::prelude::*;
 use crate::render::texture::{IndexedFormat, Texture};
 
@@ -21,7 +21,8 @@ fn indexed(pixels: &'static [u8], w: usize, h: usize, palette: &'static Table) -
     .with_transient(false)
 }
 
-const DOT_WIDTH: usize = 27 * 16 + 1;
+// The widest field is just under 664 board units at 479 × 240.
+const DOT_WIDTH: usize = 40 * 16 + 1;
 static DOTS: [u8; DOT_WIDTH.div_ceil(2)] = {
     let mut data = [0; DOT_WIDTH.div_ceil(2)];
     let mut x = 0;
@@ -32,17 +33,18 @@ static DOTS: [u8; DOT_WIDTH.div_ceil(2)] = {
     data
 };
 
-pub(super) fn grid(p: &mut PlayPainter<'_, '_>, rows: Rows, editing: bool) {
+pub(super) fn grid(p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field, editing: bool) {
     static INK: [Table; 2] = {
         let mut tables = [[[0; 4]; 16]; 2];
         tables[0][1] = [172, 180, 204, 43];
         tables[1][1] = [172, 180, 204, 102];
         tables
     };
-    let texture = indexed(&DOTS, DOT_WIDTH, 1, &INK[usize::from(editing)]);
-    for y in (10..260).step_by(16) {
+    let w = (field.width - 46).max(1) as usize;
+    let texture = indexed(&DOTS, w.min(DOT_WIDTH), 1, &INK[usize::from(editing)]);
+    for y in (10..field.height - 4).step_by(16) {
         if rows.contains(y, y + 1) {
-            p.blit(&texture, Rect::new(23, y, DOT_WIDTH as i32, 1));
+            p.blit(&texture, Rect::new(23, y, w.min(DOT_WIDTH) as i32, 1));
         }
     }
 }
@@ -129,7 +131,7 @@ const fn rail<const N: usize>(width: usize, height: usize, descending: bool) -> 
     pixels
 }
 
-pub(super) fn rails(p: &mut PlayPainter<'_, '_>, rows: Rows) {
+pub(super) fn rails(p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field) {
     macro_rules! draw_rail {
         ($i:literal) => {{
             const R: (i64, i64, i64, i64) = RAILS[$i];
@@ -137,10 +139,11 @@ pub(super) fn rails(p: &mut PlayPainter<'_, '_>, rows: Rows) {
             const H: usize = (R.3 - R.1).unsigned_abs() as usize + 10;
             const BYTES: usize = W.div_ceil(2) * H;
             static PIXELS: [u8; BYTES] = rail(W, H, R.3 > R.1);
-            let y = R.1.min(R.3) as i32 - BOARD_MODEL_Y_ORIGIN - 4;
+            let (ax, ay, _, by) = field.rail($i);
+            let y = ay.min(by) as i32 - ORIGIN_Y - 4;
             if rows.contains(y, y + H as i32) {
                 let texture = indexed(&PIXELS, W, H, &RAIL_COLOURS);
-                p.blit(&texture, Rect::new(R.0 as i32 - 4, y, W as i32, H as i32));
+                p.blit(&texture, Rect::new(ax as i32 - 4, y, W as i32, H as i32));
             }
         }};
     }
@@ -296,7 +299,7 @@ static CAPS: [u8; cap_offset(MAX + 1)] = {
     packed
 };
 
-pub(super) fn pad(p: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, face: u32) {
+pub(super) fn pad(p: &mut BoardPainter<'_, '_>, center: Point, radius: Fixed, face: u32) {
     let r = (radius.round().to_int() as usize).clamp(MIN, MAX);
     let slot = PALETTE
         .iter()
@@ -360,7 +363,7 @@ static BALLS: [[[[u8; 4]; 16]; 16]; MARBLE_COLORS.len()] = {
     out
 };
 
-pub(super) fn marble(p: &mut PlayPainter<'_, '_>, center: Point, colour: u32) {
+pub(super) fn marble(p: &mut BoardPainter<'_, '_>, center: Point, colour: u32) {
     let i = MARBLE_COLORS
         .iter()
         .position(|&c| c == colour)

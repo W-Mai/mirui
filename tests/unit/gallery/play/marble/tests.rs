@@ -415,3 +415,75 @@ fn a_new_transport_beat_repaints_a_resting_board() {
     assert!(beats > 0, "the transport keeps time");
     assert!(changes >= beats);
 }
+
+#[test]
+fn rotating_a_game_cancels_drag_and_preserves_the_portable_layout() {
+    use super::field::Field;
+    use super::save::{MarbleLayout, SAVE_LEN};
+
+    let mut game = MarbleModel::new();
+    game.drop_ball();
+    game.toggle_pause();
+    game.set_page(Page::Edit);
+    game.set_bpm(Fixed64::from_int(127));
+    game.set_color(5);
+    game.set_radius(Fixed64::from_int(23));
+    game.toggle_trails();
+    game.begin_board_drag(game.selected_pad().pos);
+    game.move_board_drag(Vec2::new(480, 320));
+    game.end_board_drag(false);
+
+    let mut saved = [0; SAVE_LEN];
+    game.encode_into(&mut saved).unwrap();
+    let mut check = [0; SAVE_LEN];
+    for (viewport, board_height) in [
+        ((240, 240), 156),
+        ((320, 240), 156),
+        ((240, 320), 228),
+        ((480, 320), 264),
+    ] {
+        game.begin_board_drag(game.selected_pad().pos);
+        game.move_board_drag(Vec2::new(85, 130));
+        let field = Field::fit(i32::from(viewport.0), board_height);
+        game.resize(viewport, field);
+        assert_eq!(game.end_board_drag(false), ChangeSet::NONE);
+        assert_eq!(game.ball_count(), 6);
+        assert!(game.paused);
+        assert_eq!(game.page, Page::Edit);
+        assert_eq!(game.bpm, 127);
+        assert!(!game.trails);
+        let pad = game.selected_pad();
+        assert_eq!(
+            pad.pos,
+            field.bounded(Vec2::new(900, 900), pad.radius - Fixed64::ONE)
+        );
+        game.encode_into(&mut check).unwrap();
+        assert_eq!(saved, check);
+
+        let mut loaded = MarbleModel::new();
+        loaded.resize(viewport, field);
+        loaded.restore(MarbleLayout::decode(&saved).unwrap());
+        assert_eq!(loaded.selected_pad().pos, pad.pos);
+        loaded.encode_into(&mut check).unwrap();
+        assert_eq!(saved, check);
+    }
+}
+
+#[test]
+fn compact_touch_expands_small_pads_without_stealing_direct_hits() {
+    let mut game = MarbleModel::new();
+    game.resize((240, 240), super::Field::fit(240, 156));
+    game.set_radius(Fixed64::from_int(13));
+    let center = game.selected_pad().pos;
+    let offset = |x| Vec2::fixed(center.x + Fixed64::from_int(x), center.y);
+    game.tap_board(game.pads[1].unwrap().pos);
+    assert_eq!(game.selected, 1);
+    // Twenty field units are fifteen pixels on this display.
+    game.tap_board(offset(20));
+    assert_eq!(game.selected, 0);
+    game.pads[1].as_mut().unwrap().pos = offset(34);
+    game.tap_board(offset(12));
+    assert_eq!(game.selected, 0);
+    game.tap_board(offset(17));
+    assert_eq!(game.selected, 1);
+}

@@ -1,3 +1,4 @@
+mod field;
 mod model;
 mod physics;
 mod presets;
@@ -10,7 +11,7 @@ mod types;
 #[path = "../../../../tests/unit/gallery/play/marble/tests.rs"]
 mod tests;
 
-#[allow(unused_imports)]
+pub(crate) use field::{Field, ORIGIN_Y};
 pub(crate) use model::MarbleModel;
 #[cfg(test)]
 pub(crate) use model::MarbleModelHandle;

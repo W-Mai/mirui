@@ -1,8 +1,5 @@
 use crate::prelude::{Color, Dimension, Fixed, Padding};
 
-pub(super) const BOARD_WIDTH: i32 = 480;
-/// The page area between the top bar and the status line.
-pub(super) const BOARD_HEIGHT: i32 = 264;
 pub(super) const INK: Color = color(0x17181c);
 pub(super) const PANEL: Color = color(0x202126);
 pub(super) const CONTROL: Color = color(0x2b2d34);
