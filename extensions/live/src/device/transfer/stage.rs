@@ -239,8 +239,9 @@ impl Stage {
         checkpoint: Option<&Checkpoint>,
         report: &mut LivePollReport,
     ) -> Result<Self, Failure> {
-        let id =
-            VmRuntime::instantiate_module_with_namespace(&mut app.world, &module, Some(token))?;
+        // `LiveHost::attach_with_profile` has already installed the configured `VmRuntime`.
+        // Use `instantiate_installed` so firmware builds never pull in `NativeProfile::default`.
+        let id = VmRuntime::instantiate_installed(&mut app.world, &module, Some(token))?;
         let previous = app.root();
         let root = app.spawn_root().id();
         let shell = app.compose(root, stage_shell());

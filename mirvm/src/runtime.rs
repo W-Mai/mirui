@@ -3287,15 +3287,26 @@ impl VmRuntime {
         Self::instantiate_installed(world, module, namespace_override)
     }
 
-    // Resource loaders already have their configured VM. Keeping the implicit
-    // default constructor out of this path lets firmware omit unused tables.
-    pub(crate) fn instantiate_installed(
+    /// Instantiate a validated [`Module`] into an already-installed [`VmRuntime`]
+    /// without referencing [`crate::NativeProfile::default`].
+    ///
+    /// Host runtimes that configure a trimmed profile up front (such as
+    /// `ModuleResourcesPlugin::from_profile` or `LiveHost::attach_with_profile`)
+    /// call this instead of [`Self::instantiate_module_with_namespace`] so the
+    /// linker can dead-strip unselected native thunks. Returns
+    /// [`VmError::ModuleNotFound`] if no [`VmRuntime`] is installed in `world`.
+    pub fn instantiate_installed(
         world: &mut World,
         module: &Module,
         namespace_override: Option<&str>,
     ) -> Result<ModuleId, VmError> {
         if module.is_empty() {
             return Err(VmError::MissingModuleChunk);
+        }
+        if world.resource::<VmRuntime>().is_some() && world.resource::<VmComponentKeys>().is_none()
+        {
+            world.insert_resource(VmComponentKeys::default());
+            mirui::ui::PaintPhaseHosts::install::<crate::VmPaintHost>(world);
         }
         Self::with_runtime_checked(world, |rt, world| {
             rt.load_module_inner(world, module.clone(), namespace_override)

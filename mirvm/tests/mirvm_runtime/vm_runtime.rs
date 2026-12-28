@@ -548,6 +548,29 @@ fn default_module_plugin_preserves_a_preinstalled_compact_runtime() {
 }
 
 #[test]
+fn instantiate_installed_requires_preinstalled_runtime_and_preserves_profile() {
+    let builder = ModuleBuilder::new();
+    let module = mirvm::Module::from_mrvm(builder.encode()).unwrap();
+
+    let mut uninitialized = App::headless(32, 32);
+    assert_eq!(
+        VmRuntime::instantiate_installed(&mut uninitialized.world, &module, Some("stage")),
+        Err(VmError::ModuleNotFound)
+    );
+    assert!(uninitialized.world.resource::<VmRuntime>().is_none());
+
+    let mut trimmed = App::headless(32, 32);
+    trimmed.add_resource(VmRuntime::from_profile(mirvm::native_profile! {}));
+    let id = VmRuntime::instantiate_installed(&mut trimmed.world, &module, Some("stage")).unwrap();
+    assert_eq!(
+        VmRuntime::reload_module(&mut trimmed.world, id, &module),
+        Ok(())
+    );
+    let rt = trimmed.world.resource::<VmRuntime>().unwrap();
+    assert!(rt.registry.natives().dependency("mirui").is_none());
+}
+
+#[test]
 fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
     counter_mirx_hot_path(u32::MAX);
     counter_mirx_hot_path(0);
