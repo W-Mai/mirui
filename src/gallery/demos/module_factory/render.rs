@@ -1,9 +1,10 @@
 use super::state::{FactoryModalSurface, FactorySurface};
 use super::style::{
-    ACCENT, BACKGROUND, CARD, CELL, CYAN, FRAME, GREEN, GRID_LEFT, GRID_TOP, INK, LINE, MUTED,
-    PANEL, RED, SIDE, SIDE_LEFT, SIDE_WIDTH, STAR_EMPTY, TILE_HEIGHT, TILE_WIDTH, WORK,
+    ACCENT, CARD, CELL, CYAN, FRAME, GREEN, GRID_LEFT, GRID_TOP, INK, LINE, PANEL, RED, SIDE,
+    SIDE_LEFT, SIDE_WIDTH, STAR_EMPTY, TILE_HEIGHT, TILE_WIDTH, WORK,
 };
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
 use crate::gallery::play::factory::{
     CELL_COUNT, FactoryModal, FactoryModel, FactoryPage, GRID_WIDTH, MAX_ARRIVALS, MaterialStage,
     ModuleKind,
@@ -12,6 +13,7 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::render::path::Path;
 use crate::types::Transform;
+use crate::ui::ComputedRect;
 
 /// A five-pointed star of radius one, scaled by `paint_star`.
 static STAR: Path = crate::path!(
@@ -22,11 +24,94 @@ fn rect((x, y, w, h): (i32, i32, i32, i32)) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn paint_shell(painter: &mut PlayPainter<'_, '_>) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, 480, 26), INK, Fixed::ZERO);
+pub(super) struct Wheel(pub(super) Tiles);
+
+/// A new layout or tick is a board change. While goods slide between
+/// ticks only the occupied rows (including the previous item cells)
+/// need paint. Coalesce before sending damage to the renderer.
+#[component]
+#[derive(Default)]
+pub(super) struct LineDamage(Option<u64>);
+
+#[system(order=PreRender)]
+pub(super) fn line_damage(
+    boards: query!(Entity, FactorySurface, ComputedRect, mut LineDamage),
+    commands: commands!(),
+) {
+    use crate::core::model::ModelHandle;
+    for (node, surface, area, mut seen) in boards {
+        let revision = surface.model.visual_revision();
+        if seen.0.replace(revision) == Some(revision) {
+            continue;
+        }
+        let bounds = ModelHandle::read(&surface.model, |board| {
+            if board.page() != FactoryPage::Line || board.modal() != FactoryModal::None {
+                return None;
+            }
+            let mut region = None::<Rect>;
+            let mut mark = |index: usize| {
+                let rect = cell_rect(index);
+                region = Some(region.map_or(rect, |previous| previous.union(&rect)));
+            };
+            for i in 0..CELL_COUNT {
+                if board.cell(i).is_some_and(|c| {
+                    matches!(
+                        c.kind,
+                        ModuleKind::Belt | ModuleKind::Furnace | ModuleKind::Assembler
+                    )
+                }) {
+                    mark(i);
+                }
+                if let Some(item) = board.item(i) {
+                    mark(usize::from(item.from));
+                    mark(i);
+                }
+            }
+            for arrival in (0..MAX_ARRIVALS).filter_map(|i| board.arrival(i)) {
+                mark(usize::from(arrival.from));
+                mark(usize::from(arrival.dock));
+            }
+            region
+        });
+        if let Some(bounds) = bounds {
+            let fit = fit_logical_canvas(
+                Rect::new(0, 0, area.0.w, area.0.h),
+                Transform::IDENTITY,
+                480,
+                320,
+            );
+            commands.invalidate_local_rect(
+                node,
+                fit.apply_rect_bbox(Rect::new(
+                    bounds.x - Fixed::from_int(2),
+                    bounds.y - Fixed::from_int(16),
+                    bounds.w + Fixed::from_int(5),
+                    bounds.h + Fixed::from_int(20),
+                )),
+            );
+        }
+    }
 }
 
+const BRASS: Color = Color::rgb(190, 139, 87);
+const GILT: Color = Color::rgb(255, 209, 104);
+fn card(p: &mut PlayPainter<'_, '_>, area: Rect, fill: Color) {
+    let radius = Fixed::from_int(6);
+    p.fill(
+        Rect::new(area.x, area.y + Fixed::from_int(2), area.w, area.h),
+        Color::rgba(31, 25, 47, 143),
+        radius,
+    );
+    p.fill(area, fill, radius);
+    p.border(area, BRASS, Fixed::ONE, radius);
+}
+fn paint_shell(p: &mut PlayPainter<'_, '_>, scenery: &Backdrop, orders: bool) {
+    scenery.draw(p, Rect::new(0, 0, 480, 320));
+    card(p, Rect::new(2, 0, 476, 27), PANEL);
+    if !orders {
+        card(p, Rect::new(5, 297, 470, 21), PANEL);
+    }
+}
 /// The floor on the left and the side column of every page.
 fn paint_frame(painter: &mut PlayPainter<'_, '_>) {
     painter.fill(rect(FRAME), WORK, Fixed::ZERO);
@@ -56,42 +141,92 @@ fn between(from: Point, to: Point, share: Fixed) -> Point {
     }
 }
 
-fn paint_direction(painter: &mut PlayPainter<'_, '_>, rect: Rect, direction: u8, color: Color) {
-    let center = center(rect);
-    let (dx, dy) = match direction % 4 {
-        0 => (10, 0),
-        1 => (0, 10),
-        2 => (-10, 0),
-        _ => (0, -10),
+fn direction(direction: u8) -> Transform {
+    Transform::rotate_deg(Fixed::from_int(i32::from(direction % 4) * 90))
+}
+
+fn chevron(p: &mut PlayPainter<'_, '_>, x: i32, color: Color) {
+    for y in [-4, 4] {
+        p.line(
+            Point::new(x - 4, y),
+            Point::new(x, 0),
+            color,
+            Fixed::from_int(2),
+        );
+    }
+}
+
+fn paint_module(
+    p: &mut PlayPainter<'_, '_>,
+    at: Point,
+    kind: ModuleKind,
+    dir: u8,
+    tiles: &Tiles,
+    wheel: &Wheel,
+    phase: i32,
+) {
+    let x = at.x.to_int();
+    let y = at.y.to_int();
+    let pivot = Transform::translate(at.x, at.y).compose(&direction(dir));
+    if kind == ModuleKind::Belt {
+        let mut belt = p.transformed(pivot);
+        tiles.draw(&mut belt, 7, Rect::new(-18, -10, 36, 20));
+        // Repeat the stripe pattern every third of a cell.
+        let offset = phase % 12;
+        for centre in [-16, -4, 8] {
+            let pos = centre + offset;
+            if (-12..=16).contains(&pos) {
+                chevron(&mut belt, pos, PANEL);
+            }
+        }
+        return;
+    }
+    let slot = match kind {
+        ModuleKind::Source => 1,
+        ModuleKind::Furnace => 2,
+        ModuleKind::Assembler => 3,
+        ModuleKind::Inspector => 4,
+        ModuleKind::Dock => 5,
+        ModuleKind::Wall => 6,
+        ModuleKind::Belt => unreachable!(),
     };
-    let end = Point {
-        x: center.x + Fixed::from_int(dx),
-        y: center.y + Fixed::from_int(dy),
-    };
-    painter.line(center, end, color, Fixed::from_int(2));
-    let (ax, ay) = if dx != 0 {
-        (-dx.signum() * 5, 5)
-    } else {
-        (5, -dy.signum() * 5)
-    };
-    painter.line(
-        end,
-        Point {
-            x: end.x + Fixed::from_int(ax),
-            y: end.y + Fixed::from_int(ay),
-        },
-        color,
-        Fixed::from_int(2),
-    );
-    painter.line(
-        end,
-        Point {
-            x: end.x + Fixed::from_int(if dx != 0 { ax } else { -ax }),
-            y: end.y + Fixed::from_int(if dx != 0 { -ay } else { ay }),
-        },
-        color,
-        Fixed::from_int(2),
-    );
+    tiles.draw(p, slot, Rect::new(x - 18, y - 18, 36, 36));
+    if kind == ModuleKind::Assembler {
+        // Fifteen slices of a beveled steel wheel, lit at 80 angles.
+        wheel.0.draw(
+            p,
+            ((phase * 20 / 36) % 80) as u8,
+            Rect::new(x - 11, y - 7, 22, 22),
+        );
+    } else if kind == ModuleKind::Furnace {
+        let wave = (phase % 18 - 9).abs();
+        p.circle(
+            Point::new(x, y + 9),
+            Fixed::from_int(5 + wave / 3),
+            Color::rgba(255, 140, 0, 72),
+        );
+        p.circle(
+            Point::new(x, y + 10 - wave / 3),
+            Fixed::from_int(2),
+            Color::rgb(255, 242, 123),
+        );
+        if phase > 0 {
+            for i in [0, 12] {
+                let lift = (phase + i) % 24;
+                let opacity = (24 - lift) * 5;
+                p.circle(
+                    Point::new(x + (lift / 6) % 2 * 2 - 1, y - 16 - lift / 2),
+                    Fixed::from_int(1 + lift / 8),
+                    Color::rgba(255, 255, 252, opacity as u8),
+                );
+            }
+        }
+    }
+    if !matches!(kind, ModuleKind::Dock | ModuleKind::Wall) {
+        let mut output = p.transformed(pivot);
+        output.circle(Point::new(14, 0), Fixed::from_int(6), INK);
+        chevron(&mut output, 16, GILT);
+    }
 }
 
 /// A short orange bar just past the side where a module drops its items
@@ -107,95 +242,67 @@ fn paint_dead_end(painter: &mut PlayPainter<'_, '_>, rect: Rect, direction: u8) 
     painter.fill(bar, ACCENT, Fixed::ZERO);
 }
 
-fn paint_wall(painter: &mut PlayPainter<'_, '_>, rect: Rect) {
-    painter.fill(rect, LINE, Fixed::ZERO);
-    let (x, y) = (rect.x.to_int(), rect.y.to_int());
-    for offset in [0, 12, 24] {
-        painter.line(
-            Point::new(x + offset, y + CELL - 4),
-            Point::new(x + offset + 12, y + 1),
-            MUTED,
-            Fixed::ONE,
-        );
-    }
-}
-
-pub(super) fn stage_color(stage: MaterialStage) -> Color {
+fn product(stage: MaterialStage) -> u8 {
     match stage {
-        MaterialStage::Ore => Color::rgb(156, 112, 73),
-        MaterialStage::Plate => Color::rgb(188, 198, 194),
-        MaterialStage::Gear => ACCENT,
-        MaterialStage::Certified => GREEN,
+        MaterialStage::Ore => 8,
+        MaterialStage::Plate => 9,
+        MaterialStage::Gear => 10,
+        MaterialStage::Certified => 11,
     }
 }
 
-fn paint_item(painter: &mut PlayPainter<'_, '_>, at: Point, stage: MaterialStage, ring: Color) {
-    painter.circle(at, Fixed::from_int(7), ring);
-    painter.circle(at, Fixed::from_int(5), stage_color(stage));
+fn paint_item(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    at: Point,
+    stage: MaterialStage,
+    rejected: bool,
+) {
+    p.circle(
+        at,
+        Fixed::from_int(10),
+        if rejected {
+            RED
+        } else {
+            Color::rgba(7, 18, 51, 193)
+        },
+    );
+    tiles.draw(p, product(stage), centered(at, 16, 16));
 }
 
-fn paint_grid(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
-    let right = GRID_LEFT + GRID_WIDTH as i32 * CELL;
-    let bottom = GRID_TOP + (CELL_COUNT / GRID_WIDTH) as i32 * CELL;
-    for column in 0..=GRID_WIDTH as i32 {
-        let x = GRID_LEFT + column * CELL - 1;
-        painter.line(
-            Point::new(x, GRID_TOP),
-            Point::new(x, bottom),
-            LINE,
-            Fixed::from_ratio(1, 2),
-        );
-    }
-    for row in 0..=(CELL_COUNT / GRID_WIDTH) as i32 {
-        let y = GRID_TOP + row * CELL - 1;
-        painter.line(
-            Point::new(GRID_LEFT, y),
-            Point::new(right, y),
-            LINE,
-            Fixed::from_ratio(1, 2),
-        );
+fn paint_grid(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &FactoryModel,
+    tiles: &Tiles,
+    wheel: &Wheel,
+) {
+    let glide = model.glide();
+    let phase = if model.tick() == 0 {
+        0
+    } else {
+        (i32::from(model.tick()) - 1) * 36 + (glide * 36).to_int()
+    };
+    for index in 0..CELL_COUNT {
+        let area = cell_rect(index);
+        // Leave enough room for a chimney puff or an output arrow.
+        if painter.visible(area.inflate(Fixed::from_int(14))) {
+            tiles.draw(painter, 0, Rect::new(area.x, area.y, CELL, CELL));
+        }
     }
     for index in 0..CELL_COUNT {
         let Some(cell) = model.cell(index) else {
             continue;
         };
-        let rect = cell_rect(index);
-        let inner = Rect {
-            x: rect.x + Fixed::ONE,
-            y: rect.y + Fixed::ONE,
-            w: rect.w - Fixed::from_int(2),
-            h: rect.h - Fixed::from_int(2),
-        };
-        let fill = match cell.kind {
-            ModuleKind::Wall => {
-                paint_wall(painter, inner);
-                continue;
-            }
-            ModuleKind::Source | ModuleKind::Dock => INK,
-            ModuleKind::Furnace => CYAN,
-            ModuleKind::Assembler => ACCENT,
-            ModuleKind::Inspector => GREEN,
-            ModuleKind::Belt => PANEL,
-        };
-        painter.fill(inner, fill, Fixed::ZERO);
-        if cell.kind != ModuleKind::Dock {
-            paint_direction(
+        let area = cell_rect(index);
+        if painter.visible(area.inflate(Fixed::from_int(14))) {
+            paint_module(
                 painter,
-                rect,
+                center(area),
+                cell.kind,
                 cell.direction,
-                if cell.kind == ModuleKind::Belt {
-                    MUTED
-                } else {
-                    PANEL
-                },
-            );
-        }
-        if cell.kind.process().is_some() {
-            painter.border(
-                Rect::new(rect.x.to_int() + 12, rect.y.to_int() + 10, 15, 19),
-                PANEL,
-                Fixed::ONE,
-                Fixed::ZERO,
+                tiles,
+                wheel,
+                phase,
             );
         }
     }
@@ -208,7 +315,7 @@ fn paint_grid(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
     }
     // Items go on top of every module, so one sliding between two cells is
     // never covered by the cell it is leaving.
-    let glide = model.glide();
+
     for index in 0..CELL_COUNT {
         if let Some(item) = model.item(index) {
             let at = between(
@@ -216,7 +323,7 @@ fn paint_grid(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
                 center(cell_rect(index)),
                 glide,
             );
-            paint_item(painter, at, item.stage, PANEL);
+            paint_item(painter, tiles, at, item.stage, false);
         }
     }
     if glide < Fixed::ONE {
@@ -226,20 +333,36 @@ fn paint_grid(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
                 center(cell_rect(usize::from(arrival.dock))),
                 glide,
             );
-            paint_item(
-                painter,
-                at,
-                arrival.stage,
-                if arrival.accepted { PANEL } else { RED },
-            );
+            paint_item(painter, tiles, at, arrival.stage, !arrival.accepted);
+            if arrival.accepted && glide > Fixed::from_ratio(1, 2) {
+                let to = center(cell_rect(usize::from(arrival.dock)));
+                let rise = ((glide - Fixed::from_ratio(1, 2)) * 32).to_int();
+                for side in [-1, 1] {
+                    let x = to.x.to_int() + side * (6 + rise / 2);
+                    let y = to.y.to_int() - rise;
+                    painter.line(Point::new(x - 3, y), Point::new(x + 3, y), GILT, Fixed::ONE);
+                    painter.line(
+                        Point::new(x, y - 3),
+                        Point::new(x, y + 3),
+                        PANEL,
+                        Fixed::ONE,
+                    );
+                }
+            }
         }
     }
-    painter.border(
-        cell_rect(model.selected()),
-        ACCENT,
-        Fixed::from_int(2),
-        Fixed::ZERO,
-    );
+    let selected = cell_rect(model.selected());
+    if model.selected_cell().is_none() {
+        let at = center(selected);
+        let mut ghost = painter.transformed(
+            Transform::translate(at.x, at.y).compose(&direction(model.tool_direction())),
+        );
+        for i in [-2, 5] {
+            chevron(&mut ghost, i, Color::rgba(232, 244, 255, 178));
+        }
+    }
+    painter.border(selected, GILT, Fixed::from_int(2), Fixed::from_int(4));
+    painter.border(inset(selected, 2), PANEL, Fixed::ONE, Fixed::from_int(3));
 }
 
 /// A thin track and its fill, orange once the value runs over.
@@ -253,16 +376,33 @@ fn paint_meter(painter: &mut PlayPainter<'_, '_>, y: i32, value: i32, max: i32, 
     );
 }
 
-fn paint_line_page(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
-    paint_frame(painter);
-    paint_grid(painter, model);
+fn paint_line_page(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &FactoryModel,
+    tiles: &Tiles,
+    wheel: &Wheel,
+) {
+    card(
+        painter,
+        Rect::new(
+            GRID_LEFT - 4,
+            GRID_TOP - 15,
+            GRID_WIDTH as i32 * CELL + 8,
+            6 * CELL + 19,
+        ),
+        INK,
+    );
+    card(painter, rect(SIDE), PANEL);
+    paint_grid(painter, model, tiles, wheel);
     let order = model.mission();
     let goal = i32::from(order.goal.max(1));
-    painter.circle(
-        Point::new(SIDE_LEFT + 4, 40),
-        Fixed::from_int(4),
-        stage_color(order.target),
+    tiles.draw(
+        painter,
+        product(order.target),
+        Rect::new(SIDE_LEFT, 33, 16, 16),
     );
+    tiles.draw(painter, 12, Rect::new(SIDE_LEFT, 83, 12, 12));
+    tiles.draw(painter, 13, Rect::new(SIDE_LEFT, 104, 12, 12));
     painter.fill(Rect::new(SIDE_LEFT, 74, SIDE_WIDTH, 4), LINE, Fixed::ZERO);
     painter.fill(
         Rect::new(
@@ -389,10 +529,16 @@ fn paint_telemetry_page(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel)
     }
 }
 
-fn paint_factory_surface(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
-    paint_shell(painter);
+fn paint_factory_surface(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &FactoryModel,
+    scenery: &Backdrop,
+    tiles: &Tiles,
+    wheel: &Wheel,
+) {
+    paint_shell(painter, scenery, model.page() == FactoryPage::Orders);
     match model.page() {
-        FactoryPage::Line => paint_line_page(painter, model),
+        FactoryPage::Line => paint_line_page(painter, model, tiles, wheel),
         FactoryPage::Orders => paint_orders_page(painter, model),
         FactoryPage::Telemetry => paint_telemetry_page(painter, model),
     }
@@ -400,13 +546,16 @@ fn paint_factory_surface(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel
 
 #[crate::view(component = FactorySurface, name = "FactorySurface", priority = 60)]
 pub(super) fn surface_render(
-    model: model!(component.model, watch(visual_revision)),
+    scenery: res!(Backdrop),
+    tiles: res!(Tiles),
+    wheel: res!(Wheel),
+    model: model!(component.model, watch(board_revision)),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_factory_surface(&mut painter, model);
+    paint_factory_surface(&mut painter, model, &scenery, &tiles, &wheel);
 }
 
 fn paint_star(painter: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, color: Color) {

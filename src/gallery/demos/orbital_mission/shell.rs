@@ -6,6 +6,7 @@ use super::style::{
     body_style,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
+use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::orbit::{
     MISSION_COUNT, MISSIONS, ManeuverNode, OrbitError, OrbitEvent, OrbitEventKind, OrbitGoal,
@@ -614,7 +615,7 @@ fn has_actions(modal: OrbitModal) -> bool {
 
 /// The header tab colors: orange for the page on show.
 fn tab_color(page: OrbitPage, current: OrbitPage) -> Color {
-    if page == current { ORANGE } else { DEEP }
+    if page == current { BACKGROUND } else { DEEP }
 }
 
 fn tab_text_color(page: OrbitPage, current: OrbitPage) -> Color {
@@ -638,12 +639,14 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             frame: (164, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: DEEP,
+            normal_color: CLEAR,
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 0
-        ) on Tap { model.set_modal(OrbitModal::Missions); }
+            text_color: INK,
+            border_radius: 5
+        ) [
+            Keycap(4),
+        ] on Tap { model.set_modal(OrbitModal::Missions); }
     };
     ui! {
         Button (
@@ -658,7 +661,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: ${ tab_text_color(OrbitPage::Map, model.page()) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(OrbitPage::Map); }
     };
     ui! {
@@ -675,7 +678,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: ${ tab_text_color(OrbitPage::Plan, model.page()) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(OrbitPage::Plan); }
     };
     ui! {
@@ -691,7 +694,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: ${ tab_text_color(OrbitPage::Record, model.page()) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(OrbitPage::Record); }
     };
     ui! {
@@ -720,7 +723,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: ${ control_text_color(model.can_restart()) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.restart(); }
     };
     ui! {
@@ -736,7 +739,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_modal(OrbitModal::Brief); }
     }
 }
@@ -789,9 +792,9 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "FUEL", zh : "燃料"), Decimal1(model.fuel())) },
                 capacity: 24,
                 id: "orbit_fuel",
-                left: 386,
-                top: 35,
-                frame: (88, 14),
+                left: 391,
+                top: 91,
+                frame: (83, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label_start()
@@ -800,9 +803,9 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}%", tr!(en : "HEAT", zh : "热量"), model.heat().to_int()) },
                 capacity: 24,
                 id: "orbit_heat",
-                left: 386,
-                top: 56,
-                frame: (88, 14),
+                left: 391,
+                top: 165,
+                frame: (83, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label_start()
@@ -811,9 +814,9 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "RADIUS", zh : "距离"), Decimal1(model.radius())) },
                 capacity: 24,
                 id: "orbit_radius",
-                left: 386,
-                top: 78,
-                frame: (88, 14),
+                left: 355,
+                top: 202,
+                frame: (116, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
@@ -822,9 +825,9 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "SPEED", zh : "速度"), Decimal1(model.speed())) },
                 capacity: 24,
                 id: "orbit_speed",
-                left: 386,
-                top: 93,
-                frame: (88, 14),
+                left: 355,
+                top: 222,
+                frame: (116, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
@@ -847,8 +850,8 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 normal_color: SPACE,
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
-                text_color: ${ if model.preview() { ORANGE } else { LINE } },
-                border_radius: 0
+                text_color: ${ if model.preview() { CYAN } else { LINE } },
+                border_radius: 5
             ) on Tap { model.toggle_preview(); }
             Text (
                 text: ${ ContactText(model.contact_left()) },
@@ -874,7 +877,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.cycle_warp(); }
         }
     }
@@ -915,7 +918,7 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.cancel_at(index).ok(); }
         }
     }
@@ -936,7 +939,7 @@ fn delay_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.adjust_delay(delta); }
     }
 }
@@ -1178,12 +1181,14 @@ fn dv_step(
             frame: (width, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: INK,
+            normal_color: CLEAR,
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 0
-        ) on Tap { model.adjust_dv(delta); }
+            text_color: INK,
+            border_radius: 5
+        ) [
+            Keycap(4),
+        ] on Tap { model.adjust_dv(delta); }
     }
 }
 
@@ -1198,12 +1203,14 @@ fn angle_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
             frame: (30, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: INK,
+            normal_color: CLEAR,
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 0
-        ) on Tap { model.adjust_angle(delta); }
+            text_color: INK,
+            border_radius: 5
+        ) [
+            Keycap(4),
+        ] on Tap { model.adjust_angle(delta); }
     }
 }
 
@@ -1220,12 +1227,14 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             frame: (30, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(true, run_enabled(model.status(), model.has_next())) },
+            normal_color: CLEAR,
             pressed_color: INK,
             pressed_text_color: BACKGROUND,
             text_color: ${ if run_enabled(model.status(), model.has_next()) { SPACE } else { MUTED } },
-            border_radius: 0
-        ) on Tap { model.press_run(); }
+            border_radius: 5
+        ) [
+            Keycap(4),
+        ] on Tap { model.press_run(); }
     };
     ui! {
         View (
@@ -1270,12 +1279,14 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 frame: (26, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: INK,
+                normal_color: CLEAR,
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
-                text_color: BACKGROUND,
-                border_radius: 0
-            ) on Tap { model.flip_angle(); }
+                text_color: INK,
+                border_radius: 5
+            ) [
+                Keycap(4),
+            ] on Tap { model.flip_angle(); }
         }
     };
     ui! {
@@ -1298,9 +1309,11 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 normal_color: ${ control_color(true, model.burn_block().is_none()) },
                 pressed_color: INK,
                 pressed_text_color: BACKGROUND,
-                text_color: ${ if model.burn_block().is_none() { SPACE } else { MUTED } },
-                border_radius: 0
-            ) on Tap { model.press_burn(); }
+                text_color: ${ if model.burn_block().is_none() { BACKGROUND } else { INK } },
+                border_radius: 5
+            ) [
+                Keycap(5),
+            ] on Tap { model.press_burn(); }
             Button (
                 text: ${
                     if model.eligible() {
@@ -1320,7 +1333,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
                 text_color: ${ if model.eligible() { SPACE } else { MUTED } },
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.press_scan(); }
         }
     };
@@ -1345,7 +1358,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             pressed_color: INK,
             pressed_text_color: BACKGROUND,
             text_color: ${ if model.schedule_block().is_none() { SPACE } else { MUTED } },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.press_schedule(); }
     }
 }
@@ -1370,7 +1383,7 @@ fn mission_tile(model: model!(OrbitModel), mission: u8) -> Entity {
             pressed_color: ORANGE,
             pressed_text_color: SPACE,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.choose_mission(mission); }
     }
 }
@@ -1420,7 +1433,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 normal_color: CLEAR,
                 pressed_color: CLEAR,
                 text_color: CLEAR,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.set_modal(OrbitModal::None); }
             Text (
                 text: ${
@@ -1544,7 +1557,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.modal_secondary(); }
             Button (
                 text: ${ modal_right_label(model.modal(), model.status(), model.has_next()) },
@@ -1560,7 +1573,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 pressed_color: INK,
                 pressed_text_color: BACKGROUND,
                 text_color: SPACE,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.modal_primary(); }
             Button (
                 "×",
@@ -1574,7 +1587,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 pressed_color: ORANGE,
                 pressed_text_color: SPACE,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.set_modal(OrbitModal::None); }
         }
     }
@@ -1604,6 +1617,13 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/galaxy.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/orbit.mirx"), 40));
+    app.add_resource(super::render::Shuttle(Tiles::open(
+        include_bytes!("../assets/play/shuttle.mirx"),
+        28,
+    )));
+    app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     match crate::gallery::play::storage::gallery_storage("mirui_orbital_mission.bin") {
         Ok(storage) => {

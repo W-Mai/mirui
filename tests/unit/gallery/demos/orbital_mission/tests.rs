@@ -346,3 +346,51 @@ fn keys_drive_the_dial_the_flight_and_the_dialog() {
     press(PhysicalKey::Digit2, false);
     assert_eq!(model.page(), OrbitPage::Plan);
 }
+
+#[test]
+fn changing_aim_and_burning_keeps_the_flight_trail_clean() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    model.press_run();
+    for frame in 0..18 {
+        if frame == 3 {
+            model.adjust_angle(15);
+        }
+        if frame == 6 {
+            model.press_burn();
+        }
+        if frame == 10 {
+            model.toggle_preview();
+        }
+        app.advance_ms(64);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(
+            partial == app.backend.pixels(),
+            "stale pixels at frame {frame}"
+        );
+    }
+}
+
+#[test]
+fn shuttle_banks_clockwise_from_up_in_screen_coordinates() {
+    for (x, y, index) in [
+        (0, -1, 0),
+        (1, -1, 4),
+        (1, 0, 8),
+        (1, 1, 12),
+        (0, 1, 16),
+        (-1, 0, 24),
+        (-1, -1, 28),
+        (0, 0, 0),
+    ] {
+        assert_eq!(
+            super::render::heading(Fixed::from_int(x), Fixed::from_int(y)),
+            index
+        );
+    }
+}

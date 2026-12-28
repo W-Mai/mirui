@@ -1,21 +1,20 @@
 use crate::prelude::Color;
 use crate::ui::widgets::ParagraphStyle;
 
-pub(super) const INK: Color = Color::rgb(24, 34, 45);
-pub(super) const BACKGROUND: Color = Color::rgb(239, 239, 233);
-pub(super) const PANEL: Color = Color::rgb(250, 250, 244);
-pub(super) const SPACE: Color = Color::rgb(17, 28, 41);
+pub(super) const INK: Color = Color::rgb(31, 34, 73);
+pub(super) const BACKGROUND: Color = Color::rgb(255, 244, 218);
+pub(super) const PANEL: Color = Color::rgb(255, 249, 239);
+pub(super) const SPACE: Color = Color::rgb(22, 23, 62);
 /// Buttons and readouts on the dark header, footer and plan panel.
-pub(super) const DEEP: Color = Color::rgb(31, 50, 67);
-pub(super) const LINE: Color = Color::rgb(188, 199, 201);
-pub(super) const MUTED: Color = Color::rgb(110, 126, 139);
-pub(super) const ORANGE: Color = Color::rgb(244, 139, 54);
-pub(super) const CYAN: Color = Color::rgb(65, 210, 204);
-pub(super) const VIOLET: Color = Color::rgb(147, 112, 222);
-pub(super) const RED: Color = Color::rgb(232, 92, 72);
-pub(super) const PLANET: Color = Color::rgb(255, 221, 128);
+pub(super) const DEEP: Color = Color::rgb(49, 47, 94);
+pub(super) const LINE: Color = Color::rgb(206, 207, 239);
+pub(super) const MUTED: Color = Color::rgb(154, 152, 190);
+pub(super) const ORANGE: Color = Color::rgb(255, 144, 103);
+pub(super) const CYAN: Color = Color::rgb(113, 244, 246);
+pub(super) const VIOLET: Color = Color::rgb(231, 176, 255);
+pub(super) const RED: Color = Color::rgb(255, 85, 61);
 /// The planned path ahead of the craft.
-pub(super) const COAST: Color = Color::rgba(188, 199, 201, 150);
+pub(super) const COAST: Color = Color::rgba(250, 243, 231, 214);
 pub(super) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
 /// The header ends and the pages begin here.

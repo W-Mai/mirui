@@ -49,6 +49,21 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             96,
             96,
         ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/alps.mirx"),
+            480,
+            320,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/galaxy.mirx"),
+            360,
+            240,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/cirrus.mirx"),
+            384,
+            256,
+        ),
     ];
     const SHEETS: &[(&[u8], i32, u8)] = &[
         (
@@ -90,6 +105,36 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             include_bytes!("../../../../src/gallery/demos/assets/play/prisms.mirx"),
             48,
             12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/mills.mirx"),
+            40,
+            16,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/wheel.mirx"),
+            22,
+            80,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/orbit.mirx"),
+            40,
+            12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/shuttle.mirx"),
+            28,
+            32,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/havens.mirx"),
+            68,
+            12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/airmail.mirx"),
+            36,
+            8,
         ),
     ];
     let allocations = crate::test_support::tracked_allocations(|| {

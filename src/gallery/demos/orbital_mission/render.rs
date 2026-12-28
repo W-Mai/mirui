@@ -1,9 +1,10 @@
 use super::state::{OrbitModalSurface, OrbitSurface};
 use super::style::{
     ANGLE_BOX, BACKGROUND, COAST, CYAN, DEEP, DV_BOX, FOOTER_TOP, INK, LINE, ORANGE, PAGE_TOP,
-    PANEL, PLANET, RED, SPACE, VIOLET,
+    PANEL, RED, SPACE, VIOLET,
 };
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::orbit::{
     CRASH_RADIUS, MAX_NODES, MAX_TELEMETRY, OrbitCue, OrbitGoal, OrbitModal, OrbitModel, OrbitPage,
     START_RADIUS, TrackPoint,
@@ -23,12 +24,10 @@ const MAP: Rect = Rect {
 };
 /// Map pixels per unit of distance.
 const MAP_SCALE: Fixed = Fixed::from_ratio(9, 10);
-/// The readouts at the right edge of the map.
-const GAUGE_X: i32 = 386;
-const GAUGE_W: i32 = 88;
+pub(super) struct Shuttle(pub(super) Tiles);
 
 fn map_center() -> Point {
-    Point::new(226, 157)
+    Point::new(183, 157)
 }
 
 fn map_length(units: i64) -> Fixed {
@@ -75,12 +74,19 @@ fn goal_states(model: &OrbitModel) -> impl Iterator<Item = (OrbitGoal, GoalState
     })
 }
 
-fn paint_shell(painter: &mut PlayPainter<'_, '_>) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, 480, PAGE_TOP), INK, Fixed::ZERO);
+fn paint_shell(painter: &mut PlayPainter<'_, '_>, scenery: &Backdrop, map: bool) {
+    scenery.draw(painter, Rect::new(0, 0, 480, 320));
+    if !map {
+        painter.fill(MAP, BACKGROUND, Fixed::ZERO);
+    }
+    painter.fill(
+        Rect::new(0, 0, 480, PAGE_TOP),
+        faded(SPACE, 131),
+        Fixed::ZERO,
+    );
     painter.fill(
         Rect::new(0, FOOTER_TOP, 480, 320 - FOOTER_TOP),
-        INK,
+        faded(SPACE, 168),
         Fixed::ZERO,
     );
     for (left, width) in [DV_BOX, ANGLE_BOX] {
@@ -92,7 +98,7 @@ fn paint_shell(painter: &mut PlayPainter<'_, '_>) {
     }
 }
 
-fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalState) {
+fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalState, tiles: &Tiles) {
     let center = map_center();
     let full = Fixed::from_int(360);
     match goal {
@@ -143,24 +149,58 @@ fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalSta
                 color,
                 width,
             );
-            painter.disc(point, Fixed::from_int(2), color);
+            tiles.overlay(painter, 1, centered(point, 19, 17), alpha as u8);
         }
     }
 }
 
-/// A gauge bar under a readout at the right edge of the map.
-fn paint_gauge(painter: &mut PlayPainter<'_, '_>, top: i32, value: i32, full: i32, color: Color) {
-    painter.fill(Rect::new(GAUGE_X, top, GAUGE_W, 3), DEEP, Fixed::ZERO);
-    let width = GAUGE_W * value.clamp(0, full) / full.max(1);
-    painter.fill(Rect::new(GAUGE_X, top, width, 3), color, Fixed::ZERO);
+fn paint_gauge(p: &mut PlayPainter<'_, '_>, y: i32, value: i32, full: i32, color: Color) {
+    let at = Point::new(408, y);
+    let start = Fixed::from_int(187);
+    let sweep = Fixed::from_int(166);
+    let radius = Fixed::from_int(52);
+    p.arc(
+        at,
+        radius,
+        start,
+        start + sweep,
+        faded(LINE, 83),
+        Fixed::from_int(6),
+    );
+    let end = start + sweep * value.clamp(0, full) / full.max(1);
+    if end > start {
+        p.arc(at, radius, start, end, color, Fixed::from_int(6));
+    }
+    let hand = Point {
+        x: at.x + Fixed::cos_deg(end) * radius,
+        y: at.y + Fixed::sin_deg(end) * radius,
+    };
+    p.circle(hand, Fixed::from_int(3), BACKGROUND);
 }
 
-fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
-    painter.fill(MAP, SPACE, Fixed::ZERO);
+fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tiles) {
+    // Keep the far corners legible without hiding the orbital window.
+    painter.fill(
+        Rect::new(342, 39, 132, 205),
+        faded(SPACE, 109),
+        Fixed::from_int(12),
+    );
+    for (x, y, side) in [
+        (43, 102, 9),
+        (33, 219, 5),
+        (129, 60, 6),
+        (273, 243, 7),
+        (307, 138, 6),
+        (76, 176, 4),
+        (327, 62, 3),
+        (139, 260, 6),
+    ] {
+        tiles.draw(painter, 2, Rect::new(x, y, side, side));
+    }
     let center = map_center();
     for (radius, color) in [
-        (CRASH_RADIUS, faded(RED, 90)),
-        (START_RADIUS, Color::rgb(41, 60, 77)),
+        (CRASH_RADIUS, faded(ORANGE, 179)),
+        (START_RADIUS, faded(LINE, 93)),
     ] {
         painter.arc(
             center,
@@ -172,14 +212,29 @@ fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
         );
     }
     for (goal, state) in goal_states(model) {
-        paint_goal(painter, goal, state);
+        paint_goal(painter, goal, state, tiles);
     }
-    painter.circle(center, Fixed::from_int(20), Color::rgb(244, 173, 74));
-    painter.circle(center, Fixed::from_int(13), PLANET);
-    let fuel = model.fuel().to_fixed().to_int();
-    paint_gauge(painter, 50, fuel, model.mission().fuel.into(), CYAN);
-    let heat = model.heat().to_fixed().to_int();
-    paint_gauge(painter, 71, heat, 100, ORANGE);
+    // The bright limb stays inside the actual crash radius.
+    for radius in [31, 28, 25] {
+        painter.circle(center, Fixed::from_int(radius), faded(ORANGE, 25));
+    }
+    tiles.draw(painter, 0, centered(center, 47, 47));
+    paint_gauge(
+        painter,
+        111,
+        model.fuel().to_fixed().to_int(),
+        model.mission().fuel.into(),
+        Color::rgb(146, 235, 185),
+    );
+    paint_gauge(painter, 185, model.heat().to_fixed().to_int(), 100, ORANGE);
+    tiles.draw(painter, 8, Rect::new(373, 89, 15, 15));
+    tiles.draw(painter, 9, Rect::new(373, 163, 15, 15));
+    painter.line(
+        Point::new(354, 192),
+        Point::new(462, 192),
+        faded(BACKGROUND, 147),
+        Fixed::ONE,
+    );
 }
 
 /// Draws `points` as one line, starting from `from`, inside `clip`.
@@ -190,22 +245,31 @@ fn polyline(
     from: Option<Point>,
     points: impl Iterator<Item = TrackPoint>,
     color: Color,
+    dashed: bool,
 ) {
     let mut previous = from;
+    let mut dotted = false;
     for point in points.map(track_point) {
-        if let Some(from) = previous {
+        if let Some(from) = previous
+            && !(dashed && dotted)
+        {
             paint.draw_clipped(
                 &DrawCommand::Line {
                     p1: from,
                     p2: point,
                     transform,
                     color,
-                    width: Fixed::ONE,
+                    width: if dashed {
+                        Fixed::from_ratio(3, 2)
+                    } else {
+                        Fixed::ONE
+                    },
                     opa: 255,
                 },
                 clip,
             );
         }
+        dotted = !dotted;
         previous = Some(point);
     }
 }
@@ -218,16 +282,31 @@ fn paint_tracks(paint: &mut PaintCtx<'_>, transform: Transform, model: &OrbitMod
     };
     let craft = Some(track_point(TrackPoint::from_point(model.body().position)));
     let trail = (0..model.trail_len()).filter_map(|index| model.trail(index));
-    polyline(paint, transform, clip, None, trail, CYAN);
+    polyline(paint, transform, clip, None, trail, ORANGE, false);
     let coast = model.coast().iter().copied();
-    polyline(paint, transform, clip, craft, coast, COAST);
+    polyline(paint, transform, clip, craft, coast, COAST, false);
     if model.preview() {
         let aim = model.aim().iter().copied();
-        polyline(paint, transform, clip, craft, aim, ORANGE);
+        polyline(paint, transform, clip, craft, aim, CYAN, true);
     }
 }
 
-fn paint_craft(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
+/// The first slice-stack view faces up. The 32 camera headings advance
+/// clockwise in screen coordinates, including across the zero angle.
+pub(super) fn heading(dx: Fixed, dy: Fixed) -> u8 {
+    if dx == Fixed::ZERO && dy == Fixed::ZERO {
+        return 0;
+    }
+    let turns = Fixed::atan2(dx, -dy) * 16 / Fixed::PI;
+    ((turns + Fixed::from_ratio(65, 2)).to_int() % 32) as u8
+}
+
+fn paint_craft(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &OrbitModel,
+    sprite: &Shuttle,
+    tiles: &Tiles,
+) {
     for index in 0..MAX_NODES {
         if let Some(mark) = model.node_mark(index) {
             painter.arc(
@@ -242,21 +321,54 @@ fn paint_craft(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
     }
     let body = model.body();
     let craft = track_point(TrackPoint::from_point(body.position));
+    let speed = body.speed().max(crate::types::Fixed64::ONE);
+    let ux = (body.velocity.x / speed).to_fixed();
+    let uy = (body.velocity.y / speed).to_fixed();
     if !model.status().terminal() {
-        let speed = body.speed().max(crate::types::Fixed64::ONE);
-        let ux = (body.velocity.x / speed).to_fixed();
-        let uy = (body.velocity.y / speed).to_fixed();
         let angle = Fixed::from_int(i32::from(model.angle_degrees()));
         let (cosine, sine) = (Fixed::cos_deg(angle), Fixed::sin_deg(angle));
-        let length = Fixed::from_int(8) + Fixed::from_int(i32::from(model.dv_tenths())) / 4;
+        let dx = ux * cosine - uy * sine;
+        let dy = ux * sine + uy * cosine;
+        let length = Fixed::from_int(15) + Fixed::from_int(i32::from(model.dv_tenths())) / 4;
         let tip = Point {
-            x: craft.x + (ux * cosine - uy * sine) * length,
-            y: craft.y + (ux * sine + uy * cosine) * length,
+            x: craft.x + dx * length,
+            y: craft.y + dy * length,
         };
-        painter.line(craft, tip, ORANGE, Fixed::from_ratio(3, 2));
+        painter.line(craft, tip, CYAN, Fixed::from_ratio(3, 2));
+        for wing in [-3, 3] {
+            painter.line(
+                tip,
+                Point {
+                    x: tip.x - dx * 5 - dy * wing,
+                    y: tip.y - dy * 5 + dx * wing,
+                },
+                CYAN,
+                Fixed::from_ratio(3, 2),
+            );
+        }
+        if let Some((OrbitCue::Burn, _, played)) = model.cue_flash() {
+            let reach = Fixed::from_int(16) + (Fixed::ONE - played) * 11;
+            let tail = Point {
+                x: craft.x - ux * reach,
+                y: craft.y - uy * reach,
+            };
+            painter.line(craft, tail, ORANGE, Fixed::from_int(3));
+            tiles.overlay(
+                painter,
+                2,
+                centered(tail, 18, 18),
+                ((Fixed::ONE - played) * 255).to_int() as u8,
+            );
+        }
     }
-    painter.circle(craft, Fixed::from_int(5), CYAN);
-    painter.circle(craft, Fixed::from_int(2), PANEL);
+    let shadow = Point {
+        x: craft.x + Fixed::from_int(2),
+        y: craft.y + Fixed::from_int(2),
+    };
+    painter.circle(shadow, Fixed::from_int(10), faded(SPACE, 116));
+    sprite
+        .0
+        .draw(painter, heading(ux, uy), centered(craft, 28, 28));
 }
 
 /// A ring that grows from `from` by `grow` pixels as a flash plays and fades.
@@ -460,23 +572,26 @@ fn paint_record(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
 
 #[crate::view(component = OrbitSurface, name = "OrbitSurface", priority = 60)]
 pub(super) fn surface_render(
+    sky: res!(Backdrop),
+    tiles: res!(Tiles),
+    shuttle: res!(Shuttle),
     model: model!(component.model, watch(visual_revision)),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_shell(&mut painter);
+    paint_shell(&mut painter, &sky, model.page() == OrbitPage::Map);
     match model.page() {
-        OrbitPage::Map => paint_map(&mut painter, model),
+        OrbitPage::Map => paint_map(&mut painter, model, &tiles),
         OrbitPage::Plan => paint_plan(&mut painter, model),
         OrbitPage::Record => paint_record(&mut painter, model),
     }
     if model.page() == OrbitPage::Map {
         paint_tracks(paint, transform, model);
         let mut painter = PlayPainter::new(paint, transform);
-        paint_craft(&mut painter, model);
         paint_cue(&mut painter, model);
+        paint_craft(&mut painter, model, &shuttle, &tiles);
     }
 }
 

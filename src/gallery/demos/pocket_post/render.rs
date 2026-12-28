@@ -1,28 +1,101 @@
 use super::state::{PostModalSurface, PostSurface};
 use super::style::{
-    ACCENT, BACKGROUND, BOARD, HEADER, MISS, PANEL, STAR_SLOT, STATION_COLORS, TEXT, TRACK,
-    TRACK_INACTIVE,
+    ACCENT, BACKGROUND, HEADER, MISS, PANEL, STAR_SLOT, STATION_COLORS, TRACK, TRACK_INACTIVE,
 };
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::post::{
-    A_BEND_X, C_BEND_X, INLET_X, MAIN_Y, PostModal, PostModel, PostParcel, STATION_X, STATION_Y,
-    SWITCH_X,
+    A_BEND_X, C_BEND_X, INLET_X, MAIN_Y, MAX_PARCELS, PostModal, PostModel, PostParcel, STATION_X,
+    STATION_Y, SWITCH_X,
 };
-use crate::prelude::{Color, Fixed, Point, Rect};
+use crate::prelude::*;
 use crate::render::path::Path;
 use crate::types::Transform;
+use crate::ui::ComputedRect;
 
-/// The board under the rails, below the header and its controls.
-const BOARD_RECT: (i32, i32, i32, i32) = (6, 36, 468, 278);
-/// A station's box: its left edge, width and half height around its row.
+struct RailPose {
+    parcels: [Option<Point>; MAX_PARCELS],
+    levers: [Fixed; 2],
+    stations: [(bool, Option<(Fixed, bool)>); 3],
+}
+impl RailPose {
+    fn sample(model: &PostModel) -> Self {
+        Self {
+            parcels: core::array::from_fn(|i| model.active(i).map(PostParcel::position)),
+            levers: core::array::from_fn(|i| model.motion().lever(i)),
+            stations: core::array::from_fn(|i| (model.station_flashing(i), model.motion().ring(i))),
+        }
+    }
+}
+
+#[component]
+#[derive(Default)]
+pub(super) struct RailDamage {
+    revision: Option<u64>,
+    previous: Option<RailPose>,
+}
+
+#[system(order=PreRender)]
+pub(super) fn rail_damage(
+    boards: query!(Entity, PostSurface, ComputedRect, mut RailDamage),
+    commands: commands!(),
+) {
+    for (node, surface, area, mut seen) in boards {
+        let revision = surface.model.visual_revision();
+        if seen.revision.replace(revision) == Some(revision) {
+            continue;
+        }
+        let now = crate::core::model::ModelHandle::read(&surface.model, RailPose::sample);
+        if let Some(before) = &seen.previous {
+            let fit = fit_logical_canvas(
+                Rect::new(0, 0, area.0.w, area.0.h),
+                Transform::IDENTITY,
+                480,
+                320,
+            );
+            let mut mark =
+                |bounds: Rect| commands.invalidate_local_rect(node, fit.apply_rect_bbox(bounds));
+            for (i, x) in SWITCH_X.into_iter().enumerate() {
+                if before.levers[i] != now.levers[i] {
+                    mark(Rect::new(x - 14, MAIN_Y - 14, 28, 28));
+                }
+            }
+            for (i, y) in STATION_Y.into_iter().enumerate() {
+                if before.stations[i] != now.stations[i] {
+                    mark(Rect::new(STATION_LEFT - 18, y - 43, 126, 92));
+                }
+            }
+            if before.parcels[0] != now.parcels[0] {
+                mark(Rect::new(28, 39, 54, 63));
+            }
+            for (a, b) in before.parcels.into_iter().zip(now.parcels) {
+                // Joining or leaving the queue already publishes a board revision.
+                if let (Some(a), Some(b)) = (a, b)
+                    && a != b
+                {
+                    let cart = |at: Point| {
+                        Rect::new(
+                            at.x - Fixed::from_int(29),
+                            at.y - Fixed::from_int(30),
+                            50,
+                            42,
+                        )
+                    };
+                    mark(cart(a).union(&cart(b)));
+                }
+            }
+        }
+        seen.previous = Some(now);
+    }
+}
+
+pub(super) struct Carriage(pub(super) Tiles);
 pub(super) const STATION_LEFT: i32 = 362;
-const STATION_WIDTH: i32 = 96;
-const STATION_HALF: i32 = 22;
 /// The queue slots along the foot of the board.
 const QUEUE_LEFT: i32 = 50;
 const QUEUE_PITCH: i32 = 24;
-pub(super) const QUEUE_TOP: i32 = 287;
+pub(super) const QUEUE_TOP: i32 = 292;
 
 /// The left edge of queue slot `index`.
 pub(super) const fn queue_slot_left(index: usize) -> i32 {
@@ -35,22 +108,41 @@ static STAR: Path = crate::path!(
 );
 
 fn paint_track(painter: &mut PlayPainter<'_, '_>, from: Point, to: Point, active: bool) {
-    painter.line(from, to, Color::rgb(12, 22, 26), Fixed::from_int(12));
+    let below = |at: Point| Point {
+        x: at.x,
+        y: at.y + Fixed::from_int(2),
+    };
     painter.line(
-        from,
-        to,
-        if active { TRACK } else { TRACK_INACTIVE },
-        Fixed::from_int(8),
+        below(from),
+        below(to),
+        Color::rgba(14, 52, 106, 92),
+        Fixed::from_int(10),
     );
     painter.line(
         from,
         to,
         if active {
-            Color::rgb(192, 204, 192)
+            Color::rgb(174, 114, 55)
         } else {
-            Color::rgb(86, 105, 101)
+            Color::rgb(98, 135, 164)
         },
-        Fixed::ONE,
+        Fixed::from_int(9),
+    );
+    painter.line(
+        from,
+        to,
+        if active { TRACK } else { TRACK_INACTIVE },
+        Fixed::from_int(7),
+    );
+    painter.line(
+        from,
+        to,
+        if active {
+            Color::rgb(77, 155, 207)
+        } else {
+            Color::rgb(120, 160, 183)
+        },
+        Fixed::from_ratio(3, 2),
     );
 }
 
@@ -123,57 +215,54 @@ fn paint_letter(painter: &mut PlayPainter<'_, '_>, target: u8, center: Point) {
     }
 }
 
-fn paint_parcel(painter: &mut PlayPainter<'_, '_>, parcel: PostParcel) {
-    let center = parcel.position();
-    let color = STATION_COLORS[usize::from(parcel.target())];
-    let frame = Rect {
-        x: center.x - Fixed::from_int(9),
-        y: center.y - Fixed::from_int(9),
-        w: Fixed::from_int(18),
-        h: Fixed::from_int(18),
-    };
-    painter.fill(frame, Color::rgb(23, 35, 38), Fixed::from_int(4));
-    painter.border(frame, color, Fixed::from_ratio(3, 2), Fixed::from_int(4));
-    paint_destination_shape(painter, parcel.target(), center, 3);
-    paint_letter(
-        painter,
-        parcel.target(),
-        Point::new(center.x, center.y - Fixed::from_int(15)),
-    );
+/// Ease into and out of the grade. The seal stays upright as the
+/// carriage changes pitch, so the destination remains legible.
+pub(super) fn pitch(y: Fixed) -> u8 {
+    let middle = Fixed::from_int(MAIN_Y);
+    let up = y < middle;
+    let outer = Fixed::from_int(if up { STATION_Y[0] } else { STATION_Y[2] });
+    let ramp = (y - middle).abs().min((outer - y).abs()).to_int();
+    if up {
+        3 - (ramp / 4).min(3) as u8
+    } else {
+        3 + (ramp / 4).min(4) as u8
+    }
 }
 
-/// The IN chute, painted over the parcels that have not left it yet.
-fn paint_inlet(painter: &mut PlayPainter<'_, '_>) {
-    let arrow_y = MAIN_Y + 4;
-    painter.fill(
-        Rect::new(17, MAIN_Y - 22, 32, 43),
-        Color::rgb(52, 68, 73),
-        Fixed::from_int(6),
+fn carriage(p: &mut PlayPainter<'_, '_>, cars: &Carriage, at: Point, target: u8) {
+    let x = at.x.round().to_int();
+    let y = at.y.round().to_int();
+    let slot = pitch(at.y);
+    let lift = i32::from(slot) - 3;
+    let tint = STATION_COLORS[usize::from(target)];
+    for (dy, len) in [(0, 26), (4, 20)] {
+        let tail = Point::new(x - len, y - 6 + dy - 2 * lift);
+        p.line(
+            tail,
+            Point::new(x - 8, y - 6 + dy - lift),
+            Color { a: 178, ..tint },
+            Fixed::from_int(2),
+        );
+    }
+    cars.0.draw(p, slot, Rect::new(x - 18, y - 27, 36, 36));
+    paint_destination_shape(p, target, Point::new(x, y - 10), 3);
+    p.circle(Point::new(x + 9, y - 20), Fixed::from_int(6), PANEL);
+    paint_letter(p, target, Point::new(x + 9, y - 20));
+}
+
+fn paint_parcel(p: &mut PlayPainter<'_, '_>, cars: &Carriage, parcel: PostParcel) {
+    carriage(p, cars, parcel.position(), parcel.target());
+}
+
+fn plaque(p: &mut PlayPainter<'_, '_>, area: Rect, fill: Color) {
+    let r = Fixed::from_int(6);
+    p.fill(
+        Rect::new(area.x, area.y + Fixed::from_int(2), area.w, area.h),
+        Color::rgba(17, 44, 85, 93),
+        r,
     );
-    painter.border(
-        Rect::new(17, MAIN_Y - 22, 32, 43),
-        Color::rgb(108, 129, 128),
-        Fixed::ONE,
-        Fixed::from_int(6),
-    );
-    painter.line(
-        Point::new(26, arrow_y),
-        Point::new(39, arrow_y),
-        TEXT,
-        Fixed::from_ratio(3, 2),
-    );
-    painter.line(
-        Point::new(35, arrow_y - 4),
-        Point::new(39, arrow_y),
-        TEXT,
-        Fixed::from_ratio(3, 2),
-    );
-    painter.line(
-        Point::new(39, arrow_y),
-        Point::new(35, arrow_y + 4),
-        TEXT,
-        Fixed::from_ratio(3, 2),
-    );
+    p.fill(area, fill, r);
+    p.border(area, Color::rgb(207, 172, 128), Fixed::ONE, r);
 }
 
 /// A circle outline of `radius` around `center`.
@@ -188,27 +277,38 @@ fn ring(center: Point, radius: Fixed) -> Rect {
 
 /// A station box with its shape, and the ring of the last parcel it took:
 /// in its own colour when right, in red with a cross when wrong.
-fn paint_station(painter: &mut PlayPainter<'_, '_>, model: &PostModel, station: usize) {
+fn paint_station(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &PostModel,
+    station: usize,
+    tiles: &Tiles,
+) {
     let y = STATION_Y[station];
     let color = STATION_COLORS[station];
-    let frame = Rect::new(
-        STATION_LEFT,
-        y - STATION_HALF,
-        STATION_WIDTH,
-        STATION_HALF * 2,
-    );
-    painter.fill(
-        frame,
-        if model.station_flashing(station) {
-            Color::rgb(60, 82, 80)
+    let marker = Point::new(STATION_LEFT + 10, y + 13);
+    let area = Rect::new(STATION_LEFT, y + 4, 105, 18);
+    let bounce = model.motion().ring(station).map_or(0, |(played, ok)| {
+        if ok {
+            (Fixed::sin_deg(played * 180) * 5).to_int()
         } else {
-            PANEL
-        },
-        Fixed::from_int(6),
+            0
+        }
+    });
+    tiles.draw(
+        painter,
+        (1 + station) as u8,
+        Rect::new(371, y - 36 - bounce, 88, 81),
     );
-    painter.border(frame, color, Fixed::ONE, Fixed::from_int(6));
-    let marker = Point::new(STATION_LEFT + 15, y);
-    paint_destination_shape(painter, station as u8, marker, 6);
+    plaque(
+        painter,
+        area,
+        if model.station_flashing(station) {
+            Color::rgb(255, 251, 183)
+        } else {
+            BACKGROUND
+        },
+    );
+    paint_destination_shape(painter, station as u8, marker, 5);
     let Some((progress, correct)) = model.motion().ring(station) else {
         return;
     };
@@ -239,68 +339,47 @@ fn paint_station(painter: &mut PlayPainter<'_, '_>, model: &PostModel, station: 
 }
 
 /// A switch disc with its lever pointing `angle` degrees off the main rail.
-fn paint_switch(painter: &mut PlayPainter<'_, '_>, x: i32, angle: Fixed) {
-    let center = Point::new(x, MAIN_Y);
-    painter.circle(center, Fixed::from_int(18), Color::rgb(38, 56, 61));
-    painter.border(
-        Rect::new(x - 18, MAIN_Y - 18, 36, 36),
-        ACCENT,
-        Fixed::ONE,
+fn paint_switch(painter: &mut PlayPainter<'_, '_>, x: i32, angle: Fixed, tiles: &Tiles) {
+    let at = Point::new(x, MAIN_Y);
+    painter.circle(
+        Point::new(x, MAIN_Y + 3),
         Fixed::from_int(18),
+        Color::rgba(15, 65, 135, 95),
     );
-    painter.circle(center, Fixed::from_int(12), Color::rgb(52, 73, 81));
-    let pivot = Point::new(x - 1, MAIN_Y);
-    let reach = Transform::rotate_deg(angle).apply_point(Point::new(10, 0));
-    painter.line(Point::new(x - 8, MAIN_Y), pivot, TEXT, Fixed::from_int(2));
-    painter.line(
-        pivot,
-        Point {
-            x: pivot.x + reach.x,
-            y: pivot.y + reach.y,
-        },
-        TEXT,
-        Fixed::from_int(2),
+    tiles.draw(painter, 8, centered(at, 38, 38));
+    let turn = Transform::translate(at.x, at.y).compose(&Transform::rotate_deg(angle));
+    let mut lever = painter.transformed(turn);
+    lever.line(
+        Point::new(-8, 0),
+        Point::new(8, 0),
+        BACKGROUND,
+        Fixed::from_int(3),
     );
+    for dy in [-7, 7] {
+        lever.line(
+            Point::new(8, 0),
+            Point::new(1, dy),
+            BACKGROUND,
+            Fixed::from_int(3),
+        );
+    }
 }
 
-fn paint_post_surface(painter: &mut PlayPainter<'_, '_>, model: &PostModel) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, 480, 32), HEADER, Fixed::ZERO);
-    painter.line(
-        Point::new(12, 32),
-        Point::new(468, 32),
-        Color::rgb(48, 65, 66),
-        Fixed::ONE,
-    );
-    for (from, to) in [
-        (Point::new(20, 10), Point::new(26, 16)),
-        (Point::new(26, 16), Point::new(20, 22)),
-        (Point::new(20, 22), Point::new(14, 16)),
-        (Point::new(14, 16), Point::new(20, 10)),
-    ] {
-        painter.line(from, to, ACCENT, Fixed::from_int(3));
-    }
-    let (left, top, width, height) = BOARD_RECT;
-    painter.fill(
-        Rect::new(left, top, width, height),
-        BOARD,
-        Fixed::from_int(9),
-    );
-    painter.border(
-        Rect::new(left, top, width, height),
-        Color::rgb(53, 73, 76),
-        Fixed::ONE,
-        Fixed::from_int(9),
-    );
-    for x in (20..466).step_by(22) {
-        for y in (50..306).step_by(22) {
-            painter.circle(
-                Point::new(x, y),
-                Fixed::from_ratio(2, 3),
-                Color::rgb(51, 68, 74),
-            );
-        }
-    }
+fn paint_post_surface(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &PostModel,
+    sky: &Backdrop,
+    tiles: &Tiles,
+    cars: &Carriage,
+) {
+    sky.draw(painter, Rect::new(0, 0, 480, 320));
+    plaque(painter, Rect::new(4, 3, 285, 26), HEADER);
+    tiles.draw(painter, 7, Rect::new(187, 4, 23, 23));
+    plaque(painter, Rect::new(5, 286, 468, 29), HEADER);
+    let mail_y = model.active(0).map_or(0, |parcel| {
+        (Fixed::sin_deg(parcel.position().x * 3) * 4).to_int()
+    });
+    tiles.draw(painter, 7, Rect::new(28, 45 + mail_y, 53, 51));
     let [a_y, _, c_y] = STATION_Y;
     let to_a = model.switch(0) == 0;
     let to_c = model.switch(1) == 1;
@@ -347,47 +426,57 @@ fn paint_post_surface(painter: &mut PlayPainter<'_, '_>, model: &PostModel) {
         to_c,
     );
     for station in 0..3 {
-        paint_station(painter, model, station);
+        paint_station(painter, model, station, tiles);
     }
     for (switch, x) in SWITCH_X.into_iter().enumerate() {
-        paint_switch(painter, x, model.motion().lever(switch));
+        paint_switch(painter, x, model.motion().lever(switch), tiles);
+        let left = if switch == 0 { x - 12 } else { x - 26 };
+        plaque(painter, Rect::new(left, MAIN_Y + 20, 24, 14), HEADER);
     }
     for index in 0..usize::from(model.active_len()) {
         if let Some(parcel) = model.active(index) {
-            paint_parcel(painter, parcel);
+            paint_parcel(painter, cars, parcel);
         }
     }
-    paint_inlet(painter);
+    tiles.draw(painter, 0, Rect::new(0, MAIN_Y - 45, 65, 80));
+    plaque(painter, Rect::new(18, MAIN_Y + 18, 30, 16), HEADER);
     if !model.started()
         && let Some(target) = model.queued(0)
     {
-        painter.fill(
-            Rect::new(62, MAIN_Y - 11, 22, 22),
-            Color::rgb(34, 55, 55),
-            Fixed::from_int(4),
-        );
-        paint_destination_shape(painter, target, Point::new(73, MAIN_Y), 5);
+        carriage(painter, cars, Point::new(100, MAIN_Y), target);
     }
     for index in 0..5 {
-        if model.queued(index).is_some() {
-            painter.fill(
-                Rect::new(queue_slot_left(index), QUEUE_TOP, 19, 18),
-                Color::rgb(39, 58, 60),
-                Fixed::from_int(4),
-            );
+        if let Some(target) = model.queued(index) {
+            let x = queue_slot_left(index);
+            let color = STATION_COLORS[usize::from(target)];
+            let envelope = Rect::new(x, QUEUE_TOP + 1, 20, 16);
+            painter.fill(envelope, Color { a: 34, ..color }, Fixed::from_int(2));
+            painter.border(envelope, color, Fixed::ONE, Fixed::from_int(2));
+            for side in [0, 19] {
+                painter.line(
+                    Point::new(x + side, QUEUE_TOP + 2),
+                    Point::new(x + 10, QUEUE_TOP + 11),
+                    color,
+                    Fixed::ONE,
+                );
+            }
+            painter.circle(Point::new(x + 9, QUEUE_TOP + 9), Fixed::from_int(5), HEADER);
         }
     }
 }
 
 #[crate::view(component = PostSurface, name = "PostSurface", priority = 60)]
 pub(super) fn surface_render(
-    model: model!(component.model, watch(visual_revision)),
+    sky: res!(Backdrop),
+    tiles: res!(Tiles),
+    cars: res!(Carriage),
+    model: model!(component.model, watch(board_revision)),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_post_surface(&mut painter, model);
+    paint_post_surface(&mut painter, model, &sky, &tiles, &cars);
 }
 
 /// The panel a dialog sits on: the shift list needs the most room.
@@ -425,7 +514,7 @@ pub(super) fn modal_render(
     let mut painter = PlayPainter::new(paint, transform);
     painter.fill(
         Rect::new(0, 0, 480, 320),
-        Color::rgba(7, 13, 15, 226),
+        Color::rgba(15, 49, 108, 145),
         Fixed::ZERO,
     );
     let frame = modal_frame(model.modal());
@@ -435,7 +524,7 @@ pub(super) fn modal_render(
         painter.line(
             Point::new(239, 113),
             Point::new(239, 200),
-            Color::rgb(54, 72, 74),
+            Color::rgb(178, 198, 222),
             Fixed::ONE,
         );
         let center = Point::new(420, 136);

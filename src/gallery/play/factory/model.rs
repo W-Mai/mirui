@@ -119,7 +119,7 @@ fn resting_star() -> Motion {
 
 #[crate::model(
     change = ChangeSet,
-    watch(visual = ChangeSet::VISUAL),
+    watch(visual = ChangeSet::VISUAL, board = ChangeSet::MODEL),
     persistence(key = "module_factory/progress")
 )]
 pub(crate) struct FactoryModel {

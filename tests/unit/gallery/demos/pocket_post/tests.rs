@@ -300,7 +300,7 @@ fn every_word_follows_the_page_language() {
     let model = model_handle(&world);
     world.resource::<I18n>().unwrap().set_locale(Locale::ZhCn);
     flush(&mut world);
-    assert_text(&world, "post_title", "口袋邮局");
+    assert_text(&world, "post_title", "轨道邮局");
     assert_text(&world, "post_shift", "01 晨班");
     assert_text(&world, "post_sorted", "送对 0/6");
     assert_text(&world, "post_status", "按 ▶ 开始 · 点 S1 S2 拨道岔");
@@ -317,4 +317,44 @@ fn every_word_follows_the_page_language() {
     flush(&mut world);
     assert_text(&world, "post_modal_title", "Dawn done");
     assert_text(&world, "post_title", "POCKET POST");
+}
+
+#[test]
+fn trains_and_arrival_rings_clear_their_previous_positions() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    model.toggle_running();
+    for frame in 0..62 {
+        if frame == 5 {
+            model.toggle_switch(1);
+        }
+        if frame == 20 {
+            model.toggle_switch(0);
+        }
+        if frame == 28 {
+            model.cycle_speed();
+        }
+        app.advance_ms(140);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(
+            partial == app.backend.pixels(),
+            "stale pixels at frame {frame}"
+        );
+    }
+    assert!(model.arrivals().iter().any(|count| *count > 0));
+}
+
+#[test]
+fn carts_level_out_at_both_stations_and_main_line() {
+    use crate::gallery::play::post::{MAIN_Y, STATION_Y};
+    for y in STATION_Y {
+        assert_eq!(super::render::pitch(Fixed::from_int(y)), 3);
+    }
+    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y - 24)), 0);
+    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y + 24)), 7);
 }

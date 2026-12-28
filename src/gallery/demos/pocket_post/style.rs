@@ -1,22 +1,22 @@
 use crate::prelude::Color;
 
-pub(super) const BACKGROUND: Color = Color::rgb(27, 40, 45);
-pub(super) const HEADER: Color = Color::rgb(30, 43, 48);
-pub(super) const BOARD: Color = Color::rgb(20, 34, 39);
-pub(super) const PANEL: Color = Color::rgb(37, 55, 59);
-pub(super) const CONTROL: Color = Color::rgb(43, 61, 55);
-pub(super) const CONTROL_DISABLED: Color = Color::rgb(34, 48, 44);
-pub(super) const ACCENT: Color = Color::rgb(170, 208, 231);
-pub(super) const TEXT: Color = Color::rgb(224, 233, 218);
-pub(super) const MUTED: Color = Color::rgb(151, 168, 157);
-pub(super) const TRACK: Color = Color::rgb(112, 134, 127);
-pub(super) const TRACK_INACTIVE: Color = Color::rgb(53, 72, 75);
+pub(super) const BACKGROUND: Color = Color::rgb(255, 249, 235);
+pub(super) const HEADER: Color = Color::rgb(255, 251, 239);
+pub(super) const BOARD: Color = Color::rgb(248, 245, 238);
+pub(super) const PANEL: Color = Color::rgb(251, 245, 221);
+pub(super) const CONTROL: Color = Color::rgb(232, 240, 250);
+pub(super) const CONTROL_DISABLED: Color = Color::rgb(201, 212, 232);
+pub(super) const ACCENT: Color = Color::rgb(31, 87, 171);
+pub(super) const TEXT: Color = Color::rgb(15, 51, 108);
+pub(super) const MUTED: Color = Color::rgb(53, 82, 122);
+pub(super) const TRACK: Color = Color::rgb(255, 248, 219);
+pub(super) const TRACK_INACTIVE: Color = Color::rgb(210, 220, 227);
 pub(super) const STATION_COLORS: [Color; 3] = [
-    Color::rgb(181, 221, 176),
-    Color::rgb(202, 180, 237),
-    Color::rgb(237, 186, 145),
+    Color::rgb(15, 155, 127),
+    Color::rgb(129, 70, 195),
+    Color::rgb(223, 86, 27),
 ];
 /// A parcel taken by the wrong station.
-pub(super) const MISS: Color = Color::rgb(236, 132, 120);
+pub(super) const MISS: Color = Color::rgb(189, 40, 32);
 /// The summary star before a clean shift fills it.
-pub(super) const STAR_SLOT: Color = Color::rgb(58, 76, 80);
+pub(super) const STAR_SLOT: Color = Color::rgb(183, 202, 224);

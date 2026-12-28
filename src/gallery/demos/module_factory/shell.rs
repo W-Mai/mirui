@@ -1,7 +1,7 @@
 use super::input::{factory_tick_system, keyboard, surface_tap};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::{modal_render, surface_render, tile_left, tile_top};
+use super::render::{LineDamage, line_damage, modal_render, surface_render, tile_left, tile_top};
 use super::state::{FactoryModalSurface, FactorySurface};
 use super::style::{
     ACCENT, BACKGROUND, CELL, DIM, GRID_LEFT, HEADER_BUTTON, INK, LINE, MUTED, PRIMARY_TOP,
@@ -12,10 +12,12 @@ use super::text::{
     OrderGoal, OrderMeta, OrderNumber, OrderSpecs, OrderTitle, ResultLine, ResultTitle, RunLabel,
     SPEC_NAMES, StarRow, StatusText, TITLE, ToolLabel, modal_button_label, modal_subtitle,
 };
+use crate::core::i18n::{Locale, locale};
+use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
 use crate::gallery::play::factory::{
     FactoryModal, FactoryModel, FactoryPage, FactoryTool, GRID_WIDTH, ModuleKind,
 };
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
@@ -37,7 +39,7 @@ fn control_text_color(enabled: bool) -> Color {
     if enabled { BACKGROUND } else { MUTED }
 }
 
-/// A button on the dark header lights up while it is on.
+/// A header button lights up while it is on.
 fn header_color(active: bool) -> Color {
     if active { ACCENT } else { HEADER_BUTTON }
 }
@@ -85,11 +87,12 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
     ui! {
         Text (
             TITLE,
+            font: TITLE_FACE,
             left: 8,
             top: 4,
             frame: (88, 18),
-            font_size: 14,
-            text_color: BACKGROUND,
+            font_size: if locale() == Locale::ZhCn { 14 } else { 10 },
+            text_color: INK,
             paragraph: ParagraphStyle::label_start()
         )
     };
@@ -102,11 +105,11 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.page() == FactoryPage::Line, true) },
+            normal_color: ${ if model.page() == FactoryPage::Line { INK } else { super::style::PANEL } },
             pressed_color: ACCENT,
             pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 0
+            text_color: ${ if model.page() == FactoryPage::Line { BACKGROUND } else { INK } },
+            border_radius: 5
         ) on Tap { model.set_page(FactoryPage::Line); }
     };
     ui! {
@@ -118,11 +121,11 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.page() == FactoryPage::Orders, true) },
+            normal_color: ${ if model.page() == FactoryPage::Orders { INK } else { super::style::PANEL } },
             pressed_color: ACCENT,
             pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 0
+            text_color: ${ if model.page() == FactoryPage::Orders { BACKGROUND } else { INK } },
+            border_radius: 5
         ) on Tap { model.set_page(FactoryPage::Orders); }
     };
     ui! {
@@ -134,11 +137,11 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.page() == FactoryPage::Telemetry, true) },
+            normal_color: ${ if model.page() == FactoryPage::Telemetry { INK } else { super::style::PANEL } },
             pressed_color: ACCENT,
             pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 0
+            text_color: ${ if model.page() == FactoryPage::Telemetry { BACKGROUND } else { INK } },
+            border_radius: 5
         ) on Tap { model.set_page(FactoryPage::Telemetry); }
     };
     ui! {
@@ -181,7 +184,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             pressed_color: ACCENT,
             pressed_text_color: INK,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.toggle_speed(); }
     };
     ui! {
@@ -197,7 +200,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             pressed_color: ACCENT,
             pressed_text_color: INK,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.open_modal(FactoryModal::Help); }
     }
 }
@@ -209,10 +212,10 @@ fn compose_column_name(index: usize) -> Entity {
         Text (
             COLUMN_NAMES[index],
             left: GRID_LEFT + index as i32 * CELL,
-            top: 32,
+            top: 51,
             frame: (CELL - 1, 12),
             font_size: 8,
-            text_color: MUTED,
+            text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
     }
@@ -241,9 +244,9 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ model.mission().target.label() },
                 capacity: 16,
                 id: "factory_target",
-                left: SIDE_LEFT + 12,
-                top: 34,
-                frame: (SIDE_WIDTH - 12, 12),
+                left: SIDE_LEFT + 20,
+                top: 35,
+                frame: (SIDE_WIDTH - 20, 12),
                 font_size: 8,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -260,10 +263,10 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
-                tr!(en : "CREDITS", zh : "信用"),
-                left: SIDE_LEFT,
+                tr!(en : "COST", zh : "信用"),
+                left: SIDE_LEFT + 13,
                 top: 84,
-                frame: (48, 12),
+                frame: (35, 12),
                 font_size: 8,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -281,9 +284,9 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
             )
             Text (
                 tr!(en : "POWER", zh : "功率"),
-                left: SIDE_LEFT,
+                left: SIDE_LEFT + 13,
                 top: 105,
-                frame: (48, 12),
+                frame: (35, 12),
                 font_size: 8,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -351,13 +354,15 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: TOOL_TOP,
                 frame: (SIDE_WIDTH, 28),
                 size: ButtonSize::Compact,
-                font_size: 9,
+                font_size: 10,
                 normal_color: ${ control_color(model.tool() != FactoryTool::Select, true) },
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
-            ) on Tap { model.open_modal(FactoryModal::Tools); }
+                border_radius: 5
+            ) [
+                Keycap(15),
+            ] on Tap { model.open_modal(FactoryModal::Tools); }
             Button (
                 "↻",
                 id: "factory_rotate",
@@ -369,7 +374,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 normal_color: ${ control_color(false, model.can_rotate()) },
                 pressed_color: ACCENT,
                 text_color: ${ control_text_color(model.can_rotate()) },
-                border_radius: 0
+                border_radius: 5
             ) on Tap { let _ = model.rotate_active(); }
             Button (
                 "↺",
@@ -382,7 +387,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 normal_color: ${ control_color(false, model.history_len() > 0) },
                 pressed_color: ACCENT,
                 text_color: ${ control_text_color(model.history_len() > 0) },
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.undo(); }
             Button (
                 tr!(en : "Step", zh : "单步"),
@@ -395,7 +400,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 normal_color: ${ control_color(false, model.power() <= model.mission().power) },
                 pressed_color: ACCENT,
                 text_color: ${ control_text_color(model.power() <= model.mission().power) },
-                border_radius: 0
+                border_radius: 5
             ) on Tap { let _ = model.step_once(); }
             Button (
                 text: ${
@@ -414,8 +419,10 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 normal_color: ${ control_color(true, model.power() <= model.mission().power) },
                 pressed_color: INK,
                 text_color: ${ control_text_color(model.power() <= model.mission().power) },
-                border_radius: 0
-            ) on Tap {
+                border_radius: 5
+            ) [
+                Keycap(15),
+            ] on Tap {
                 if model.has_next() {
                     model.next_mission();
                 } else {
@@ -448,7 +455,7 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.browse_order(index); }
             Text (
                 text: ${ StarRow(model.stars()[usize::from(index)]) },
@@ -580,7 +587,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 normal_color: ACCENT,
                 pressed_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.request_browsed(false); }
             Button (
                 tr!(en : "Example", zh : "示范布局"),
@@ -594,7 +601,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.request_browsed(true); }
         }
     }
@@ -742,9 +749,9 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
             capacity: 128,
             id: "factory_status",
             visible: ${ model.modal() == FactoryModal::None && model.page() != FactoryPage::Orders },
-            left: 8,
-            top: 298,
-            frame: (464, 18),
+            left: 12,
+            top: 299,
+            frame: (456, 18),
             font_size: 8,
             text_color: ${ if model.notice().is_some() { ACCENT } else { MUTED } },
             paragraph: ParagraphStyle::label_start()
@@ -769,7 +776,7 @@ fn compose_modal_button(model: model!(FactoryModel), index: usize) -> Entity {
             pressed_color: ACCENT,
             pressed_text_color: INK,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.select_modal_option(index); }
     }
 }
@@ -826,7 +833,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.select_modal_option(1); }
             Button (
                 text: ${ NextLabel(model.has_next()) },
@@ -840,7 +847,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 normal_color: ACCENT,
                 pressed_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.select_modal_option(0); }
         }
     }
@@ -958,7 +965,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.close_modal(); }
             compose_result_card (model)
         } on Tap { }
@@ -973,6 +980,7 @@ pub(super) fn build_widgets(model: model!(FactoryModel)) {
                 model: model.clone(),
             },
             TouchAction::None,
+            LineDamage::default(),
         ] {
             compose_header (model)
             compose_line_page (model)
@@ -997,12 +1005,20 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/alps.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/mills.mirx"), 40));
+    app.add_resource(super::render::Wheel(Tiles::open(
+        include_bytes!("../assets/play/wheel.mirx"),
+        22,
+    )));
+    app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());
     let model = app.add_model(FactoryModel::default()).finish();
-    app.add_system(factory_tick_system::system(model.clone()));
+    app.add_system(factory_tick_system::system(model.clone()))
+        .add_system(line_damage::system());
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
     app.compose(parent, build_widgets(model));
 }

@@ -320,3 +320,33 @@ fn a_finished_order_shows_its_stars_and_the_next_one_is_one_tap() {
     assert_eq!(model.mission_index(), 1);
     assert_eq!(model.modal(), FactoryModal::None);
 }
+
+#[test]
+fn line_motion_repaints_furnaces_wheels_and_deliveries() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    model.set_tool(FactoryTool::Build(ModuleKind::Belt));
+    tap_at(&mut app, root, 225, 146);
+    assert_eq!(model.selected_cell().unwrap().kind, ModuleKind::Belt);
+    model.toggle_speed();
+    model.toggle_run().unwrap();
+    for frame in 0..42 {
+        if frame == 18 {
+            let _ = model.step_once();
+        } else if frame == 21 {
+            model.toggle_run().unwrap();
+        }
+        app.advance_ms(85);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(
+            partial == app.backend.pixels(),
+            "stale pixels at frame {frame}"
+        );
+    }
+    assert!(model.delivered() > 0);
+}

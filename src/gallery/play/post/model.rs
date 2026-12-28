@@ -28,7 +28,7 @@ pub(crate) struct PostProgress {
 
 #[crate::model(
     change = ChangeSet,
-    watch(visual = ChangeSet::VISUAL),
+    watch(visual = ChangeSet::VISUAL, board = ChangeSet::MODEL),
     persistence(key = "pocket_post/progress")
 )]
 #[derive(Clone, Copy)]

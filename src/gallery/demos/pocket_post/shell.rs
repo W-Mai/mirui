@@ -2,14 +2,16 @@ use super::input::{keyboard, post_tick_system};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::{
-    QUEUE_TOP, STATION_LEFT, modal_frame, modal_render, queue_slot_left, surface_render,
+    QUEUE_TOP, RailDamage, STATION_LEFT, modal_frame, modal_render, queue_slot_left, rail_damage,
+    surface_render,
 };
 use super::state::{PostModalSurface, PostSurface};
 use super::style::{
     ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, MISS, MUTED, STATION_COLORS, TEXT,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::post::{
     MAIN_Y, PostModal, PostModel, SHIFT_COUNT, SHIFTS, STATION_Y, STATIONS, SWITCH_X,
 };
@@ -96,7 +98,7 @@ fn control_text_color(active: bool, enabled: bool) -> Color {
     } else if enabled {
         TEXT
     } else {
-        Color::rgb(103, 120, 111)
+        Color::rgb(117, 130, 149)
     }
 }
 
@@ -296,12 +298,13 @@ fn modal_top(modal: PostModal) -> i32 {
 fn compose_header(model: model!(PostModel)) -> Entity {
     ui! {
         Text (
-            tr!(en : "POCKET POST", zh : "口袋邮局"),
+            tr!(en : "POCKET POST", zh : "轨道邮局"),
             id: "post_title",
-            left: 32,
+            left: 12,
             top: 6,
-            frame: (70, 20),
-            font_size: 10,
+            frame: (92, 20),
+            font: TITLE_FACE,
+            font_size: 13,
             text_color: TEXT,
             paragraph: ParagraphStyle::label_start()
         )
@@ -311,9 +314,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             text: ${ ShiftLabel(model.shift()) },
             capacity: 24,
             id: "post_shift",
-            left: 106,
+            left: 112,
             top: 6,
-            frame: (92, 20),
+            frame: (76, 20),
             font_size: 10,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
@@ -329,9 +332,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             },
             capacity: 16,
             id: "post_sorted",
-            left: 200,
+            left: 213,
             top: 6,
-            frame: (92, 20),
+            frame: (80, 20),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label_start()
@@ -346,12 +349,14 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             top: 2,
             frame: (36, 28),
             size: ButtonSize::Compact,
-            font_size: 10,
+            font_size: 14,
             normal_color: ${ control_color(model.running() || !model.started(), true) },
             pressed_color: ACCENT,
-            text_color: ${ control_text_color(model.running() || !model.started(), true) },
+            text_color: BACKGROUND,
             border_radius: 7
-        ) on Tap { model.toggle_running(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.toggle_running(); }
     };
     ui! {
         Button (
@@ -366,7 +371,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             pressed_color: ACCENT,
             text_color: ${ control_text_color(false, model.can_send()) },
             border_radius: 7
-        ) on Tap { model.spawn_manual(); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.spawn_manual(); }
     };
     ui! {
         Button (
@@ -383,7 +390,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.cycle_speed(); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.cycle_speed(); }
     };
     ui! {
         Button (
@@ -399,7 +408,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.open_reset(); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.open_reset(); }
     };
     ui! {
         Button (
@@ -415,7 +426,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 7
-        ) on Tap { model.open_shifts(); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.open_shifts(); }
     }
 }
 
@@ -425,8 +438,8 @@ fn station_labels(station: usize) -> Entity {
     ui! {
         Text (
             STATION_LETTERS[station],
-            left: STATION_LEFT + 28,
-            top: row - 18,
+            left: STATION_LEFT + 20,
+            top: row + 6,
             frame: 14,
             font_size: 10,
             text_color: STATION_COLORS[station],
@@ -436,9 +449,9 @@ fn station_labels(station: usize) -> Entity {
     ui! {
         Text (
             STATIONS[station],
-            left: STATION_LEFT + 28,
-            top: row - 2,
-            frame: (64, 14),
+            left: STATION_LEFT + 30,
+            top: row + 6,
+            frame: (56, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label_start()
@@ -458,7 +471,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             Text (
                 tr!(en : "IN", zh : "入口"),
                 left: 18,
-                top: MAIN_Y - 18,
+                top: MAIN_Y + 19,
                 frame: (30, 13),
                 font_size: 10,
                 text_color: ACCENT,
@@ -467,7 +480,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             Text (
                 "S1",
                 left: SWITCH_X[0] - 14,
-                top: MAIN_Y + 24,
+                top: MAIN_Y + 20,
                 frame: (28, 14),
                 font_size: 10,
                 text_color: ACCENT,
@@ -475,8 +488,8 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             )
             Text (
                 "S2",
-                left: SWITCH_X[1] - 14,
-                top: MAIN_Y + 24,
+                left: SWITCH_X[1] - 28,
+                top: MAIN_Y + 20,
                 frame: (28, 14),
                 font_size: 10,
                 text_color: ACCENT,
@@ -489,9 +502,9 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [0]) },
                 capacity: 3,
                 id: "post_station_0",
-                left: STATION_LEFT + 66,
-                top: STATION_Y[0] - 18,
-                frame: (24, 14),
+                left: STATION_LEFT + 82,
+                top: STATION_Y[0] + 6,
+                frame: (17, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
                 paragraph: ParagraphStyle::label_end()
@@ -500,9 +513,9 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [1]) },
                 capacity: 3,
                 id: "post_station_1",
-                left: STATION_LEFT + 66,
-                top: STATION_Y[1] - 18,
-                frame: (24, 14),
+                left: STATION_LEFT + 82,
+                top: STATION_Y[1] + 6,
+                frame: (17, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[1],
                 paragraph: ParagraphStyle::label_end()
@@ -511,9 +524,9 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [2]) },
                 capacity: 3,
                 id: "post_station_2",
-                left: STATION_LEFT + 66,
-                top: STATION_Y[2] - 18,
-                frame: (24, 14),
+                left: STATION_LEFT + 82,
+                top: STATION_Y[2] + 6,
+                frame: (17, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[2],
                 paragraph: ParagraphStyle::label_end()
@@ -635,6 +648,7 @@ pub(super) fn build_widgets(model: model!(PostModel)) {
                 model: model.clone(),
             },
             TouchAction::None,
+            RailDamage::default(),
         ] {
             View (
                 id: "post_page",
@@ -1018,12 +1032,23 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/cirrus.mirx")));
+    app.add_resource(Tiles::open(
+        include_bytes!("../assets/play/havens.mirx"),
+        68,
+    ));
+    app.add_resource(super::render::Carriage(Tiles::open(
+        include_bytes!("../assets/play/airmail.mirx"),
+        36,
+    )));
+    app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());
     let model = app.add_model(PostModel::default()).finish();
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
-    app.add_system(post_tick_system::system(model.clone()));
+    app.add_system(post_tick_system::system(model.clone()))
+        .add_system(rail_damage::system());
     app.compose(parent, build_widgets(model));
 }
