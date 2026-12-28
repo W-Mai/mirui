@@ -123,7 +123,9 @@ impl SwRenderer<'_> {
             return true;
         }
 
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return true;
         };
         let format = target.format();

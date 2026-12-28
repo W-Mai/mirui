@@ -7,11 +7,11 @@ impl SwRenderer<'_> {
         &mut self,
         request: &crate::render::DrawRequest<'_, '_>,
     ) -> Result<(), RenderError> {
-        self.flush()?;
+        self.check_failure()?;
         let saved = self.physical_clip;
         self.physical_clip = request.physical_clip;
         self.draw(request.command, &request.clip);
-        let result = self.flush();
+        let result = self.check_failure();
         self.physical_clip = saved;
         result
     }
@@ -24,7 +24,7 @@ impl SwRenderer<'_> {
         if !matches!(request.command, DrawCommand::Blit { .. }) {
             return self.submit_raw(&request);
         }
-        self.flush()?;
+        self.check_failure()?;
         request.validate_projection()?;
         request.validate_write_boundary(self.viewport)?;
         let saved = self.physical_clip;
@@ -75,6 +75,7 @@ impl SwRenderer<'_> {
             );
             self.blit_pixels_inner(
                 pixels,
+                texture.alpha_mode,
                 &source,
                 transform.apply_point(pos),
                 size,
@@ -145,7 +146,7 @@ impl SwRenderer<'_> {
                 );
             }
         }
-        self.flush()
+        self.check_failure()
     }
 }
 

@@ -86,7 +86,9 @@ impl SwRenderer<'_> {
         let clip_mask = self.scratch.active_clip_mask();
         let target_w = self.target.width as usize;
 
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         if r == Fixed::ZERO && clip_mask.is_none() && area.is_aligned() && bw.is_integer() {

@@ -307,7 +307,9 @@ impl SwRenderer<'_> {
             Fixed::from_int(spec.opacity as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
         let segments = &path_scratch.flatten_buf;
         let target_width = self.target.width as usize;
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return Ok(());
         };
         let format = target.format();
@@ -438,7 +440,9 @@ impl SwRenderer<'_> {
         let path_aa = self.rasterizer.quality().path_aa;
         let (path_scratch, clip_mask) = self.scratch.path_mut_and_clip_mask();
         let segs = &path_scratch.flatten_buf;
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         let format = target.format();
@@ -572,7 +576,9 @@ impl SwRenderer<'_> {
         let path_aa = self.rasterizer.quality().path_aa;
         let (path_scratch, clip_mask) = self.scratch.path_mut_and_clip_mask();
         let segs = &path_scratch.flatten_buf;
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         let format = target.format();

@@ -20,6 +20,7 @@ mod blit_dispatch;
 mod blit_fast;
 mod blit_fractional;
 mod blit_rgba;
+mod blitter;
 pub mod blur;
 mod label;
 mod line;
@@ -38,6 +39,7 @@ use transformed::fill_rect_transformed;
 
 pub use crate::render::texture::AlphaMode;
 pub use band::SwBandRenderer;
+pub use blitter::{NoopBlitter, PixelBlitter};
 
 #[inline(always)]
 fn offset_point(point: &Point, tx: Fixed, ty: Fixed) -> Point {
@@ -782,6 +784,7 @@ pub struct SwRenderer<'a> {
     pub viewport: Viewport,
     pub(super) scratch: ScratchStorage<'a>,
     failure: Option<RenderError>,
+    blitter_state: blitter::SwBlitterState<'a>,
     physical_clip: Option<crate::types::PhysicalRect>,
     /// Global physical pixel position `(x, y)` represented by local target pixel
     /// `(0, 0)`. Commands and `viewport` stay in global screen coordinates while
@@ -791,7 +794,7 @@ pub struct SwRenderer<'a> {
     pub perf: Option<PerfCtx>,
 }
 
-fn write_pixels<'a>(
+fn write_pixels_raw<'a>(
     target: &'a mut Texture<'_>,
     failure: &mut Option<RenderError>,
 ) -> Option<TexturePixelsMut<'a>> {
@@ -805,6 +808,15 @@ fn write_pixels<'a>(
             None
         }
     }
+}
+
+fn write_pixels<'a>(
+    target: &'a mut Texture<'_>,
+    failure: &mut Option<RenderError>,
+    blitter_state: &mut blitter::SwBlitterState<'_>,
+) -> Option<TexturePixelsMut<'a>> {
+    blitter_state.prepare_cpu_write();
+    write_pixels_raw(target, failure)
 }
 
 pub(super) struct SwPathScratch {
@@ -1125,11 +1137,25 @@ impl<'a> SwRenderer<'a> {
             scratch,
             rasterizer,
             failure: None,
+            blitter_state: blitter::SwBlitterState::empty(),
             physical_clip: None,
             target_origin: (0, 0),
             #[cfg(feature = "perf")]
             perf: None,
         }
+    }
+
+    /// Attach an optional 2D hardware/SIMD [`PixelBlitter`] to accelerate
+    /// post-clip pixel fills and blits on this renderer.
+    #[inline]
+    pub fn with_blitter(mut self, blitter: &'a mut dyn PixelBlitter) -> Self {
+        self.blitter_state.set_blitter(blitter);
+        self
+    }
+
+    #[inline]
+    pub(super) fn check_failure(&self) -> Result<(), RenderError> {
+        self.failure.map_or(Ok(()), Err)
     }
 
     /// Returns the global physical pixel origin `(x, y)` represented by local
@@ -1217,7 +1243,9 @@ impl<'a> SwRenderer<'a> {
             return;
         };
         let phys_region = self.physical_draw_clip(region);
-        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         (blur.blur_inplace)(&mut target, alpha, phys_region);
@@ -1235,7 +1263,9 @@ impl<'a> SwRenderer<'a> {
     ) {
         let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let origin = self.target_origin;
-        if let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) {
+        if let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        {
             transformed::blit_transformed_with_origin(
                 &mut target,
                 pixels,
@@ -1301,6 +1331,7 @@ impl<'a> SwRenderer<'a> {
                         .get_or_insert(RenderError::Unsupported(RenderFeature::PathClip));
                     return;
                 };
+                self.blitter_state.invalidate_solid_fill();
                 (path_ops.push_clip)(self, path, &phys_tf, *fill_rule);
             }
             DrawCommand::PopClip => {
@@ -1329,7 +1360,9 @@ impl<'a> SwRenderer<'a> {
                 }
                 let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                 let origin = self.target_origin;
-                let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+                let Some(mut target) =
+                    write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+                else {
                     return;
                 };
                 transformed::fill_rect_transformed_with_origin(
@@ -1557,9 +1590,11 @@ impl<'a> SwRenderer<'a> {
                                 color,
                                 opa,
                             } => {
-                                if let Some(mut target) =
-                                    write_pixels(&mut self.target, &mut self.failure)
-                                {
+                                if let Some(mut target) = write_pixels(
+                                    &mut self.target,
+                                    &mut self.failure,
+                                    &mut self.blitter_state,
+                                ) {
                                     transformed::fill_rect_transformed_with_origin(
                                         &mut target,
                                         rect,
@@ -1796,10 +1831,12 @@ impl<'a> Canvas for SwRenderer<'a> {
             return;
         };
         let phys_tf = self.viewport.as_transform().compose(transform);
+        self.blitter_state.invalidate_solid_fill();
         (path_ops.push_clip)(self, path, &phys_tf, fill_rule);
     }
 
     fn pop_clip(&mut self) {
+        self.blitter_state.invalidate_solid_fill();
         self.scratch.pop_clip();
     }
 
@@ -1844,10 +1881,46 @@ impl<'a> Canvas for SwRenderer<'a> {
                 .get_or_insert(crate::render::RenderError::InvalidScope);
             return;
         }
-        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+        let local_x0 = x0 - ox;
+        let local_y0 = y0 - oy;
+        let local_x1 = x1 - ox;
+        let local_y1 = y1 - oy;
+        let Some(local_rect) = crate::types::PhysicalRect::new(
+            local_x0 as u16,
+            local_y0 as u16,
+            (local_x1 - local_x0) as u16,
+            (local_y1 - local_y0) as u16,
+        ) else {
             return;
         };
-        rect_fill::overwrite_rect(&mut target, x0 - ox, y0 - oy, x1 - ox, y1 - oy, color);
+        if color.a == 255 {
+            if self
+                .blitter_state
+                .is_redundant_solid_fill(local_rect, *color)
+            {
+                return;
+            }
+            let Some(mut target) = write_pixels_raw(&mut self.target, &mut self.failure) else {
+                return;
+            };
+            if self
+                .blitter_state
+                .try_fill_rect(&mut target, local_rect, *color)
+            {
+                self.blitter_state.record_solid_fill(local_rect, *color);
+                return;
+            }
+            self.blitter_state.sync();
+            rect_fill::overwrite_rect(&mut target, local_x0, local_y0, local_x1, local_y1, color);
+            self.blitter_state.record_solid_fill(local_rect, *color);
+            return;
+        }
+        let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
+            return;
+        };
+        rect_fill::overwrite_rect(&mut target, local_x0, local_y0, local_x1, local_y1, color);
     }
 
     fn draw_glyph_run(
@@ -1900,7 +1973,8 @@ impl<'a> Canvas for SwRenderer<'a> {
     }
 
     fn flush(&mut self) -> Result<(), ::mirui::render::RenderError> {
-        self.failure.map_or(Ok(()), Err)
+        self.blitter_state.sync();
+        self.check_failure()
     }
 }
 
@@ -1984,7 +2058,9 @@ impl SwRenderer<'_> {
         let s = self.viewport.scale();
         let origin = self.target_origin;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         quad::fill_rect_quad_with_origin(
@@ -2050,7 +2126,9 @@ impl SwRenderer<'_> {
         let origin = self.target_origin;
         let clip_mask = self.scratch.active_clip_mask();
         let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
-        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         quad::blit_quad_with_origin(
@@ -2106,7 +2184,9 @@ impl SwRenderer<'_> {
         let s = self.viewport.scale();
         let origin = self.target_origin;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         quad::stroke_rect_quad_with_origin(
@@ -2619,7 +2699,7 @@ impl SwRenderer<'_> {
     }
 
     fn submit_clipped(&mut self, request: &DrawRequest<'_, '_>) -> Result<(), RenderError> {
-        self.flush()?;
+        self.check_failure()?;
         request.validate_projection()?;
         request.validate_texture()?;
         if !request.projective.is_identity() {
@@ -2627,7 +2707,7 @@ impl SwRenderer<'_> {
         }
         self.validate_affine_draw(request.command)?;
         self.draw(request.command, &request.clip);
-        self.flush()
+        self.check_failure()
     }
 
     fn output_scale(&self) -> Fixed {
@@ -2740,6 +2820,7 @@ impl SwRenderer<'_> {
                     return;
                 };
                 let phys_tf = self.viewport.as_transform().compose(transform);
+                self.blitter_state.invalidate_solid_fill();
                 (path_ops.push_clip)(self, path, &phys_tf, *fill_rule);
             }
             DrawCommand::PopClip => {
@@ -3034,11 +3115,11 @@ impl SwRenderer<'_> {
         clip: &Rect,
         projective: &Transform3D,
     ) -> Result<(), RenderError> {
-        self.flush()?;
+        self.check_failure()?;
         self.validate_projection(cmd, clip, projective)?;
         if projective.is_identity() && self.target_origin == (0, 0) {
             self.draw(cmd, clip);
-            return self.flush();
+            return self.check_failure();
         }
         let logical = projective.compose(&Transform3D::from_affine(cmd.transform()));
         match cmd {
@@ -3300,12 +3381,13 @@ impl SwRenderer<'_> {
             } => {
                 let physical =
                     Transform3D::from_affine(self.viewport.as_transform()).compose(&logical);
+                self.blitter_state.invalidate_solid_fill();
                 self.push_clip_projective(path, &physical, *fill_rule)?;
             }
             DrawCommand::PopClip => self.pop_clip(),
             DrawCommand::ApplyBlur { .. } => return Err(ProjectiveDrawError::Unsupported.into()),
         }
-        self.flush()
+        self.check_failure()
     }
 
     /// Draws a projected path command into a plane whose pixel (0, 0) sits at
@@ -3565,6 +3647,7 @@ impl SwRenderer<'_> {
             return Ok(false);
         }
         let alpha_mode = self.target.alpha_mode;
+        self.blitter_state.prepare_cpu_write();
         let mut target = self.target.pixels_mut()?;
         let format = target.format();
         let bpp = format.bytes_per_pixel();
@@ -3591,6 +3674,7 @@ impl SwRenderer<'_> {
         dx: Fixed,
         dy: Fixed,
     ) -> Result<(), RenderError> {
+        self.blitter_state.invalidate_solid_fill();
         self.flush()?;
         if self.target_origin != (0, 0) {
             return Err(RenderError::Unsupported(RenderFeature::ScrollBlit));
@@ -3795,6 +3879,11 @@ impl Renderer for SwRenderer<'_> {
 
     fn read_target_region(&self, src: &Rect, dst: &mut Texture) -> Result<(), RenderError> {
         SwRenderer::read_target_region(self, src, dst)
+    }
+
+    fn prepare_readback(&mut self, _src: &Rect) -> Result<(), RenderError> {
+        self.blitter_state.sync();
+        self.check_failure()
     }
 }
 

@@ -203,7 +203,8 @@ pub(super) struct ProjectivePosedRun<'a> {
 impl SwRenderer<'_> {
     fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
         let width = usize::from(self.target.width);
-        let pixels = super::write_pixels(&mut self.target, &mut self.failure)?;
+        let pixels =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)?;
         let mask = self.scratch.active_clip_mask();
         let format = pixels.format();
         let swapped_565 = format == crate::render::texture::ColorFormat::RGB565Swapped;
@@ -539,7 +540,9 @@ impl SwRenderer<'_> {
         let target_width = self.target.width as usize;
         let clip_mask = self.scratch.active_clip_mask();
         let local_x = logical_rect.x + Fixed::HALF;
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for row in 0..field.height() {
@@ -769,7 +772,9 @@ impl SwRenderer<'_> {
         let (x0, y0, x1, y1) = draw_area.pixel_bounds();
         let target_width = self.target.width as usize;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for py in y0..y1 {
@@ -842,7 +847,9 @@ impl SwRenderer<'_> {
         let (x0, y0, x1, y1) = draw_area.pixel_bounds();
         let target_width = self.target.width as usize;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for py in y0..y1 {
@@ -951,7 +958,9 @@ impl SwRenderer<'_> {
         let skip_y = x_skip.mul_wide(source_dx_y);
         let target_width = self.target.width as usize;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for py in y0..y1 {
@@ -1071,7 +1080,9 @@ impl SwRenderer<'_> {
         let skip_y = x_skip.mul_wide(source_dx_y);
         let target_width = self.target.width as usize;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for py in y0..y1 {
@@ -1299,8 +1310,11 @@ impl SwRenderer<'_> {
                         if cached.ink_w == 0 || cached.ink_h == 0 {
                             return;
                         }
-                        let Some(pixels) = super::write_pixels(&mut self.target, &mut self.failure)
-                        else {
+                        let Some(pixels) = super::write_pixels(
+                            &mut self.target,
+                            &mut self.failure,
+                            &mut self.blitter_state,
+                        ) else {
                             return;
                         };
                         let format = pixels.format();
@@ -1470,7 +1484,9 @@ impl SwRenderer<'_> {
         let target_w = self.target.width as usize;
         let fast_565 = self.rasterizer.quality().fast_blend_565;
         let clip_mask = self.scratch.active_clip_mask();
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         if exact_1to1 {

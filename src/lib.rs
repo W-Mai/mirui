@@ -479,9 +479,12 @@ pub mod prelude {
             SwBandRendererFactory,
         };
         pub use crate::render::texture::{
-            ColorFormat, IndexedFormat, IndexedPalette, Texture, TexturePixels, TexturePixelsMut,
+            AlphaMode, ColorFormat, IndexedFormat, IndexedPalette, Texture, TexturePixels,
+            TexturePixelsMut,
         };
-        pub use crate::render::{RenderError, SwQuality, SwRasterizer, SwRendererFactory};
+        pub use crate::render::{
+            NoopBlitter, PixelBlitter, RenderError, SwQuality, SwRasterizer, SwRendererFactory,
+        };
         pub use crate::surface::band::BandSurface;
         pub use crate::surface::framebuf::{FramebufError, FramebufSurface};
         pub use crate::surface::transport::{PixelTransport, TransferFrame};

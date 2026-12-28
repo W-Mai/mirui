@@ -1,4 +1,4 @@
-use super::backends::sw::{SwBandRenderer, SwScratch};
+use super::backends::sw::{NoopBlitter, PixelBlitter, SwBandRenderer, SwScratch};
 use super::band::BandStripIter;
 use super::canvas::Canvas;
 use super::projective_fallback::ProjectiveFallback;
@@ -482,10 +482,10 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
             for sop in &plan.shifts {
                 renderer.scroll_target_region(&sop.area, sop.dx, sop.dy)?;
             }
-            paint.paint_regions(&mut renderer, physical)?;
-            Renderer::flush(&mut renderer)
+            paint.paint_regions(&mut renderer, physical)
         })();
-        if let Err(error) = render_result {
+        let flush_result = Renderer::flush(&mut renderer);
+        if let Err(error) = render_result.and(flush_result) {
             return Err(PresentError::render(error, sample_clock(clock_ns)));
         }
     }
@@ -549,6 +549,7 @@ pub fn snapshot_full_frame<B: Surface, F: FullFrameFactory<B>, R>(
             Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
         };
         if let Err(error) = paint.paint_regions(&mut renderer, &[area]) {
+            let _ = Renderer::flush(&mut renderer);
             return Err(PresentError::render(error, sample_clock(clock_ns)));
         }
         let readback_output = readback(&mut renderer, viewport);
@@ -638,10 +639,9 @@ pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
                     Ok(renderer) => renderer,
                     Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
                 };
-                let painted = paint
-                    .paint_single_region(&mut renderer, strip)
-                    .and_then(|()| Renderer::flush(&mut renderer));
-                if let Err(error) = painted {
+                let painted = paint.paint_single_region(&mut renderer, strip);
+                let flushed = Renderer::flush(&mut renderer);
+                if let Err(error) = painted.and(flushed) {
                     return Err(PresentError::render(error, sample_clock(clock_ns)));
                 }
                 slot
@@ -706,10 +706,12 @@ pub trait ProjectiveFallbackSurface: Surface + Sized {
 }
 
 /// Default factory that retains software path and clip scratch across frames
-/// for any backend exposing a CPU framebuffer.
-pub struct SwRendererFactory {
+/// for any backend exposing a CPU framebuffer, with an optional inline
+/// [`PixelBlitter`] for hardware/SIMD 2D fills and blits.
+pub struct SwRendererFactory<B: PixelBlitter = NoopBlitter> {
     scratch: SwScratch,
     rasterizer: SwRasterizer,
+    blitter: B,
 }
 
 impl SwRendererFactory {
@@ -731,30 +733,8 @@ impl SwRendererFactory {
         Self {
             scratch: SwScratch::new(),
             rasterizer,
+            blitter: NoopBlitter,
         }
-    }
-
-    /// Configure per-primitive software rasterization quality switches.
-    pub fn with_quality(mut self, quality: SwQuality) -> Self {
-        self.rasterizer = self.rasterizer.with_quality(quality);
-        self
-    }
-
-    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
-    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
-    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
-        self.scratch.configure_sdf_cache(bytes);
-        self
-    }
-
-    /// Active software rasterizer configuration.
-    pub const fn rasterizer(&self) -> SwRasterizer {
-        self.rasterizer
-    }
-
-    /// Active per-primitive software quality settings.
-    pub const fn quality(&self) -> SwQuality {
-        self.rasterizer.quality()
     }
 
     /// Platform default software factory: [`Self::projective`] with `std`,
@@ -768,6 +748,52 @@ impl SwRendererFactory {
         {
             Self::affine()
         }
+    }
+}
+
+impl<B: PixelBlitter> SwRendererFactory<B> {
+    /// Configure per-primitive software rasterization quality switches.
+    pub fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.rasterizer = self.rasterizer.with_quality(quality);
+        self
+    }
+
+    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
+    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
+    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
+        self.scratch.configure_sdf_cache(bytes);
+        self
+    }
+
+    /// Attach a 2D hardware or SIMD [`PixelBlitter`] inline with zero heap allocation.
+    pub fn with_blitter<Next: PixelBlitter>(self, blitter: Next) -> SwRendererFactory<Next> {
+        SwRendererFactory {
+            scratch: self.scratch,
+            rasterizer: self.rasterizer,
+            blitter,
+        }
+    }
+
+    /// Borrow the attached [`PixelBlitter`].
+    #[inline]
+    pub const fn blitter(&self) -> &B {
+        &self.blitter
+    }
+
+    /// Mutably borrow the attached [`PixelBlitter`].
+    #[inline]
+    pub fn blitter_mut(&mut self) -> &mut B {
+        &mut self.blitter
+    }
+
+    /// Active software rasterizer configuration.
+    pub const fn rasterizer(&self) -> SwRasterizer {
+        self.rasterizer
+    }
+
+    /// Active per-primitive software quality settings.
+    pub const fn quality(&self) -> SwQuality {
+        self.rasterizer.quality()
     }
 }
 
@@ -809,27 +835,30 @@ impl SoftwareFactory for SwRendererFactory {
     }
 }
 
-impl<B: FramebufferAccess> FullFrameFactory<B> for SwRendererFactory {
+impl<S: FramebufferAccess, B: PixelBlitter> FullFrameFactory<S> for SwRendererFactory<B> {
     type Renderer<'a>
         = SwRenderer<'a>
     where
         Self: 'a,
-        B: 'a;
+        S: 'a;
 
-    fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> SwRenderer<'a> {
+    fn make<'a>(&'a mut self, backend: &'a mut S, transform: &Viewport) -> SwRenderer<'a> {
         if self.rasterizer.supports_path() {
             self.scratch
                 .prepare_scanline(usize::from(transform.physical_size().0));
         }
         let tex = backend.framebuffer();
         let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
+        if !self.blitter.is_noop() {
+            r = r.with_blitter(&mut self.blitter);
+        }
         r.viewport = *transform;
         r
     }
 
     fn try_make<'a>(
         &'a mut self,
-        backend: &'a mut B,
+        backend: &'a mut S,
         transform: &Viewport,
     ) -> Result<SwRenderer<'a>, RenderError> {
         if self.rasterizer.supports_path() {
@@ -838,12 +867,15 @@ impl<B: FramebufferAccess> FullFrameFactory<B> for SwRendererFactory {
         }
         let tex = backend.try_framebuffer()?;
         let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
+        if !self.blitter.is_noop() {
+            r = r.with_blitter(&mut self.blitter);
+        }
         r.viewport = *transform;
         Ok(r)
     }
 }
 
-impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
+impl<S: FramebufferAccess, B: PixelBlitter> RendererFactory<S> for SwRendererFactory<B> {
     fn supports_projective(&self) -> Option<bool> {
         Some(self.rasterizer.supports_projective())
     }
@@ -854,7 +886,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
 
     fn mirror_buffers(
         &mut self,
-        backend: &mut B,
+        backend: &mut S,
         plan: &crate::ui::dirty::DirtyRegions,
         redraw: &[PhysicalRect],
         transform: &Viewport,
@@ -881,10 +913,46 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
                         )?;
                     }
                 }
+                let mut blitter_dirty = false;
                 for &area in redraw {
                     for inact in inactives.iter_mut() {
-                        crate::surface::mirror::blit_region(inact, active, area)?;
+                        let copied = if !self.blitter.is_noop() {
+                            if let (Ok(active_px), Ok(mut inact_px)) =
+                                (active.read_pixels(), inact.pixels_mut())
+                            {
+                                let bounds = PhysicalRect::from_size(
+                                    active_px.width().min(inact_px.width()),
+                                    active_px.height().min(inact_px.height()),
+                                );
+                                if let Some(clipped) = area.intersection(bounds) {
+                                    self.blitter.copy_rect(
+                                        &mut inact_px,
+                                        (clipped.x(), clipped.y()),
+                                        &active_px,
+                                        clipped,
+                                    )
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if copied {
+                            blitter_dirty = true;
+                        } else {
+                            if blitter_dirty {
+                                self.blitter.sync();
+                                blitter_dirty = false;
+                            }
+                            crate::surface::mirror::blit_region(inact, active, area)?;
+                        }
                     }
+                }
+                if blitter_dirty {
+                    self.blitter.sync();
                 }
             }
         }
@@ -893,7 +961,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
 
     fn present_frame(
         &mut self,
-        flush: ActiveFlush<'_, B>,
+        flush: ActiveFlush<'_, S>,
         viewport: &Viewport,
         plan: &crate::ui::dirty::DirtyRegions,
         physical: &[PhysicalRect],
@@ -905,7 +973,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
 
     fn snapshot_frame<R>(
         &mut self,
-        flush: ActiveFlush<'_, B>,
+        flush: ActiveFlush<'_, S>,
         viewport: &Viewport,
         plan: &crate::ui::dirty::DirtyRegions,
         area: PhysicalRect,
@@ -923,11 +991,13 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
 
 /// Default software renderer factory for [`BandAccess`] surfaces.
 ///
-/// Retains reusable software path and clip scratch across frames and drives
-/// strip-by-strip presentation through [`SwBandRenderer`].
-pub struct SwBandRendererFactory {
+/// Retains reusable software path and clip scratch across frames, drives
+/// strip-by-strip presentation through [`SwBandRenderer`], and supports an
+/// optional inline [`PixelBlitter`] for hardware/SIMD strip fills and blits.
+pub struct SwBandRendererFactory<B: PixelBlitter = NoopBlitter> {
     scratch: SwScratch,
     rasterizer: SwRasterizer,
+    blitter: B,
 }
 
 impl SwBandRendererFactory {
@@ -947,30 +1017,8 @@ impl SwBandRendererFactory {
         Self {
             scratch: SwScratch::new(),
             rasterizer,
+            blitter: NoopBlitter,
         }
-    }
-
-    /// Configure per-primitive software rasterization quality switches.
-    pub fn with_quality(mut self, quality: SwQuality) -> Self {
-        self.rasterizer = self.rasterizer.with_quality(quality);
-        self
-    }
-
-    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
-    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
-    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
-        self.scratch.configure_sdf_cache(bytes);
-        self
-    }
-
-    /// Active software rasterizer configuration.
-    pub const fn rasterizer(&self) -> SwRasterizer {
-        self.rasterizer
-    }
-
-    /// Active per-primitive software quality settings.
-    pub const fn quality(&self) -> SwQuality {
-        self.rasterizer.quality()
     }
 
     /// Platform default band factory: [`Self::projective`] with `std`,
@@ -984,6 +1032,52 @@ impl SwBandRendererFactory {
         {
             Self::affine()
         }
+    }
+}
+
+impl<B: PixelBlitter> SwBandRendererFactory<B> {
+    /// Configure per-primitive software rasterization quality switches.
+    pub fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.rasterizer = self.rasterizer.with_quality(quality);
+        self
+    }
+
+    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
+    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
+    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
+        self.scratch.configure_sdf_cache(bytes);
+        self
+    }
+
+    /// Attach a 2D hardware or SIMD [`PixelBlitter`] inline with zero heap allocation.
+    pub fn with_blitter<Next: PixelBlitter>(self, blitter: Next) -> SwBandRendererFactory<Next> {
+        SwBandRendererFactory {
+            scratch: self.scratch,
+            rasterizer: self.rasterizer,
+            blitter,
+        }
+    }
+
+    /// Borrow the attached [`PixelBlitter`].
+    #[inline]
+    pub const fn blitter(&self) -> &B {
+        &self.blitter
+    }
+
+    /// Mutably borrow the attached [`PixelBlitter`].
+    #[inline]
+    pub fn blitter_mut(&mut self) -> &mut B {
+        &mut self.blitter
+    }
+
+    /// Active software rasterizer configuration.
+    pub const fn rasterizer(&self) -> SwRasterizer {
+        self.rasterizer
+    }
+
+    /// Active per-primitive software quality settings.
+    pub const fn quality(&self) -> SwQuality {
+        self.rasterizer.quality()
     }
 }
 
@@ -1025,7 +1119,7 @@ impl SoftwareFactory for SwBandRendererFactory {
     }
 }
 
-impl BandRendererMaker for SwBandRendererFactory {
+impl<B: PixelBlitter> BandRendererMaker for SwBandRendererFactory<B> {
     type Renderer<'a>
         = SwBandRenderer<SwRenderer<'a>>
     where
@@ -1053,12 +1147,15 @@ impl BandRendererMaker for SwBandRendererFactory {
             .rasterizer
             .with_scratch(tex, &mut self.scratch)
             .with_target_origin((band_area.x(), band_area.y()));
+        if !self.blitter.is_noop() {
+            sw = sw.with_blitter(&mut self.blitter);
+        }
         sw.viewport = *viewport;
         Ok(SwBandRenderer::new(sw, band_area, *viewport))
     }
 }
 
-impl<B: BandAccess> RendererFactory<B> for SwBandRendererFactory {
+impl<S: BandAccess, B: PixelBlitter> RendererFactory<S> for SwBandRendererFactory<B> {
     fn supports_projective(&self) -> Option<bool> {
         Some(self.rasterizer.supports_projective())
     }
@@ -1073,7 +1170,7 @@ impl<B: BandAccess> RendererFactory<B> for SwBandRendererFactory {
 
     fn present_frame(
         &mut self,
-        flush: ActiveFlush<'_, B>,
+        flush: ActiveFlush<'_, S>,
         viewport: &Viewport,
         _plan: &crate::ui::dirty::DirtyRegions,
         physical: &[PhysicalRect],

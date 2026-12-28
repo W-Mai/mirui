@@ -1,8 +1,9 @@
 use super::SwRenderer;
+use super::blitter::SwBlitterState;
 #[cfg(test)]
 use crate::render::texture::Texture;
 use crate::render::texture::{ColorFormat, TexturePixelsMut};
-use crate::types::{Color, Fixed, Rect};
+use crate::types::{Color, Fixed, PhysicalRect, Rect};
 
 impl SwRenderer<'_> {
     pub(super) fn fill_rect_inner(
@@ -63,12 +64,47 @@ impl SwRenderer<'_> {
             return;
         }
 
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
-            return;
-        };
         if area.is_aligned() && r == Fixed::ZERO {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_aligned");
+            if px_x1 <= px_x0 || px_y1 <= px_y0 {
+                return;
+            }
+            let Some(local_rect) = PhysicalRect::new(
+                px_x0 as u16,
+                px_y0 as u16,
+                (px_x1 - px_x0) as u16,
+                (px_y1 - px_y0) as u16,
+            ) else {
+                return;
+            };
+            let solid_opaque = effective_opa == 255
+                && !(self.target.alpha_mode == crate::render::texture::AlphaMode::Blend
+                    && color.a < 255);
+            let fill_color = Color::rgba(color.r, color.g, color.b, effective_opa);
+            if solid_opaque
+                && self
+                    .blitter_state
+                    .is_redundant_solid_fill(local_rect, fill_color)
+            {
+                return;
+            }
+            let Some(mut target) = super::write_pixels_raw(&mut self.target, &mut self.failure)
+            else {
+                return;
+            };
+            if self
+                .blitter_state
+                .try_fill_rect(&mut target, local_rect, fill_color)
+            {
+                if solid_opaque {
+                    self.blitter_state.record_solid_fill(local_rect, fill_color);
+                } else {
+                    self.blitter_state.invalidate_solid_fill();
+                }
+                return;
+            }
+            self.blitter_state.sync();
             fill_axis_aligned_with_quality(
                 &mut target,
                 px_x0,
@@ -79,6 +115,11 @@ impl SwRenderer<'_> {
                 effective_opa,
                 fast_blend_565,
             );
+            if solid_opaque {
+                self.blitter_state.record_solid_fill(local_rect, fill_color);
+            } else {
+                self.blitter_state.invalidate_solid_fill();
+            }
             return;
         }
 
@@ -91,6 +132,11 @@ impl SwRenderer<'_> {
         if area.is_aligned() && r > Fixed::ZERO {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_aligned_rounded");
+            self.blitter_state.invalidate_solid_fill();
+            let Some(mut target) = super::write_pixels_raw(&mut self.target, &mut self.failure)
+            else {
+                return;
+            };
             let area_x0 = area.x.to_int();
             let area_y0 = area.y.to_int();
             let area_x1 = (area.x + area.w).to_int();
@@ -104,6 +150,7 @@ impl SwRenderer<'_> {
             if r_px <= 16 && w_px >= 2 * r_px && h_px >= 2 * r_px {
                 fill_aligned_rounded_small(
                     &mut target,
+                    &mut self.blitter_state,
                     *area,
                     r,
                     r_px,
@@ -119,6 +166,7 @@ impl SwRenderer<'_> {
 
             fill_aligned_rounded_large(
                 &mut target,
+                &mut self.blitter_state,
                 *area,
                 r,
                 (area_x0, area_x1),
@@ -131,6 +179,12 @@ impl SwRenderer<'_> {
             );
             return;
         }
+
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
+            return;
+        };
 
         // Y-fractional fast path: a row scrolled to a sub-pixel Y
         // offset is X-axis-aligned with a real integer-aligned middle
@@ -189,7 +243,9 @@ impl SwRenderer<'_> {
         let area_y_end = area.y + area.h;
         let has_corners = r > Fixed::ZERO;
 
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         for py in px_y0..py_y1 {
@@ -419,11 +475,53 @@ fn blend_pixel_with_quality(
     }
 }
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn fill_axis_aligned_blitter_or_cpu(
+    target: &mut TexturePixelsMut<'_>,
+    blitter_state: &mut SwBlitterState<'_>,
+    px_x0: i32,
+    px_y0: i32,
+    px_x1: i32,
+    px_y1: i32,
+    color: &Color,
+    effective_opa: u8,
+    fast_blend_565: bool,
+) {
+    if px_x1 <= px_x0 || px_y1 <= px_y0 {
+        return;
+    }
+    let Some(rect) = PhysicalRect::new(
+        px_x0 as u16,
+        px_y0 as u16,
+        (px_x1 - px_x0) as u16,
+        (px_y1 - px_y0) as u16,
+    ) else {
+        return;
+    };
+    let fill_color = Color::rgba(color.r, color.g, color.b, effective_opa);
+    if blitter_state.try_fill_rect(target, rect, fill_color) {
+        return;
+    }
+    blitter_state.sync();
+    fill_axis_aligned_with_quality(
+        target,
+        px_x0,
+        px_y0,
+        px_x1,
+        px_y1,
+        color,
+        effective_opa,
+        fast_blend_565,
+    );
+}
+
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn fill_aligned_rounded_large(
     target: &mut TexturePixelsMut<'_>,
+    blitter_state: &mut SwBlitterState<'_>,
     area: Rect,
     r: Fixed,
     (area_x0, area_x1): (i32, i32),
@@ -435,8 +533,9 @@ fn fill_aligned_rounded_large(
     fast_blend_565: bool,
 ) {
     if mid_y1 > mid_y0 {
-        fill_axis_aligned_with_quality(
+        fill_axis_aligned_blitter_or_cpu(
             target,
+            blitter_state,
             area_x0.max(px_x0),
             mid_y0,
             area_x1.min(px_x1),
@@ -447,6 +546,9 @@ fn fill_aligned_rounded_large(
         );
     }
     let corner_bands = [(px_y0, mid_y0), (mid_y1, px_y1)];
+    if corner_bands[0].0 < corner_bands[0].1 || corner_bands[1].0 < corner_bands[1].1 {
+        blitter_state.sync();
+    }
     for (band_y0, band_y1) in corner_bands {
         for py in band_y0..band_y1 {
             let (ox0, sx0, sx1, ox1) = rounded_row_spans(area, r, py);
@@ -847,6 +949,7 @@ pub(super) fn pixel_axis_coverage(start: Fixed, end: Fixed, pixel: i32) -> Fixed
 #[allow(clippy::too_many_arguments)]
 fn fill_aligned_rounded_small(
     target: &mut TexturePixelsMut<'_>,
+    blitter_state: &mut SwBlitterState<'_>,
     area: Rect,
     r: Fixed,
     r_px: i32,
@@ -867,8 +970,9 @@ fn fill_aligned_rounded_small(
     let inner_x1 = (area_x1 - r_px).min(px_x1);
 
     if mid_y1 > mid_y0 {
-        fill_axis_aligned_with_quality(
+        fill_axis_aligned_blitter_or_cpu(
             target,
+            blitter_state,
             area_x0.max(px_x0),
             mid_y0,
             area_x1.min(px_x1),
@@ -879,8 +983,9 @@ fn fill_aligned_rounded_small(
         );
         if inner_x1 > inner_x0 {
             if mid_y0 > px_y0 {
-                fill_axis_aligned_with_quality(
+                fill_axis_aligned_blitter_or_cpu(
                     target,
+                    blitter_state,
                     inner_x0,
                     area_y0.max(px_y0),
                     inner_x1,
@@ -891,8 +996,9 @@ fn fill_aligned_rounded_small(
                 );
             }
             if px_y1 > mid_y1 {
-                fill_axis_aligned_with_quality(
+                fill_axis_aligned_blitter_or_cpu(
                     target,
+                    blitter_state,
                     inner_x0,
                     mid_y1,
                     inner_x1,
@@ -905,8 +1011,9 @@ fn fill_aligned_rounded_small(
         }
     } else if inner_x1 > inner_x0 {
         // Horizontal capsule (`h == 2r`): single bulk fill for the entire center.
-        fill_axis_aligned_with_quality(
+        fill_axis_aligned_blitter_or_cpu(
             target,
+            blitter_state,
             inner_x0,
             area_y0.max(px_y0),
             inner_x1,
@@ -916,6 +1023,8 @@ fn fill_aligned_rounded_small(
             fast_blend_565,
         );
     }
+
+    blitter_state.sync();
 
     let unclipped = px_x0 <= area_x0 && px_x1 >= area_x1 && px_y0 <= area_y0 && px_y1 >= area_y1;
     for ly in 0..r_px {

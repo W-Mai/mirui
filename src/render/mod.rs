@@ -56,8 +56,8 @@ pub use renderer::{
     RenderResource, RenderRoute, Renderer, TextRunIdentity,
 };
 pub use scratch::{AlignedPlane, PlaneError, PlaneLayout, PlaneRequirements};
+pub use sw::{NoopBlitter, PixelBlitter, SwBandRenderer, SwQuality, SwRasterizer, SwRenderer};
 #[cfg(feature = "perf")]
 pub use sw::{PerfCtx, quad_perf};
-pub use sw::{SwBandRenderer, SwQuality, SwRasterizer, SwRenderer};
 pub use target::{BackendTarget, TargetAlpha, TargetDescriptor, TargetPlan, TargetUpdate};
 pub use text_style::{GlyphStyle, GlyphUnderline, UnderlineStyle};

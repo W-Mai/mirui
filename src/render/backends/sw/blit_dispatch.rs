@@ -3,8 +3,8 @@ use super::blit_fast::{
     blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda, blit_rounded_source_over,
 };
 use crate::render::command::CompositeMode;
-use crate::render::texture::{Texture, TexturePixels, TexturePixelsMut};
-use crate::types::{Fixed, Point, Rect};
+use crate::render::texture::{AlphaMode, Texture, TexturePixels, TexturePixelsMut};
+use crate::types::{Fixed, PhysicalRect, Point, Rect};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn blit_unrounded_aligned(
@@ -73,7 +73,15 @@ impl SwRenderer<'_> {
             return;
         };
         self.blit_pixels_inner(
-            &pixels, src_rect, dst, dst_size, clip, opa, radius, composite,
+            &pixels,
+            src.alpha_mode,
+            src_rect,
+            dst,
+            dst_size,
+            clip,
+            opa,
+            radius,
+            composite,
         );
     }
 
@@ -81,6 +89,7 @@ impl SwRenderer<'_> {
     pub(super) fn blit_pixels_inner(
         &mut self,
         src: &TexturePixels<'_>,
+        src_alpha_mode: AlphaMode,
         src_rect: &Rect,
         dst: Point,
         dst_size: Point,
@@ -126,11 +135,155 @@ impl SwRenderer<'_> {
             return;
         }
 
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let area = Rect::new(phys_dst.x, phys_dst.y, phys_dst_size.x, phys_dst_size.y);
+        if self.blitter_state.has_blitter()
+            && !self.scratch.has_clip_mask()
+            && area.is_aligned()
+            && matches!(composite, CompositeMode::SourceOver)
+            && phys_radius == Fixed::ZERO
+        {
+            let vx0 = dx0.max(clip_x0);
+            let vy0 = dy0.max(clip_y0);
+            let vx1 = (dx0 + dw).min(clip_x1);
+            let vy1 = (dy0 + dh).min(clip_y1);
+            if vx1 <= vx0 || vy1 <= vy0 {
+                return;
+            }
+            if sx0 >= 0
+                && sy0 >= 0
+                && sx0 + i32::from(sw) <= i32::from(src.width())
+                && sy0 + i32::from(sh) <= i32::from(src.height())
+            {
+                self.blitter_state.invalidate_solid_fill();
+                let Some(mut target) = super::write_pixels_raw(&mut self.target, &mut self.failure)
+                else {
+                    return;
+                };
+                let sw_i = i32::from(sw);
+                let sh_i = i32::from(sh);
+                let handled = if dw == sw_i && dh == sh_i {
+                    let dst_origin = (vx0 as u16, vy0 as u16);
+                    if let Some(crop_src) = PhysicalRect::new(
+                        (sx0 + (vx0 - dx0)) as u16,
+                        (sy0 + (vy0 - dy0)) as u16,
+                        (vx1 - vx0) as u16,
+                        (vy1 - vy0) as u16,
+                    ) {
+                        if opa == 255 && src_alpha_mode == AlphaMode::Opaque {
+                            self.blitter_state
+                                .try_copy_rect(&mut target, dst_origin, src, crop_src)
+                                || self.blitter_state.try_blend_blit(
+                                    &mut target,
+                                    dst_origin,
+                                    src,
+                                    crop_src,
+                                    opa,
+                                    src_alpha_mode,
+                                )
+                        } else {
+                            self.blitter_state.try_blend_blit(
+                                &mut target,
+                                dst_origin,
+                                src,
+                                crop_src,
+                                opa,
+                                src_alpha_mode,
+                            )
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    let rel_x = vx0 - dx0;
+                    let rel_y = vy0 - dy0;
+                    let vis_w = vx1 - vx0;
+                    let vis_h = vy1 - vy0;
+                    if let Some(dst_rect) =
+                        PhysicalRect::new(vx0 as u16, vy0 as u16, vis_w as u16, vis_h as u16)
+                    {
+                        if rel_x == 0 && rel_y == 0 && vis_w == dw && vis_h == dh {
+                            if let Some(full_src) =
+                                PhysicalRect::new(sx0 as u16, sy0 as u16, sw, sh)
+                            {
+                                self.blitter_state.try_scale_blit(
+                                    &mut target,
+                                    dst_rect,
+                                    src,
+                                    full_src,
+                                    opa,
+                                    src_alpha_mode,
+                                )
+                            } else {
+                                false
+                            }
+                        } else if (rel_x * sw_i) % dw == 0
+                            && (rel_y * sh_i) % dh == 0
+                            && (vis_w * sw_i) % dw == 0
+                            && (vis_h * sh_i) % dh == 0
+                        {
+                            let sub_sx = sx0 + (rel_x * sw_i) / dw;
+                            let sub_sy = sy0 + (rel_y * sh_i) / dh;
+                            let sub_sw = (vis_w * sw_i) / dw;
+                            let sub_sh = (vis_h * sh_i) / dh;
+                            if sub_sw > 0
+                                && sub_sh > 0
+                                && let Some(crop_src) = PhysicalRect::new(
+                                    sub_sx as u16,
+                                    sub_sy as u16,
+                                    sub_sw as u16,
+                                    sub_sh as u16,
+                                )
+                            {
+                                self.blitter_state.try_scale_blit(
+                                    &mut target,
+                                    dst_rect,
+                                    src,
+                                    crop_src,
+                                    opa,
+                                    src_alpha_mode,
+                                )
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if handled {
+                    return;
+                }
+                self.blitter_state.sync();
+                blit_unrounded_aligned(
+                    &mut target,
+                    src,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    dx0,
+                    dy0,
+                    dw,
+                    dh,
+                    clip_x0,
+                    clip_y0,
+                    clip_x1,
+                    clip_y1,
+                    opa,
+                    None,
+                );
+                return;
+            }
+        }
+
+        let Some(mut target) =
+            super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
+        else {
             return;
         };
         let clip_mask = self.scratch.active_clip_mask();
-        let area = Rect::new(phys_dst.x, phys_dst.y, phys_dst_size.x, phys_dst_size.y);
         if !area.is_aligned() {
             super::blit_fractional::blit_fractional(
                 &mut target,

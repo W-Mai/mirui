@@ -192,11 +192,12 @@ fn rasterizer_presets_builders_queries_and_layout_sizes() {
     assert!(!STRIPPED.supports_blur());
     assert!(!STRIPPED.supports_sdf_font());
 
-    // Exact compact value sizes: SwScratch is 20 B on 32-bit (40 B on 64-bit),
-    // and SwRasterizer holds 7 niche-optimized static pointers + SwQuality (36 B on 32-bit).
+    // Exact compact value sizes: SwScratch holds 3 boxed optional scratch/cache
+    // slots + readback Vec (24 B on 32-bit, 48 B on 64-bit), and SwRasterizer
+    // holds 7 niche-optimized static pointers + SwQuality (36 B on 32-bit).
     assert_eq!(
         core::mem::size_of::<SwScratch>(),
-        2 * core::mem::size_of::<usize>() + core::mem::size_of::<alloc::vec::Vec<u8>>()
+        3 * core::mem::size_of::<usize>() + core::mem::size_of::<alloc::vec::Vec<u8>>()
     );
     assert!(core::mem::size_of::<SwRasterizer>() <= 7 * core::mem::size_of::<usize>() + 8);
 }
