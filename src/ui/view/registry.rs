@@ -159,6 +159,11 @@ impl ViewRegistry {
             world.watch_component_type(TypeId::of::<Style>());
             world.watch_component_type(TypeId::of::<ui::Outline>());
             world.watch_component_type(TypeId::of::<ui::Parent>());
+            world.watch_component_type(TypeId::of::<ui::widgets::WidgetTransform>());
+            world.watch_component_type(TypeId::of::<ui::widgets::WidgetTransform3D>());
+            world.watch_component_type(TypeId::of::<ui::widgets::TransformOrigin>());
+            world.watch_component_type(TypeId::of::<ui::NodeOpacity>());
+            world.watch_component_type(TypeId::of::<ui::OffscreenRender>());
         }
         for view in self
             .views
@@ -296,6 +301,21 @@ impl ViewRegistry {
                 world.invalidate_visual(change.entity);
             }
             return;
+        } else if change.key == ComponentKey::of::<ui::OffscreenRender>() {
+            ui::render_system::output_plan::invalidate_measurements(world);
+            if world.is_alive(change.entity) {
+                world.invalidate_visual(change.entity);
+                world.invalidate_transform(change.entity);
+            }
+            return;
+        } else if change.key == ComponentKey::of::<ui::widgets::WidgetTransform>()
+            || change.key == ComponentKey::of::<ui::widgets::WidgetTransform3D>()
+            || change.key == ComponentKey::of::<ui::widgets::TransformOrigin>()
+            || change.key == ComponentKey::of::<ui::NodeOpacity>()
+        {
+            if world.is_alive(change.entity) {
+                world.invalidate_transform(change.entity);
+            }
         } else if change.key == ComponentKey::of::<ui::Parent>() {
             self.typography.update(world, change.entity, true);
         } else if change.key == ComponentKey::of::<ui::Children>() {

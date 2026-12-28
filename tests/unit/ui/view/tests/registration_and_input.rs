@@ -854,3 +854,101 @@ fn bound_source_replacement_and_installation_transfer_callback_ownership() {
     drop(app);
     assert_eq!(Rc::strong_count(&retained), 1);
 }
+
+#[test]
+fn transform_opacity_and_offscreen_mutations_invalidate_dirty_flags() {
+    use crate::types::Transform;
+    use crate::ui::widgets::{TransformOrigin, WidgetTransform, WidgetTransform3D};
+    use crate::ui::{NodeOpacity, OffscreenRender};
+
+    let mut app = crate::app::App::headless(32, 32);
+    let root = app.spawn_root().id();
+    let mut node = None;
+    app.compose(root, |cx| {
+        node = Some(cx.spawn(crate::ui::Style::default()));
+    });
+    let node = node.unwrap();
+
+    // First reconcile initializes watched component types and drains spawn changes.
+    ViewRegistry::reconcile_observations(&mut app.world);
+    app.world.remove::<VisualDirty>(node);
+    assert_eq!(app.world.get::<VisualDirty>(node), None);
+
+    // Inserting, mutating, and removing WidgetTransform all mark Transform dirty.
+    app.world.insert(
+        node,
+        WidgetTransform(Transform::translate(Fixed::from_int(4), Fixed::ZERO)),
+    );
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.get_mut::<WidgetTransform>(node).unwrap().0 =
+        Transform::translate(Fixed::from_int(8), Fixed::ZERO);
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.remove::<WidgetTransform>(node);
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    // WidgetTransform3D, TransformOrigin, and NodeOpacity mark Transform dirty.
+    app.world.remove::<VisualDirty>(node);
+    app.world.insert(node, WidgetTransform3D::default());
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.insert(node, TransformOrigin::TOP_LEFT);
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.insert(node, NodeOpacity::new(128));
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.get_mut::<NodeOpacity>(node).unwrap().0 = 64;
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::Transform)
+    );
+
+    // Inserting and removing OffscreenRender marks both content and subtree transform dirty.
+    app.world.remove::<VisualDirty>(node);
+    app.world.insert(node, OffscreenRender::new());
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::NewTransform)
+    );
+
+    app.world.remove::<VisualDirty>(node);
+    app.world.remove::<OffscreenRender>(node);
+    ViewRegistry::reconcile_observations(&mut app.world);
+    assert_eq!(
+        app.world.get::<VisualDirty>(node),
+        Some(&VisualDirty::NewTransform)
+    );
+}
