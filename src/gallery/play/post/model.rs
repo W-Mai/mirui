@@ -462,6 +462,7 @@ impl PostModel {
 
     pub(super) fn step_fixed(&mut self) -> ChangeSet {
         let speed_x2 = self.speed_x2();
+        self.motion.fly(speed_x2);
         let period = self.current().spawn_period;
         self.spawn_clock_half_ticks = self
             .spawn_clock_half_ticks

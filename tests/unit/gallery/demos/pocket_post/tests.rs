@@ -353,8 +353,23 @@ fn trains_and_arrival_rings_clear_their_previous_positions() {
 fn carts_level_out_at_both_stations_and_main_line() {
     use crate::gallery::play::post::{MAIN_Y, STATION_Y};
     for y in STATION_Y {
-        assert_eq!(super::render::pitch(Fixed::from_int(y)), 3);
+        assert_eq!(super::render::pitch(Fixed::from_int(y)), 6);
     }
     assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y - 24)), 0);
-    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y + 24)), 7);
+    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y + 24)), 12);
+}
+
+#[test]
+fn cart_hangs_above_each_rail_and_turns_into_the_grade() {
+    use crate::gallery::play::post::MAIN_Y;
+    let at = |dy| Point::new(200, MAIN_Y + dy);
+    let (level, mid) = super::render::axle(at(0));
+    assert_eq!(level, 6);
+    assert_eq!(mid, Point::new(200, MAIN_Y - 10));
+    for (dy, sign) in [(-44, -1), (44, 1)] {
+        let rail = at(dy);
+        let (_, cart) = super::render::axle(rail);
+        assert_eq!((cart.x - rail.x).to_int(), sign * 9);
+        assert!(cart.y < rail.y && cart.y > rail.y - Fixed::from_int(6));
+    }
 }

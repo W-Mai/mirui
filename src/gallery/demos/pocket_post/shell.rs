@@ -1037,10 +1037,10 @@ where
         include_bytes!("../assets/play/havens.mirx"),
         68,
     ));
-    app.add_resource(super::render::Carriage(Tiles::open(
-        include_bytes!("../assets/play/airmail.mirx"),
-        36,
-    )));
+    app.add_resource(super::render::Carriage {
+        cars: Tiles::open(include_bytes!("../assets/play/airmail.mirx"), 36),
+        box_wings: Tiles::open(include_bytes!("../assets/play/airbox.mirx"), 56),
+    });
     app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);

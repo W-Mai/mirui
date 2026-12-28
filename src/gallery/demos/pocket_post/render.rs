@@ -16,12 +16,14 @@ use crate::ui::ComputedRect;
 
 struct RailPose {
     parcels: [Option<Point>; MAX_PARCELS],
+    flight: u8,
     levers: [Fixed; 2],
     stations: [(bool, Option<(Fixed, bool)>); 3],
 }
 impl RailPose {
     fn sample(model: &PostModel) -> Self {
         Self {
+            flight: model.motion().air_pose(),
             parcels: core::array::from_fn(|i| model.active(i).map(PostParcel::position)),
             levers: core::array::from_fn(|i| model.motion().lever(i)),
             stations: core::array::from_fn(|i| (model.station_flashing(i), model.motion().ring(i))),
@@ -66,22 +68,15 @@ pub(super) fn rail_damage(
                     mark(Rect::new(STATION_LEFT - 18, y - 43, 126, 92));
                 }
             }
-            if before.parcels[0] != now.parcels[0] {
-                mark(Rect::new(28, 39, 54, 63));
+            if before.flight != now.flight {
+                mark(Rect::new(17, 30, 78, 82));
             }
             for (a, b) in before.parcels.into_iter().zip(now.parcels) {
                 // Joining or leaving the queue already publishes a board revision.
                 if let (Some(a), Some(b)) = (a, b)
                     && a != b
                 {
-                    let cart = |at: Point| {
-                        Rect::new(
-                            at.x - Fixed::from_int(29),
-                            at.y - Fixed::from_int(30),
-                            50,
-                            42,
-                        )
-                    };
+                    let cart = |at: Point| centered(axle(at).1, 52, 52);
                     mark(cart(a).union(&cart(b)));
                 }
             }
@@ -90,7 +85,10 @@ pub(super) fn rail_damage(
     }
 }
 
-pub(super) struct Carriage(pub(super) Tiles);
+pub(super) struct Carriage {
+    pub(super) cars: Tiles,
+    pub(super) box_wings: Tiles,
+}
 pub(super) const STATION_LEFT: i32 = 362;
 /// The queue slots along the foot of the board.
 const QUEUE_LEFT: i32 = 50;
@@ -222,36 +220,48 @@ pub(super) fn pitch(y: Fixed) -> u8 {
     let up = y < middle;
     let outer = Fixed::from_int(if up { STATION_Y[0] } else { STATION_Y[2] });
     let ramp = (y - middle).abs().min((outer - y).abs()).to_int();
-    if up {
-        3 - (ramp / 4).min(3) as u8
-    } else {
-        3 + (ramp / 4).min(4) as u8
-    }
+    let turn = (ramp / 3).min(6) as u8;
+    if up { 6 - turn } else { 6 + turn }
 }
 
-fn carriage(p: &mut PlayPainter<'_, '_>, cars: &Carriage, at: Point, target: u8) {
-    let x = at.x.round().to_int();
-    let y = at.y.round().to_int();
-    let slot = pitch(at.y);
-    let lift = i32::from(slot) - 3;
-    let tint = STATION_COLORS[usize::from(target)];
-    for (dy, len) in [(0, 26), (4, 20)] {
-        let tail = Point::new(x - len, y - 6 + dy - 2 * lift);
-        p.line(
-            tail,
-            Point::new(x - 8, y - 6 + dy - lift),
-            Color { a: 178, ..tint },
-            Fixed::from_int(2),
-        );
-    }
-    cars.0.draw(p, slot, Rect::new(x - 18, y - 27, 36, 36));
-    paint_destination_shape(p, target, Point::new(x, y - 10), 3);
-    p.circle(Point::new(x + 9, y - 20), Fixed::from_int(6), PANEL);
-    paint_letter(p, target, Point::new(x + 9, y - 20));
+/// The origin of each pose is ten pixels above its wheels in local
+/// coordinates. Offset along the rail normal so they stay on the track.
+pub(super) fn axle(at: Point) -> (u8, Point) {
+    let grade = pitch(at.y);
+    let degrees = if grade < 6 { 64 } else { 65 };
+    let angle = Fixed::from_ratio((i32::from(grade) - 6) * degrees, 6);
+    (
+        grade,
+        Point::new(
+            (at.x + Fixed::sin_deg(angle) * 10).round(),
+            (at.y - Fixed::cos_deg(angle) * 10).round(),
+        ),
+    )
+}
+
+fn carriage(p: &mut PlayPainter<'_, '_>, cars: &Carriage, at: Point, target: u8, travel: Fixed) {
+    let (grade, center) = axle(at);
+    // Twelve poses per revolution at a rolling circumference of 18 logical pixels.
+    let wheel = ((travel * 2).to_int() / 3 % 12) as u8;
+    cars.cars
+        .draw(p, grade * 12 + wheel, centered(center, 44, 44));
+    paint_destination_shape(p, target, center, 3);
+    let tag = Point::new(
+        center.x + Fixed::from_int(10),
+        center.y - Fixed::from_int(12),
+    );
+    p.circle(tag, Fixed::from_int(6), PANEL);
+    paint_letter(p, target, tag);
 }
 
 fn paint_parcel(p: &mut PlayPainter<'_, '_>, cars: &Carriage, parcel: PostParcel) {
-    carriage(p, cars, parcel.position(), parcel.target());
+    carriage(
+        p,
+        cars,
+        parcel.position(),
+        parcel.target(),
+        parcel.odometer(),
+    );
 }
 
 fn plaque(p: &mut PlayPainter<'_, '_>, area: Rect, fill: Color) {
@@ -376,10 +386,12 @@ fn paint_post_surface(
     plaque(painter, Rect::new(4, 3, 285, 26), HEADER);
     tiles.draw(painter, 7, Rect::new(187, 4, 23, 23));
     plaque(painter, Rect::new(5, 286, 468, 29), HEADER);
-    let mail_y = model.active(0).map_or(0, |parcel| {
-        (Fixed::sin_deg(parcel.position().x * 3) * 4).to_int()
-    });
-    tiles.draw(painter, 7, Rect::new(28, 45 + mail_y, 53, 51));
+    let flight = model.motion().air_pose();
+    let float = (Fixed::sin_deg(Fixed::from_int(i32::from(flight) * 30 - 45)) * 4)
+        .round()
+        .to_int();
+    cars.box_wings
+        .draw(painter, flight, Rect::new(18, 34 + float, 76, 76));
     let [a_y, _, c_y] = STATION_Y;
     let to_a = model.switch(0) == 0;
     let to_c = model.switch(1) == 1;
@@ -443,7 +455,7 @@ fn paint_post_surface(
     if !model.started()
         && let Some(target) = model.queued(0)
     {
-        carriage(painter, cars, Point::new(100, MAIN_Y), target);
+        carriage(painter, cars, Point::new(100, MAIN_Y), target, Fixed::ZERO);
     }
     for index in 0..5 {
         if let Some(target) = model.queued(index) {

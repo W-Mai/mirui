@@ -33,6 +33,7 @@ pub(crate) struct PostMotion {
     rings: [Tween; 3],
     /// Stations whose last parcel was the wrong one, one bit each.
     missed: u8,
+    wing_ticks: u8,
     star: Spring,
 }
 
@@ -45,6 +46,7 @@ impl PostMotion {
             ],
             rings: [Tween::preset(Fixed::ONE, Fixed::ONE, RING); 3],
             missed: 0,
+            wing_ticks: 0,
             star: resting(Fixed::ZERO, POP),
         }
     }
@@ -60,6 +62,15 @@ impl PostMotion {
         } else {
             self.missed |= 1 << station;
         }
+    }
+
+    /// Use the rail clock so switching the lead parcel does not skip a wingbeat.
+    pub(super) fn fly(&mut self, half_ticks: u8) {
+        self.wing_ticks = (self.wing_ticks + half_ticks) % 96;
+    }
+
+    pub(crate) fn air_pose(&self) -> u8 {
+        self.wing_ticks / 8
     }
 
     pub(super) fn pop_star(&mut self) {

@@ -53,6 +53,18 @@ impl PostParcel {
         self.decision_count
     }
 
+    /// Wheel travel is continuous even when the local route changes.
+    pub(crate) fn odometer(self) -> Fixed {
+        let previous = match self.route {
+            PostRoute::Entry => Fixed::ZERO,
+            PostRoute::StationA | PostRoute::ToSecondSwitch => PostRoute::Entry.length(),
+            PostRoute::StationB | PostRoute::StationC => {
+                PostRoute::Entry.length() + PostRoute::ToSecondSwitch.length()
+            }
+        };
+        previous + self.distance
+    }
+
     pub(crate) fn position(self) -> Point {
         position_on_route(self.route, self.distance)
     }

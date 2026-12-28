@@ -65,9 +65,12 @@ fn initial_start_dispatches_once_and_pause_preserves_position() {
     assert_eq!(model.active_len(), 1);
     run_steps(&mut model, 17);
     let before = model.active(0).unwrap().distance();
+    let flight = model.motion().air_pose();
+    assert_ne!(flight, 0);
     model.toggle_running();
     let _ = model.advance_ms(500);
     assert_eq!(model.active(0).unwrap().distance(), before);
+    assert_eq!(model.motion().air_pose(), flight);
 }
 
 #[test]
@@ -389,4 +392,21 @@ fn progress_keeps_stars_best_scores_and_the_shift_in_play() {
 #[test]
 fn model_storage_stays_bounded() {
     assert!(core::mem::size_of::<PostModel>() <= 512);
+}
+
+#[test]
+fn odometer_never_resets_at_a_switch_or_on_a_speed_change() {
+    for switches in [[0, 0], [1, 0], [1, 1]] {
+        let mut model = PostModel::default();
+        model.switches = switches;
+        model.toggle_running();
+        let mut expected = Fixed::ZERO;
+        for step in 0..350 {
+            model.speed_index = (step / 60 % 3) as u8;
+            let cart = model.active(0).unwrap();
+            assert_eq!(cart.odometer(), expected);
+            expected += Fixed::from_ratio(i32::from(model.speed_x2()), 2);
+            let _ = model.step_fixed();
+        }
+    }
 }

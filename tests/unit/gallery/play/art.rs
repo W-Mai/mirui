@@ -72,6 +72,21 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
     ];
     const SHEETS: &[(&[u8], i32, u8)] = &[
         (
+            include_bytes!("../../../../src/gallery/demos/assets/play/lantern.mirx"),
+            36,
+            64,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/stride.mirx"),
+            44,
+            80,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/airbox.mirx"),
+            56,
+            12,
+        ),
+        (
             include_bytes!("../../../../src/gallery/demos/assets/play/beacons.mirx"),
             32,
             12,
@@ -139,7 +154,7 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
         (
             include_bytes!("../../../../src/gallery/demos/assets/play/airmail.mirx"),
             36,
-            8,
+            156,
         ),
     ];
     let allocations = crate::test_support::tracked_allocations(|| {
