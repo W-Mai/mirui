@@ -7,18 +7,26 @@ on:
       - 'mirx/src/**'
       - 'mirx/proofs/**'
       - 'mirx/Cargo.toml'
+      - 'src/core/history/**'
       - 'src/types/fixed.rs'
       - 'src/types/physical_rect.rs'
       - 'src/types/viewport.rs'
       - 'src/render/**'
+      - 'src/surface/transport.rs'
+      - 'src/surface/tui/**'
       - 'src/ui/dirty.rs'
       - 'src/ui/dirty/**'
       - 'src/ui/layout/**'
+      - 'src/ui/widgets/code_editor/**'
+      - 'src/ui/widgets/popover.rs'
+      - 'src/ui/widgets/split_pane.rs'
+      - 'src/ui/widgets/text_document/**'
       - 'src/ecs/sparse_set.rs'
       - 'src/ecs/commands.rs'
       - 'src/ecs/payload.rs'
       - 'src/ecs/query/**'
       - 'src/ecs/world/**'
+      - 'tests/unit/ui/dirty/**'
       - 'proofs/**'
       - 'xtask/src/verify.rs'
       - '.github/verify-versions.env'
@@ -29,18 +37,26 @@ on:
       - 'mirx/src/**'
       - 'mirx/proofs/**'
       - 'mirx/Cargo.toml'
+      - 'src/core/history/**'
       - 'src/types/fixed.rs'
       - 'src/types/physical_rect.rs'
       - 'src/types/viewport.rs'
       - 'src/render/**'
+      - 'src/surface/transport.rs'
+      - 'src/surface/tui/**'
       - 'src/ui/dirty.rs'
       - 'src/ui/dirty/**'
       - 'src/ui/layout/**'
+      - 'src/ui/widgets/code_editor/**'
+      - 'src/ui/widgets/popover.rs'
+      - 'src/ui/widgets/split_pane.rs'
+      - 'src/ui/widgets/text_document/**'
       - 'src/ecs/sparse_set.rs'
       - 'src/ecs/commands.rs'
       - 'src/ecs/payload.rs'
       - 'src/ecs/query/**'
       - 'src/ecs/world/**'
+      - 'tests/unit/ui/dirty/**'
       - 'proofs/**'
       - 'xtask/src/verify.rs'
       - '.github/verify-versions.env'
@@ -138,10 +154,22 @@ jobs:
         run: cargo xtask verify kani-mirx
 
   kani-mirui:
-    name: Kani — mirui (bounded model checking)
+    name: Kani — ${{ matrix.label }} (bounded model checking)
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'kani'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: kani-mirui-sw
+            label: mirui/sw
+          - shard: kani-mirui-render
+            label: mirui/render
+          - shard: kani-mirui-ui
+            label: mirui/ui
+          - shard: kani-mirui-core
+            label: mirui/core
     steps:
       - uses: actions/checkout@v4
       - name: Load pinned verification versions
@@ -161,5 +189,5 @@ jobs:
             cargo install --locked kani-verifier --version "$KANI_VERSION"
           fi
           cargo kani setup
-      - name: Run Kani proofs (mirui)
-        run: cargo xtask verify kani-mirui
+      - name: Run Kani proofs (${{ matrix.label }})
+        run: cargo xtask verify ${{ matrix.shard }}

@@ -45,6 +45,38 @@ impl ToolVersions {
     }
 }
 
+struct KaniShard {
+    name: &'static str,
+    harness_filters: &'static [&'static str],
+}
+
+const MIRUI_KANI_SHARDS: &[KaniShard] = &[
+    KaniShard {
+        name: "kani-mirui-sw",
+        harness_filters: &["render::backends::"],
+    },
+    KaniShard {
+        name: "kani-mirui-render",
+        harness_filters: &[
+            "render::band::",
+            "render::partial::",
+            "render::raster::",
+            "render::renderer::",
+            "render::sampling::",
+            "render::scratch::",
+            "render::texture::",
+        ],
+    },
+    KaniShard {
+        name: "kani-mirui-ui",
+        harness_filters: &["ui::dirty::", "ui::layout::"],
+    },
+    KaniShard {
+        name: "kani-mirui-core",
+        harness_filters: &["core::", "ecs::", "types::", "surface::", "ui::widgets::"],
+    },
+];
+
 pub(crate) fn run(args: &[String]) -> Result {
     let root = PathBuf::from(project_root());
     let versions = ToolVersions::load(&root)?;
@@ -66,26 +98,33 @@ pub(crate) fn run(args: &[String]) -> Result {
     let mut run_verus = false;
     let mut run_miri = false;
     let mut run_kani_mirx = false;
-    let mut run_kani_mirui = false;
+    let mut run_kani_mirui_all = false;
+    let mut kani_mirui_shards: Vec<&'static KaniShard> = Vec::new();
     for target in targets {
         match target {
             "all" => {
                 run_verus = true;
                 run_miri = true;
                 run_kani_mirx = true;
-                run_kani_mirui = true;
+                run_kani_mirui_all = true;
             }
             "verus" => run_verus = true,
             "miri" => run_miri = true,
             "kani" => {
                 run_kani_mirx = true;
-                run_kani_mirui = true;
+                run_kani_mirui_all = true;
             }
             "kani-mirx" => run_kani_mirx = true,
-            "kani-mirui" => run_kani_mirui = true,
+            "kani-mirui" => run_kani_mirui_all = true,
             other => {
-                print_usage();
-                return Err(format!("unknown verify target `{other}`").into());
+                if let Some(shard) = MIRUI_KANI_SHARDS.iter().find(|s| s.name == other) {
+                    if !kani_mirui_shards.iter().any(|s| s.name == shard.name) {
+                        kani_mirui_shards.push(shard);
+                    }
+                } else {
+                    print_usage();
+                    return Err(format!("unknown verify target `{other}`").into());
+                }
             }
         }
     }
@@ -96,8 +135,14 @@ pub(crate) fn run(args: &[String]) -> Result {
     if run_miri {
         cmd_miri(&root, &versions)?;
     }
-    if run_kani_mirx || run_kani_mirui {
-        cmd_kani(&root, &versions, run_kani_mirx, run_kani_mirui)?;
+    if run_kani_mirx || run_kani_mirui_all || !kani_mirui_shards.is_empty() {
+        cmd_kani(
+            &root,
+            &versions,
+            run_kani_mirx,
+            run_kani_mirui_all,
+            &kani_mirui_shards,
+        )?;
     }
 
     println!("  ✅ verification completed.");
@@ -105,14 +150,24 @@ pub(crate) fn run(args: &[String]) -> Result {
 }
 
 fn print_usage() {
-    println!("usage: cargo xtask verify [all|verus|miri|kani|kani-mirx|kani-mirui]");
+    println!(
+        "usage: cargo xtask verify [all|verus|miri|kani|kani-mirx|kani-mirui|kani-mirui-sw|kani-mirui-render|kani-mirui-ui|kani-mirui-core]"
+    );
     println!();
     println!("Runs formal verification suites pinned in {VERSIONS_FILE}:");
-    println!("  verus       Unbounded SMT proofs for mirx & mirui pure math kernels");
-    println!("  miri        Dynamic UB checks for mirx and mirui ECS/layout/render/core tests");
-    println!("  kani        Bounded model checking harnesses for mirx and mirui kernels");
-    println!("  kani-mirx   Bounded model checking harnesses for mirx only");
-    println!("  kani-mirui  Bounded model checking harnesses for mirui (+ tui) only");
+    println!("  verus              Unbounded SMT proofs for mirx & mirui pure math kernels");
+    println!(
+        "  miri               Dynamic UB checks for mirx and mirui ECS/layout/render/core tests"
+    );
+    println!("  kani               Bounded model checking harnesses for mirx and mirui kernels");
+    println!("  kani-mirx          Bounded model checking harnesses for mirx only");
+    println!("  kani-mirui         Bounded model checking harnesses for all mirui (+ tui) modules");
+    println!("  kani-mirui-sw      mirui Kani shard: software rasterizer backends");
+    println!("  kani-mirui-render  mirui Kani shard: band/partial/raster/sampling/scratch/pixels");
+    println!("  kani-mirui-ui      mirui Kani shard: dirty regions & flexbox/layout solver");
+    println!(
+        "  kani-mirui-core    mirui Kani shard: core/ecs/types/surface(transport+tui)/widgets"
+    );
 }
 
 fn cmd_verus(root: &Path, versions: &ToolVersions) -> Result {
@@ -387,16 +442,32 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
     )
 }
 
-fn cmd_kani(root: &Path, versions: &ToolVersions, run_mirx: bool, run_mirui: bool) -> Result {
-    println!(
-        "  → Kani ({}) — {} bounded proofs",
-        versions.kani_version,
-        match (run_mirx, run_mirui) {
-            (true, true) => "mirx & mirui",
-            (true, false) => "mirx",
-            (false, true) => "mirui",
-            (false, false) => return Ok(()),
+fn cmd_kani(
+    root: &Path,
+    versions: &ToolVersions,
+    run_mirx: bool,
+    run_mirui_all: bool,
+    mirui_shards: &[&'static KaniShard],
+) -> Result {
+    check_mirui_kani_shards(root)?;
+
+    let scope_desc = if run_mirx && run_mirui_all {
+        "mirx & mirui".to_owned()
+    } else {
+        let mut parts: Vec<&str> = Vec::new();
+        if run_mirx {
+            parts.push("mirx");
         }
+        if run_mirui_all {
+            parts.push("mirui");
+        } else {
+            parts.extend(mirui_shards.iter().map(|s| s.name));
+        }
+        parts.join(", ")
+    };
+    println!(
+        "  → Kani ({}) — {scope_desc} bounded proofs",
+        versions.kani_version
     );
     let ver = Command::new("cargo-kani").arg("--version").output().map_err(|_| {
         format!(
@@ -416,33 +487,154 @@ fn cmd_kani(root: &Path, versions: &ToolVersions, run_mirx: bool, run_mirui: boo
         );
     }
 
+    let jobs_args = kani_jobs_args();
+
     if run_mirx {
-        run_checked(
-            Command::new("cargo-kani")
-                .args(["kani", "-p", "mirx", "--lib", "-j", "--output-format=terse"])
-                .current_dir(root),
-            "kani (mirx)",
-        )?;
+        let mut cmd = Command::new("cargo-kani");
+        cmd.args(["kani", "-p", "mirx", "--lib"]);
+        cmd.args(&jobs_args);
+        cmd.arg("--output-format=terse").current_dir(root);
+        run_checked(&mut cmd, "kani (mirx)")?;
     }
 
-    if run_mirui {
+    if run_mirui_all {
         // `tui` is a zero-dependency `no_std` feature that only adds
         // `surface::tui` harnesses, so running `--features tui` once covers all
         // core `mirui` proofs plus the TUI cell-grid proofs in a single build.
-        run_checked(
-            Command::new("cargo-kani")
-                .args([
-                    "kani",
-                    "--lib",
-                    "--no-default-features",
-                    "--features",
-                    "tui",
-                    "-j",
-                    "--output-format=terse",
-                ])
-                .current_dir(root),
-            "kani (mirui)",
-        )?;
+        let mut cmd = Command::new("cargo-kani");
+        cmd.args([
+            "kani",
+            "--lib",
+            "--no-default-features",
+            "--features",
+            "tui",
+        ]);
+        cmd.args(&jobs_args);
+        cmd.arg("--output-format=terse").current_dir(root);
+        run_checked(&mut cmd, "kani (mirui)")?;
+    } else {
+        for shard in mirui_shards {
+            let mut cmd = Command::new("cargo-kani");
+            cmd.args([
+                "kani",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                "tui",
+            ]);
+            for filter in shard.harness_filters {
+                cmd.args(["--harness", filter]);
+            }
+            cmd.args(&jobs_args);
+            cmd.arg("--output-format=terse").current_dir(root);
+            run_checked(&mut cmd, shard.name)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn kani_jobs_args() -> Vec<String> {
+    if let Ok(explicit) = std::env::var("MIRUI_KANI_JOBS") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return vec!["-j".to_owned(), trimmed.to_owned()];
+        }
+    }
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        // Cap concurrent CBMC SAT solvers on 16 GiB CI runners to avoid OOM kills.
+        vec!["-j".to_owned(), "2".to_owned()]
+    } else {
+        vec!["-j".to_owned()]
+    }
+}
+
+fn collect_mirui_kani_modules(root: &Path) -> Result<Vec<String>> {
+    let src_dir = root.join("src");
+    let mut stack = vec![src_dir.clone()];
+    let mut modules = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in
+            fs::read_dir(&dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = fs::read_to_string(&path)
+                    .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+                if text.contains("mod kani_proofs;") {
+                    let rel = path
+                        .strip_prefix(&src_dir)
+                        .map_err(|e| format!("failed to strip prefix {}: {e}", path.display()))?;
+                    let mut segments: Vec<String> = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    if let Some(last) = segments.last_mut() {
+                        if last == "mod.rs" || last == "lib.rs" {
+                            segments.pop();
+                        } else if let Some(stem) = last.strip_suffix(".rs") {
+                            *last = stem.to_owned();
+                        }
+                    }
+                    let mut prefix = segments.join("::");
+                    prefix.push_str("::");
+                    modules.push(prefix);
+                }
+            }
+        }
+    }
+    modules.sort();
+    Ok(modules)
+}
+
+fn check_mirui_kani_shards(root: &Path) -> Result {
+    let modules = collect_mirui_kani_modules(root)?;
+    if modules.is_empty() {
+        return Err("no `mod kani_proofs;` modules discovered under src/".into());
+    }
+
+    for module in &modules {
+        let matched: Vec<&str> = MIRUI_KANI_SHARDS
+            .iter()
+            .filter(|shard| {
+                shard
+                    .harness_filters
+                    .iter()
+                    .any(|filter| module.starts_with(filter))
+            })
+            .map(|shard| shard.name)
+            .collect();
+        match matched.as_slice() {
+            [] => {
+                return Err(format!(
+                    "mirui Kani module `{module}` is not covered by MIRUI_KANI_SHARDS in xtask/src/verify.rs"
+                )
+                .into());
+            }
+            [_] => {}
+            many => {
+                return Err(format!(
+                    "mirui Kani module `{module}` matches multiple shards in MIRUI_KANI_SHARDS: {}",
+                    many.join(", ")
+                )
+                .into());
+            }
+        }
+    }
+
+    for shard in MIRUI_KANI_SHARDS {
+        for filter in shard.harness_filters {
+            if !modules.iter().any(|module| module.starts_with(filter)) {
+                return Err(format!(
+                    "stale Kani shard filter `{filter}` in `{}` matches no `mod kani_proofs;` under src/",
+                    shard.name
+                )
+                .into());
+            }
+        }
     }
 
     Ok(())
@@ -481,3 +673,7 @@ fn run_checked(cmd: &mut Command, label: &str) -> Result {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/verify.rs"]
+mod tests;
