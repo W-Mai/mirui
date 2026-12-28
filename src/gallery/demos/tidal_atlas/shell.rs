@@ -890,9 +890,10 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             id: "tide_modal_score",
             visible: ${ model.modal() == TideModal::Result },
             left: 35,
-            top: 108,
-            frame: (130, 36),
-            font_size: 30,
+            top: 102,
+            frame: (130, 48),
+            font: TITLE_FACE,
+            font_size: 28,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
         )

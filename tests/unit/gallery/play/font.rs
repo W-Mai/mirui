@@ -311,7 +311,7 @@ fn label_advances_and_baselines_are_stable_on_scaled_displays() {
             small.glyph_advance(small.map_char(ch).unwrap(), GRID),
             "{ch}"
         );
-        for size in [10, 14, 20, 30, 44] {
+        for size in [10, 12, 14, 15, 20, 25, 30, 40] {
             let r = labels.raster_for_output(id, GRID, size).unwrap();
             assert_eq!(r.representation.design_ppem(), size);
             assert!(
@@ -320,7 +320,7 @@ fn label_advances_and_baselines_are_stable_on_scaled_displays() {
             );
         }
     }
-    for size in [14, 24, 36, 56] {
+    for size in [14, 18, 21, 24, 28, 35, 42, 56] {
         let r = title
             .raster_for_output(title.map_char('岛').unwrap(), 14, size)
             .unwrap();

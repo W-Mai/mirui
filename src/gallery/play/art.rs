@@ -7,7 +7,51 @@ use crate::render::texture::Texture;
 use crate::ui::theme::WidgetState;
 use crate::ui::view::PaintCtx;
 
+use crate::types::Transform;
+
 pub(crate) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
+
+/// Snap the *inner* cuts in physical pixels. Rounding just the outer
+/// rectangle leaves hairlines between adjacent pieces at fractional DPI.
+fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, edge: (i32, i32)) -> Rect {
+    if !transform.m01.is_zero() || !transform.m10.is_zero() || dpi <= Fixed::ZERO {
+        return area;
+    }
+    let adjust = |start: &mut Fixed, size: &mut Fixed, scale: Fixed, shift: Fixed, border: i32| {
+        let factor = dpi * scale;
+        if factor <= Fixed::ZERO || *size <= Fixed::from_int(border * 2) {
+            return;
+        }
+        let delta = |cut: Fixed| {
+            let pixel = (cut * scale + shift) * dpi;
+            if pixel.fract().is_zero() {
+                Fixed::ZERO
+            } else {
+                (pixel.round() - pixel) / factor
+            }
+        };
+        let inset = Fixed::from_int(border);
+        let head = delta(*start + inset);
+        let tail = delta(*start + *size - inset);
+        *start += head;
+        *size += tail - head;
+    };
+    adjust(
+        &mut area.x,
+        &mut area.w,
+        transform.m00,
+        transform.tx,
+        edge.0,
+    );
+    adjust(
+        &mut area.y,
+        &mut area.h,
+        transform.m11,
+        transform.ty,
+        edge.1,
+    );
+    area
+}
 
 pub(crate) fn centered(at: Point, w: i32, h: i32) -> Rect {
     Rect::new(
@@ -50,12 +94,8 @@ impl PanelArt {
         Self(Texture::from_mirx(file).expect("bundled play panel"))
     }
 
-    pub(crate) fn draw_at(
-        &self,
-        paint: &mut PaintCtx<'_>,
-        area: Rect,
-        transform: crate::types::Transform,
-    ) {
+    pub(crate) fn draw_at(&self, paint: &mut PaintCtx<'_>, area: Rect, transform: Transform) {
+        let area = snap_cuts(area, transform, paint.output_scale(), (56, 44));
         paint.blit_nine_slice_with(
             &self.0,
             area,
@@ -65,7 +105,7 @@ impl PanelArt {
     }
 
     pub(crate) fn draw(&self, paint: &mut PaintCtx<'_>, area: Rect) {
-        paint.blit_nine_slice(&self.0, None, area, NineSlice::hv_px(56, 44), 255);
+        self.draw_at(paint, area, paint.transform());
     }
 }
 
@@ -134,16 +174,36 @@ impl Tiles {
         }
     }
 
+    // Nine-slice cuts round the half-texel guards in source() back to
+    // integers. If the destination edge crosses a pixel centre, its last
+    // sample can then land on a different button. Keep the boundary texel
+    // as a guard on that side only, retaining every pixel at native size.
+    fn cap_source(&self, slot: u8, output: Rect) -> Rect {
+        let mut source = self.source(slot);
+        if !(output.x + output.w).fract().is_zero() {
+            source.w -= Fixed::HALF;
+        }
+        if !(output.y + output.h).fract().is_zero() {
+            source.h -= Fixed::HALF;
+        }
+        source
+    }
+
     pub(crate) fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
         let edge = self.side / 4;
+        let viewport = paint.output_scale();
+        let transform = paint.transform();
+        let area = snap_cuts(area, transform, viewport, (edge, edge));
+        let output = Transform::scale(viewport, viewport).compose(&transform);
         paint.blit_nine_slice(
             &self.image,
-            Some(self.source(slot)),
+            Some(self.cap_source(slot, output.apply_rect_bbox(area))),
             area,
             NineSlice::hv_px(edge, edge),
             opacity,
         );
     }
+
     pub(crate) fn key(&self, paint: &mut PaintCtx<'_>, slot: u8) {
         let mut area = paint.rect();
         let pressed = paint.state() == WidgetState::Pressed;

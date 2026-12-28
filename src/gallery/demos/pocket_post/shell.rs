@@ -767,7 +767,8 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             left: 42,
             top: 119,
             frame: (175, 48),
-            font_size: 30,
+            font: TITLE_FACE,
+            font_size: 28,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
         )

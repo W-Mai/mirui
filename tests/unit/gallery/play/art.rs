@@ -195,9 +195,57 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
                 assert_eq!(src.y, Fixed::from_int(y) + Fixed::HALF);
                 assert_eq!(src.x + src.w, Fixed::from_int(x + side) - Fixed::HALF);
                 assert_eq!(src.y + src.h, Fixed::from_int(y + side) - Fixed::HALF);
-                assert_eq!(src.pixel_bounds(), (x, y, x + side, y + side));
+                let cell = (x, y, x + side, y + side);
+                assert_eq!(src.pixel_bounds(), cell);
+                assert_eq!(
+                    sheet
+                        .cap_source(slot, Rect::new(0, 0, 84, 28))
+                        .pixel_bounds(),
+                    cell
+                );
+                let scaled = crate::types::Transform::scale(
+                    Fixed::from_ratio(3, 2),
+                    Fixed::from_ratio(3, 2),
+                );
+                for (w, h) in [(86, 31), (87, 30), (87, 31)] {
+                    let output = scaled.apply_rect_bbox(Rect::new(0, 0, w, h));
+                    assert_eq!(
+                        sheet.cap_source(slot, output).pixel_bounds(),
+                        (x, y, x + side - (w % 2), y + side - (h % 2))
+                    );
+                }
             }
         }
     });
     assert_eq!(allocations, 0);
+}
+
+#[test]
+fn book_and_key_cuts_meet_on_the_same_device_pixel() {
+    for (area, edges) in [
+        (Rect::new(13, 43, 454, 241), (56, 44)),
+        (Rect::new(29, 209, 87, 28), (6, 6)),
+        (Rect::new(4, 0, 44, 25), (12, 12)),
+    ] {
+        assert_eq!(
+            snap_cuts(area, Transform::IDENTITY, Fixed::ONE, edges),
+            area
+        );
+        for dpi in [
+            Fixed::from_ratio(3, 2),
+            Fixed::from_ratio(23, 16),
+            Fixed::from_ratio(19, 8),
+        ] {
+            let result = snap_cuts(area, Transform::IDENTITY, dpi, edges);
+            for (start, size, margin) in
+                [(result.x, result.w, edges.0), (result.y, result.h, edges.1)]
+            {
+                let edge = Fixed::from_int(margin);
+                for seam in [start + edge, start + size - edge] {
+                    let pixel = seam * dpi;
+                    assert!((pixel - pixel.round()).abs() <= Fixed::from_ratio(1, 64));
+                }
+            }
+        }
+    }
 }
