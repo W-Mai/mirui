@@ -107,6 +107,12 @@ impl PixelModel {
         self.history.push(self.snapshot());
     }
 
+    pub(crate) fn stroke_position(&self) -> Option<[u8; 2]> {
+        self.transaction
+            .as_ref()
+            .map(|stroke| [stroke.last_x, stroke.last_y])
+    }
+
     fn paint_pixel(&mut self, x: u8, y: u8) -> ChangeSet {
         if self.paint_pixel_inner(x, y) {
             ChangeSet::VISUAL

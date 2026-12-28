@@ -16,6 +16,15 @@ fn templates_have_four_independent_legal_frames() {
                 }
             }
         }
+        for i in 0..FRAME_COUNT {
+            for j in 0..i {
+                assert_ne!(
+                    frames.frame(i),
+                    frames.frame(j),
+                    "template {template}: poses {i} and {j}"
+                );
+            }
+        }
         let before = frames.get(1, 0, 0);
         frames.set(0, 0, 0, 5);
         assert_eq!(frames.get(1, 0, 0), before);

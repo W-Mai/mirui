@@ -410,3 +410,32 @@ fn mirrored_stitches_settle_without_trailing_threads_or_extra_edits() {
     }
     assert_eq!(with_model(&app.world, PixelModel::history_len), 1);
 }
+
+#[test]
+fn drawing_across_a_corner_preserves_each_needle_and_its_reflection() {
+    let mut model = PixelModel::default();
+    model.toggle_mirror();
+    let mut stitches = super::motion::Stitches::loaded(model.frame(), model.selected_frame());
+    model.begin_stroke(0, 0);
+    stitches.update(&model);
+    stitches.advance(60);
+    model.continue_stroke(2, 0);
+    stitches.update(&model);
+    assert_eq!(stitches.direction(1, 0), (1, 0));
+    assert_eq!(stitches.direction(10, 0), (-1, 0));
+    assert!(stitches.phase(0, 0) > stitches.phase(1, 0));
+    stitches.advance(50);
+    model.continue_stroke(2, 2);
+    stitches.update(&model);
+    for x in [2, 9] {
+        assert_eq!(stitches.direction(x, 1), (0, 1));
+    }
+    assert_eq!(stitches.direction(1, 0), (1, 0));
+    stitches.advance(50);
+    assert!(stitches.phase(0, 0).is_none());
+    assert!(stitches.phase(1, 0).is_some());
+    model.end_stroke(false);
+    assert_eq!(model.history_len(), 1);
+    stitches.advance(120);
+    assert!(stitches.phase(2, 2).is_none());
+}

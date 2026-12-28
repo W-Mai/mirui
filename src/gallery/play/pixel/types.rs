@@ -86,15 +86,11 @@ impl PixelFrames {
         &self.bytes
     }
 
-    fn index(frame: u8, x: u8, y: u8) -> Option<usize> {
+    const fn index(frame: u8, x: u8, y: u8) -> Option<usize> {
         if frame >= FRAME_COUNT || x >= GRID_WIDTH || y >= GRID_HEIGHT {
             return None;
         }
-        Some(
-            usize::from(frame) * PIXELS_PER_FRAME
-                + usize::from(y) * usize::from(GRID_WIDTH)
-                + usize::from(x),
-        )
+        Some(frame as usize * PIXELS_PER_FRAME + y as usize * GRID_WIDTH as usize + x as usize)
     }
 
     pub(crate) fn get(&self, frame: u8, x: u8, y: u8) -> u8 {
@@ -109,11 +105,15 @@ impl PixelFrames {
         }
     }
 
-    pub(super) fn set(&mut self, frame: u8, x: u8, y: u8, color: u8) -> bool {
+    pub(super) const fn set(&mut self, frame: u8, x: u8, y: u8, color: u8) -> bool {
         let Some(index) = Self::index(frame, x, y) else {
             return false;
         };
-        let color = color.min(COLOR_COUNT);
+        let color = if color <= COLOR_COUNT {
+            color
+        } else {
+            COLOR_COUNT
+        };
         let byte = &mut self.bytes[index / 2];
         let previous = *byte;
         if index & 1 == 0 {
@@ -150,152 +150,6 @@ impl PixelFrames {
         let mut copy = [0_u8; FRAME_BYTES];
         copy.copy_from_slice(&self.bytes[source_start..source_start + FRAME_BYTES]);
         self.bytes[destination_start..destination_start + FRAME_BYTES].copy_from_slice(&copy);
-    }
-
-    pub(crate) fn template(kind: u8) -> Option<Self> {
-        if kind >= TEMPLATE_COUNT {
-            return None;
-        }
-        let mut frames = Self::EMPTY;
-        for frame in 0..FRAME_COUNT {
-            let set = |frames: &mut Self, x: i8, y: i8, color| {
-                if (0..GRID_WIDTH as i8).contains(&x) && (0..GRID_HEIGHT as i8).contains(&y) {
-                    frames.set(frame, x as u8, y as u8, color);
-                }
-            };
-            match kind {
-                KITTEN => {
-                    // A planted stride, two passes and a suspended stride.
-                    // The scarf and tail lag a beat behind the paws.
-                    let white = 12;
-                    let ink = 9;
-                    let rose = 11;
-                    let red = 10;
-                    let lift = i8::from(frame == 2);
-                    let stitch = |dst: &mut Self, x, y, index| set(dst, x, y - lift, index);
-                    for x in [1, 5] {
-                        stitch(&mut frames, x, 1, white);
-                        stitch(&mut frames, x, 2, rose);
-                    }
-                    for y in 3..=5 {
-                        for x in 0..=6 {
-                            stitch(&mut frames, x, y, white);
-                        }
-                    }
-                    for x in 1..=5 {
-                        stitch(&mut frames, x, 6, white);
-                    }
-                    for x in [1, 5] {
-                        stitch(&mut frames, x, 4, ink);
-                    }
-                    stitch(&mut frames, 3, 5, rose);
-                    for y in 7..=9 {
-                        for x in 3..=8 {
-                            stitch(&mut frames, x, y, white);
-                        }
-                    }
-                    for x in 2..=6 {
-                        stitch(&mut frames, x, 7, red);
-                    }
-                    for (x, y) in [(6, 6), (7, 6), (8, 5), (9, 5), (9, 4)] {
-                        stitch(&mut frames, x, y + i8::from(frame == 3), red);
-                    }
-                    for (x, y) in [(9, 8), (10, 7), (11, 6), (11, 5)] {
-                        stitch(&mut frames, x, y + i8::from(frame == 1 && x > 9), white);
-                    }
-                    let (front, back) = [(2, 9), (3, 8), (2, 9), (4, 7)][frame as usize];
-                    for x in [front, back] {
-                        stitch(&mut frames, x, 10, white);
-                        stitch(&mut frames, x + (x - 5).signum(), 11, white);
-                    }
-                }
-                0 => {
-                    for y in 3..=7 {
-                        for x in 3..=8 {
-                            set(&mut frames, x, y, 1);
-                        }
-                    }
-                    for x in 4..8 {
-                        set(&mut frames, x, 2, 1);
-                    }
-                    set(&mut frames, 5, 1, 3);
-                    set(&mut frames, 6, 1, 3);
-                    for y in 4..=5 {
-                        set(&mut frames, 4, y, if frame == 2 { 1 } else { 6 });
-                        set(&mut frames, 7, y, if frame == 2 { 1 } else { 6 });
-                    }
-                    if frame == 2 {
-                        set(&mut frames, 4, 5, 6);
-                        set(&mut frames, 7, 5, 6);
-                    }
-                    set(&mut frames, 5, 7, 4);
-                    set(&mut frames, 6, 7, 4);
-                    set(&mut frames, 2, 5, 1);
-                    set(&mut frames, 2, 6, 1);
-                    set(&mut frames, 9, 5, 1);
-                    set(&mut frames, 9, if frame & 1 == 1 { 4 } else { 6 }, 1);
-                    set(&mut frames, 10, if frame & 1 == 1 { 3 } else { 7 }, 1);
-                    for x in [4, 7] {
-                        set(&mut frames, x, 8, 1);
-                        set(&mut frames, x, 9, 6);
-                        set(&mut frames, x + if frame & 1 == 1 { 1 } else { 0 }, 10, 6);
-                    }
-                }
-                1 => {
-                    for y in 7..=10 {
-                        for x in 3..=8 {
-                            set(&mut frames, x, y, if y == 7 { 3 } else { 4 });
-                        }
-                    }
-                    for x in 2..=9 {
-                        set(&mut frames, x, 7, 3);
-                    }
-                    for y in 2..=6 {
-                        set(&mut frames, 5 + if frame == 1 { 1 } else { 0 }, y, 2);
-                    }
-                    for (x, y) in [
-                        (3, 3),
-                        (4, 3),
-                        (4, 4),
-                        (7, 2),
-                        (8, 2),
-                        (7, 3),
-                        (6, 4),
-                        (4, 5),
-                    ] {
-                        set(&mut frames, x - if frame == 3 { 1 } else { 0 }, y, 2);
-                    }
-                    set(&mut frames, 7, 1, if frame == 2 { 3 } else { 2 });
-                }
-                _ => {
-                    for y in 3..=8 {
-                        for x in 2..=9 {
-                            set(&mut frames, x, y, 5);
-                        }
-                    }
-                    for x in 2..=9 {
-                        set(&mut frames, x, 3, 6);
-                    }
-                    for x in 3..=8 {
-                        set(&mut frames, x, 4, 6);
-                    }
-                    for x in 4..=7 {
-                        set(&mut frames, x, 5, 6);
-                    }
-                    set(&mut frames, 5, 6, 6);
-                    set(&mut frames, 6, 6, 6);
-                    let wing_y = if frame & 1 == 1 { 5 } else { 4 };
-                    let tip_y = if frame & 1 == 1 { 6 } else { 3 };
-                    set(&mut frames, 1, wing_y, 3);
-                    set(&mut frames, 0, tip_y, 3);
-                    set(&mut frames, 10, wing_y, 3);
-                    set(&mut frames, 11, tip_y, 3);
-                    set(&mut frames, 5, 2, 4);
-                    set(&mut frames, 6, 2, 4);
-                }
-            }
-        }
-        Some(frames)
     }
 }
 

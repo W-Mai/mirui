@@ -72,22 +72,31 @@ fn paint_cell(
         if let Some(phase) = stitches.phase(x, y) {
             let at = Point::new(left + CELL / 2, top + CELL / 2);
             let remaining = Fixed::ONE - phase;
-            let w = CELL - (remaining * remaining * 14).to_int();
-            let h = CELL - (remaining * remaining * 6).to_int();
+            let (dx, dy) = stitches.direction(x, y);
+            let w = CELL - (remaining * remaining * (6 + dx.abs() * 8)).to_int();
+            let h = CELL - (remaining * remaining * (6 + dy.abs() * 8)).to_int();
             tiles.draw(p, color - 1, centered(at, w, h));
-            // The tip crosses the new stitch and slips below the cloth.
-            let along = phase * 15;
-            let tip = Point::new(
-                Fixed::from_int(left + 4) + along,
-                Fixed::from_int(top + 20) - along,
-            );
-            let eye = Point::new(tip.x + remaining * 7, tip.y - remaining * 7);
+            let lift = Fixed::sin_deg(phase * 180);
+            let distance = phase * 16 - Fixed::from_int(8);
+            let slack = lift * 3;
+            let point = |along: Fixed, bend: Fixed| {
+                Point::new(at.x + along * dx - bend * dy, at.y + along * dy + bend * dx)
+            };
+            let tip = point(distance, Fixed::ZERO);
+            let eye = point(distance - remaining * 4, Fixed::ZERO);
+            let bow = point((distance - Fixed::from_int(8)) / 2, slack);
+            let anchor = point(Fixed::from_int(-8), Fixed::ZERO);
+            let alpha = (remaining * 255).to_int() as u8;
+            let fiber = PALETTE[color as usize].scale_alpha(alpha);
+            p.line(anchor, bow, fiber, Fixed::from_int(2));
+            p.line(bow, eye, fiber, Fixed::from_int(2));
             p.line(
-                tip,
                 eye,
-                Color::rgb(255, 255, 255).scale_alpha((remaining * 255).to_int() as u8),
+                tip,
+                Color::rgb(255, 255, 255).scale_alpha(alpha),
                 Fixed::from_int(2),
             );
+            p.circle(tip, Fixed::ONE + lift, Color::rgba(255, 246, 193, alpha));
         } else {
             tiles.draw(p, color - 1, area);
         }

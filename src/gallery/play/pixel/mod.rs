@@ -1,4 +1,5 @@
 mod model;
+mod templates;
 mod types;
 
 #[cfg(test)]
