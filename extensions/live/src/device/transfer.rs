@@ -128,6 +128,54 @@ impl TransferService {
             .map_or(0, |package| package.as_slice().len() as u32)
     }
 
+    pub(crate) fn current_mirx_slice(&self) -> Option<&[u8]> {
+        self.current_mirx.as_ref().map(|package| package.as_slice())
+    }
+
+    /// Mount a local `.mirx` bundle (for example restored from persistent
+    /// standalone storage at boot) into `app` using the exact same stage path
+    /// as a live upload.
+    pub(crate) fn mount_local_mirx<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        appearance: &mut AppearanceService,
+        mirror: &mut MirrorService,
+        package: SharedBytes,
+    ) -> Result<(), String> {
+        let runtime = app
+            .world
+            .resource::<VmRuntime>()
+            .ok_or_else(|| String::from("VM runtime is unavailable"))?;
+        let module = probe_module(runtime, &package)?;
+        let entry = Entry::get(&module, 0).ok_or_else(|| String::from("unknown preview 0"))?;
+        let token = self.default_token.clone();
+        let prior = Appearance::capture(app);
+        Self::clear_trap(app);
+        entry.apply(app, appearance);
+        if let Some(stage) = self.stage.as_mut() {
+            stage.detach(app);
+        }
+        let mut report = LivePollReport::default();
+        match Stage::start(app, &token, module, 0, None, &mut report) {
+            Ok(stage) => {
+                if let Some(old) = self.stage.replace(stage) {
+                    old.retire(app);
+                }
+                appearance.clear_overrides();
+                self.current_mirx = Some(package);
+                self.active_token = token;
+                self.faulted = false;
+                self.reloads = self.reloads.saturating_add(1);
+                self.published(app, mirror, &mut report);
+                Ok(())
+            }
+            Err(err) => {
+                let msg = self.recover(app, prior, err.0, mirror, &mut report);
+                Err(msg)
+            }
+        }
+    }
+
     pub(crate) fn attach_plugin<B: Surface, F: RendererFactory<B>>(
         &self,
         app: &mut App<B, F>,

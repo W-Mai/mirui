@@ -735,3 +735,43 @@ test('LiveWireClient sends SetPowerLevel wire frame cleanly', async () => {
   assert.equal(sent[1].id, MSG.SET_POWER_LEVEL);
   assert.equal(sent[1].level, 0);
 });
+
+test('LiveWireClient sends PinModule wire frame and resolves Ack', async () => {
+  const sent = [];
+  const dec = new CobsStreamDecoder(512);
+  let client;
+  client = new LiveWireClient(
+    {
+      maxFrameBytes: 300,
+      writeBytes: async (bytes) => {
+        dec.feed(bytes, (frame) => {
+          const r = new WireReader(frame);
+          const id = r.u8();
+          const seq = r.u16();
+          const pin = r.u8();
+          sent.push({ id, seq, pin });
+          if (id === MSG.PIN_MODULE) {
+            const ack = encodeFrame(MSG.ACK, seq, (w) => {
+              w.u32(0);
+              w.u32(0);
+              w.u16(seq);
+              w.u8(MSG.PIN_MODULE);
+              w.u8(STATUS.OK);
+              w.u32(pin ? 4096 : 0);
+            });
+            client.feedBytes(encodeCobsCrc16(ack));
+          }
+        });
+      },
+    },
+    () => {},
+  );
+  const pinned = await client.pinModule(true);
+  assert.deepEqual(pinned, { pinned: true, bytes: 4096 });
+  const cleared = await client.pinModule(false);
+  assert.deepEqual(cleared, { pinned: false, bytes: 0 });
+  assert.equal(sent[0].id, MSG.PIN_MODULE);
+  assert.equal(sent[0].pin, 1);
+  assert.equal(sent[1].id, MSG.PIN_MODULE);
+  assert.equal(sent[1].pin, 0);
+});

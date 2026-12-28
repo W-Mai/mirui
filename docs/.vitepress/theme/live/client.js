@@ -101,8 +101,14 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'ack') {
-      const number = msg.req_type === MSG.SELECT_PREVIEW ? 0 : this.transfer;
-      if (msg.session !== this.welcome?.session || msg.transfer !== number) return;
+      const isTransferReq =
+        msg.req_type === MSG.MODULE_BEGIN ||
+        msg.req_type === MSG.MODULE_CHUNK ||
+        msg.req_type === MSG.MODULE_ABORT;
+      const expectedSession =
+        isTransferReq || msg.req_type === MSG.SELECT_PREVIEW ? this.welcome?.session : 0;
+      const expectedTransfer = isTransferReq ? this.transfer : 0;
+      if (msg.session !== expectedSession || msg.transfer !== expectedTransfer) return;
       const key = `${msg.req_seq}:${msg.req_type}`;
       const waiter = this.ackWaiters.get(key);
       if (waiter) {
@@ -708,6 +714,18 @@ export class LiveWireClient {
     return this.sendMessage(MSG.SET_POWER_LEVEL, (w) => {
       w.u8(clamped);
     }, 8);
+  }
+  async pinModule(pin = true, timeoutMs = 6000) {
+    if (this.closed) throw new Error('Device disconnected');
+    const seq = await this.sendMessage(MSG.PIN_MODULE, (w) => {
+      w.bool(Boolean(pin));
+    }, 8);
+    if (seq === null) throw new Error('Failed to send PinModule');
+    const ack = await this._waitForAck([seq], MSG.PIN_MODULE, timeoutMs);
+    if (ack.status !== STATUS.OK) {
+      throw new Error(`PinModule rejected (status=${ack.status})`);
+    }
+    return { pinned: Boolean(pin), bytes: ack.arg >>> 0 };
   }
   queryLayout() {
     return this._queryLayout(true);

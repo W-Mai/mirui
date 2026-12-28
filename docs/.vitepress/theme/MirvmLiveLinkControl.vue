@@ -16,6 +16,8 @@ const menuOpen = ref(false);
 const rootEl = ref(null);
 const fetchingExt = ref('');
 const extError = ref('');
+const pinBusy = ref(false);
+const pinStatus = ref('');
 const BAUD_RATES = [115200, 230400, 460800, 921600];
 
 const store = computed(() => props.link || miruiLiveLink);
@@ -71,6 +73,22 @@ async function onDownloadExtension(ext) {
     extError.value = String(err?.message || err);
   } finally {
     fetchingExt.value = '';
+  }
+}
+
+async function onPinModule(pin) {
+  if (pinBusy.value || !store.value.canPinModule?.value) return;
+  pinBusy.value = true;
+  pinStatus.value = '';
+  try {
+    const res = await store.value.pinModule(pin);
+    pinStatus.value = pin
+      ? (props.zh ? `已固化到设备 (${res?.bytes || 0} B)` : `Pinned to device (${res?.bytes || 0} B)`)
+      : (props.zh ? '已清除设备固化模块' : 'Cleared pinned module');
+  } catch (err) {
+    pinStatus.value = String(err?.message || err);
+  } finally {
+    pinBusy.value = false;
   }
 }
 
@@ -298,6 +316,33 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="extError" class="mv-live-err">{{ extError }}</div>
+      </div>
+
+      <div v-if="store.connected.value && store.canPinModule?.value" class="mv-live-exts">
+        <div class="mv-live-exts-head">
+          <span>{{ zh ? '离线固化存储' : 'Standalone Storage' }}</span>
+        </div>
+        <div class="mv-live-ext-row">
+          <div class="mv-live-ext-actions">
+            <button
+              type="button"
+              class="mv-live-ext-btn primary"
+              :disabled="pinBusy"
+              @click="onPinModule(true)"
+            >
+              {{ pinBusy ? (zh ? '写入中…' : 'Saving…') : (zh ? '固化当前模块到设备' : 'Pin to Device') }}
+            </button>
+            <button
+              type="button"
+              class="mv-live-ext-btn"
+              :disabled="pinBusy"
+              @click="onPinModule(false)"
+            >
+              {{ zh ? '清除固化' : 'Clear Pinned' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="pinStatus" class="mv-live-ext-state">{{ pinStatus }}</div>
       </div>
 
       <div class="mv-live-list">

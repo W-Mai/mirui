@@ -11,6 +11,7 @@ mod mirror;
 mod session;
 mod transfer;
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
@@ -18,6 +19,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use mirui::app::{App, RendererFactory};
+use mirui::core::resource::SharedBytes;
 use mirui::ecs::MonoClock;
 use mirui::surface::Surface;
 use mirui::ui::theme::Theme;
@@ -32,8 +34,22 @@ use transfer::TransferService;
 
 use crate::wire::{
     DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, DeviceShell, LiveLink, ModuleBegin,
-    ModuleCommit, PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
+    ModuleCommit, PinModule, PointerEventKind, StatusCode, WireMessage, WireReader, XrayState,
+    decode_header,
 };
+
+/// Generic non-volatile storage backend for pinning the active `.mirx` module
+/// so any `mirui-live` device can boot standalone without a connected host.
+pub trait ModulePinStore {
+    /// Persist `mirx_bytes` as the standalone boot module.
+    fn save_pinned(&mut self, mirx_bytes: &[u8]) -> Result<(), StatusCode>;
+    /// Clear any previously pinned boot module.
+    fn clear_pinned(&mut self) -> Result<(), StatusCode>;
+    /// Load the previously pinned boot module, or `Ok(None)` when empty.
+    fn load_pinned(&mut self) -> Result<Option<Vec<u8>>, StatusCode> {
+        Ok(None)
+    }
+}
 
 /// Policy controlling unsolicited device-to-host `ModelDelta` updates.
 ///
@@ -286,6 +302,7 @@ pub struct LiveHost<L> {
     transfer: TransferService,
     appearance: AppearanceService,
     mirror: MirrorService,
+    pin_store: Option<Box<dyn ModulePinStore>>,
     rx_buf: Vec<u8>,
     tx_buf: Vec<u8>,
 }
@@ -300,9 +317,46 @@ impl<L: LiveLink> LiveHost<L> {
             transfer: TransferService::new(),
             appearance: AppearanceService::new(),
             mirror: MirrorService::new(),
+            pin_store: None,
             rx_buf: vec![0u8; cap],
             tx_buf: vec![0u8; cap],
         }
+    }
+
+    /// Install a persistent standalone module store, advertising [`crate::wire::Caps::PIN_MODULE`]
+    /// in `Welcome` and serving [`crate::wire::PinModule`] wire commands.
+    pub fn with_pin_store(mut self, store: impl ModulePinStore + 'static) -> Self {
+        self.pin_store = Some(Box::new(store));
+        self.session.set_has_pin_store(true);
+        self
+    }
+
+    /// Load and mount a previously pinned `.mirx` module from the installed
+    /// [`ModulePinStore`] at startup. Returns `Ok(true)` if a pinned module was
+    /// mounted, `Ok(false)` when no pinned module is stored.
+    pub fn mount_pinned<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+    ) -> Result<bool, String> {
+        let Some(store) = self.pin_store.as_mut() else {
+            return Ok(false);
+        };
+        let bytes = store
+            .load_pinned()
+            .map_err(|status| alloc::format!("load pinned module failed ({status:?})"))?;
+        let Some(bytes) = bytes else {
+            return Ok(false);
+        };
+        if bytes.is_empty() {
+            return Ok(false);
+        }
+        self.transfer.mount_local_mirx(
+            app,
+            &mut self.appearance,
+            &mut self.mirror,
+            SharedBytes::from(bytes),
+        )?;
+        Ok(true)
     }
 
     pub fn with_device_name(mut self, name: impl Into<String>) -> Self {
@@ -563,6 +617,29 @@ impl<L: LiveLink> LiveHost<L> {
                 if report.force_full_render {
                     break;
                 }
+                continue;
+            }
+            if hdr.msg_id == PinModule::ID {
+                let mut r = WireReader::new(hdr.body);
+                let (status, arg) = match PinModule::decode_body(&mut r) {
+                    None => (StatusCode::InvalidPayload, 0),
+                    Some(msg) => match self.pin_store.as_mut() {
+                        None => (StatusCode::Unsupported, 0),
+                        Some(store) if msg.pin => match self.transfer.current_mirx_slice() {
+                            Some(bytes) => match store.save_pinned(bytes) {
+                                Ok(()) => (StatusCode::Ok, bytes.len() as u32),
+                                Err(err) => (err, 0),
+                            },
+                            None => (StatusCode::NotFound, 0),
+                        },
+                        Some(store) => match store.clear_pinned() {
+                            Ok(()) => (StatusCode::Ok, 0),
+                            Err(err) => (err, 0),
+                        },
+                    },
+                };
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                tx.ack(hdr.seq, PinModule::ID, status, arg);
                 continue;
             }
             let app = target.app_mut();

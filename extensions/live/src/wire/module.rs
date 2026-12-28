@@ -186,3 +186,23 @@ impl<'a> WireMessage<'a> for ModuleStatus<'a> {
         })
     }
 }
+
+/// Host -> Device request to pin the currently active `.mirx` module to
+/// non-volatile standalone storage (`pin = true`) or clear the pinned module (`pin = false`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinModule {
+    pub pin: bool,
+}
+
+impl WireMessage<'_> for PinModule {
+    const ID: u8 = 0x15;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.bool(self.pin)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        let pin = r.bool()?;
+        r.remaining().is_empty().then_some(Self { pin })
+    }
+}

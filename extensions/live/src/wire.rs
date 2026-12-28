@@ -34,7 +34,8 @@ pub use mirror::{
     SetXray, encode_layout_snapshot,
 };
 pub use module::{
-    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus, SelectPreview, TransferId,
+    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus, PinModule, SelectPreview,
+    TransferId,
 };
 pub use session::{
     Ack, DeviceDisplay, DeviceShell, DisplayChanged, Hello, Log, Ping, Pong, RenderStatus,

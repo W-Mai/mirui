@@ -39,6 +39,7 @@ pub(crate) struct SessionService {
     shell: Option<DeviceShell>,
     last_display: Option<DeviceDisplay>,
     saved_inhibit_deep_sleep: Option<bool>,
+    has_pin_store: bool,
     exported_apis: Vec<&'static ApiDescription>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -67,6 +68,7 @@ impl SessionService {
             shell: None,
             last_display: None,
             saved_inhibit_deep_sleep: None,
+            has_pin_store: false,
             exported_apis: Vec::new(),
             free_heap_fn: None,
             paused: false,
@@ -108,6 +110,10 @@ impl SessionService {
 
     pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
         self.shell = Some(shell);
+    }
+
+    pub(crate) fn set_has_pin_store(&mut self, enabled: bool) {
+        self.has_pin_store = enabled;
     }
 
     pub(crate) fn apply_debug_power_policy<B: Surface, F: RendererFactory<B>>(
@@ -317,6 +323,9 @@ impl SessionService {
                         && app.world.resource::<mirvm::VmRuntime>().is_some()
                     {
                         caps = caps.union(Caps::NATIVE_MANIFEST);
+                    }
+                    if self.has_pin_store {
+                        caps = caps.union(Caps::PIN_MODULE);
                     }
                     let sent = tx.try_send(
                         hdr.seq,

@@ -6,11 +6,11 @@ use mirui::render::texture::ColorFormat;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::surface::{DisplayRotation, SafeAreaInsets};
 use mirui::types::Fixed;
-use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode};
+use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode, ModulePinStore};
 use mirui_live::wire::{
-    DeviceShell, DisplayChanged, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION,
-    PointerEventKind, SetPowerLevel, ShellFittings, ShellKind, Welcome, WireColorFormat,
-    decode_message, encode_message,
+    Ack, Caps, DeviceShell, DisplayChanged, Hello, LinkError, LiveLink, ModelDelta,
+    PROTOCOL_VERSION, PinModule, PointerEventKind, SetPowerLevel, ShellFittings, ShellKind,
+    StatusCode, Welcome, WireColorFormat, WireMessage, decode_message, encode_message,
 };
 use mirvm::{ModelSlotId, Val, VmRuntime};
 
@@ -311,4 +311,60 @@ fn live_host_inhibits_deep_sleep_on_hello_and_applies_set_power_level() {
     // Ending the debug session restores the application's original inhibit_deep_sleep setting.
     live.end_session(&mut app);
     assert!(!app.power_policy().inhibit_deep_sleep);
+}
+
+#[test]
+fn live_host_advertises_pin_module_cap_and_handles_pin_and_clear_commands() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct MemPinStore(Rc<RefCell<Option<Vec<u8>>>>);
+    impl ModulePinStore for MemPinStore {
+        fn save_pinned(&mut self, mirx: &[u8]) -> Result<(), StatusCode> {
+            *self.0.borrow_mut() = Some(mirx.to_vec());
+            Ok(())
+        }
+        fn clear_pinned(&mut self) -> Result<(), StatusCode> {
+            *self.0.borrow_mut() = None;
+            Ok(())
+        }
+        fn load_pinned(&mut self) -> Result<Option<Vec<u8>>, StatusCode> {
+            Ok(self.0.borrow().clone())
+        }
+    }
+
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let backing = Rc::new(RefCell::new(None));
+    let mut app = App::headless(128, 128);
+    let mut link = MemoryLink::new();
+    link.push_hello(10);
+    let mut live = LiveHost::new(link).with_pin_store(MemPinStore(Rc::clone(&backing)));
+    live.attach(&mut app);
+    live.poll(&mut app, 0);
+
+    let welcome_raw = live.link_mut().tx.pop_front().expect("Welcome");
+    let (_, welcome) = decode_message::<Welcome>(&welcome_raw).expect("decode Welcome");
+    assert!(welcome.caps.contains(Caps::PIN_MODULE));
+
+    // Pinning before any module is mounted returns StatusCode::NotFound cleanly.
+    let mut frame = [0u8; 64];
+    let n = encode_message(11, &PinModule { pin: true }, &mut frame).unwrap();
+    live.link_mut().rx.push_back(frame[..n].to_vec());
+    live.poll(&mut app, 10);
+    let ack_raw = live.link_mut().tx.pop_front().expect("PinModule Ack");
+    let (_, ack) = decode_message::<Ack>(&ack_raw).expect("decode Ack");
+    assert_eq!(ack.req_seq, 11);
+    assert_eq!(ack.req_type, PinModule::ID);
+    assert_eq!(ack.status, StatusCode::NotFound);
+
+    // Clearing pinned storage succeeds cleanly.
+    *backing.borrow_mut() = Some(vec![1, 2, 3, 4]);
+    let n = encode_message(12, &PinModule { pin: false }, &mut frame).unwrap();
+    live.link_mut().rx.push_back(frame[..n].to_vec());
+    live.poll(&mut app, 20);
+    let ack_raw = live.link_mut().tx.pop_front().expect("Clear PinModule Ack");
+    let (_, ack) = decode_message::<Ack>(&ack_raw).expect("decode Ack");
+    assert_eq!(ack.req_seq, 12);
+    assert_eq!(ack.status, StatusCode::Ok);
+    assert!(backing.borrow().is_none());
 }

@@ -11,11 +11,11 @@ use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
     Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DisplayChanged, FrameHeader, Hello, LinkError,
-    LiveLink, Log, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping,
-    Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens,
-    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetPowerLevel, SetTheme,
-    SetXray, StatusCode, TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState,
-    decode_header, encode_message,
+    LiveLink, Log, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION,
+    PinModule, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus,
+    ResetColorTokens, SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback,
+    SetPowerLevel, SetTheme, SetXray, StatusCode, TransferId, Welcome, WireMessage, WireVal,
+    XrayFrame, XrayState, decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -406,6 +406,19 @@ impl<L: LiveLink> HostClient<L> {
 
     pub fn set_power_level(&mut self, level: u8) -> Result<u16, HostError<L::Error>> {
         self.send(&SetPowerLevel { level })
+    }
+
+    pub fn pin_module(&mut self, pin: bool) -> Result<u16, HostError<L::Error>> {
+        self.send(&PinModule { pin })
+    }
+
+    pub fn pin_module_wait(
+        &mut self,
+        pin: bool,
+        timeout: Duration,
+    ) -> Result<(StatusCode, u32), HostError<L::Error>> {
+        let seq = self.pin_module(pin)?;
+        self.wait_ack(seq, PinModule::ID, timeout)
     }
 
     pub fn query_layout(&mut self) -> Result<u16, HostError<L::Error>> {

@@ -21,6 +21,8 @@ impl Caps {
     pub const MULTI_TARGET: Self = Self(1 << 8);
     /// The host can page through installed native IDs with QueryCaps.
     pub const NATIVE_MANIFEST: Self = Self(1 << 9);
+    /// The device can persist the active `.mirx` module for standalone boot via `PinModule`.
+    pub const PIN_MODULE: Self = Self(1 << 10);
 
     pub const fn empty() -> Self {
         Self(0)

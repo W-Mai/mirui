@@ -4,7 +4,7 @@
 
 import { ref, shallowRef } from 'vue';
 import { canvasPoint } from '../preview-frame.js';
-import { COLOR_FORMAT, PROTOCOL_VERSION, colorFormatLabel, decodeManifestApis } from './wire.js';
+import { CAP_PIN_MODULE, COLOR_FORMAT, PROTOCOL_VERSION, colorFormatLabel, decodeManifestApis } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
 const LOG_LIMIT = 200;
@@ -69,6 +69,7 @@ export function createLiveLinkStore(providers, options = {}) {
   const deviceLayout = ref({ w: 128, h: 128, nodes: [] });
   const deviceApis = ref([]);
   const deviceExtensions = ref([]);
+  const canPinModule = ref(false);
   const fps = ref(0);
   const heapKb = ref(0);
   const reloads = ref(0);
@@ -189,6 +190,7 @@ export function createLiveLinkStore(providers, options = {}) {
         protocolVersion.value = 0;
         deviceDisplay.value = null;
         deviceShell.value = null;
+        canPinModule.value = false;
         renderError.value = '';
         modules.reset(connected.value);
         resetDeviceLayout();
@@ -220,6 +222,7 @@ export function createLiveLinkStore(providers, options = {}) {
       resetLogs(msg);
       modules.welcome(msg);
       protocolVersion.value = Number(msg.proto_version) || 0;
+      canPinModule.value = ((Number(msg.caps) || 0) & CAP_PIN_MODULE) !== 0;
       deviceName.value = msg.device_name?.trim() || '';
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
       const scaleQ8 = Number(msg.scale_q8) > 0 ? Number(msg.scale_q8) : 256;
@@ -458,6 +461,13 @@ export function createLiveLinkStore(providers, options = {}) {
     activeSession?.setPowerLevel?.(Number(level) || 0);
   }
 
+  async function pinModule(pin = true) {
+    if (!connected.value || !activeSession?.pinModule) {
+      throw new Error('Connected device does not support standalone module pinning');
+    }
+    return activeSession.pinModule(Boolean(pin));
+  }
+
   function setModelField(slot, fieldIdx, rawValue, kind = '') {
     if (!connected.value || !syncEnabled.value) return;
     activeSession?.setModelField(Number(slot), Number(fieldIdx), String(rawValue), String(kind || ''));
@@ -516,6 +526,7 @@ export function createLiveLinkStore(providers, options = {}) {
     deviceLayout,
     deviceApis,
     deviceExtensions,
+    canPinModule,
     fps,
     heapKb,
     reloads,
@@ -545,6 +556,7 @@ export function createLiveLinkStore(providers, options = {}) {
     resetColorTokens,
     setPlayback,
     setPowerLevel,
+    pinModule,
     setModelField,
     queryLayout,
     queryModels,

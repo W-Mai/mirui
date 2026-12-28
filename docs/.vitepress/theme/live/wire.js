@@ -4,6 +4,7 @@ export const PROTOCOL_VERSION = 3;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
+export const CAP_PIN_MODULE = 1 << 10;
 export const MANIFEST_VERSION = 2;
 export const API_FLAG_HAS_DESC = 1 << 0;
 export const MANIFEST_HEADER = 19;
@@ -72,6 +73,7 @@ export const MSG = {
   QUERY_CAPS: 0x12,
   QUERY_API_DESC: 0x13,
   SET_POWER_LEVEL: 0x14,
+  PIN_MODULE: 0x15,
 
   // Device -> Host
   WELCOME: 0x81,
