@@ -2,10 +2,12 @@ use crate::gallery::play::change::ChangeSet;
 use crate::prelude::PhysicalKey;
 use crate::types::{Fixed, Rect};
 
+mod chart;
 mod motion;
 mod swipe;
 mod words;
 
+pub(crate) use chart::{ChartTabs, RouteLine, chart_tabs_render, route_render};
 pub(crate) use motion::{
     BoardFrame, BoardMotion, ResultStars, install_expedition_motion, start_result_stars,
 };

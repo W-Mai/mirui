@@ -41,6 +41,28 @@ impl Backdrop {
     }
 }
 
+/// The modal frame is separate from the board and shared by all the
+/// pages in one game. Only the centre and the straight edges stretch.
+pub(crate) struct PanelArt(Texture<'static>);
+
+impl PanelArt {
+    pub(crate) fn open(file: &'static [u8]) -> Self {
+        Self(Texture::from_mirx(file).expect("bundled play panel"))
+    }
+
+    pub(crate) fn draw(&self, paint: &mut PaintCtx<'_>, area: Rect) {
+        paint.blit_nine_slice(&self.0, None, area, NineSlice::hv_px(56, 44), 255);
+    }
+}
+
+#[component]
+pub(crate) struct PanelPage;
+
+#[view(component = PanelPage, name = "PlayPanelPage", priority = 60)]
+pub(crate) fn panel_render(art: res!(PanelArt), paint: paint!()) {
+    art.draw(paint, paint.rect());
+}
+
 /// Sprites are laid out in equal cells, in reading order.
 pub(crate) struct Tiles {
     image: Texture<'static>,
@@ -98,7 +120,7 @@ impl Tiles {
         }
     }
 
-    fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
+    pub(crate) fn cap(&self, paint: &mut PaintCtx<'_>, slot: u8, area: Rect, opacity: u8) {
         let edge = self.side / 4;
         paint.blit_nine_slice(
             &self.image,

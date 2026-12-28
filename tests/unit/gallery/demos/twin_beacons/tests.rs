@@ -685,3 +685,48 @@ fn halo_and_tassel_continue_settling_after_touchdown() {
     assert_ne!(at(8).key, at(12).key);
     assert_eq!(at(16).key, 0);
 }
+
+#[test]
+fn chart_tabs_switch_chapters_without_activating_locked_stations() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    let (game, expedition) = shell::setup_test_app(&mut app, root);
+    app.set_root(root);
+    game.restart();
+    solve_level(&game);
+    expedition.open(0);
+    for lang in [Locale::ZhCn, Locale::EnUs] {
+        app.set_locale(lang);
+        for chapter in [1u8, 2, 3, 4, 5, 0] {
+            flush(&mut app.world);
+            app.render().unwrap();
+            let entity = app
+                .world
+                .find_by_id(&format!("twin_map_chapter_{chapter}"))
+                .unwrap();
+            let r = app.world.get::<ComputedRect>(entity).unwrap().0;
+            let x = r.x + r.w / 2;
+            let y = r.y + r.h / 2;
+            let target =
+                crate::input::event::hit_test::hit_test(&app.world, root, x, y, 480, 320).unwrap();
+            assert!(trigger(&mut app.world, &GestureEvent::Tap { x, y, target }));
+            flush(&mut app.world);
+            app.render_dirty().unwrap();
+            assert_eq!(expedition.chapter(), chapter);
+            assert_texts_fit(&app.world);
+            for slot in 0..6 {
+                let cell = app
+                    .world
+                    .find_by_id(&format!("twin_map_level_{slot}"))
+                    .unwrap();
+                assert_eq!(
+                    visible_interactive_descendant(&app.world, cell),
+                    chapter == 0 && slot < 2
+                );
+            }
+        }
+    }
+    select_map_level(&game, &expedition, 1);
+    assert_eq!(game.level_index(), 1);
+    assert_eq!(expedition.panel(), ExpeditionPanel::None);
+}
