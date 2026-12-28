@@ -619,7 +619,7 @@ impl EchoModel {
         self.state.routes[0].len()
     }
 
-    #[cfg(test)]
+    #[observe]
     pub(crate) fn won(&self) -> bool {
         self.state.won
     }

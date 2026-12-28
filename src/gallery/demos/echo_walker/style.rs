@@ -2,7 +2,6 @@ use crate::prelude::Color;
 
 pub(super) const BACKGROUND: Color = Color::rgb(15, 23, 53);
 pub(super) const HEADER: Color = Color::rgba(21, 29, 64, 238);
-pub(super) const PANEL: Color = Color::rgb(34, 44, 86);
 pub(super) const WALL: Color = Color::rgb(31, 37, 76);
 pub(super) const LINE: Color = Color::rgb(81, 100, 161);
 pub(super) const TEXT: Color = Color::rgb(249, 250, 255);

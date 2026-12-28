@@ -300,6 +300,7 @@ fn the_archive_ends_on_totals_without_a_button_that_does_nothing() {
     let mut world = fixture();
     let model = model_handle(&world);
     for room in 1..=12 {
+        assert!(hidden(&world, "echo_show_result"));
         solve_room(&model);
         flush(&mut world);
         assert_text(
@@ -318,6 +319,12 @@ fn the_archive_ends_on_totals_without_a_button_that_does_nothing() {
             },
         );
         assert!(!hidden(&world, "echo_modal_primary"), "room {room}");
+        model.set_modal(EchoModal::None);
+        flush(&mut world);
+        assert!(!hidden(&world, "echo_show_result"));
+        model.set_modal(EchoModal::Result);
+        flush(&mut world);
+        assert!(hidden(&world, "echo_show_result"));
         model.continue_archive();
     }
     flush(&mut world);
@@ -325,6 +332,11 @@ fn the_archive_ends_on_totals_without_a_button_that_does_nothing() {
     assert_text(&world, "echo_modal_subtitle", "Totals for all 12 rooms.");
     assert_text(&world, "echo_message", "All 12 rooms solved");
     assert!(hidden(&world, "echo_modal_primary"));
+    model.set_modal(EchoModal::Menu);
+    flush(&mut world);
+    assert!(hidden(&world, "echo_modal_secondary"));
+    model.set_modal(EchoModal::Result);
+    flush(&mut world);
     let stats = text_of(&world, "echo_result_stats");
     assert!(
         stats.starts_with("TOTAL ") && stats.ends_with(" ECHOES"),

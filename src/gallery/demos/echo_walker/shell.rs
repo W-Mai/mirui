@@ -5,9 +5,9 @@ use super::motion::{EchoDamage, echo_damage};
 use super::persistence::install_persistence;
 use super::render::{LEGEND_X, modal_render, surface_render};
 use super::state::{EchoModalSurface, EchoSurface};
-use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, ROSE, TEXT};
+use super::style::{ACCENT, ECHO_COLORS, LINE, MUTED, ROSE, TEXT};
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, PanelArt, Tiles, cap_render};
 use crate::gallery::play::echo::{Direction, EchoMessage, EchoModal, EchoModel};
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
@@ -208,17 +208,13 @@ impl fmt::Display for TapeLabel {
     }
 }
 
-fn tape_fill(solo: bool) -> Color {
-    if solo { LINE } else { HEADER }
-}
-
 #[compose]
 fn compose_header(model: model!(EchoModel)) -> Entity {
     ui! {
         Row (left: 30, top: 0, frame: (445, 28), gap: 4, align: AlignItems::Center) {
             Text (
                 tr!(en : "ECHO WALKER", zh : "回响行者"),
-                width: 104,
+                width: 98,
                 height: 23,
                 font: TITLE_FACE,
                 font_size: 14,
@@ -229,7 +225,7 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
                 text: ${ RoomLabel(model.level()) },
                 capacity: 16,
                 id: "echo_room",
-                width: 90,
+                width: 82,
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label_start()
@@ -386,12 +382,14 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
                     height: 31,
                     size: ButtonSize::Compact,
                     font_size: 10,
-                    normal_color: ${ tape_fill(model.peek_ghost() == Some(tape)) },
+                    normal_color: CLEAR,
                     pressed_color: LINE,
                     text_color: ECHO_COLORS[usize::from(tape)],
                     border_radius: 6,
                     visible: ${ model.ghost_count() > tape }
-                ) on Tap { model.toggle_peek_ghost(tape); }
+                ) [
+                    Keycap(14),
+                ] on Tap { model.toggle_peek_ghost(tape); }
             }
         }
     }
@@ -427,7 +425,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Text (
                 tr!(en : "PLATE", zh : "踏板"),
                 left: LEGEND_X[0],
-                top: 112,
+                top: 114,
                 frame: (56, 12),
                 font_size: 10,
                 text_color: MUTED,
@@ -436,7 +434,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Text (
                 tr!(en : "DOOR", zh : "门"),
                 left: LEGEND_X[1],
-                top: 112,
+                top: 114,
                 frame: (56, 12),
                 font_size: 10,
                 text_color: MUTED,
@@ -445,7 +443,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Text (
                 tr!(en : "TIMED", zh : "定时门"),
                 left: LEGEND_X[2],
-                top: 112,
+                top: 114,
                 frame: (56, 12),
                 font_size: 10,
                 text_color: MUTED,
@@ -454,7 +452,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Text (
                 tr!(en : "MEMORY", zh : "片段"),
                 left: LEGEND_X[3],
-                top: 112,
+                top: 114,
                 frame: (56, 12),
                 font_size: 10,
                 text_color: MUTED,
@@ -463,7 +461,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Text (
                 tr!(en : "EXIT", zh : "出口"),
                 left: LEGEND_X[4],
-                top: 112,
+                top: 114,
                 frame: (56, 12),
                 font_size: 10,
                 text_color: MUTED,
@@ -474,9 +472,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "A door stays open while someone stands on its plate.", zh :
                     "有人站在踏板上时，对应的门才会打开。"
                 ),
-                left: 52,
+                left: 70,
                 top: 136,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -486,9 +484,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "REC ECHO sends you back to the start; your route replays.", zh :
                     "录下回响：你回到起点，回响重走这段路线。"
                 ),
-                left: 52,
+                left: 70,
                 top: 152,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -498,9 +496,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Pick up every memory, then reach the exit. 48 beats a run.", zh :
                     "收集所有片段，再走到出口。每次最多 48 步。"
                 ),
-                left: 52,
+                left: 70,
                 top: 168,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -510,9 +508,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Timed doors open for 2 beats, then shut for 2.", zh :
                     "定时门开 2 步，关 2 步。"
                 ),
-                left: 52,
+                left: 70,
                 top: 184,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
@@ -522,9 +520,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Swipe or tap beside you to move; tap yourself to wait.", zh :
                     "滑动或点相邻格移动，点自己原地等一步。"
                 ),
-                left: 52,
+                left: 70,
                 top: 206,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -534,9 +532,9 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Keys: arrows/WASD · Space wait · E echo · Z undo · R retry", zh :
                     "按键：方向键/WASD · 空格 等待 · E 回响 · Z 撤销 · R 重走"
                 ),
-                left: 52,
+                left: 70,
                 top: 222,
-                frame: (376, 13),
+                frame: (357, 13),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -545,15 +543,31 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 tr!(en : "RESET ROOM", zh : "重置密室"),
                 id: "echo_modal_secondary",
                 left: 52,
-                top: 250,
-                frame: (132, 32),
+                top: 246,
+                frame: (132, 34),
+                visible: ${ !model.complete() },
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: HEADER,
+                normal_color: CLEAR,
                 pressed_color: LINE,
                 text_color: TEXT,
                 border_radius: 4
-            ) on Tap { model.clear_room(); }
+            ) [
+                Keycap(14),
+            ] on Tap { model.clear_room(); }
+            Button (
+                tr!(en : "BACK TO ROOM", zh : "返回密室"),
+                id: "echo_back",
+                left: 293,
+                top: 246,
+                frame: (134, 34),
+                size: ButtonSize::Compact,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: TEXT
+            ) [
+                Keycap(14),
+            ] on Tap { model.set_modal(EchoModal::None); }
         }
     }
 }
@@ -583,10 +597,10 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "echo_modal_title",
-                left: 52,
+                left: 83,
                 top: 48,
-                frame: (340, 24),
-                font_size: 20,
+                frame: (311, 24),
+                font_size: 16,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -595,8 +609,8 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 capacity: 64,
                 id: "echo_modal_subtitle",
                 left: 52,
-                top: 82,
-                frame: (376, 13),
+                top: 87,
+                frame: (282, 17),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start(),
@@ -605,16 +619,18 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
             Button (
                 "×",
                 id: "echo_modal_close",
-                left: 412,
-                top: 46,
-                frame: (26, 24),
+                left: 398,
+                top: 47,
+                frame: (32, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: HEADER,
+                normal_color: CLEAR,
                 pressed_color: LINE,
                 text_color: TEXT,
                 border_radius: 4
-            ) on Tap { model.set_modal(EchoModal::None); }
+            ) [
+                Keycap(14),
+            ] on Tap { model.set_modal(EchoModal::None); }
             Text (
                 text: ${
                     ResultStats {
@@ -630,8 +646,8 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 capacity: 48,
                 id: "echo_result_stats",
                 left: 52,
-                top: 122,
-                frame: (376, 24),
+                top: 114,
+                frame: (282, 24),
                 font_size: 20,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label_start(),
@@ -641,17 +657,19 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 text: ${ primary_label(model.result_len()) },
                 capacity: 16,
                 id: "echo_modal_primary",
-                left: 52,
+                left: 293,
                 top: 246,
-                frame: (220, 34),
+                frame: (134, 34),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: ACCENT,
+                normal_color: CLEAR,
                 pressed_color: ROSE,
-                text_color: BACKGROUND,
+                text_color: TEXT,
                 border_radius: 4,
                 visible: ${ model.modal() == EchoModal::Result && !model.complete() }
-            ) on Tap { model.continue_archive(); }
+            ) [
+                Keycap(14),
+            ] on Tap { model.continue_archive(); }
             compose_menu (model)
         }
     }
@@ -670,6 +688,20 @@ fn build_widgets(model: model!(EchoModel)) {
             compose_header (model)
             compose_controls (model)
             compose_tapes (model)
+            Button (
+                tr!(en : "RESULT ▶", zh : "查看结果 ▶"),
+                id: "echo_show_result",
+                left: 396,
+                top: 230,
+                frame: (80, 33),
+                size: ButtonSize::Compact,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: TEXT,
+                visible: ${ model.won() && model.modal() == EchoModal::None }
+            ) [
+                Keycap(14),
+            ] on Tap { model.set_modal(EchoModal::Result); }
             compose_status (model)
             compose_modal (model)
         }
@@ -717,6 +749,7 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(PanelArt::open(include_bytes!("../assets/play/dusk.mirx")));
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/ruins.mirx")));
     app.add_resource(Costumes::new());
     app.add_resource(Tiles::open(include_bytes!("../assets/play/moon.mirx"), 48));

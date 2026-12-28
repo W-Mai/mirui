@@ -1,8 +1,8 @@
 use super::actor::{Cast, Costumes, distance};
 use super::state::{EchoModalSurface, EchoSurface};
-use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, ROSE, TEAL, WALL};
+use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, ROSE, TEAL, WALL};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered};
 use crate::gallery::play::echo::{
     BEAT_LIMIT, BOARD_WIDTH, EchoModal, EchoModel, EchoRoom, MAX_GHOSTS,
 };
@@ -370,7 +370,7 @@ fn paint_surface(
     painter.fill(Rect::new(0, 27, 480, 1), LINE, Fixed::ZERO);
     painter.fill(Rect::new(0, 272, 480, 1), LINE, Fixed::ZERO);
     tiles.draw(painter, MOON, Rect::new(7, 5, 18, 18));
-    tiles.draw(painter, CRYSTAL, Rect::new(218, 5, 10, 18));
+    tiles.draw(painter, CRYSTAL, Rect::new(204, 5, 10, 18));
     paint_timeline(painter, model);
 }
 
@@ -394,26 +394,78 @@ pub(super) fn surface_render(
 
 /// The panel every dialog sits on.
 const PANEL_RECT: Rect = Rect {
-    x: Fixed::from_int(36),
-    y: Fixed::from_int(40),
-    w: Fixed::from_int(408),
-    h: Fixed::from_int(256),
+    x: Fixed::from_int(30),
+    y: Fixed::from_int(36),
+    w: Fixed::from_int(420),
+    h: Fixed::from_int(262),
 };
 /// Left edges of the five legend icons in the rules.
 pub(super) const LEGEND_X: [i32; 5] = [56, 134, 212, 290, 368];
 const LEGEND_Y: i32 = 98;
 
 fn paint_legend(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles) {
+    for y in [142, 158, 174, 190] {
+        painter.disc(Point::new(59, y), Fixed::from_int(2), ACCENT);
+    }
+    painter.fill(
+        Rect::new(52, 201, 374, 1),
+        LINE.scale_alpha(160),
+        Fixed::ZERO,
+    );
+    for y in [212, 228] {
+        painter.fill(Rect::new(57, y - 1, 5, 2), ROSE, Fixed::ONE);
+    }
     for (x, slot) in LEGEND_X
         .into_iter()
         .zip([PLATE, CLOSED, CLOCK, CRYSTAL, OPEN])
     {
         let width = if slot == CRYSTAL { 13 } else { 24 };
-        tiles.draw(
-            painter,
-            slot,
-            centered(Point::new(x + 28, LEGEND_Y), width, 24),
-        );
+        let center = Point::new(x + 28, LEGEND_Y);
+        painter.disc(center, Fixed::from_int(15), BACKGROUND.scale_alpha(145));
+        painter.circle(center, Fixed::from_int(15), LINE);
+        tiles.draw(painter, slot, centered(center, width, 24));
+    }
+}
+
+/// Trace the final walk and each recording within the room's actual span.
+fn route_card(p: &mut PlayPainter<'_, '_>, model: &EchoModel) {
+    let mut room = map_box(model);
+    room.size = (85 / room.columns()).min(58 / room.rows());
+    room.x = 382 - room.size * room.columns() / 2;
+    room.y = 117 - room.size * room.rows() / 2;
+    p.fill(
+        room.frame(),
+        BACKGROUND.scale_alpha(212),
+        Fixed::from_int(4),
+    );
+    for row in room.min_y..=room.max_y {
+        for col in room.min_x..=room.max_x {
+            let index = row * BOARD_WIDTH + col;
+            if !model.room().is_wall(index) {
+                let (x, y) = cell_origin(index as u8, room);
+                p.fill(
+                    Rect::new(x, y, room.size - 1, room.size - 1),
+                    LINE.scale_alpha(88),
+                    Fixed::ONE,
+                );
+            }
+        }
+    }
+    for tape in (0..=usize::from(model.ghost_count())).rev() {
+        let (length, tint) = if tape == 0 {
+            (model.tick(), Color::rgb(255, 242, 206))
+        } else {
+            (model.ghost_route_len(tape - 1), ECHO_COLORS[tape - 1])
+        };
+        let mut last = cell_center(model.room().start, room);
+        for beat in 1..=length {
+            let next = cell_center(model.route_cell(tape, beat), room);
+            if last != next {
+                p.line(last, next, tint, Fixed::from_int(2));
+                last = next;
+            }
+        }
+        p.disc(last, Fixed::from_int(2), tint);
     }
 }
 
@@ -422,7 +474,7 @@ fn paint_legend(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles) {
 fn paint_progress(p: &mut PlayPainter<'_, '_>, sky: &Backdrop, tiles: &Tiles, solved: u8) {
     let scene = Rect::new(52, 157, 376, 74);
     sky.region(p, Rect::new(24, 38, 376, 74), scene);
-    p.fill(scene, BACKGROUND.scale_alpha(92), Fixed::ZERO);
+    p.fill(scene, BACKGROUND.scale_alpha(156), Fixed::ZERO);
     for room in 0..12_i32 {
         let x = 54 + room * 31;
         let open = room < i32::from(solved);
@@ -438,7 +490,7 @@ fn paint_progress(p: &mut PlayPainter<'_, '_>, sky: &Backdrop, tiles: &Tiles, so
                 tiles.draw(p, WALKER, Rect::new(x + 3, 186, 25, 30));
             }
         } else {
-            tiles.overlay(p, CLOSED, arch, 210);
+            tiles.overlay(p, CLOSED, arch, 110);
         }
     }
     p.border(scene, LINE, Fixed::ONE, Fixed::ZERO);
@@ -451,6 +503,7 @@ fn paint_progress(p: &mut PlayPainter<'_, '_>, sky: &Backdrop, tiles: &Tiles, so
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(modal)),
+    page: res!(PanelArt),
     sky: res!(Backdrop),
     tiles: res!(Tiles),
     paint: paint!(),
@@ -462,17 +515,18 @@ pub(super) fn modal_render(
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
     painter.fill(
-        Rect::new(0, 29, 480, 291),
-        Color::rgba(24, 27, 48, 224),
+        Rect::new(0, 28, 480, 292),
+        Color::rgba(8, 13, 39, 174),
         Fixed::ZERO,
     );
-    painter.fill(PANEL_RECT, PANEL, Fixed::from_int(7));
-    painter.border(PANEL_RECT, LINE, Fixed::ONE, Fixed::from_int(7));
-    painter.line(Point::new(52, 76), Point::new(428, 76), LINE, Fixed::ONE);
+    page.draw_at(paint, PANEL_RECT, transform);
+    let mut painter = PlayPainter::new(paint, transform);
+    painter.fill(Rect::new(52, 78, 376, 1), LINE, Fixed::ZERO);
     if model.modal() == EchoModal::Menu {
         paint_legend(&mut painter, &tiles);
     } else {
         let solved = model.result_len() + u8::from(!model.complete());
+        route_card(&mut painter, model);
         paint_progress(&mut painter, &sky, &tiles, solved);
     }
 }
