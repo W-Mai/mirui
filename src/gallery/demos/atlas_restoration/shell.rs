@@ -2,6 +2,7 @@ use super::geometry::{board_geometry_for_level, clue_line, clues_for_level};
 use super::input::{
     keyboard, surface_drag_end, surface_drag_move, surface_drag_start, surface_tap,
 };
+use super::motion::{Exposure, expose};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::surface_render;
@@ -179,7 +180,7 @@ fn playing(panel: ExpeditionPanel, modal: ExpeditionModal) -> bool {
 }
 
 fn clue_font(level: u8) -> u16 {
-    if level_size(level) <= 6 { 14 } else { 10 }
+    if level_size(level) <= 6 { 17 } else { 11 }
 }
 
 /// The clues of a line that already matches them dim.
@@ -1273,6 +1274,8 @@ where
     let model = app.add_model(PictureModel::default()).finish();
     let expedition = app.add_model(ExpeditionUiModel::default()).finish();
     install_expedition_motion(app, &expedition);
+    app.add_resource(Exposure::default());
+    app.add_system(expose::system());
     app.add_system(direct_picture::system(model.clone(), expedition.clone()));
     app.on_event(
         Key::EVENT,

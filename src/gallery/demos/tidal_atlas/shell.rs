@@ -1116,7 +1116,7 @@ where
     install_persistence(app);
     let model = app.add_model(TideModel::default()).finish();
     let record = app.add_model(TideRecord::default()).finish();
-    app.add_system(tide_tick_system::system(model.clone()));
+    app.add_system(tide_tick_system::system());
     app.on_event(
         Key::EVENT,
         keyboard::callback(model.clone(), record.clone()),

@@ -9,7 +9,7 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::tidal::{BOARD_SIZE, TideModal, TideModel, Tile};
 use crate::prelude::{Color, Fixed, Point, Rect};
 
-const DROP_HEIGHT: i32 = 18;
+pub(super) const DROP_HEIGHT: i32 = 18;
 const FOAM: Color = Color::rgb(249, 254, 255);
 const CORAL: Color = Color::rgb(236, 61, 48);
 const HIGHLIGHT: Color = Color::rgb(0, 144, 241);
@@ -47,6 +47,65 @@ fn cursor(p: &mut PlayPainter<'_, '_>, x: i32, y: i32) {
     }
 }
 
+/// The tile falls for the first third of the beat. Its base compresses on
+/// impact, then settles while the wave expands independently on the water.
+pub(super) fn landing(progress: Fixed) -> (i32, i32, i32) {
+    let t = (progress * 300).round().to_int().clamp(0, 300);
+    let fall = t.min(100);
+    let lift = DROP_HEIGHT - DROP_HEIGHT * fall * fall / 10_000;
+    let hit = (t - 100).clamp(0, 72);
+    let compress = hit * (72 - hit) / 259;
+    let bob = (t - 164).clamp(0, 94);
+    let rebound = bob * (94 - bob) / 870;
+    (lift + rebound, compress, (t - 100).max(0))
+}
+
+/// A waterline of broken elliptical highlights, plus the first few droplets.
+/// Integer spans keep the effect cheap without path rasterization.
+fn splash(p: &mut PlayPainter<'_, '_>, x: i32, y: i32, t: i32) {
+    if t == 0 || t >= 200 {
+        return;
+    }
+    let cx = x + CELL / 2;
+    let cy = y + CELL / 2 + 8;
+    let spread = 200 - (200 - t) * (200 - t) / 200;
+    let rx = 13 + spread / 9;
+    let ry = 4 + spread / 20;
+    let opacity = (200 - t) * 255 / 200;
+    let foam = faded(FOAM, opacity);
+    for side in [-1, 1] {
+        for (u, v, span) in [
+            (9, 100, 5),
+            (41, 91, 7),
+            (73, 68, 5),
+            (92, 39, 4),
+            (100, 6, 3),
+            (92, -38, 3),
+        ] {
+            let px = cx + side * rx * u / 100 - span / 2;
+            let py = cy + ry * v / 100;
+            p.fill(
+                Rect::new(px, py + 2, span, 1),
+                faded(HIGHLIGHT, opacity / 2),
+                Fixed::ZERO,
+            );
+            p.fill(Rect::new(px, py, span, 2), foam, Fixed::ONE);
+        }
+        for (delay, range, height) in [(0, 12, 25), (16, 18, 16), (41, 9, 11)] {
+            let flight = t - delay;
+            if !(0..118).contains(&flight) {
+                continue;
+            }
+            let dx = 16 + range * flight / 118;
+            let dy = height * flight * (118 - flight) / 3481;
+            let px = cx + side * dx;
+            let py = cy - dy;
+            p.fill(Rect::new(px - 1, py - 1, 3, 4), foam, Fixed::ONE);
+            p.fill(Rect::new(px, py - 3, 1, 2), foam, Fixed::ZERO);
+        }
+    }
+}
+
 fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel, index: usize) {
     let (x, y) = cell_origin(index);
     let cell = Rect::new(x, y, CELL, CELL);
@@ -64,12 +123,25 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
         .filter(|&(dropping, _)| dropping == index)
         .map(|(_, fallen)| fallen);
     if tile != Tile::Sea {
-        let lift = drop.map_or(Fixed::ZERO, |fallen| (Fixed::ONE - fallen) * DROP_HEIGHT);
+        let (lift, squash, _) = drop.map_or((0, 0, 0), landing);
+        if lift > 0 {
+            painter.fill(
+                Rect::new(x + 7, y + 28, CELL - 14, 13),
+                Color::rgba(9, 58, 116, 102),
+                Fixed::from_int(6),
+            );
+        }
+        let over = lift.min(y - 1);
         island(
             painter,
             tiles,
             tile,
-            centered(Point::new(center.x, center.y - lift), CELL, CELL),
+            Rect::new(
+                x - squash / 2,
+                y - over + squash,
+                CELL + squash,
+                CELL - squash,
+            ),
             255,
         );
         if matches!(tile, Tile::Field | Tile::Hamlet)
@@ -114,16 +186,6 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
     }
     if marked {
         cursor(painter, x, y);
-    }
-    if let Some(fallen) = drop {
-        // The cell rings as the tile lands.
-        let alpha = ((Fixed::ONE - fallen.clamp(Fixed::ZERO, Fixed::ONE)) * 255).to_int();
-        painter.border(
-            Rect::new(x - 2, y - 2, CELL + 4, CELL + 4),
-            faded(FOAM, alpha),
-            Fixed::from_int(2),
-            Fixed::from_int(5),
-        );
     }
     let glow = model.gain_glow();
     if model.gain(index) > 0 && glow > Fixed::ZERO {
@@ -187,6 +249,10 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideM
     for index in 0..BOARD_SIZE {
         paint_cell(painter, tiles, model, index);
     }
+    if let Some((cell, progress)) = model.dropping() {
+        let (x, y) = cell_origin(cell);
+        splash(painter, x, y, landing(progress).2);
+    }
     tiles.draw(painter, SAIL, Rect::new(PANEL_X, 47, 24, 24));
     let forecast = Rect::new(PANEL_X, 78, PANEL_W, 34);
     painter.fill(
@@ -212,7 +278,7 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideM
 
 #[crate::view(component = TideSurface, name = "TideSurface", priority = 60)]
 pub(super) fn surface_render(
-    model: model!(component.model, watch(visual_revision)),
+    model: model!(component.model, watch(board_revision)),
     water: res!(Backdrop),
     tiles: res!(Tiles),
     paint: paint!(),

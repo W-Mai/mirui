@@ -436,3 +436,46 @@ fn each_offer_on_the_chart_previews_the_same_island_as_the_rack() {
         model.undo();
     }
 }
+
+#[test]
+fn an_island_hits_the_water_before_the_wave_expands() {
+    use super::render::{DROP_HEIGHT, landing};
+    assert_eq!(landing(Fixed::ZERO), (DROP_HEIGHT, 0, 0));
+    assert_eq!(landing(Fixed::from_ratio(1, 3)), (0, 0, 0));
+    assert_eq!(landing(Fixed::from_ratio(136, 300)), (0, 5, 36));
+    assert_eq!(landing(Fixed::ONE), (0, 0, 200));
+    let mut previous = 0;
+    for i in 0..=420 {
+        let (rise, compress, spray) = landing(Fixed::from_ratio(i, 420));
+        assert!((0..=DROP_HEIGHT).contains(&rise));
+        assert!((0..=5).contains(&compress));
+        assert!(previous <= spray);
+        previous = spray;
+    }
+}
+
+#[test]
+fn partial_refresh_clears_the_wake_on_settle_and_undo() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.set_root(root);
+    app.tick();
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    let index = first_valid(&app.world);
+    model.place(index, 0);
+    for frame in 0..47 {
+        if frame == 29 {
+            model.place(first_valid(&app.world), 1);
+        } else if frame == 41 {
+            model.undo();
+        }
+        app.tick();
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "frame {frame}");
+    }
+    assert!(!model.animating());
+}

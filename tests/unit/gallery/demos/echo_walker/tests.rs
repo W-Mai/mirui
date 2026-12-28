@@ -371,3 +371,18 @@ fn slides_tape_loops_and_rewinds_clear_their_previous_pixels() {
         );
     }
 }
+
+#[test]
+fn entrance_repaints_the_first_tick_when_the_host_has_already_drawn_the_room() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.set_root(root);
+    app.prepare_text_layout().unwrap();
+    app.render().unwrap();
+    app.advance_ms(17);
+    app.render_dirty().unwrap();
+    let partial = app.backend.pixels().to_vec();
+    app.render().unwrap();
+    assert!(partial == app.backend.pixels());
+}

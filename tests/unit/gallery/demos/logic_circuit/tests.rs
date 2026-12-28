@@ -523,3 +523,45 @@ fn switching_tabs_or_opening_a_dialog_discards_the_loose_end() {
     assert_eq!(m.output_source(), SignalSource::None);
     assert_eq!(with_model(&world, CircuitModel::history_len), 0);
 }
+
+#[test]
+fn the_tall_schematic_is_a_real_drag_target_and_contracts_at_the_edge() {
+    use super::input::{surface_drag_end, surface_drag_move, surface_drag_start};
+    use super::render::{gate_half_height, large_gate};
+    let world = fixture();
+    let s = world
+        .get::<CircuitSurface>(world.find_by_id("circuit_surface").unwrap())
+        .unwrap();
+    let rect = Rect::new(0, 0, 480, 320);
+    assert!(large_gate(162, 1));
+    assert!(!large_gate(162, 2));
+    assert_eq!(gate_half_height(56, 1), 20);
+    let x = Fixed::from_int(188);
+    let y = Fixed::from_int(132);
+    assert!(surface_drag_start(s, rect, x, y));
+    assert!(surface_drag_move(s, rect, x, Fixed::from_int(100)));
+    assert!(surface_drag_end(s, rect, x, Fixed::from_int(100), false));
+    assert!(s.model.gate_positions()[0].unwrap().1 < 162);
+}
+
+#[test]
+fn only_a_connected_lead_can_flash_a_socket_and_a_long_frame_clears_it() {
+    use super::motion::Contact;
+    use crate::gallery::play::circuit::SignalSource;
+    let mut m = CircuitModel::default();
+    let mut contact = Contact::default();
+    contact.sample(&m);
+    m.begin_lead(SignalSource::input(0), 52, 162);
+    contact.sample(&m);
+    assert!(contact.advance(16).is_none());
+    m.cancel_drag();
+    contact.sample(&m);
+    assert!(contact.advance(16).is_none());
+    m.select_source(SignalSource::input(0));
+    m.connect_from_tap(Some(1), 0);
+    contact.sample(&m);
+    let area = contact.advance(80).unwrap();
+    assert_eq!(area.x + area.w / 2, Fixed::from_int(156));
+    assert!(contact.advance(300).is_some());
+    assert!(contact.advance(16).is_none());
+}

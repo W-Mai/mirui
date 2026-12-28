@@ -1,4 +1,5 @@
 use super::geometry::board_geometry;
+use super::motion::Exposure;
 use super::state::PictureSurface;
 use super::style::{APRICOT, BG, BLUE, CELL, ERROR, GRID, MINT, TEXT};
 use crate::gallery::fit_logical_canvas;
@@ -35,7 +36,7 @@ fn reticle(p: &mut PlayPainter<'_, '_>, x: i32, y: i32, span: i32) {
     }
 }
 
-fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel) {
+fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel, exposure: &Exposure) {
     let level = model.level();
     let size = level.size();
     let geometry = board_geometry(model);
@@ -70,31 +71,72 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel) {
         let inner = cell_size - 1;
         let value = model.cell(cell);
         let mid = cell_size / 2;
-        let fill = if value == PictureCell::Filled {
-            BLUE
-        } else {
-            CELL
-        };
-        painter.fill(Rect::new(x, y, inner, inner), fill, Fixed::ZERO);
-        if value == PictureCell::Filled {
-            star(painter, x + mid, y + mid, (cell_size / 6).max(4), TEXT);
+        let row = usize::from(cell / size);
+        let column = usize::from(cell % size);
+        let ink = exposure.ink(column, row);
+        let filled = value == PictureCell::Filled;
+        if !filled || ink > 0 {
+            painter.fill(Rect::new(x, y, inner, inner), CELL, Fixed::ZERO);
         }
-        if value == PictureCell::EmptyMark {
+        if filled {
+            let inset = mid * ink * ink / 13500;
+            let tone = if ink > 54 {
+                Color::rgb(55, 109, 254)
+            } else {
+                BLUE
+            };
+            painter.fill(
+                Rect::new(x + inset, y + inset, inner - inset * 2, inner - inset * 2),
+                tone,
+                Fixed::ZERO,
+            );
+        } else if value == PictureCell::EmptyMark {
             let lo = cell_size / 4;
             let hi = inner - lo;
-            let width = Fixed::from_int((cell_size / 16).max(1));
-            painter.line(
-                Point::new(x + lo, y + lo),
-                Point::new(x + hi, y + hi),
-                GRID,
-                width,
-            );
-            painter.line(
-                Point::new(x + hi, y + lo),
-                Point::new(x + lo, y + hi),
-                GRID,
-                width,
-            );
+            // First downstroke, then the crossing one, with a small overlap.
+            for (from, to, delay) in [(lo, hi, 0), (hi, lo, 38)] {
+                let travel = (100 - ink - delay).clamp(0, 62);
+                if travel > 0 {
+                    painter.line(
+                        Point::new(x + from, y + lo),
+                        Point::new(
+                            x + from + (to - from) * travel / 62,
+                            y + lo + (hi - lo) * travel / 62,
+                        ),
+                        GRID,
+                        Fixed::from_int((cell_size / 15).max(1)),
+                    );
+                }
+            }
+        }
+        let mut flare = 0;
+        for (axis, index, base) in [(0, row, x - left), (1, column, y - top)] {
+            if let Some(distance) = exposure.sweep(axis, index, geometry.size) {
+                let local = distance - base;
+                flare = flare.max((mid - (local - mid).abs()).max(0) / 4);
+                // Two widths of light, clipped to the inscribed square. Never
+                // cross a given border or cover an error indication.
+                for (offset, thickness, alpha) in [(cell_size / 4, cell_size / 4, 50), (1, 2, 188)]
+                {
+                    let a = (local - offset).clamp(0, inner);
+                    let b = (local - offset + thickness).clamp(0, inner);
+                    if a >= b {
+                        continue;
+                    }
+                    let stroke = if axis == 0 {
+                        Rect::new(x + a, y + mid - 1, b - a, 2)
+                    } else {
+                        Rect::new(x + mid - 1, y + a, 2, b - a)
+                    };
+                    painter.fill(stroke, Color::rgba(144, 213, 255, alpha), Fixed::ZERO);
+                }
+            }
+        }
+        if filled {
+            let resting = (cell_size / 6).max(4);
+            let beat = (50 - (ink - 50).abs()) * mid / 160;
+            let r = (resting + beat + flare).min(mid - 1);
+            star(painter, x + mid, y + mid, r, TEXT);
         }
         if level.is_given(cell) {
             painter.border(
@@ -151,6 +193,7 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &PictureModel) {
 pub(super) fn surface_render(
     model: model!(component.model, watch(visual_revision)),
     charts: res!(Backdrop),
+    exposure: res!(Exposure),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -199,5 +242,5 @@ pub(super) fn surface_render(
             Fixed::from_ratio(1, 2),
         );
     }
-    paint_board(&mut painter, model);
+    paint_board(&mut painter, model, &exposure);
 }

@@ -3,7 +3,7 @@ use super::types::{
     BOARD_SIZE, Forecast, Goal, HISTORY_CAPACITY, ISLAND_COUNT, IslandResult, Perk, TideCommand,
     TideLevel, TideMessage, TideModal, Tile, Weather,
 };
-use crate::anim::{Motion, SMOOTH, SNAPPY, Spring};
+use crate::anim::{Motion, SMOOTH, SNAPPY, Spring, Transition, ease};
 use crate::gallery::play::change::ChangeSet;
 #[cfg(feature = "persistence")]
 use crate::gallery::play::storage::{ReplayKind, TidalReplayLog};
@@ -112,7 +112,11 @@ pub(crate) struct TidePreview {
     pub(crate) delta: i16,
 }
 
-#[crate::model(change = ChangeSet, watch(visual = ChangeSet::VISUAL), persistence(key = "tidal_atlas/replay"))]
+// New inputs that change the board carry both flags. Pure animation
+// ticks repaint just the affected cells.
+const BOARD_EDIT: ChangeSet = ChangeSet::MODEL.union(ChangeSet::VISUAL);
+
+#[crate::model(change = ChangeSet, watch(visual = ChangeSet::VISUAL, board = BOARD_EDIT), persistence(key = "tidal_atlas/replay"))]
 pub(crate) struct TideModel {
     pub(super) state: TideState,
     pub(super) history: crate::core::history::InlineHistory<TideState, HISTORY_CAPACITY>,
@@ -286,8 +290,7 @@ impl TideModel {
         }
     }
 
-    /// The tile placed last while it drops in: its cell and how far it has
-    /// come down, from 0 to 1.
+    /// Cell and normalized time of the latest drop, including its wake.
     pub(crate) fn dropping(&self) -> Option<(usize, Fixed)> {
         (self.drop_cell != NO_CELL).then(|| (usize::from(self.drop_cell), self.drop.value()))
     }
@@ -637,7 +640,7 @@ impl TideModel {
         self.message = TideMessage::Placed(tile);
         self.clear_gains();
         self.drop_cell = index;
-        self.drop = SNAPPY.motion(Fixed::ZERO, Fixed::ONE);
+        self.drop = Transition::tween(420, &ease::LINEAR).motion(Fixed::ZERO, Fixed::ONE);
         if self.state.turn % 6 == 0 {
             let season = usize::from(self.state.turn / 6 - 1);
             let forecast = self.state.forecasts[season];

@@ -101,7 +101,11 @@ impl PictureModel {
 
     #[model(local)]
     pub(crate) const fn cursor(&self) -> u8 {
-        self.cursor
+        if self.stroke_active {
+            self.stroke_last
+        } else {
+            self.cursor
+        }
     }
 
     #[observe]
@@ -256,6 +260,7 @@ impl PictureModel {
         if self.cells == self.stroke_origin {
             return ChangeSet::NONE;
         }
+        self.cursor = self.stroke_last;
         self.history.push(self.stroke_origin);
         self.finish_action()
     }

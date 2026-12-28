@@ -1,5 +1,6 @@
 mod geometry;
 mod input;
+mod motion;
 #[cfg(feature = "persistence")]
 mod persistence;
 mod render;

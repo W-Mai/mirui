@@ -28,11 +28,53 @@ pub(super) fn surface_tap(surface: &TideSurface, rect: Rect, x: Fixed, y: Fixed)
     true
 }
 
-/// Plays the drop and the harvest scores; idle frames leave the model alone.
+/// A board edit is already observed. Between edits only the splash and
+/// harvest badges change. Include the settling frame to erase their trails.
+fn water_damage(model: &TideModel) -> Option<Rect> {
+    let mut damage = model.dropping().map(|(index, _)| {
+        let (x, y) = super::style::cell_origin(index);
+        Rect::new(
+            x - 16,
+            y - super::render::DROP_HEIGHT - 1,
+            CELL + 32,
+            CELL + super::render::DROP_HEIGHT + 5,
+        )
+    });
+    for index in 0..crate::gallery::play::tidal::BOARD_SIZE {
+        if model.gain(index) != 0 {
+            let (x, y) = super::style::cell_origin(index);
+            let badge = Rect::new(x - 1, y - 1, CELL + 2, CELL + 2);
+            damage = Some(damage.map_or(badge, |active| active.union(&badge)));
+        }
+    }
+    damage
+}
+
 #[mirui_macros::system(order = Animation)]
-pub(super) fn tide_tick_system(model: model!(TideModel), delta: res!(DeltaTimeMs)) {
-    if model.animating() {
+pub(super) fn tide_tick_system(
+    delta: res!(DeltaTimeMs),
+    boards: query!(Entity, TideSurface, crate::ui::ComputedRect),
+    commands: commands!(),
+) {
+    if delta.0 == 0 {
+        return;
+    }
+    for (entity, surface, rect) in boards {
+        let model = &surface.model;
+        if !model.animating() {
+            continue;
+        }
+        let damage = crate::core::model::ModelHandle::read(model, water_damage);
         model.advance_ms(delta.0);
+        if let Some(area) = damage {
+            let fit = crate::gallery::fit_logical_canvas(
+                Rect::new(0, 0, rect.0.w, rect.0.h),
+                crate::types::Transform::IDENTITY,
+                480,
+                320,
+            );
+            commands.invalidate_local_rect(entity, fit.apply_rect_bbox(area));
+        }
     }
 }
 

@@ -2,14 +2,15 @@ use super::input::{
     circuit_tick_system, keyboard, surface_drag_end, surface_drag_move, surface_drag_start,
     surface_tap,
 };
+use super::motion::{Contact, snap_plug};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::{modal_render, pad_top, surface_render, trace_base};
+use super::render::{large_gate, modal_render, pad_top, surface_render, trace_base};
 use super::state::{CircuitModalSurface, CircuitSurface};
 use super::style::{
-    ACCENT, BACKGROUND, DIM, GREEN, HEADER_BUTTON, INK, LINE, LIVE_STEP, LIVE_TOP, MUTED,
-    OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT, PAD_WIDTH, PRIMARY_TOP, RED, SCAN_TOP, SIDE_LEFT, SIDE_WIDTH,
-    TOOLS_TOP, TRUTH_STEP, TRUTH_TOP,
+    ACCENT, BACKGROUND, DIM, GREEN, HEADER_BUTTON, INK, LINE, LIVE_TOP, MUTED, OUTPUT_PAD,
+    PAD_HEIGHT, PAD_LEFT, PAD_WIDTH, PRIMARY_TOP, RED, SCAN_TOP, SIDE_LEFT, SIDE_WIDTH, TOOLS_TOP,
+    TRUTH_STEP, TRUTH_TOP, live_step,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
@@ -28,8 +29,8 @@ use core::fmt;
 
 const TITLE: Phrase = tr!(en: "LOGIC BENCH", zh: "逻辑电路台");
 const HELP: Phrase = tr!(
-    en: "Wire: tap an output, then an input\nUnwire: tap a wired input\nEdit: tap the selected gate; － removes it\nDrag gates to move them; tap A B C to flip them\nEvery row must pass; fewer gates earn more stars\nKeys: 1 2 3 flip inputs · Z undo · Enter check",
-    zh: "连线：点输出端，再点输入端\n拆线：点已接线的输入端\n改门：再点一下选中的门；－ 删除它\n门可以拖动；点 A B C 切换 0 和 1\n每一行都对才算通过，门越少星越多\n按键：1 2 3 切换输入 · Z 撤销 · 回车 验证"
+    en: "Drag a wire or tap output then input\nUnwire: tap a wired input\nEdit: tap the selected gate; － removes it\nDrag gates to move them; tap A B C to flip them\nEvery row must pass; fewer gates earn more stars\nKeys: 1 2 3 flip inputs · Z undo · Enter check",
+    zh: "连线：从输出端拖到输入端，也可先点输出再点输入\n拆线：点已接线的输入端\n改门：再点一下选中的门；－ 删除它\n门可以拖动；点 A B C 切换 0 和 1\n每一行都对才算通过，门越少星越多\n按键：1 2 3 切换输入 · Z 撤销 · 回车 验证"
 );
 
 /// A column of a table: one value per line from the top.
@@ -421,9 +422,30 @@ fn gate_left(positions: [Option<(i16, i16)>; MAX_GATES], index: usize) -> i32 {
     positions[index].map_or(0, |(x, _)| i32::from(x) - 31)
 }
 
-/// The label's two lines sit in the gate body, below its header band.
-fn gate_top(positions: [Option<(i16, i16)>; MAX_GATES], index: usize) -> i32 {
-    positions[index].map_or(0, |(_, y)| i32::from(y) - 11)
+fn gate_top(positions: [Option<(i16, i16)>; MAX_GATES], index: usize, count: u8) -> i32 {
+    positions[index].map_or(0, |(_, y)| {
+        i32::from(y) - if large_gate(y, count) { 27 } else { 13 }
+    })
+}
+
+fn gate_leading(positions: [Option<(i16, i16)>; MAX_GATES], index: usize, count: u8) -> i32 {
+    if positions[index].is_some_and(|(_, y)| large_gate(y, count)) {
+        43
+    } else {
+        13
+    }
+}
+
+fn table_top(inputs: u8) -> i32 {
+    LIVE_TOP + (live_step(inputs) - i32::from(table_font(inputs))) / 2
+}
+
+fn table_font(count: u8) -> u16 {
+    match count {
+        1 => 18,
+        2 => 14,
+        _ => 10,
+    }
 }
 
 fn gate_color(gate: Option<CircuitGate>, selected: u8) -> Color {
@@ -822,8 +844,8 @@ fn compose_input_pad(model: model!(CircuitModel), index: u8) -> Entity {
             capacity: 4,
             left: PAD_LEFT,
             top: ${ pad_top(index, model.input_count()) + 2 },
-            frame: (PAD_WIDTH, 14),
-            font_size: 10,
+            frame: (PAD_WIDTH, 17),
+            font_size: 12,
             text_color: INK,
             paragraph: ParagraphStyle::label(),
             visible: ${ index < model.input_count() }
@@ -852,12 +874,15 @@ fn compose_gate_label(model: model!(CircuitModel), index: usize) -> Entity {
             text: ${ GateLabel(model.gates()[index]) },
             capacity: 16,
             left: ${ gate_left(model.gate_positions(), index) },
-            top: ${ gate_top(model.gate_positions(), index) },
-            frame: (62, 26),
-            font_size: 8,
+            top: ${ gate_top(model.gate_positions(), index, model.gate_len()) },
+            width: 62,
+            height: ${ 2 * gate_leading(model.gate_positions(), index, model.gate_len()) },
+            font_size: 10,
             text_color: ${ gate_color(model.gates()[index], model.selected()) },
-            line_height: 12,
-            paragraph: column_style(TextAlign::Center),
+            paragraph: ${
+                column_style(TextAlign::Center)
+                    .with_line_height(gate_leading(model.gate_positions(), index, model.gate_len()))
+            },
             visible: ${ model.gates()[index].is_some() }
         )
     }
@@ -873,8 +898,8 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             id: "circuit_live_code",
             left: SIDE_LEFT,
             top: 34,
-            frame: (SIDE_WIDTH, 14),
-            font_size: 9,
+            frame: (SIDE_WIDTH, 15),
+            font_size: ${ if model.input_count() == 1 { 15 } else { 9 } },
             text_color: INK,
             paragraph: ParagraphStyle::label_start()
         )
@@ -900,9 +925,9 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             left: SIDE_LEFT + 2,
             top: 64,
             frame: (44, 12),
-            font_size: 8,
+            font_size: 10,
             text_color: BACKGROUND,
-            paragraph: ParagraphStyle::label_start()
+            paragraph: ParagraphStyle::label()
         )
     };
     ui! {
@@ -911,7 +936,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             left: SIDE_LEFT + 48,
             top: 64,
             frame: (22, 12),
-            font_size: 8,
+            font_size: 10,
             text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
@@ -922,7 +947,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             left: SIDE_LEFT + 72,
             top: 64,
             frame: (32, 12),
-            font_size: 8,
+            font_size: 10,
             text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
@@ -938,12 +963,13 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             capacity: 64,
             id: "circuit_live_inputs",
             left: SIDE_LEFT + 2,
-            top: LIVE_TOP,
-            frame: (44, 8 * LIVE_STEP),
-            font_size: 8,
+            top: ${ table_top(model.input_count()) },
+            width: 44,
+            height: ${ (1i32 << model.input_count()) * live_step(model.input_count()) },
+            font: TITLE_FACE,
+            font_size: ${ table_font(model.input_count()) },
             text_color: INK,
-            line_height: LIVE_STEP,
-            paragraph: column_style(TextAlign::Start)
+            paragraph: ${ column_style(TextAlign::Center).with_line_height(live_step(model.input_count())) }
         )
     };
     ui! {
@@ -957,12 +983,13 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             capacity: 16,
             id: "circuit_live_actual",
             left: SIDE_LEFT + 48,
-            top: LIVE_TOP,
-            frame: (22, 8 * LIVE_STEP),
-            font_size: 8,
+            top: ${ table_top(model.input_count()) },
+            width: 22,
+            height: ${ (1i32 << model.input_count()) * live_step(model.input_count()) },
+            font: TITLE_FACE,
+            font_size: ${ table_font(model.input_count()) },
             text_color: INK,
-            line_height: LIVE_STEP,
-            paragraph: column_style(TextAlign::Center)
+            paragraph: ${ column_style(TextAlign::Center).with_line_height(live_step(model.input_count())) }
         )
     };
     ui! {
@@ -976,12 +1003,13 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             capacity: 16,
             id: "circuit_live_expected",
             left: SIDE_LEFT + 72,
-            top: LIVE_TOP,
-            frame: (32, 8 * LIVE_STEP),
-            font_size: 8,
+            top: ${ table_top(model.input_count()) },
+            width: 32,
+            height: ${ (1i32 << model.input_count()) * live_step(model.input_count()) },
+            font: TITLE_FACE,
+            font_size: ${ table_font(model.input_count()) },
             text_color: MUTED,
-            line_height: LIVE_STEP,
-            paragraph: column_style(TextAlign::Center)
+            paragraph: ${ column_style(TextAlign::Center).with_line_height(live_step(model.input_count())) }
         )
     };
     ui! {
@@ -1080,8 +1108,8 @@ fn compose_wire_page(model: model!(CircuitModel)) -> Entity {
                 id: "circuit_output",
                 left: OUTPUT_PAD.0,
                 top: OUTPUT_PAD.1 + 2,
-                frame: (OUTPUT_PAD.2, 15),
-                font_size: 10,
+                frame: (OUTPUT_PAD.2, 17),
+                font_size: 12,
                 text_color: INK,
                 paragraph: ParagraphStyle::label()
             )
@@ -1814,6 +1842,8 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Contact::default());
+    app.add_system(snap_plug::system());
     app.add_resource(Backdrop::open(include_bytes!(
         "../assets/play/pegboard.mirx"
     )));

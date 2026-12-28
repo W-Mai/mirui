@@ -1,10 +1,11 @@
-use super::render::{gate_input_position, input_pin, output_pin, signal_position};
+use super::render::{
+    gate_half_height, gate_input_position, input_pin, output_pin, signal_position,
+};
 use super::state::CircuitSurface;
 use super::style::{OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT, PAD_WIDTH};
 use crate::ecs::DeltaTimeMs;
 use crate::gallery::play::circuit::{
-    CircuitGate, CircuitModal, CircuitModel, CircuitPage, GATE_HALF_HEIGHT, GATE_HALF_WIDTH,
-    SignalSource,
+    CircuitGate, CircuitModal, CircuitModel, CircuitPage, GATE_HALF_WIDTH, SignalSource,
 };
 use crate::prelude::*;
 
@@ -45,15 +46,11 @@ fn hit_gate(
         let gate = (*gate)?;
         let (x, y) = (*position)?;
         let left = i32::from(x - GATE_HALF_WIDTH);
-        let top = i32::from(y - GATE_HALF_HEIGHT);
+        let height = gate_half_height(y, gates.iter().flatten().count() as u8);
+        let top = i32::from(y) - height;
         inside(
             point,
-            (
-                left,
-                top,
-                2 * i32::from(GATE_HALF_WIDTH),
-                2 * i32::from(GATE_HALF_HEIGHT),
-            ),
+            (left, top, 2 * i32::from(GATE_HALF_WIDTH), 2 * height),
         )
         .then_some(gate.id)
     })

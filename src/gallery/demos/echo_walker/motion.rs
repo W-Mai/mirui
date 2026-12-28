@@ -54,27 +54,29 @@ pub(super) fn echo_damage(
         }
         tracker.revision = Some(revision);
         let now = ModelHandle::read(&surface.model, Pose::sample);
-        if let Some(previous) = &tracker.last {
-            let fit = fit_logical_canvas(
-                Rect::new(0, 0, rect.0.w, rect.0.h),
-                Transform::IDENTITY,
-                480,
-                320,
-            );
-            if previous.intro != now.intro || previous.rewinding != now.rewinding {
-                commands
-                    .invalidate_local_rect(entity, fit.apply_rect_bbox(Rect::new(0, 27, 480, 261)));
-            } else {
-                for (from, to) in previous.points.iter().copied().zip(now.points) {
-                    if let (Some(a), Some(b)) = (from, to)
-                        && a != b
-                    {
-                        let area = centered(a, previous.side, previous.side)
-                            .union(&centered(b, now.side, now.side));
-                        commands.invalidate_local_rect(entity, fit.apply_rect_bbox(area));
-                    }
+        let fit = fit_logical_canvas(
+            Rect::new(0, 0, rect.0.w, rect.0.h),
+            Transform::IDENTITY,
+            480,
+            320,
+        );
+        // A host can paint the initial scene before the first animation
+        // tick. In that case the first sampled entrance is already moving.
+        if let Some(previous) = &tracker.last
+            && previous.intro == now.intro
+            && previous.rewinding == now.rewinding
+        {
+            for (from, to) in previous.points.iter().copied().zip(now.points) {
+                if let (Some(a), Some(b)) = (from, to)
+                    && a != b
+                {
+                    let area = centered(a, previous.side, previous.side)
+                        .union(&centered(b, now.side, now.side));
+                    commands.invalidate_local_rect(entity, fit.apply_rect_bbox(area));
                 }
             }
+        } else {
+            commands.invalidate_local_rect(entity, fit.apply_rect_bbox(Rect::new(0, 27, 480, 261)));
         }
         tracker.last = Some(now);
     }

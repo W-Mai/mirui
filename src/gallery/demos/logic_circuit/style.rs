@@ -25,13 +25,19 @@ pub(super) const TOOLS_TOP: i32 = 228;
 pub(super) const PRIMARY_TOP: i32 = 262;
 /// The live truth table in the side column.
 pub(super) const LIVE_TOP: i32 = 80;
-pub(super) const LIVE_STEP: i32 = 15;
+pub(super) const fn live_step(inputs: u8) -> i32 {
+    match inputs {
+        1 => 45,
+        2 => 28,
+        _ => 15,
+    }
+}
 /// The input pads: left edge, width and height.
 pub(super) const PAD_LEFT: i32 = 8;
-pub(super) const PAD_WIDTH: i32 = 36;
-pub(super) const PAD_HEIGHT: i32 = 54;
+pub(super) const PAD_WIDTH: i32 = 40;
+pub(super) const PAD_HEIGHT: i32 = 68;
 /// The Y pad right of the output pin.
-pub(super) const OUTPUT_PAD: (i32, i32, i32, i32) = (322, 135, 30, 54);
+pub(super) const OUTPUT_PAD: (i32, i32, i32, i32) = (313, 128, 40, 68);
 /// The result card over the board.
 pub(super) const CARD: (i32, i32, i32, i32) = (70, 84, 300, 150);
 /// Rows of the full table on the truth page.

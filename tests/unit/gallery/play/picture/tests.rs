@@ -179,3 +179,23 @@ fn save_round_trip_preserves_board_history_and_rejects_corruption() {
         Err(ExpeditionSaveError::InvalidChecksum)
     ));
 }
+
+#[test]
+fn the_crosshair_tracks_a_live_stroke_and_only_commits_after_release() {
+    let mut model = PictureModel::default();
+    model.apply_cell(6);
+    assert_eq!(model.cursor(), 6);
+    model.begin_stroke(12);
+    assert_eq!(model.cursor(), 12);
+    model.continue_stroke(14);
+    assert_eq!(model.cursor(), 14);
+    model.end_stroke(true);
+    assert_eq!(model.cursor(), 6);
+    assert_eq!(model.cell(12), PictureCell::Unknown);
+    model.begin_stroke(12);
+    model.continue_stroke(14);
+    model.end_stroke(false);
+    assert_eq!(model.cursor(), 14);
+    model.move_cursor(Direction4::Down);
+    assert_eq!(model.cursor(), 19);
+}

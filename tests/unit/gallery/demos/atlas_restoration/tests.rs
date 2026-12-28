@@ -707,3 +707,62 @@ fn matched_lines_dim_and_a_check_frames_the_wrong_cells() {
     assert_eq!(stars.earned(), 3);
     assert_eq!(stars.scales(), [Fixed::ONE; 3]);
 }
+
+#[test]
+fn drag_exposes_each_star_on_its_own_clock_and_undo_stops_the_scan() {
+    use super::motion::Exposure;
+    let mut model = PictureModel::default();
+    let size = model.level().size();
+    let row = (0..size)
+        .find(|r| (0..size).all(|x| model.level().target(r * size + x)))
+        .unwrap();
+    let start = row * size;
+    let mut exposure = Exposure::default();
+    exposure.sample(&model);
+    assert_eq!(exposure.advance(16), None);
+    model.begin_stroke(start);
+    exposure.sample(&model);
+    assert_eq!(exposure.ink(0, usize::from(row)), 100);
+    assert!(exposure.advance(70).is_some());
+    model.continue_stroke(start + size - 1);
+    model.end_stroke(false);
+    exposure.sample(&model);
+    let row = usize::from(row);
+    assert!(exposure.ink(0, row) < exposure.ink(1, row));
+    assert_eq!(exposure.sweep(0, row, 240), Some(0));
+    assert!(exposure.advance(180).is_some());
+    assert_eq!(exposure.ink(1, row), 0);
+    assert_eq!(exposure.sweep(0, row, 240), Some(120));
+    model.undo();
+    exposure.sample(&model);
+    assert_eq!(exposure.sweep(0, row, 240), None);
+    exposure.advance(500);
+    assert!(exposure.advance(16).is_none());
+}
+
+#[test]
+fn scanning_a_clue_and_marking_a_cross_leave_no_pixels_outside_local_damage() {
+    use crate::gallery::play::picture::PictureTool;
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.set_root(root);
+    app.tick();
+    app.render().unwrap();
+    let (model, _) = handles(&app.world);
+    let size = ModelHandle::read(&model, |m| m.level().size());
+    for x in 0..size {
+        model.apply_cell((size - 1) * size + x);
+    }
+    for frame in 0..27 {
+        if frame == 3 {
+            model.set_tool(PictureTool::Mark);
+            model.apply_cell(0);
+        }
+        app.tick();
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "frame {frame}");
+    }
+}
