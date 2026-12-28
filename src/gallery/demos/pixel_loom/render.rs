@@ -1,8 +1,8 @@
 use super::motion::Stitches;
-use super::state::{PixelModalSurface, PixelPreview, PixelSurface};
-use super::style::{ACTIVE, BOARD, PALETTE, PANEL};
+use super::state::{PixelModalSurface, PixelPreview, PixelSurface, ToolAction, ToolKey};
+use super::style::{ACTIVE, PALETTE};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::pixel::{
     FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, PixelFrames, PixelModal, PixelModel, TEMPLATE_COUNT,
@@ -25,9 +25,30 @@ pub(super) const THUMB_WIDTH: i32 = 36;
 pub(super) const THUMB_HEIGHT: i32 = 38;
 pub(super) const THUMB_STEP: i32 = 40;
 const DENIM: u8 = 27;
+
+/// Full weave for the large swatches. A keycap stretched to this size loses its seam.
+pub(super) struct Swatch(pub(super) Backdrop);
 const RIM: Color = Color::rgba(236, 248, 255, 133);
 
+#[crate::view(component = ToolKey, name = "LoomTool", priority = 61)]
+pub(super) fn tool_render(
+    component: component!(),
+    model: model!(component.model, watch(tool, mirror, onion)),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
+    let active = match component.action {
+        ToolAction::Draw(tool) => model.tool() == tool,
+        ToolAction::Mirror => model.mirror(),
+        ToolAction::Onion => model.onion(),
+    };
+    tiles.key(paint, if active { 25 } else { 24 });
+}
+
+/// Keep the stitched relief wherever the thread can be resolved. A thumbnail
+/// has only two or three pixels per cell, so it uses the matching flat swatch.
 fn paint_sprite(
+    stitches: Option<&Tiles>,
     p: &mut PlayPainter<'_, '_>,
     frames: &PixelFrames,
     frame: u8,
@@ -46,7 +67,11 @@ fn paint_sprite(
                 cell,
                 cell,
             );
-            p.fill(area, PALETTE[color as usize], Fixed::ZERO);
+            if let Some(yarn) = stitches {
+                yarn.draw(p, color - 1, area);
+            } else {
+                p.fill(area, PALETTE[color as usize], Fixed::ZERO);
+            }
         }
     }
 }
@@ -161,6 +186,7 @@ fn paint_pixel_surface(
         }
         tiles.draw(p, DENIM, area);
         paint_sprite(
+            None,
             p,
             model.frames(),
             index,
@@ -197,6 +223,7 @@ pub(super) fn surface_render(
 
 #[crate::view(component = PixelPreview, name = "PixelPreview", priority = 60)]
 pub(super) fn preview_render(
+    cloth: res!(Swatch),
     model: model!(component.model, watch(visual_revision, preview_frame)),
     tiles: res!(Tiles),
     paint: paint!(),
@@ -205,13 +232,14 @@ pub(super) fn preview_render(
     let (_, _, width, height) = PREVIEW;
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), width, height);
     let mut painter = PlayPainter::new(paint, transform);
-    tiles.draw(&mut painter, DENIM, Rect::new(2, 0, height, height));
+    cloth.0.draw(&mut painter, Rect::new(2, 0, height, height));
     paint_sprite(
+        Some(&tiles),
         &mut painter,
         model.frames(),
         model.preview_frame(),
-        Point::new(4, 2),
-        Fixed::from_int(5),
+        Point::new(10, 8),
+        Fixed::from_int(4),
     );
 }
 
@@ -221,7 +249,8 @@ pub(super) fn preview_render(
     priority = 70
 )]
 pub(super) fn modal_render(
-    cloth: res!(Backdrop),
+    cloth: res!(Swatch),
+    page: res!(PanelArt),
     tiles: res!(Tiles),
     model: model!(component.model, watch(visual_revision)),
     paint: paint!(),
@@ -234,52 +263,63 @@ pub(super) fn modal_render(
     let mut painter = PlayPainter::new(paint, transform);
     painter.fill(
         Rect::new(0, 0, 480, 320),
-        Color::rgba(8, 9, 14, 220),
+        Color::rgba(27, 18, 42, 164),
         Fixed::ZERO,
     );
-    painter.fill(Rect::new(17, 65, 446, 206), PANEL, Fixed::from_int(10));
-    painter.border(
-        Rect::new(17, 65, 446, 206),
-        ACTIVE,
-        Fixed::ONE,
-        Fixed::from_int(10),
-    );
+    page.draw_at(paint, Rect::new(13, 43, 454, 241), transform);
+    let mut painter = PlayPainter::new(paint, transform);
     if model.modal() == PixelModal::Templates {
         for template in 0..TEMPLATE_COUNT {
             let x = 29 + i32::from(template) * 107;
-            cloth.region(
-                &mut painter,
-                Rect::new(61, 54, 100, 104),
-                Rect::new(x, 112, 100, 104),
-            );
-            painter.border(
-                Rect::new(x, 112, 100, 104),
-                Color::rgb(90, 155, 206),
-                Fixed::ONE,
-                Fixed::from_int(7),
-            );
-            let frames = PixelFrames::template(template).expect("built-in template");
-            for row in 0..GRID_HEIGHT {
-                for col in 0..GRID_WIDTH {
-                    let color = frames.get(0, col, row);
-                    if color > 0 {
-                        tiles.draw(
-                            &mut painter,
-                            color - 1,
-                            Rect::new(x + 8 + i32::from(col) * 7, 122 + i32::from(row) * 7, 7, 7),
-                        );
-                    }
-                }
+            let area = Rect::new(x, 108, 100, 104);
+            if template == model.template_id() {
+                painter.fill(
+                    area.inflate(Fixed::from_int(2)),
+                    ACTIVE,
+                    Fixed::from_int(24),
+                );
             }
+            cloth.0.draw(&mut painter, area);
+            let frames = PixelFrames::template(template).expect("built-in template");
+            paint_sprite(
+                Some(&tiles),
+                &mut painter,
+                &frames,
+                0,
+                Point::new(x + 14, 124),
+                Fixed::from_int(6),
+            );
         }
     } else {
-        painter.fill(Rect::new(57, 110, 96, 96), BOARD, Fixed::from_int(5));
+        let frames = model.frames();
+        cloth.0.draw(&mut painter, Rect::new(62, 110, 112, 112));
         paint_sprite(
+            Some(&tiles),
             &mut painter,
-            model.frames(),
+            frames,
             model.frame(),
-            Point::new(57, 110),
-            Fixed::from_int(8),
+            Point::new(76, 124),
+            Fixed::from_int(7),
         );
+        for index in 0..FRAME_COUNT {
+            let x = 214 + 54 * i32::from(index);
+            let patch = Rect::new(x, 110, 44, 44);
+            if index == model.frame() {
+                painter.fill(
+                    patch.inflate(Fixed::from_int(2)),
+                    ACTIVE,
+                    Fixed::from_int(11),
+                );
+            }
+            cloth.0.draw(&mut painter, patch);
+            paint_sprite(
+                None,
+                &mut painter,
+                frames,
+                index,
+                Point::new(x + 7, 117),
+                Fixed::from_ratio(5, 2),
+            );
+        }
     }
 }

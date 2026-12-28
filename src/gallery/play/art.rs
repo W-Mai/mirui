@@ -144,6 +144,16 @@ impl Tiles {
             opacity,
         );
     }
+    pub(crate) fn key(&self, paint: &mut PaintCtx<'_>, slot: u8) {
+        let mut area = paint.rect();
+        let pressed = paint.state() == WidgetState::Pressed;
+        if pressed {
+            let travel = Fixed::from_int(2);
+            area.y += travel;
+            area.h -= travel;
+        }
+        self.cap(paint, slot, area, if pressed { 196 } else { 255 });
+    }
 }
 
 /// Decorate an existing widget. Its label, keyboard focus, pressed state
@@ -153,14 +163,7 @@ pub(crate) struct Keycap(pub(crate) u8);
 
 #[view(component = Keycap, name = "PlayKeycap", priority = 61)]
 pub(crate) fn cap_render(component: component!(), tiles: res!(Tiles), paint: paint!()) {
-    let mut area = paint.rect();
-    let pressed = paint.state() == WidgetState::Pressed;
-    if pressed {
-        let travel = Fixed::from_int(2);
-        area.y += travel;
-        area.h -= travel;
-    }
-    tiles.cap(paint, component.0, area, if pressed { 196 } else { 255 });
+    tiles.key(paint, component.0);
 }
 
 /// Small, unscaled-margin glyph on a textured control.

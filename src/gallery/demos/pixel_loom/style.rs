@@ -5,7 +5,6 @@ use crate::tr;
 
 pub(super) const BACKGROUND: Color = Color::rgb(255, 251, 241);
 pub(super) const BOARD: Color = Color::rgb(39, 96, 146);
-pub(super) const PANEL: Color = Color::rgb(255, 246, 242);
 pub(super) const CONTROL: Color = Color::rgb(247, 221, 204);
 pub(super) const ACTIVE: Color = Color::rgb(188, 22, 61);
 pub(super) const TEXT: Color = Color::rgb(67, 36, 45);

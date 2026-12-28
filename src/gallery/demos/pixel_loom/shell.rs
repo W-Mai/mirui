@@ -6,13 +6,13 @@ use super::motion::{Stitches, sew};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::{
-    COLUMN_LEFT, COLUMN_WIDTH, FRAMES_TOP, PREVIEW, THUMB_HEIGHT, THUMB_STEP, THUMB_WIDTH,
-    modal_render, preview_render, surface_render,
+    COLUMN_LEFT, COLUMN_WIDTH, FRAMES_TOP, PREVIEW, Swatch, THUMB_HEIGHT, THUMB_STEP, THUMB_WIDTH,
+    modal_render, preview_render, surface_render, tool_render,
 };
-use super::state::{PixelModalSurface, PixelPreview, PixelSurface};
+use super::state::{PixelModalSurface, PixelPreview, PixelSurface, ToolAction, ToolKey};
 use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, TEMPLATE_NAMES, TEXT};
 use crate::core::i18n::{Locale, locale};
-use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, PanelArt, Tiles, cap_render};
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::pixel::{
     COLOR_COUNT, PixelClipboardStatus, PixelModal, PixelModel, PixelTool, TEMPLATE_COUNT,
@@ -46,16 +46,6 @@ impl fmt::Display for FrameStatus {
             (false, true) => write!(out, "第 {}/4 帧", self.frame + 1),
             (false, false) => write!(out, "FRAME {}/4", self.frame + 1),
         }
-    }
-}
-
-fn control_color(active: bool, enabled: bool) -> Color {
-    if active {
-        ACTIVE
-    } else if enabled {
-        CONTROL
-    } else {
-        Color::rgb(230, 224, 223)
     }
 }
 
@@ -219,11 +209,16 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.tool() == PixelTool::Brush, true) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             text_color: ${ control_text_color(model.tool() == PixelTool::Brush, true) },
             border_radius: 6
-        ) on Tap { model.set_tool(PixelTool::Brush); }
+        ) [
+            ToolKey {
+                model: model.clone(),
+                action: ToolAction::Draw(PixelTool::Brush),
+            },
+        ] on Tap { model.set_tool(PixelTool::Brush); }
     };
     ui! {
         Button (
@@ -234,11 +229,16 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.tool() == PixelTool::Erase, true) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             text_color: ${ control_text_color(model.tool() == PixelTool::Erase, true) },
             border_radius: 6
-        ) on Tap { model.set_tool(PixelTool::Erase); }
+        ) [
+            ToolKey {
+                model: model.clone(),
+                action: ToolAction::Draw(PixelTool::Erase),
+            },
+        ] on Tap { model.set_tool(PixelTool::Erase); }
     };
     ui! {
         Button (
@@ -249,11 +249,16 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.mirror(), true) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             text_color: ${ control_text_color(model.mirror(), true) },
             border_radius: 6
-        ) on Tap { model.toggle_mirror(); }
+        ) [
+            ToolKey {
+                model: model.clone(),
+                action: ToolAction::Mirror,
+            },
+        ] on Tap { model.toggle_mirror(); }
     };
     ui! {
         Button (
@@ -264,11 +269,16 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
             frame: (76, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.onion(), true) },
+            normal_color: CLEAR,
             pressed_color: ACTIVE,
             text_color: ${ control_text_color(model.onion(), true) },
             border_radius: 6
-        ) on Tap { model.toggle_onion(); }
+        ) [
+            ToolKey {
+                model: model.clone(),
+                action: ToolAction::Onion,
+            },
+        ] on Tap { model.toggle_onion(); }
     }
 }
 
@@ -486,9 +496,9 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "pixel_modal_title",
-                left: 29,
-                top: 71,
-                frame: (390, 24),
+                left: 48,
+                top: 56,
+                frame: (351, 24),
                 font_size: 20,
                 text_color: ACTIVE,
                 paragraph: ParagraphStyle::label_start()
@@ -509,8 +519,8 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "pixel_modal_subtitle",
-                left: 29,
-                top: 97,
+                left: 48,
+                top: 83,
                 frame: (410, 13),
                 font_size: 10,
                 text_color: MUTED,
@@ -519,20 +529,22 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
             Button (
                 "×",
                 id: "pixel_modal_close",
-                left: 428,
-                top: 72,
-                frame: (26, 24),
+                left: 411,
+                top: 58,
+                frame: (34, 31),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: CONTROL,
+                normal_color: CLEAR,
                 pressed_color: ACTIVE,
                 pressed_text_color: BOARD,
                 text_color: TEXT,
                 border_radius: 6
-            ) on Tap { model.close_modal(); }
+            ) [
+                Keycap(24),
+            ] on Tap { model.close_modal(); }
             Row (
                 left: 29,
-                top: 112,
+                top: 108,
                 frame: (421, 141),
                 gap: 7,
                 visible: ${ model.modal() == PixelModal::Templates }
@@ -569,8 +581,8 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 tr!(en : "THIS FRAME", zh : "当前帧"),
                 id: "pixel_clear_preview",
                 visible: ${ model.modal() == PixelModal::Clear },
-                left: 57,
-                top: 212,
+                left: 70,
+                top: 232,
                 frame: (96, 13),
                 font_size: 10,
                 text_color: MUTED,
@@ -580,31 +592,35 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 tr!(en : "CLEAR", zh : "清空"),
                 id: "pixel_clear_confirm",
                 visible: ${ model.modal() == PixelModal::Clear },
-                left: 219,
-                top: 174,
-                frame: (211, 32),
+                left: 212,
+                top: 165,
+                frame: (210, 34),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: ACTIVE,
+                normal_color: CLEAR,
                 pressed_color: ACTIVE,
                 text_color: BACKGROUND,
                 border_radius: 7
-            ) on Tap { model.confirm_clear(); }
+            ) [
+                Keycap(25),
+            ] on Tap { model.confirm_clear(); }
             Button (
                 tr!(en : "CANCEL", zh : "取消"),
                 id: "pixel_clear_cancel",
                 visible: ${ model.modal() == PixelModal::Clear },
-                left: 219,
-                top: 214,
-                frame: (211, 28),
+                left: 212,
+                top: 207,
+                frame: (210, 32),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: CONTROL,
+                normal_color: CLEAR,
                 pressed_color: ACTIVE,
                 pressed_text_color: BOARD,
                 text_color: TEXT,
                 border_radius: 7
-            ) on Tap { model.close_modal(); }
+            ) [
+                Keycap(24),
+            ] on Tap { model.close_modal(); }
         } on Tap { }
     }
 }
@@ -696,10 +712,15 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(PanelArt::open(include_bytes!("../assets/play/seam.mirx")));
+    app.add_resource(Swatch(Backdrop::open(include_bytes!(
+        "../assets/play/denim.mirx"
+    ))));
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/linen.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/yarn.mirx"), 24));
     app.with_widget(cap_render::view());
     app.with_widget(surface_render::view())
+        .with_widget(tool_render::view())
         .with_widget(preview_render::view())
         .with_widget(modal_render::view());
     #[cfg(feature = "persistence")]

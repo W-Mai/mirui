@@ -439,3 +439,41 @@ fn drawing_across_a_corner_preserves_each_needle_and_its_reflection() {
     stitches.advance(120);
     assert!(stitches.phase(2, 2).is_none());
 }
+
+#[test]
+fn embroidery_controls_share_the_editors_selection_and_never_cover_the_frame() {
+    use super::state::ToolKey;
+    use crate::gallery::play::pixel::{PixelModal, PixelTool};
+
+    let mut world = fixture();
+    let surface = world.find_by_id("pixel_surface").unwrap();
+    let model = world.get::<PixelSurface>(surface).unwrap().model.clone();
+    let frame = model.selected_frame();
+    assert_eq!(world.query::<ToolKey>().collect().len(), 4);
+    for id in ["pixel_tool_erase", "pixel_tool_mirror", "pixel_tool_onion"] {
+        let target = world.find_by_id(id).unwrap();
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::Tap {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                target
+            }
+        ));
+    }
+    assert_eq!(model.tool(), PixelTool::Erase);
+    assert!(model.mirror() && model.onion());
+    model.open_clear();
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    let target = world.find_by_id("pixel_clear_cancel").unwrap();
+    assert!(trigger(
+        &mut world,
+        &GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target
+        }
+    ));
+    assert_eq!(model.modal(), PixelModal::None);
+    assert_eq!(model.selected_frame(), frame);
+}

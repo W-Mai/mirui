@@ -16,3 +16,16 @@ pub(super) struct PixelModalSurface {
 pub(super) struct PixelPreview {
     pub(super) model: model!(PixelModel),
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum ToolAction {
+    Draw(crate::gallery::play::pixel::PixelTool),
+    Mirror,
+    Onion,
+}
+
+#[crate::component]
+pub(super) struct ToolKey {
+    pub(super) model: model!(PixelModel),
+    pub(super) action: ToolAction,
+}
