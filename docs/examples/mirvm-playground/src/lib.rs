@@ -17,8 +17,8 @@ use mirui::ui::theme::ThemeCatalog;
 use mirui_sprite_stack::{SpriteStackApi, SpriteStackPlugin};
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
-    BundleFont, CapabilityMask, MirvmAppExt, ModelSlotId, Module, ModuleId, ModulePackage,
-    ModuleResourcesPlugin, VmRuntime, mount,
+    BundleAudio, BundleFont, BundleFrames, BundleImage, BundleVector, CapabilityMask, MirvmAppExt,
+    ModelSlotId, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, VmRuntime, mount,
 };
 
 use mirui::app::plugins::AudioPlugin;
@@ -26,6 +26,7 @@ use mirui::audio::{AudioBank, SilentAudioSink};
 
 static TONE_BANK: AudioBank = AudioBank::new(&[]);
 
+pub mod bakers;
 mod model_json;
 mod palette;
 mod preflight;
@@ -509,10 +510,140 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
     Err("asset has no previewable SpriteStack or IMAGE chunk".into())
 }
 
+/// Encode packed RGBA8888 pixels into a canonical `ChunkType::IMAGE` `.mirx` container
+/// using the requested target [`mirx::image::ColorFormat`].
+pub fn encode_image_mirx_bytes(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    format_name: &str,
+) -> Result<Vec<u8>, String> {
+    use mirx::document::EncodeOptions;
+    use mirx::image::{ColorFormat, FlatImageAsset};
+    use std::borrow::Cow;
+
+    if width == 0 || height == 0 || width > 2048 || height > 2048 {
+        return Err(format!(
+            "image dimensions {width}x{height} out of bounds (1..=2048)"
+        ));
+    }
+    let pixel_count = usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+        .ok_or_else(|| String::from("image pixel count overflow"))?;
+    let expected_rgba = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| String::from("image RGBA byte length overflow"))?;
+    if rgba.len() != expected_rgba {
+        return Err(format!(
+            "RGBA byte length mismatch: expected {expected_rgba}, got {}",
+            rgba.len()
+        ));
+    }
+
+    let format = match format_name.trim().to_ascii_lowercase().as_str() {
+        "rgba8888" | "rgba" | "web" | "" => ColorFormat::RGBA8888,
+        "bgra8888" | "bgra" => ColorFormat::BGRA8888,
+        "rgb888" | "rgb" => ColorFormat::RGB888,
+        "rgb565" => ColorFormat::RGB565,
+        "rgb565_swapped" | "rgb565-swapped" | "rgb565be" => ColorFormat::RGB565Swapped,
+        other => {
+            return Err(format!(
+                "unsupported image format `{other}` (expected rgba8888|bgra8888|rgb888|rgb565|rgb565_swapped)"
+            ));
+        }
+    };
+
+    // Preserve alpha automatically when encoding to an opaque format would destroy transparency.
+    let has_alpha = rgba.chunks_exact(4).any(|px| px[3] != 255);
+    let effective_format = if has_alpha
+        && matches!(
+            format,
+            ColorFormat::RGB888 | ColorFormat::RGB565 | ColorFormat::RGB565Swapped
+        ) {
+        ColorFormat::RGBA8888
+    } else {
+        format
+    };
+
+    let stride = effective_format
+        .minimum_stride(width)
+        .ok_or_else(|| String::from("image stride overflow"))?;
+    let converted: Cow<'_, [u8]> = match effective_format {
+        ColorFormat::RGBA8888 => Cow::Borrowed(rgba),
+        ColorFormat::BGRA8888 => {
+            let mut out = Vec::with_capacity(pixel_count * 4);
+            for px in rgba.chunks_exact(4) {
+                out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+            Cow::Owned(out)
+        }
+        ColorFormat::RGB888 => {
+            let mut out = Vec::with_capacity(pixel_count * 3);
+            for px in rgba.chunks_exact(4) {
+                out.extend_from_slice(&[px[0], px[1], px[2]]);
+            }
+            Cow::Owned(out)
+        }
+        ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
+            let mut out = Vec::with_capacity(pixel_count * 2);
+            let swap = effective_format == ColorFormat::RGB565Swapped;
+            for px in rgba.chunks_exact(4) {
+                let r = u16::from(px[0] >> 3);
+                let g = u16::from(px[1] >> 2);
+                let b = u16::from(px[2] >> 3);
+                let rgb565 = (r << 11) | (g << 5) | b;
+                let bytes = if swap {
+                    rgb565.to_be_bytes()
+                } else {
+                    rgb565.to_le_bytes()
+                };
+                out.extend_from_slice(&bytes);
+            }
+            Cow::Owned(out)
+        }
+        _ => Cow::Borrowed(rgba),
+    };
+
+    let flat = FlatImageAsset::new(width, height, effective_format, stride, converted);
+    let mut doc = mirx::Document::new_with_limits(&mirx::reader::PayloadLimits::HOST);
+    let id = doc
+        .push_image(&flat)
+        .map_err(|err| format!("push IMAGE chunk failed: {err:?}"))?;
+    doc.set_primary(id)
+        .map_err(|err| format!("set primary IMAGE failed: {err:?}"))?;
+    doc.encode(&EncodeOptions::default())
+        .map_err(|err| format!("encode IMAGE .mirx failed: {err:?}"))
+}
+
+/// Encode interleaved 16-bit PCM audio samples into a canonical QOA `ChunkType::AUDIO` `.mirx` container.
+pub fn encode_audio_qoa_mirx_bytes(
+    samples: &[i16],
+    channels: u8,
+    sample_rate: u32,
+) -> Result<Vec<u8>, String> {
+    mirx::audio::encode_audio_mirx(samples, channels, sample_rate)
+        .map_err(|err| format!("encode QOA AUDIO .mirx failed: {err:?}"))
+}
+
+/// Compile a bounded SVG string into a canonical `ChunkType::VECTOR` `.mirx` container.
+pub fn encode_svg_vector_mirx_bytes(svg_text: &str) -> Result<Vec<u8>, String> {
+    bakers::svg::encode_svg_vector_mirx(svg_text)
+}
+
+/// Bake a `.ttf` or `.otf` font into a canonical `ChunkType::FONT` `.mirx` container.
+pub fn encode_ttf_font_mirx_bytes(
+    font_bytes: &[u8],
+    px_size: u16,
+    charset: &str,
+) -> Result<Vec<u8>, String> {
+    bakers::font::encode_ttf_font_mirx(font_bytes, px_size, charset)
+}
+
 pub(crate) struct CompiledProject {
     pub output: mircc::CompileOutput,
     pub assets_rs: Option<String>,
-    pub ext_assets: Vec<project::VirtualExtAsset>,
+    pub project_assets: project::VirtualProjectAssets,
     pub resolved_extensions: Vec<&'static mirui::api::ApiDescription>,
 }
 
@@ -530,7 +661,7 @@ pub(crate) fn compile_project_files_with_extensions(
 ) -> Result<CompiledProject, (String, Vec<StructuredDiagnostic>)> {
     let mut entry_name = String::from("lib.rs");
     let mut assets_rs: Option<String> = None;
-    let mut ext_assets: Vec<project::VirtualExtAsset> = Vec::new();
+    let mut project_assets = project::VirtualProjectAssets::default();
     let mut declared_extensions: Vec<String> = Vec::new();
 
     if let Some(toml_text) = files.get("mirvm.toml") {
@@ -543,16 +674,14 @@ pub(crate) fn compile_project_files_with_extensions(
                 code: "MANIFEST".into(),
                 message: msg.clone(),
                 notes: Vec::new(),
-                help: Some(
-                    "check `[module]` and `[assets.ext.<name>]` syntax in mirvm.toml".into(),
-                ),
+                help: Some("check `[module]` and `[assets.*]` syntax in mirvm.toml".into()),
             };
             (format!("mirvm.toml:{line}: {msg}"), vec![diag])
         })?;
         entry_name = manifest.entry.clone();
         assets_rs = Some(manifest.generate_assets_rs());
-        ext_assets = manifest.ext;
-        declared_extensions = manifest.extensions;
+        declared_extensions = manifest.extensions.clone();
+        project_assets = manifest.into_assets();
     }
 
     let mut resolved_extensions: Vec<&'static mirui::api::ApiDescription> = Vec::new();
@@ -658,29 +787,53 @@ pub(crate) fn compile_project_files_with_extensions(
     Ok(CompiledProject {
         output: compiled,
         assets_rs,
-        ext_assets,
+        project_assets,
         resolved_extensions,
     })
 }
 
-pub(crate) fn package_bundle_with_ext(
+pub(crate) fn package_bundle_with_assets(
     mrvm_bytes: Vec<u8>,
     theme: BundleTheme,
-    ext_assets: &[project::VirtualExtAsset],
+    project_assets: &project::VirtualProjectAssets,
     virtual_assets: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(Vec<u8>, Vec<MirxAssetInfo>), String> {
-    if ext_assets.is_empty() {
+    let has_declared_assets = project_assets
+        .images
+        .iter()
+        .any(|a| !a.mirx.trim().is_empty())
+        || project_assets
+            .vectors
+            .iter()
+            .any(|a| !a.mirx.trim().is_empty())
+        || project_assets
+            .fonts
+            .iter()
+            .any(|a| !a.mirx.trim().is_empty())
+        || project_assets
+            .frames
+            .iter()
+            .any(|a| !a.mirx.trim().is_empty())
+        || project_assets
+            .audio
+            .iter()
+            .any(|a| !a.mirx.trim().is_empty())
+        || !project_assets.ext.is_empty();
+    if !has_declared_assets {
         let bytes = package_bundle(mrvm_bytes, theme)?;
         return Ok((bytes, bundle_assets_for_theme(theme)));
     }
     // Start from the base theme package (skipping BundleTheme::Flight's hardcoded jet if manifest declares ext assets)
-    let base_theme = if theme == BundleTheme::Flight {
+    let base_theme = if theme == BundleTheme::Flight && !project_assets.ext.is_empty() {
         BundleTheme::Minimal
     } else {
         theme
     };
     let mut pkg = match base_theme {
-        BundleTheme::Minimal | BundleTheme::Flight => ModulePackage::new(mrvm_bytes),
+        BundleTheme::Minimal => ModulePackage::new(mrvm_bytes),
+        BundleTheme::Flight => {
+            ModulePackage::new(mrvm_bytes).with_ext_asset("sprite-stack", "jet", JET_MIRX)
+        }
         BundleTheme::Telemetry => {
             let font = BundleFont::from_mirx(BUNDLE_MONO_MIRX)
                 .map_err(|err| format!("open bundled font mirx: {err}"))?;
@@ -731,8 +884,115 @@ pub(crate) fn package_bundle_with_ext(
                 .with_frames("pulse_frames", frames)
         }
     };
+    let limits = mirx::reader::PayloadLimits::HOST;
     let mut infos = bundle_assets_for_theme(base_theme);
-    for ext in ext_assets {
+
+    for img in &project_assets.images {
+        if img.mirx.trim().is_empty() {
+            continue;
+        }
+        let Some(bytes) = resolve_asset_bytes(&img.mirx, virtual_assets) else {
+            return Err(format!(
+                "missing bundled image `{}` declared in mirvm.toml — import it into assets/ or fix the path",
+                img.mirx
+            ));
+        };
+        let summary = project::summarize_mirx_bytes(bytes);
+        let bundle = BundleImage::from_mirx_with(bytes, &limits)
+            .map_err(|err| format!("invalid image asset `{}`: {err}", img.name))?;
+        pkg = pkg.with_image(img.name.clone(), bundle);
+        infos.push(MirxAssetInfo {
+            kind: String::from("image"),
+            name: img.name.clone(),
+            detail: format!("{summary} ({})", img.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    for vec_asset in &project_assets.vectors {
+        if vec_asset.mirx.trim().is_empty() {
+            continue;
+        }
+        let Some(bytes) = resolve_asset_bytes(&vec_asset.mirx, virtual_assets) else {
+            return Err(format!(
+                "missing bundled vector `{}` declared in mirvm.toml — import it into assets/ or fix the path",
+                vec_asset.mirx
+            ));
+        };
+        let summary = project::summarize_mirx_bytes(bytes);
+        let bundle = BundleVector::from_mirx_with(bytes, &limits)
+            .map_err(|err| format!("invalid vector asset `{}`: {err}", vec_asset.name))?;
+        pkg = pkg.with_vector(vec_asset.name.clone(), bundle);
+        infos.push(MirxAssetInfo {
+            kind: String::from("vector"),
+            name: vec_asset.name.clone(),
+            detail: format!("{summary} ({})", vec_asset.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    for font_asset in &project_assets.fonts {
+        if font_asset.mirx.trim().is_empty() {
+            continue;
+        }
+        let Some(bytes) = resolve_asset_bytes(&font_asset.mirx, virtual_assets) else {
+            return Err(format!(
+                "missing bundled font `{}` declared in mirvm.toml — import it into assets/ or fix the path",
+                font_asset.mirx
+            ));
+        };
+        let summary = project::summarize_mirx_bytes(bytes);
+        let bundle = BundleFont::from_mirx_with(bytes, &limits)
+            .map_err(|err| format!("invalid font asset `{}`: {err}", font_asset.name))?;
+        pkg = pkg.with_font(font_asset.name.clone(), font_asset.size, bundle);
+        infos.push(MirxAssetInfo {
+            kind: String::from("font"),
+            name: font_asset.name.clone(),
+            detail: format!("{summary} ({}px, {})", font_asset.size, font_asset.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    for frame_asset in &project_assets.frames {
+        if frame_asset.mirx.trim().is_empty() {
+            continue;
+        }
+        let Some(bytes) = resolve_asset_bytes(&frame_asset.mirx, virtual_assets) else {
+            return Err(format!(
+                "missing bundled frames `{}` declared in mirvm.toml — import it into assets/ or fix the path",
+                frame_asset.mirx
+            ));
+        };
+        let summary = project::summarize_mirx_bytes(bytes);
+        let bundle = BundleFrames::from_mirx_with(bytes, &limits)
+            .map_err(|err| format!("invalid frames asset `{}`: {err}", frame_asset.name))?;
+        pkg = pkg.with_frames(frame_asset.name.clone(), bundle);
+        infos.push(MirxAssetInfo {
+            kind: String::from("frames"),
+            name: frame_asset.name.clone(),
+            detail: format!("{summary} ({})", frame_asset.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    for audio_asset in &project_assets.audio {
+        if audio_asset.mirx.trim().is_empty() {
+            continue;
+        }
+        let Some(bytes) = resolve_asset_bytes(&audio_asset.mirx, virtual_assets) else {
+            return Err(format!(
+                "missing bundled audio `{}` declared in mirvm.toml — import it into assets/ or fix the path",
+                audio_asset.mirx
+            ));
+        };
+        let summary = project::summarize_mirx_bytes(bytes);
+        let bundle = BundleAudio::from_mirx_with(bytes, &limits)
+            .map_err(|err| format!("invalid audio asset `{}`: {err}", audio_asset.name))?;
+        pkg = pkg.with_audio(audio_asset.name.clone(), bundle);
+        infos.push(MirxAssetInfo {
+            kind: String::from("audio"),
+            name: audio_asset.name.clone(),
+            detail: format!("{summary} ({})", audio_asset.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    for ext in &project_assets.ext {
         let Some(bytes) = resolve_asset_bytes(&ext.mirx, virtual_assets) else {
             return Err(format!(
                 "missing bundled asset `{}` declared in mirvm.toml — upload it into assets/ or fix the path",
@@ -1460,7 +1720,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let CompiledProject {
             output: compiled,
             assets_rs,
-            ext_assets,
+            project_assets,
             resolved_extensions,
         } = match compile_project_files_with_extensions(files, &self.virtual_extensions, true) {
             Ok(out) => out,
@@ -1512,10 +1772,10 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .map(|v| v.disassemble())
             .unwrap_or_default();
         let mrvm_len = compiled.mrvm_bytes.len();
-        let (mirx_vec, mirx_assets) = match package_bundle_with_ext(
+        let (mirx_vec, mirx_assets) = match package_bundle_with_assets(
             compiled.mrvm_bytes,
             theme,
-            &ext_assets,
+            &project_assets,
             &self.virtual_assets,
         ) {
             Ok(out) => out,

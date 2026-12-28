@@ -12,6 +12,7 @@ name = "pace"
 path = "src/presets/pace/lib.rs"
 
 [dependencies]
+ab_glyph = "0.2.33"
 mirui = { path = "../../..", features = ["std"] }
 mirui-sprite-stack = { path = "../../../extensions/sprite-stack", features = ["widget"] }
 mirvm = { path = "../../../mirvm", features = ["std"] }

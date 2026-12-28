@@ -2874,3 +2874,265 @@ fn stateful_mrapi_stub_opt_in_state_panel_cache_and_clean_removal() {
         "removed extension namespace must not linger in NativeRegistry"
     );
 }
+
+fn minimal_valid_ttf_bytes() -> Vec<u8> {
+    fn table_checksum(data: &[u8]) -> u32 {
+        let mut sum = 0u32;
+        for chunk in data.chunks(4) {
+            let mut b = [0u8; 4];
+            b[..chunk.len()].copy_from_slice(chunk);
+            sum = sum.wrapping_add(u32::from_be_bytes(b));
+        }
+        sum
+    }
+
+    // 2 glyphs: 0 (.notdef empty), 1 ('A' simple triangle outline).
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // major/minor
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes()); // magic
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes()); // unitsPerEm
+    head[40..42].copy_from_slice(&700i16.to_be_bytes()); // xMax
+    head[42..44].copy_from_slice(&800i16.to_be_bytes()); // yMax
+    head[50..52].copy_from_slice(&0i16.to_be_bytes()); // indexToLocFormat = short (u16 / 2)
+
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&800i16.to_be_bytes()); // ascender
+    hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes()); // descender
+    hhea[34..36].copy_from_slice(&2u16.to_be_bytes()); // numberOfHMetrics
+
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&2u16.to_be_bytes()); // numGlyphs = 2
+    maxp[6..8].copy_from_slice(&4u16.to_be_bytes()); // maxPoints
+    maxp[8..10].copy_from_slice(&1u16.to_be_bytes()); // maxContours
+
+    // hmtx: 2 metrics (advanceWidth, lsb)
+    let mut hmtx = Vec::new();
+    hmtx.extend_from_slice(&500u16.to_be_bytes());
+    hmtx.extend_from_slice(&0i16.to_be_bytes());
+    hmtx.extend_from_slice(&650u16.to_be_bytes());
+    hmtx.extend_from_slice(&50i16.to_be_bytes());
+
+    // cmap: format 4 mapping 'A' (0x41) -> glyph 1
+    let mut cmap = Vec::new();
+    cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+    cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+    cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID (Windows)
+    cmap.extend_from_slice(&1u16.to_be_bytes()); // encodingID (Unicode BMP)
+    cmap.extend_from_slice(&12u32.to_be_bytes()); // subtable offset
+    let mut fmt4 = Vec::new();
+    fmt4.extend_from_slice(&4u16.to_be_bytes()); // format
+    fmt4.extend_from_slice(&32u16.to_be_bytes()); // length
+    fmt4.extend_from_slice(&0u16.to_be_bytes()); // language
+    fmt4.extend_from_slice(&4u16.to_be_bytes()); // segCountX2 = 2*2
+    fmt4.extend_from_slice(&4u16.to_be_bytes()); // searchRange
+    fmt4.extend_from_slice(&1u16.to_be_bytes()); // entrySelector
+    fmt4.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+    // endCodes: ['A', 0xFFFF]
+    fmt4.extend_from_slice(&0x0041u16.to_be_bytes());
+    fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+    fmt4.extend_from_slice(&0u16.to_be_bytes()); // reservedPad
+    // startCodes: ['A', 0xFFFF]
+    fmt4.extend_from_slice(&0x0041u16.to_be_bytes());
+    fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+    // idDelta: [1 - 0x41, 1]
+    fmt4.extend_from_slice(&((1i32 - 0x41) as i16).to_be_bytes());
+    fmt4.extend_from_slice(&1i16.to_be_bytes());
+    // idRangeOffset: [0, 0]
+    fmt4.extend_from_slice(&0u16.to_be_bytes());
+    fmt4.extend_from_slice(&0u16.to_be_bytes());
+    cmap.extend_from_slice(&fmt4);
+
+    // glyf: glyph 0 empty, glyph 1 is a triangle (50,0) -> (350,750) -> (650,0)
+    let mut glyf = Vec::new();
+    glyf.extend_from_slice(&1i16.to_be_bytes()); // numberOfContours
+    glyf.extend_from_slice(&50i16.to_be_bytes()); // xMin
+    glyf.extend_from_slice(&0i16.to_be_bytes()); // yMin
+    glyf.extend_from_slice(&650i16.to_be_bytes()); // xMax
+    glyf.extend_from_slice(&750i16.to_be_bytes()); // yMax
+    glyf.extend_from_slice(&2u16.to_be_bytes()); // endPtsOfContours[0] = 2 (3 points)
+    glyf.extend_from_slice(&0u16.to_be_bytes()); // instructionLength = 0
+    // Flags: all on-curve (0x01), signed 16-bit delta x/y
+    glyf.extend_from_slice(&[0x01, 0x01, 0x01]);
+    // x deltas: +50, +300, +300
+    glyf.extend_from_slice(&50i16.to_be_bytes());
+    glyf.extend_from_slice(&300i16.to_be_bytes());
+    glyf.extend_from_slice(&300i16.to_be_bytes());
+    // y deltas: 0, +750, -750
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&750i16.to_be_bytes());
+    glyf.extend_from_slice(&(-750i16).to_be_bytes());
+    if glyf.len() % 2 != 0 {
+        glyf.push(0);
+    }
+
+    // loca (short format: offsets / 2): glyph 0 [0..0], glyph 1 [0..glyf.len()]
+    let mut loca = Vec::new();
+    loca.extend_from_slice(&0u16.to_be_bytes());
+    loca.extend_from_slice(&0u16.to_be_bytes());
+    loca.extend_from_slice(&((glyf.len() / 2) as u16).to_be_bytes());
+
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![
+        (*b"cmap", cmap),
+        (*b"glyf", glyf),
+        (*b"head", head),
+        (*b"hhea", hhea),
+        (*b"hmtx", hmtx),
+        (*b"loca", loca),
+        (*b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(tag, _)| *tag);
+
+    let num_tables = tables.len() as u16;
+    let mut out = Vec::new();
+    out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    out.extend_from_slice(&num_tables.to_be_bytes());
+    out.extend_from_slice(&64u16.to_be_bytes()); // searchRange
+    out.extend_from_slice(&2u16.to_be_bytes()); // entrySelector
+    out.extend_from_slice(&48u16.to_be_bytes()); // rangeShift
+
+    let mut offset = 12usize + tables.len() * 16;
+    for (tag, data) in &tables {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&table_checksum(data).to_be_bytes());
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    }
+    out
+}
+
+#[test]
+fn canonical_assets_qoa_svg_and_ttf_bakers_round_trip_end_to_end() {
+    // 1. Encode IMAGE (RGB565 opaque + RGBA8888 alpha preservation)
+    let opaque_rgba = vec![255u8, 64, 32, 255].repeat(4 * 4);
+    let img_mirx = encode_image_mirx_bytes(&opaque_rgba, 4, 4, "rgb565").expect("encode rgb565");
+    let img_info = project::inspect_mirx_bytes(&img_mirx);
+    assert!(img_info.valid, "{img_info:?}");
+    assert_eq!(img_info.detected_kind.as_deref(), Some("image"));
+    assert!(img_info.summary.contains("RGB565"), "{}", img_info.summary);
+
+    // 2. Encode QOA AUDIO (.mirx)
+    let pcm: Vec<i16> = (0..1200)
+        .map(|i| (((i * 29) % 100) as i16 - 50) * 320)
+        .collect();
+    let audio_mirx = encode_audio_qoa_mirx_bytes(&pcm, 1, 24_000).expect("encode qoa");
+    let audio_info = project::inspect_mirx_bytes(&audio_mirx);
+    assert!(audio_info.valid, "{audio_info:?}");
+    assert_eq!(audio_info.detected_kind.as_deref(), Some("audio"));
+    assert!(
+        audio_info.summary.contains("24000Hz"),
+        "{}",
+        audio_info.summary
+    );
+
+    // 3. Encode SVG VECTOR (.mirx)
+    let svg = r##"<svg viewBox="0 0 24 24"><g fill="#38bdf8"><path d="M 2 12 L 12 2 L 22 12 Z"/><circle cx="12" cy="16" r="4"/></g></svg>"##;
+    let vec_mirx = encode_svg_vector_mirx_bytes(svg).expect("encode svg");
+    let vec_info = project::inspect_mirx_bytes(&vec_mirx);
+    assert!(vec_info.valid, "{vec_info:?}");
+    assert_eq!(vec_info.detected_kind.as_deref(), Some("vector"));
+
+    // 4. Encode TTF FONT (.mirx) and verify mirui::render::font::Font::from_mirx decodes 'A'
+    let ttf = minimal_valid_ttf_bytes();
+    let font_mirx = encode_ttf_font_mirx_bytes(&ttf, 16, " A").expect("encode ttf");
+    let font_info = project::inspect_mirx_bytes(&font_mirx);
+    assert!(font_info.valid, "{font_info:?}");
+    assert_eq!(font_info.detected_kind.as_deref(), Some("font"));
+    let loaded_font = mirui::render::font::Font::from_mirx("test_ttf", 16, font_mirx.clone())
+        .expect("load mirx font");
+    assert!(
+        loaded_font.glyph('A', 16).is_some(),
+        "baked font must map 'A'"
+    );
+
+    // 5. Full canonical `[assets.*]` project packaging & VM mount
+    let mut host = headless_host(240, 160, true).expect("boot host");
+    host.put_virtual_asset("assets/tile.mirx", img_mirx)
+        .expect("put img");
+    host.put_virtual_asset("assets/chime.mirx", audio_mirx)
+        .expect("put audio");
+    host.put_virtual_asset("assets/crest.mirx", vec_mirx)
+        .expect("put vector");
+    host.put_virtual_asset("assets/mini.mirx", font_mirx)
+        .expect("put font");
+
+    let files = BTreeMap::from([
+        (
+            String::from("mirvm.toml"),
+            String::from(
+                r#"
+[module]
+entry = "lib.rs"
+
+[assets.images.tile]
+mirx = "assets/tile.mirx"
+
+[assets.vectors.crest]
+mirx = "assets/crest.mirx"
+
+[assets.fonts.mini]
+mirx = "assets/mini.mirx"
+size = 16
+
+[assets.audio.chime]
+mirx = "assets/chime.mirx"
+"#,
+            ),
+        ),
+        (
+            String::from("lib.rs"),
+            String::from(
+                r#"
+pub mod assets;
+use mirui::prelude::*;
+use mirui::audio::AudioHandle;
+
+#[event]
+fn play_chime(audio: res!(AudioHandle)) {
+    let _ = audio.play_named_clip(assets::audio::CHIME);
+}
+
+#[preview(name = "Canonical", size = (240, 160))]
+pub fn canonical() -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL) {
+            Text (text: "CANONICAL_OK", font: FontToken::custom(assets::fonts::MINI))
+            Image (src: assets::images::TILE, frame: 16)
+            Image (src: assets::vectors::CREST, frame: 24)
+            Button ("Play") on Tap(play_chime())
+        }
+    }
+}
+"#,
+            ),
+        ),
+    ]);
+    let report = host.restart_project(&files, BundleTheme::Minimal, 0.0);
+    assert!(report.ok, "canonical bundle failed: {:?}", report.error);
+    let assets_rs = report.assets_rs.as_deref().unwrap_or("");
+    assert!(assets_rs.contains("pub mod audio"), "{assets_rs}");
+    assert!(
+        assets_rs.contains("pub const CHIME: &str = \"chime\";"),
+        "{assets_rs}"
+    );
+    assert!(
+        host.app
+            .audio()
+            .and_then(|a| a.clip_by_name("chime"))
+            .is_some(),
+        "bundled QOA audio clip must auto-register into AudioHandle"
+    );
+    let texts = collect_texts(&host.app.world, host.root);
+    assert!(
+        texts.iter().any(|t| t == "CANONICAL_OK"),
+        "canonical preview must render: {texts:?}"
+    );
+}

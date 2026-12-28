@@ -40,6 +40,18 @@ import MirvmModelTree from './MirvmModelTree.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
 import { miruiLiveLink } from './mirvm-live-link.js';
 import {
+  ACCEPTED_ASSET_INPUT_ATTR,
+  canonicalAssetRoute,
+  classifyImportFile,
+  formatAssetConstExpr,
+  formatAssetTomlHeader,
+  formatManifestAssetStanza,
+  importMediaFileToMirx,
+  parseManifestAssets,
+  removeAssetFromManifestToml,
+  sanitizeAssetStem,
+} from './live/asset-importer.js';
+import {
   computeLineDiff,
   createMirvmEditor,
   decodeShareHash,
@@ -897,51 +909,13 @@ const previewStripMeta = computed(() => {
     mode: 'sticky',
   };
 });
-function parseManifestExtAssets(tomlText) {
-  if (!tomlText) return [];
-  const entries = [];
-  let current = null;
-  for (const rawLine of tomlText.split('\n')) {
-    const line = rawLine.replace(/#.*$/, '').trim();
-    if (!line) continue;
-    const sec = line.match(/^\[([^\]]+)\]$/);
-    if (sec) {
-      const header = sec[1].trim();
-      if (header.startsWith('assets.ext.')) {
-        const name = header.slice('assets.ext.'.length).trim();
-        current = { name, kind: '', path: '' };
-        entries.push(current);
-      } else {
-        current = null;
-      }
-      continue;
-    }
-    if (!current) continue;
-    const eq = line.indexOf('=');
-    if (eq < 0) continue;
-    const k = line.slice(0, eq).trim();
-    const v = line.slice(eq + 1).trim().replace(/^"|"$/g, '');
-    if (k === 'kind') current.kind = v;
-    else if (k === 'mirx') current.path = v.replace(/^\.\//, '');
-  }
-  return entries.filter(e => e.path);
-}
-
-function sanitizeAssetIdent(name) {
-  const up = String(name || 'asset').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return /^[0-9]/.test(up) ? `_${up}` : (up || 'ASSET');
-}
-
-function sanitizeAssetMod(kind) {
-  return String(kind || 'ext').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'ext';
-}
-
 const binaryAssetsList = computed(() => {
-  const manifestEntries = parseManifestExtAssets(files.value['mirvm.toml'] || '');
-  const extLoaded = (report.value.mirx_assets || []).filter(
-    a => a.kind && !['mrvm', 'font', 'image', 'vector', 'frames', 'i18n'].includes(a.kind),
+  const manifestEntries = parseManifestAssets(files.value['mirvm.toml'] || '');
+  const bundledAssets = (report.value.mirx_assets || []).filter(
+    a => a.kind && !['mrvm', 'i18n'].includes(a.kind),
   );
-  const byName = new Map(extLoaded.map(a => [a.name, a]));
+  const byKey = new Map(bundledAssets.map(a => [`${a.kind}:${a.name}`, a]));
+  const byName = new Map(bundledAssets.map(a => [a.name, a]));
   const items = [];
   const seenPaths = new Set();
 
@@ -950,13 +924,18 @@ const binaryAssetsList = computed(() => {
     seenPaths.add(path);
     const uploaded = uploadedAssets.value[path];
     const cached = assetInspectCache.value[path];
-    const live = byName.get(m.name);
     const kind = m.kind || cached?.inspect?.detected_kind || uploaded?.inspect?.detected_kind || 'ext';
+    const live = byKey.get(`${kind}:${m.name}`) || byName.get(m.name);
+    const route = canonicalAssetRoute(kind);
     items.push({
       path,
       name: m.name,
-      kind,
-      constExpr: `assets::${sanitizeAssetMod(kind)}::${sanitizeAssetIdent(m.name)}`,
+      kind: route.kind,
+      section: route.section,
+      canonical: route.canonical,
+      fontSize: m.size || uploaded?.fontSize || null,
+      tomlHeader: formatAssetTomlHeader(route.kind, m.name),
+      constExpr: formatAssetConstExpr(route.kind, m.name),
       bytes: uploaded?.bytes?.length || live?.bytes || cached?.inspect?.bytes || 0,
       bundled: Boolean(live),
       uploaded: Boolean(uploaded),
@@ -969,13 +948,18 @@ const binaryAssetsList = computed(() => {
   for (const [path, rec] of Object.entries(uploadedAssets.value)) {
     if (seenPaths.has(path)) continue;
     seenPaths.add(path);
-    const stem = path.split('/').pop().replace(/\.mirx$/i, '').replace(/[^a-zA-Z0-9_]/g, '_') || 'asset';
-    const kind = rec.inspect?.detected_kind || 'ext';
+    const stem = sanitizeAssetStem(path.split('/').pop());
+    const kind = rec.inspect?.detected_kind || rec.sourceKind || 'ext';
+    const route = canonicalAssetRoute(kind);
     items.push({
       path,
       name: stem,
-      kind,
-      constExpr: `assets::${sanitizeAssetMod(kind)}::${sanitizeAssetIdent(stem)}`,
+      kind: route.kind,
+      section: route.section,
+      canonical: route.canonical,
+      fontSize: rec.fontSize || null,
+      tomlHeader: formatAssetTomlHeader(route.kind, stem),
+      constExpr: formatAssetConstExpr(route.kind, stem),
       bytes: rec.bytes?.length || rec.inspect?.bytes || 0,
       bundled: false,
       uploaded: true,
@@ -1450,38 +1434,7 @@ async function onLiveImportExtension(payload) {
 }
 
 function removeAssetStanzaFromManifest(tomlText, assetPath) {
-  if (!tomlText || !assetPath) return tomlText;
-  const targetNorm = assetPath.replace(/^\.\//, '');
-  const lines = tomlText.split('\n');
-  const blocks = [];
-  let cur = { header: null, lines: [] };
-  for (const line of lines) {
-    const trimmed = line.replace(/#.*$/, '').trim();
-    const sec = trimmed.match(/^\[([^\]]+)\]$/);
-    if (sec) {
-      blocks.push(cur);
-      cur = { header: sec[1].trim(), lines: [line] };
-    } else {
-      cur.lines.push(line);
-    }
-  }
-  blocks.push(cur);
-
-  let removed = false;
-  const kept = blocks.filter(b => {
-    if (!b.header || !b.header.startsWith('assets.ext.')) return true;
-    const matchesPath = b.lines.some(l => {
-      const m = l.replace(/#.*$/, '').trim().match(/^mirx\s*=\s*"([^"]+)"$/);
-      return m && m[1].replace(/^\.\//, '') === targetNorm;
-    });
-    if (matchesPath) {
-      removed = true;
-      return false;
-    }
-    return true;
-  });
-  if (!removed) return tomlText;
-  return `${kept.map(b => b.lines.join('\n')).join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
+  return removeAssetFromManifestToml(tomlText, assetPath);
 }
 
 function ensureModDeclInLibRs(fileName) {
@@ -1581,12 +1534,20 @@ function triggerAssetUpload() {
 
 async function importMirxBinaryFile(file) {
   if (!file) return;
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  const rawName = (file.name || 'asset.mirx')
-    .replace(/^.*[\\/]/, '')
-    .replace(/[^a-zA-Z0-9._-]/g, '_');
-  const fileName = rawName.toLowerCase().endsWith('.mirx') ? rawName : `${rawName}.mirx`;
+  let imported;
+  try {
+    imported = await importMediaFileToMirx(file, {
+      wasmClass: wasmModule?.MirvmPlayground,
+      renderMode: effectiveRenderMode.value,
+    });
+  } catch (err) {
+    shareToast.value = String(err?.message || err);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3200);
+    return;
+  }
+
+  const { fileName, stem, bytes, sourceKind, fontSize } = imported;
   const path = `assets/${fileName}`;
 
   if (playground && typeof playground.put_virtual_asset === 'function') {
@@ -1615,20 +1576,24 @@ async function importMirxBinaryFile(file) {
 
   uploadedAssets.value = {
     ...uploadedAssets.value,
-    [path]: { path, bytes, inspect, thumbUrl },
+    [path]: { path, bytes, inspect, thumbUrl, sourceKind, fontSize },
   };
   assetInspectCache.value = {
     ...assetInspectCache.value,
     [path]: { inspect, thumbUrl },
   };
 
-  // Auto-declare in mirvm.toml if not already referenced so `assets::<kind>::<NAME>` works immediately
+  // Auto-declare in mirvm.toml under its canonical [assets.<section>.<name>] (or [assets.ext.<name>])
   const existingManifest = files.value['mirvm.toml'];
-  const declared = parseManifestExtAssets(existingManifest || '');
+  const declared = parseManifestAssets(existingManifest || '');
   if (!declared.some(d => d.path === path)) {
-    const stem = fileName.replace(/\.mirx$/i, '').replace(/[^a-zA-Z0-9_]/g, '_') || 'asset';
-    const kind = inspect?.detected_kind || 'ext';
-    const stanza = `\n[assets.ext.${stem}]\nkind = "${kind}"\nmirx = "${path}"\n`;
+    const kind = inspect?.detected_kind || sourceKind || 'ext';
+    const stanza = formatManifestAssetStanza({
+      name: stem,
+      kind,
+      path,
+      fontSize: fontSize || undefined,
+    });
     const baseToml = existingManifest ?? `[module]\nname = "playground"\nentry = "lib.rs"\n`;
     const nextToml = `${baseToml.trimEnd()}\n${stanza}`;
     files.value = { ...files.value, 'mirvm.toml': nextToml };
@@ -1656,7 +1621,12 @@ function declareAssetInManifest(asset) {
   if (!asset?.path) return;
   const existingManifest = files.value['mirvm.toml'] ?? `[module]\nname = "playground"\nentry = "lib.rs"\n`;
   const kind = asset.inspect?.detected_kind || asset.kind || 'ext';
-  const stanza = `\n[assets.ext.${asset.name}]\nkind = "${kind}"\nmirx = "${asset.path}"\n`;
+  const stanza = formatManifestAssetStanza({
+    name: asset.name,
+    kind,
+    path: asset.path,
+    fontSize: asset.fontSize || undefined,
+  });
   const nextToml = `${existingManifest.trimEnd()}\n${stanza}`;
   files.value = { ...files.value, 'mirvm.toml': nextToml };
   if (activeFile.value === 'mirvm.toml') {
@@ -2127,15 +2097,19 @@ async function onEditorDrop(e) {
   if (isCompact.value) return;
   const dropped = Array.from(e.dataTransfer?.files || []);
   if (!dropped.length) return;
-  const mrapiFiles = dropped.filter(f => f.name.toLowerCase().endsWith('.mrapi'));
-  const mirxFiles = dropped.filter(f => f.name.toLowerCase().endsWith('.mirx'));
-  const textFiles = dropped.filter(
-    f => !f.name.toLowerCase().endsWith('.mirx') && !f.name.toLowerCase().endsWith('.mrapi'),
-  );
+  const mrapiFiles = [];
+  const mediaFiles = [];
+  const textFiles = [];
+  for (const f of dropped) {
+    const kind = classifyImportFile(f.name);
+    if (kind === 'mrapi') mrapiFiles.push(f);
+    else if (kind === 'text') textFiles.push(f);
+    else mediaFiles.push(f);
+  }
   for (const ef of mrapiFiles) {
     await importExtensionApiFile(ef);
   }
-  for (const mf of mirxFiles) {
+  for (const mf of mediaFiles) {
     await importMirxBinaryFile(mf);
   }
   if (!textFiles.length) return;
@@ -4023,7 +3997,7 @@ onBeforeUnmount(() => {
             <div v-if="dragOverFile" class="mv-drop-overlay" aria-hidden="true">
               <div class="mv-drop-badge">
                 <strong>{{ zh ? '松开以添加到当前项目' : 'Drop to add to project' }}</strong>
-                <span>{{ zh ? '支持 .mirx 资产、.mrapi 扩展与 .rs / mirvm.toml 文件' : 'Supports .mirx assets, .mrapi extensions, and .rs / mirvm.toml' }}</span>
+                <span>{{ zh ? '支持 .mirx / 图片 / 音频 / SVG / 字体、.mrapi 扩展与 .rs / mirvm.toml' : 'Supports .mirx / images / audio / SVG / fonts, .mrapi extensions, and .rs / mirvm.toml' }}</span>
               </div>
             </div>
           </Transition>
@@ -4144,13 +4118,13 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="mv-tree-add"
-                      :title="zh ? '上传 .mirx 资产文件（也支持直接拖入）' : 'Upload .mirx asset file (or drag & drop)'"
+                      :title="zh ? '导入 .mirx、图片、音频、SVG 或字体文件（自动转为 .mirx）' : 'Import .mirx, image, audio, SVG, or font file (auto-converted to .mirx)'"
                       @click="triggerAssetUpload"
                     >+</button>
                     <input
                       ref="assetFileInput"
                       type="file"
-                      accept=".mirx"
+                      :accept="ACCEPTED_ASSET_INPUT_ATTR"
                       multiple
                       class="mv-sr-file"
                       @change="onAssetInputChange"
@@ -4199,7 +4173,7 @@ onBeforeUnmount(() => {
                     class="mv-tree-dropzone"
                     @click="triggerAssetUpload"
                   >
-                    {{ zh ? '拖入或点击添加 .mirx' : 'Drop or click to add .mirx' }}
+                    {{ zh ? '拖入或点击导入媒体 / .mirx' : 'Drop or click to import media / .mirx' }}
                   </button>
                 </div>
 
@@ -4368,7 +4342,7 @@ onBeforeUnmount(() => {
                   <div class="mv-asset-kv">
                     <div class="mv-asset-row">
                       <span>mirvm.toml</span>
-                      <code>[assets.ext.{{ activeBinaryAssetView.name }}] · kind = "{{ activeBinaryAssetView.kind }}"</code>
+                      <code>{{ activeBinaryAssetView.tomlHeader }}<template v-if="!activeBinaryAssetView.canonical"> · kind = "{{ activeBinaryAssetView.kind }}"</template></code>
                     </div>
                     <div class="mv-asset-row">
                       <span>Rust</span>

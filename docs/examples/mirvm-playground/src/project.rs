@@ -4,20 +4,65 @@
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
+pub struct VirtualNamedAsset {
+    pub name: String,
+    pub mirx: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct VirtualFontAsset {
+    pub name: String,
+    pub mirx: String,
+    pub size: u16,
+}
+
+impl Default for VirtualFontAsset {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            mirx: String::new(),
+            size: 16,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct VirtualExtAsset {
     pub name: String,
     pub kind: String,
     pub mirx: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct VirtualProjectAssets {
+    pub images: Vec<VirtualNamedAsset>,
+    pub vectors: Vec<VirtualNamedAsset>,
+    pub fonts: Vec<VirtualFontAsset>,
+    pub frames: Vec<VirtualNamedAsset>,
+    pub audio: Vec<VirtualNamedAsset>,
+    pub ext: Vec<VirtualExtAsset>,
+}
+
+impl VirtualProjectAssets {
+    pub fn is_empty(&self) -> bool {
+        self.images.is_empty()
+            && self.vectors.is_empty()
+            && self.fonts.is_empty()
+            && self.frames.is_empty()
+            && self.audio.is_empty()
+            && self.ext.is_empty()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VirtualManifest {
     pub entry: String,
     pub extensions: Vec<String>,
-    pub images: Vec<String>,
-    pub vectors: Vec<String>,
-    pub fonts: Vec<String>,
-    pub frames: Vec<String>,
+    pub images: Vec<VirtualNamedAsset>,
+    pub vectors: Vec<VirtualNamedAsset>,
+    pub fonts: Vec<VirtualFontAsset>,
+    pub frames: Vec<VirtualNamedAsset>,
+    pub audio: Vec<VirtualNamedAsset>,
     pub ext: Vec<VirtualExtAsset>,
 }
 
@@ -30,22 +75,35 @@ impl Default for VirtualManifest {
             vectors: Vec::new(),
             fonts: Vec::new(),
             frames: Vec::new(),
+            audio: Vec::new(),
             ext: Vec::new(),
         }
     }
 }
 
 impl VirtualManifest {
+    pub fn into_assets(self) -> VirtualProjectAssets {
+        VirtualProjectAssets {
+            images: self.images,
+            vectors: self.vectors,
+            fonts: self.fonts,
+            frames: self.frames,
+            audio: self.audio,
+            ext: self.ext,
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, (usize, String)> {
         let mut manifest = Self::default();
         #[derive(Clone)]
         enum Section {
             None,
             Module,
-            Image,
-            Vector,
-            Font,
-            Frames,
+            Image(usize),
+            Vector(usize),
+            Font(usize),
+            Frames(usize),
+            Audio(usize),
             Ext(usize),
             Other,
         }
@@ -71,17 +129,61 @@ impl VirtualManifest {
                 section = if header == "module" {
                     Section::Module
                 } else if let Some(name) = header.strip_prefix("assets.images.") {
-                    manifest.images.push(name.trim().to_string());
-                    Section::Image
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err((line_no, "empty `[assets.images.<name>]` asset name".into()));
+                    }
+                    let pos = manifest.images.len();
+                    manifest.images.push(VirtualNamedAsset {
+                        name: trimmed.to_string(),
+                        mirx: String::new(),
+                    });
+                    Section::Image(pos)
                 } else if let Some(name) = header.strip_prefix("assets.vectors.") {
-                    manifest.vectors.push(name.trim().to_string());
-                    Section::Vector
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err((line_no, "empty `[assets.vectors.<name>]` asset name".into()));
+                    }
+                    let pos = manifest.vectors.len();
+                    manifest.vectors.push(VirtualNamedAsset {
+                        name: trimmed.to_string(),
+                        mirx: String::new(),
+                    });
+                    Section::Vector(pos)
                 } else if let Some(name) = header.strip_prefix("assets.fonts.") {
-                    manifest.fonts.push(name.trim().to_string());
-                    Section::Font
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err((line_no, "empty `[assets.fonts.<name>]` asset name".into()));
+                    }
+                    let pos = manifest.fonts.len();
+                    manifest.fonts.push(VirtualFontAsset {
+                        name: trimmed.to_string(),
+                        mirx: String::new(),
+                        size: 16,
+                    });
+                    Section::Font(pos)
                 } else if let Some(name) = header.strip_prefix("assets.frames.") {
-                    manifest.frames.push(name.trim().to_string());
-                    Section::Frames
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err((line_no, "empty `[assets.frames.<name>]` asset name".into()));
+                    }
+                    let pos = manifest.frames.len();
+                    manifest.frames.push(VirtualNamedAsset {
+                        name: trimmed.to_string(),
+                        mirx: String::new(),
+                    });
+                    Section::Frames(pos)
+                } else if let Some(name) = header.strip_prefix("assets.audio.") {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err((line_no, "empty `[assets.audio.<name>]` asset name".into()));
+                    }
+                    let pos = manifest.audio.len();
+                    manifest.audio.push(VirtualNamedAsset {
+                        name: trimmed.to_string(),
+                        mirx: String::new(),
+                    });
+                    Section::Audio(pos)
                 } else if let Some(name) = header.strip_prefix("assets.ext.") {
                     let trimmed = name.trim();
                     if trimmed.is_empty() {
@@ -128,6 +230,38 @@ impl VirtualManifest {
                         pending_ext_array = true;
                     }
                 }
+                Section::Image(pos) if key == "mirx" => {
+                    manifest.images[*pos].mirx = parse_toml_string(val)
+                        .ok_or_else(|| (line_no, "expected quoted string for `mirx`".into()))?;
+                }
+                Section::Vector(pos) if key == "mirx" => {
+                    manifest.vectors[*pos].mirx = parse_toml_string(val)
+                        .ok_or_else(|| (line_no, "expected quoted string for `mirx`".into()))?;
+                }
+                Section::Frames(pos) if key == "mirx" => {
+                    manifest.frames[*pos].mirx = parse_toml_string(val)
+                        .ok_or_else(|| (line_no, "expected quoted string for `mirx`".into()))?;
+                }
+                Section::Audio(pos) if key == "mirx" => {
+                    manifest.audio[*pos].mirx = parse_toml_string(val)
+                        .ok_or_else(|| (line_no, "expected quoted string for `mirx`".into()))?;
+                }
+                Section::Font(pos) => match key {
+                    "mirx" => {
+                        manifest.fonts[*pos].mirx = parse_toml_string(val)
+                            .ok_or_else(|| (line_no, "expected quoted string for `mirx`".into()))?;
+                    }
+                    "size" => {
+                        let size = val.parse::<u16>().map_err(|_| {
+                            (line_no, "expected positive integer for font `size`".into())
+                        })?;
+                        if size == 0 {
+                            return Err((line_no, "font `size` must be greater than 0".into()));
+                        }
+                        manifest.fonts[*pos].size = size;
+                    }
+                    _ => {}
+                },
                 Section::Ext(pos) => {
                     let s = parse_toml_string(val)
                         .ok_or_else(|| (line_no, format!("expected quoted string for `{key}`")))?;
@@ -139,10 +273,10 @@ impl VirtualManifest {
                 }
                 Section::None
                 | Section::Module
-                | Section::Image
-                | Section::Vector
-                | Section::Font
-                | Section::Frames
+                | Section::Image(_)
+                | Section::Vector(_)
+                | Section::Frames(_)
+                | Section::Audio(_)
                 | Section::Other => {}
             }
         }
@@ -192,14 +326,16 @@ impl VirtualManifest {
             }
             out.push_str("}\n");
         };
-        let images: Vec<&str> = self.images.iter().map(String::as_str).collect();
-        let vectors: Vec<&str> = self.vectors.iter().map(String::as_str).collect();
-        let fonts: Vec<&str> = self.fonts.iter().map(String::as_str).collect();
-        let frames: Vec<&str> = self.frames.iter().map(String::as_str).collect();
+        let images: Vec<&str> = self.images.iter().map(|a| a.name.as_str()).collect();
+        let vectors: Vec<&str> = self.vectors.iter().map(|a| a.name.as_str()).collect();
+        let fonts: Vec<&str> = self.fonts.iter().map(|a| a.name.as_str()).collect();
+        let frames: Vec<&str> = self.frames.iter().map(|a| a.name.as_str()).collect();
+        let audio: Vec<&str> = self.audio.iter().map(|a| a.name.as_str()).collect();
         emit_group(&mut out, "images", &images);
         emit_group(&mut out, "vectors", &vectors);
         emit_group(&mut out, "fonts", &fonts);
         emit_group(&mut out, "frames", &frames);
+        emit_group(&mut out, "audio", &audio);
 
         let mut ext_by_kind: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for asset in &self.ext {
@@ -602,6 +738,24 @@ pub fn inspect_mirx_bytes(bytes: &[u8]) -> MirxInspectInfo {
             }
             summary_parts.push(String::from("VECTOR"));
             ("VECTOR".to_string(), format!("{payload_len} B"))
+        } else if ty == ChunkType::AUDIO {
+            if detected_kind.is_none() {
+                detected_kind = Some("audio".into());
+            }
+            let detail = match chunk.audio(limits) {
+                Ok(Some(audio)) => {
+                    let s = format!(
+                        "{}ch {}Hz {}ms QOA",
+                        audio.channels(),
+                        audio.sample_rate(),
+                        audio.duration_ms()
+                    );
+                    summary_parts.push(format!("AUDIO {s}"));
+                    s
+                }
+                _ => String::from("audio"),
+            };
+            ("AUDIO".to_string(), detail)
         } else if ty == ChunkType::PALETTE {
             let detail = match chunk.palette(limits) {
                 Ok(Some(pal)) => format!("{} colors", pal.len()),

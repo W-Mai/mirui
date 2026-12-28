@@ -327,14 +327,14 @@ impl MirvmPlayground {
         let files = crate::project::parse_files_json(files_json).map_err(|e| JsError::new(&e))?;
         let crate::CompiledProject {
             output: compiled,
-            ext_assets,
+            project_assets,
             ..
         } = crate::compile_project_files(&files, false).map_err(|(e, _)| JsError::new(&e))?;
         let empty_assets = std::collections::BTreeMap::new();
-        let (mirx, _) = crate::package_bundle_with_ext(
+        let (mirx, _) = crate::package_bundle_with_assets(
             compiled.mrvm_bytes,
             BundleTheme::parse(bundle_theme),
-            &ext_assets,
+            &project_assets,
             &empty_assets,
         )
         .map_err(|e| JsError::new(&e))?;
@@ -389,6 +389,41 @@ impl MirvmPlayground {
     /// Inspect any raw `.mirx` byte slice and return structured JSON metadata (chunks, kind, summary).
     pub fn inspect_mirx_asset_json(bytes: &[u8]) -> String {
         crate::project::inspect_mirx_bytes(bytes).to_json()
+    }
+
+    /// Encode packed RGBA8888 pixels into a canonical `ChunkType::IMAGE` `.mirx` container.
+    pub fn encode_image_mirx(
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+        format: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        crate::encode_image_mirx_bytes(rgba, width, height, format).map_err(|e| JsError::new(&e))
+    }
+
+    /// Encode interleaved 16-bit PCM samples into a canonical QOA `ChunkType::AUDIO` `.mirx` container.
+    pub fn encode_audio_qoa_mirx(
+        samples: &[i16],
+        channels: u8,
+        sample_rate: u32,
+    ) -> Result<Vec<u8>, JsError> {
+        crate::encode_audio_qoa_mirx_bytes(samples, channels, sample_rate)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Compile a bounded SVG document into a canonical `ChunkType::VECTOR` `.mirx` container.
+    pub fn encode_svg_vector_mirx(svg_text: &str) -> Result<Vec<u8>, JsError> {
+        crate::encode_svg_vector_mirx_bytes(svg_text).map_err(|e| JsError::new(&e))
+    }
+
+    /// Bake a `.ttf`/`.otf` font file into a canonical `ChunkType::FONT` `.mirx` container.
+    pub fn encode_ttf_font_mirx(
+        font_bytes: &[u8],
+        px_size: u16,
+        charset: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        crate::encode_ttf_font_mirx_bytes(font_bytes, px_size, charset)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// Inspect a `.mirx` asset by virtual project path (uploaded or built-in preset asset).
