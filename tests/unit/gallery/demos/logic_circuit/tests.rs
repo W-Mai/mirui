@@ -458,3 +458,68 @@ fn every_page_task_and_dialog_reads_cleanly_in_both_languages() {
         }
     }
 }
+
+#[test]
+fn dragging_a_lead_snaps_at_half_scale_and_commits_only_on_a_valid_drop() {
+    use super::input::{surface_drag_end, surface_drag_move, surface_drag_start};
+    use crate::gallery::play::circuit::SignalSource;
+    let world = fixture();
+    let model = model_handle(&world);
+    let id = world.find_by_id("circuit_surface").unwrap();
+    let s = world.get::<CircuitSurface>(id).unwrap();
+    let rect = Rect::new(5, 9, 240, 160);
+    let drag = |a: i32, b: i32, cancelled: bool| {
+        let y = Fixed::from_int(90);
+        assert!(surface_drag_start(s, rect, Fixed::from_int(5 + a / 2), y));
+        assert!(surface_drag_move(s, rect, Fixed::from_int(5 + b / 2), y));
+        if b == 146 {
+            assert_eq!(model.lead(), Some((SignalSource::input(0), 156, 162, true)));
+        }
+        assert!(surface_drag_end(
+            s,
+            rect,
+            Fixed::from_int(5 + b / 2),
+            y,
+            cancelled
+        ));
+        assert!(model.lead().is_none());
+    };
+    drag(52, 146, true);
+    drag(52, 500, false);
+    assert_eq!(with_model(&world, CircuitModel::history_len), 0);
+    drag(52, 146, false);
+    assert_eq!(model.gates()[0].unwrap().a, SignalSource::input(0));
+    drag(220, 156, false);
+    assert_eq!(model.notice(), Some(CircuitError::Cycle));
+    assert_eq!(with_model(&world, CircuitModel::history_len), 1);
+    assert_eq!(model.gates()[0].unwrap().a, SignalSource::input(0));
+    drag(220, 338, false);
+    assert_eq!(model.output_source(), SignalSource::gate(1));
+    assert!(model.shown_output().complete && model.shown_output().value);
+    model.toggle_input(0);
+    assert!(model.shown_output().value);
+    model.advance_ms(86);
+    assert!(model.shown_output().value);
+    model.advance_ms(85);
+    assert!(!model.shown_output().value);
+    model.undo();
+    assert_eq!(model.output_source(), SignalSource::None);
+    assert_eq!(model.gates()[0].unwrap().a, SignalSource::input(0));
+}
+
+#[test]
+fn switching_tabs_or_opening_a_dialog_discards_the_loose_end() {
+    use crate::gallery::play::circuit::SignalSource;
+    let world = fixture();
+    let m = model_handle(&world);
+    m.begin_lead(SignalSource::input(0), 52, 162);
+    m.set_page(CircuitPage::Trace);
+    assert!(m.lead().is_none());
+    m.set_page(CircuitPage::Wire);
+    m.begin_lead(SignalSource::gate(1), 220, 162);
+    m.open_modal(CircuitModal::Help);
+    m.plug(None, 0);
+    assert!(m.lead().is_none());
+    assert_eq!(m.output_source(), SignalSource::None);
+    assert_eq!(with_model(&world, CircuitModel::history_len), 0);
+}

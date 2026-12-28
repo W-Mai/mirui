@@ -39,6 +39,16 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             480,
             320,
         ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/ice.mirx"),
+            240,
+            160,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/pegboard.mirx"),
+            96,
+            96,
+        ),
     ];
     const SHEETS: &[(&[u8], i32, u8)] = &[
         (
@@ -69,6 +79,16 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
         (
             include_bytes!("../../../../src/gallery/demos/assets/play/garden.mirx"),
             22,
+            12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/sockets.mirx"),
+            40,
+            12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/prisms.mirx"),
+            48,
             12,
         ),
     ];

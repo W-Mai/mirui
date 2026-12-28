@@ -12,12 +12,13 @@ use super::style::{
     TOOLS_TOP, TRUTH_STEP, TRUTH_TOP,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
 use crate::gallery::play::circuit::{
     CircuitError, CircuitGate, CircuitModal, CircuitModel, CircuitPage, Controls, Evaluation,
     GateKind, GateSet, MAX_GATES, SET_SIZE, SignalSource, TASK_COUNT, TASKS, TraceSample, TruthRow,
     VerifyResult,
 };
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
@@ -25,7 +26,7 @@ use crate::ui::ComputedRect;
 use crate::ui::widgets::{ButtonSize, ParagraphStyle, TextAlign};
 use core::fmt;
 
-const TITLE: Phrase = tr!(en: "LOGIC BENCH", zh: "逻辑工作台");
+const TITLE: Phrase = tr!(en: "LOGIC BENCH", zh: "逻辑电路台");
 const HELP: Phrase = tr!(
     en: "Wire: tap an output, then an input\nUnwire: tap a wired input\nEdit: tap the selected gate; － removes it\nDrag gates to move them; tap A B C to flip them\nEvery row must pass; fewer gates earn more stars\nKeys: 1 2 3 flip inputs · Z undo · Enter check",
     zh: "连线：点输出端，再点输入端\n拆线：点已接线的输入端\n改门：再点一下选中的门；－ 删除它\n门可以拖动；点 A B C 切换 0 和 1\n每一行都对才算通过，门越少星越多\n按键：1 2 3 切换输入 · Z 撤销 · 回车 验证"
@@ -149,9 +150,9 @@ struct OutputLabel(Evaluation);
 impl fmt::Display for OutputLabel {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.complete {
-            write!(out, "Y\n{}", u8::from(self.0.value))
+            write!(out, "Y {}", u8::from(self.0.value))
         } else {
-            out.write_str("Y\n?")
+            out.write_str("Y ?")
         }
     }
 }
@@ -713,7 +714,8 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             left: 8,
             top: 4,
             frame: (76, 18),
-            font_size: 14,
+            font: TITLE_FACE,
+            font_size: if locale() == Locale::ZhCn { 14 } else { 10 },
             text_color: BACKGROUND,
             paragraph: ParagraphStyle::label_start()
         )
@@ -729,9 +731,9 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             font_size: 10,
             normal_color: ${ control_color(model.page() == CircuitPage::Wire, true) },
             pressed_color: ACCENT,
-            pressed_text_color: INK,
+            pressed_text_color: BACKGROUND,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(CircuitPage::Wire); }
     };
     ui! {
@@ -745,9 +747,9 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             font_size: 10,
             normal_color: ${ control_color(model.page() == CircuitPage::Truth, true) },
             pressed_color: ACCENT,
-            pressed_text_color: INK,
+            pressed_text_color: BACKGROUND,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(CircuitPage::Truth); }
     };
     ui! {
@@ -761,9 +763,9 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             font_size: 10,
             normal_color: ${ control_color(model.page() == CircuitPage::Trace, true) },
             pressed_color: ACCENT,
-            pressed_text_color: INK,
+            pressed_text_color: BACKGROUND,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.set_page(CircuitPage::Trace); }
     };
     ui! {
@@ -783,9 +785,9 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             font_size: 9,
             normal_color: HEADER_BUTTON,
             pressed_color: ACCENT,
-            pressed_text_color: INK,
+            pressed_text_color: BACKGROUND,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.open_modal(CircuitModal::Tasks); }
     };
     ui! {
@@ -799,9 +801,9 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             font_size: 12,
             normal_color: HEADER_BUTTON,
             pressed_color: ACCENT,
-            pressed_text_color: INK,
+            pressed_text_color: BACKGROUND,
             text_color: BACKGROUND,
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.open_modal(CircuitModal::Help); }
     }
 }
@@ -810,7 +812,7 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
 #[compose]
 fn compose_input_pad(model: model!(CircuitModel), index: u8) -> Entity {
     ui! {
-        Button (
+        Text (
             text: ${
                 InputLabel {
                     index,
@@ -819,14 +821,24 @@ fn compose_input_pad(model: model!(CircuitModel), index: u8) -> Entity {
             },
             capacity: 4,
             left: PAD_LEFT,
+            top: ${ pad_top(index, model.input_count()) + 2 },
+            frame: (PAD_WIDTH, 14),
+            font_size: 10,
+            text_color: INK,
+            paragraph: ParagraphStyle::label(),
+            visible: ${ index < model.input_count() }
+        )
+    };
+    ui! {
+        Button (
+            "",
+            left: PAD_LEFT,
             top: ${ pad_top(index, model.input_count()) },
             frame: (PAD_WIDTH, PAD_HEIGHT),
-            size: ButtonSize::Compact,
-            font_size: 9,
-            normal_color: ${ control_color(model.input_values()[usize::from(index)], true) },
-            pressed_color: ACCENT,
-            text_color: BACKGROUND,
-            border_radius: 0,
+            size: ButtonSize::Custom,
+            normal_color: CLEAR,
+            pressed_color: Color::rgba(5, 42, 94, 60),
+            border_radius: 7,
             visible: ${ index < model.input_count() }
         ) on Tap { model.toggle_input(index); }
     }
@@ -889,7 +901,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             top: 64,
             frame: (44, 12),
             font_size: 8,
-            text_color: MUTED,
+            text_color: BACKGROUND,
             paragraph: ParagraphStyle::label_start()
         )
     };
@@ -900,7 +912,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             top: 64,
             frame: (22, 12),
             font_size: 8,
-            text_color: MUTED,
+            text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
     };
@@ -911,7 +923,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             top: 64,
             frame: (32, 12),
             font_size: 8,
-            text_color: MUTED,
+            text_color: BACKGROUND,
             paragraph: ParagraphStyle::label()
         )
     };
@@ -1008,7 +1020,7 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
             normal_color: ${ control_color(false, model.controls().can_add) },
             pressed_color: ACCENT,
             text_color: ${ control_text_color(false, model.controls().can_add) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.start_add_gate(); }
     };
     ui! {
@@ -1023,7 +1035,7 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
             normal_color: ${ control_color(false, model.controls().can_edit) },
             pressed_color: ACCENT,
             text_color: ${ control_text_color(false, model.controls().can_edit) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.remove_from_tap(); }
     };
     ui! {
@@ -1038,7 +1050,7 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
             normal_color: ${ control_color(false, model.controls().can_undo) },
             pressed_color: ACCENT,
             text_color: ${ control_text_color(false, model.controls().can_undo) },
-            border_radius: 0
+            border_radius: 5
         ) on Tap { model.undo(); }
     }
 }
@@ -1067,12 +1079,11 @@ fn compose_wire_page(model: model!(CircuitModel)) -> Entity {
                 capacity: 4,
                 id: "circuit_output",
                 left: OUTPUT_PAD.0,
-                top: OUTPUT_PAD.1 + 5,
-                frame: (OUTPUT_PAD.2, OUTPUT_PAD.3 - 10),
-                font_size: 8,
-                text_color: BACKGROUND,
-                line_height: 13,
-                paragraph: column_style(TextAlign::Center)
+                top: OUTPUT_PAD.1 + 2,
+                frame: (OUTPUT_PAD.2, 15),
+                font_size: 10,
+                text_color: INK,
+                paragraph: ParagraphStyle::label()
             )
             compose_live_table (model)
             compose_board_tools (model)
@@ -1361,7 +1372,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 normal_color: ${ control_color(model.scanning(), true) },
                 pressed_color: ACCENT,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.toggle_scanning(); }
             Button (
                 tr!(en : "Step", zh : "单步"),
@@ -1374,7 +1385,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 normal_color: INK,
                 pressed_color: ACCENT,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.step_trace(); }
             Button (
                 tr!(en : "Clear", zh : "清空"),
@@ -1387,7 +1398,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 normal_color: ${ control_color(false, model.controls().can_clear) },
                 pressed_color: ACCENT,
                 text_color: ${ control_text_color(false, model.controls().can_clear) },
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.clear_trace(); }
         }
     }
@@ -1409,8 +1420,10 @@ fn compose_footer(model: model!(CircuitModel)) -> Entity {
             normal_color: ACCENT,
             pressed_color: INK,
             text_color: BACKGROUND,
-            border_radius: 0
-        ) on Tap { model.verify_or_next(); }
+            border_radius: 5
+        ) [
+            Keycap(8),
+        ] on Tap { model.verify_or_next(); }
     };
     ui! {
         Text (
@@ -1449,7 +1462,7 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
             size: ButtonSize::Custom,
             normal_color: ${ control_color(model.task() == task, true) },
             pressed_color: ACCENT,
-            border_radius: 0
+            border_radius: 5
         ) {
             Text (
                 TASK_NUMBERS[usize::from(task)],
@@ -1574,7 +1587,7 @@ fn compose_modal_button(model: model!(CircuitModel), index: usize) -> Entity {
                     selected_kind(model.gates(), model.selected()),
                 )
             },
-            border_radius: 0,
+            border_radius: 5,
             visible: ${ modal_button_visible(model.modal(), index) }
         ) on Tap { model.choose_modal_option(index); }
     }
@@ -1632,7 +1645,7 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.choose_modal_option(1); }
             Button (
                 text: ${ NextLabel(model.controls().last_task) },
@@ -1646,7 +1659,7 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 normal_color: ACCENT,
                 pressed_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0
+                border_radius: 5
             ) on Tap { model.choose_modal_option(0); }
         }
     }
@@ -1726,7 +1739,7 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
                 pressed_color: ACCENT,
                 pressed_text_color: INK,
                 text_color: BACKGROUND,
-                border_radius: 0,
+                border_radius: 5,
                 visible: ${ model.modal() != CircuitModal::Result }
             ) on Tap { model.close_modal(); }
             compose_modal_button (model, 0)
@@ -1801,6 +1814,14 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!(
+        "../assets/play/pegboard.mirx"
+    )));
+    app.add_resource(Tiles::open(
+        include_bytes!("../assets/play/sockets.mirx"),
+        40,
+    ));
+    app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);
     app.with_widget(surface_render::view())

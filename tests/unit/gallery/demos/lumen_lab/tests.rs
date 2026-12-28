@@ -364,3 +364,33 @@ fn keys_play_the_board() {
     press(&mut world, PhysicalKey::Escape, 6);
     assert!(!model.levels_open());
 }
+
+#[test]
+fn light_crossing_a_moving_mirror_and_a_looping_pulse_repaint_cleanly() {
+    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    let handle = model(&app.world);
+    app.advance_ms(16);
+    app.render().unwrap();
+    for frame in 0..90 {
+        match frame {
+            17 => turn(&handle, 1),
+            38 => {
+                handle.undo();
+            }
+            55 => {
+                handle.select_level(11);
+            }
+            79 => {
+                handle.reveal_hint();
+            }
+            _ => {}
+        }
+        app.advance_ms(75);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(partial == app.backend.pixels(), "beam after {frame}");
+    }
+}

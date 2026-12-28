@@ -1,10 +1,12 @@
-use super::board::{BOARD_HEIGHT, BOARD_WIDTH, LumenBoard, board_tap};
+use super::board::{BOARD_HEIGHT, BOARD_WIDTH, BeamDamage, Glass, LumenBoard, board_tap};
 use super::stars::{LumenStars, StarRow};
 use super::style::{
-    ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, CONTROL_PRESSED, DIVIDER, HEADER, HINT,
-    MUTED, PANEL, PANEL_BORDER, SCRIM, SUCCESS, TEXT, TEXT_DISABLED, padding,
+    ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, CONTROL_PRESSED, DIVIDER, HINT, MUTED,
+    PANEL, SCRIM, SUCCESS, TEXT, TEXT_DISABLED, padding,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
+use crate::gallery::play::art::{CLEAR, Emblem, Keycap};
+use crate::gallery::play::font::TITLE_FACE;
 use crate::gallery::play::lumen::{
     BeamStatus, LEVEL_COUNT, LEVELS, LumenModel, LumenNote, MAX_STARS, SET_SIZE, SETS,
 };
@@ -210,14 +212,19 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
             padding: padding(5, 12),
             align: AlignItems::Center,
             gap: 8,
-            bg_color: HEADER
-        ) {
-            View (frame: 10, bg_color: ACCENT, border_radius: 5)
+            bg_color: CLEAR
+        ) [
+            Keycap(3),
+        ] {
+            View (frame: 20) [
+                Emblem(9, 1),
+            ]
             Text (
                 tr!(en : "LUMEN LAB", zh : "光路实验室"),
                 id: "lumen_title",
-                frame: (56, 20),
-                font_size: 10,
+                frame: (78, 20),
+                font: TITLE_FACE,
+                font_size: 14,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -225,7 +232,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 text: ${ LevelTitle(model.level_index()) },
                 capacity: 32,
                 id: "lumen_level_name",
-                frame: (112, 20),
+                frame: (94, 20),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label_start()
@@ -261,6 +268,7 @@ fn compose_board(model: model!(LumenModel)) -> Entity {
         ) {
             View (id: "lumen_board", frame: (BOARD_WIDTH, BOARD_HEIGHT)) [
                 LumenBoard { model: model.clone() },
+                BeamDamage::default(),
                 TouchAction::None,
             ] on Tap(|event: event!(Tap), rows: query!(LumenBoard, ComputedRect)| {
                 let Some((board, rect)) = rows.get(event.target) else {
@@ -279,34 +287,38 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
         Column (
             frame: (SIDE_WIDTH, 144),
             padding: padding(6, 8),
-            bg_color: PANEL,
-            border: (PANEL_BORDER, 1),
+            bg_color: CLEAR,
             border_radius: 8
-        ) {
+        ) [
+            Keycap(3),
+        ] {
             Text (
                 tr!(en : "TURNS", zh : "转动"),
+                width: 66,
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ format_args!("{:02}", model.moves().min(99)) },
                 capacity: 2,
                 id: "lumen_moves",
+                width: 66,
                 height: 36,
-                font_size: 30,
+                font_size: 20,
                 text_color: ACCENT,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "PAR", zh : "最少"), model.par()) },
                 capacity: 12,
                 id: "lumen_par",
+                width: 66,
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             View (id: "lumen_live_stars", frame: (66, 18)) [
                 LumenStars {
@@ -319,6 +331,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 text: ${ status_label(model.beam_status()) },
                 capacity: 24,
                 id: "lumen_status",
+                width: 66,
                 height: 26,
                 font_size: 10,
                 text_color: ${ status_color(model.beam_status()) },
@@ -328,19 +341,21 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 text: ${ MirrorCount(model.mirror_count()) },
                 capacity: 16,
                 id: "lumen_mirrors",
+                width: 66,
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ LampCount(model.lamp_count()) },
                 capacity: 16,
                 id: "lumen_lamps",
+                width: 66,
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
         }
     }
@@ -369,33 +384,41 @@ fn compose_side(model: model!(LumenModel)) -> Entity {
                 size: ButtonSize::Compact,
                 text: tr!(en : "↺ Undo", zh : "↺ 撤销"),
                 style: control.clone(),
-                normal_color: ${ control_color(model.can_undo(), false) },
+                normal_color: CLEAR,
                 text_color: ${ control_text_color(model.can_undo(), false) }
-            ) on Tap { model.undo(); }
+            ) [
+                Keycap(3),
+            ] on Tap { model.undo(); }
             Button (
                 id: "lumen_hint",
                 size: ButtonSize::Compact,
                 text: tr!(en : "? Hint", zh : "? 提示"),
                 style: control.clone(),
-                normal_color: ${ control_color(!model.solved(), false) },
+                normal_color: CLEAR,
                 text_color: ${ control_text_color(!model.solved(), false) }
-            ) on Tap { model.reveal_hint(); }
+            ) [
+                Keycap(3),
+            ] on Tap { model.reveal_hint(); }
             Button (
                 id: "lumen_restart",
                 size: ButtonSize::Compact,
                 text: tr!(en : "↻ Restart", zh : "↻ 重来"),
                 style: control.clone(),
-                normal_color: CONTROL,
+                normal_color: CLEAR,
                 text_color: TEXT
-            ) on Tap { model.reset(); }
+            ) [
+                Keycap(3),
+            ] on Tap { model.reset(); }
             Button (
                 id: "lumen_levels",
                 size: ButtonSize::Compact,
                 text: tr!(en : "☰ Puzzles", zh : "☰ 选关"),
                 style: control,
-                normal_color: CONTROL,
-                text_color: TEXT
-            ) on Tap { model.open_levels(); }
+                normal_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(11),
+            ] on Tap { model.open_levels(); }
         }
     }
 }
@@ -631,7 +654,9 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
 #[compose]
 pub(super) fn build_widgets(model: model!(LumenModel)) {
     ui! {
-        View (frame: (480, 320), bg_color: BACKGROUND) {
+        View (frame: (480, 320), bg_color: BACKGROUND) [
+            Glass,
+        ] {
             compose_header (model)
             compose_board (model)
             compose_side (model)

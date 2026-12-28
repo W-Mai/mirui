@@ -149,7 +149,7 @@ impl BoardMotion {
         }
     }
 
-    pub(super) fn moving(&self) -> bool {
+    pub(in crate::gallery) fn moving(&self) -> bool {
         !self.beam.is_finished()
             || self.nudged != Nudge::None
             || !self.glow.is_finished()

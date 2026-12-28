@@ -1,9 +1,12 @@
-use super::style::{ACCENT, BACKGROUND, BOARD, HINT, LIGHT, SUCCESS, TILE};
+use super::style::{ACCENT, HINT, LIGHT};
+use crate::core::model::ModelHandle;
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::lumen::{BeamStatus, GridPoint, LumenModel, MirrorOrientation};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
-use crate::render::path::Path;
+use crate::ui::ComputedRect;
+
 use crate::types::Transform;
 
 /// The board's own size; the view scales it to its box.
@@ -13,9 +16,6 @@ pub(super) const BOARD_HEIGHT: i32 = 272;
 const PITCH: i32 = 52;
 /// Centre of the top-left cell.
 const ORIGIN: (i32, i32) = (33, 32);
-
-/// A lamp, centred on its cell.
-static LAMP: Path = crate::path!("M 0 -12 L 12 0 L 0 12 L -12 0 Z");
 
 #[crate::component]
 pub(super) struct LumenBoard {
@@ -39,16 +39,6 @@ fn square(center: Point, half: i32) -> Rect {
     )
 }
 
-/// A circle outline of `radius` around `center`.
-fn ring(center: Point, radius: Fixed) -> Rect {
-    Rect {
-        x: center.x - radius,
-        y: center.y - radius,
-        w: radius * 2,
-        h: radius * 2,
-    }
-}
-
 fn between(from: Point, to: Point, fraction: Fixed) -> Point {
     Point {
         x: from.x + (to.x - from.x) * fraction,
@@ -63,34 +53,9 @@ fn fading(progress: Fixed, full: i32) -> u8 {
         .clamp(0, 255) as u8
 }
 
-/// The beam up to `front` segments along its path, with a bright head while
-/// it is still being drawn.
-fn paint_beam(
-    painter: &mut PlayPainter<'_, '_>,
-    points: &[GridPoint],
-    front: Fixed,
-    drawing: bool,
-) {
-    let mut head = None;
-    for (index, pair) in points.windows(2).enumerate() {
-        let start = Fixed::from_int(index as i32);
-        if front <= start {
-            break;
-        }
-        let from = cell_center(pair[0]);
-        let to = between(from, cell_center(pair[1]), (front - start).min(Fixed::ONE));
-        painter.line(from, to, ACCENT, Fixed::from_int(3));
-        painter.line(from, to, LIGHT, Fixed::from_ratio(3, 2));
-        head = Some(to);
-    }
-    if drawing && let Some(head) = head {
-        painter.circle(head, Fixed::from_int(4), LIGHT);
-    }
-}
-
 /// A point of light `phase` of the way along the whole beam.
 fn scan_point(points: &[GridPoint], phase: u16) -> Option<Point> {
-    let segments = points.len().checked_sub(1)?;
+    let segments = points.len().checked_sub(1).filter(|&n| n > 0)?;
     let scaled = u32::from(phase) * segments as u32;
     let segment = ((scaled >> 16) as usize).min(segments - 1);
     let fraction = Fixed::from_ratio((scaled & 0xffff) as i32, 65_536);
@@ -116,246 +81,252 @@ fn mirror_angle(orientation: MirrorOrientation) -> Fixed {
     }
 }
 
-/// The two ends of a mirror line `reach` pixels from `center`.
-fn mirror_ends(center: Point, angle: Fixed, reach: i32) -> (Point, Point) {
-    let end = Transform::rotate_deg(angle).apply_point(Point::new(reach, 0));
-    (
-        Point {
-            x: center.x - end.x,
-            y: center.y - end.y,
-        },
-        Point {
-            x: center.x + end.x,
-            y: center.y + end.y,
-        },
-    )
+const PULSES: [u16; 3] = [0, 21845, 43690];
+const RED: Color = Color::rgb(239, 0, 58);
+
+fn pulses(model: &LumenModel) -> [Option<Point>; 3] {
+    PULSES.map(|offset| {
+        scan_point(
+            model.trace().points(),
+            model.scan_phase().wrapping_add(offset),
+        )
+    })
 }
 
-fn paint_wall(painter: &mut PlayPainter<'_, '_>, center: Point) {
-    painter.fill(
-        square(center, 18),
-        Color::rgb(59, 68, 68),
-        Fixed::from_int(5),
-    );
-    painter.border(
-        square(center, 18),
-        Color::rgb(89, 97, 92),
-        Fixed::ONE,
-        Fixed::from_int(5),
-    );
-    for offset in [-8, 0, 8] {
-        painter.line(
-            Point::new(
-                center.x - Fixed::from_int(11),
-                center.y + Fixed::from_int(offset),
-            ),
-            Point::new(
-                center.x + Fixed::from_int(11),
-                center.y + Fixed::from_int(offset),
-            ),
-            Color::rgb(98, 107, 96),
-            Fixed::ONE,
-        );
-    }
+// Only the three wave fronts move along an established beam. Invalidate
+// their old and new footprints, including their glow, even across a wrap.
+#[derive(Default)]
+#[component]
+pub(super) struct BeamDamage {
+    revision: Option<u64>,
+    steady: Option<[Option<Point>; 3]>,
 }
 
-/// A lamp: a diamond that fills with light once the beam front has crossed
-/// it, sending out one ring as it does. `light` is how far the front has run
-/// past it, in cells.
-fn paint_lamp(painter: &mut PlayPainter<'_, '_>, center: Point, light: Option<Fixed>) {
-    if let Some(light) = light {
-        let spread = light.min(Fixed::ONE);
-        painter.circle(
-            center,
-            Fixed::from_int(11) + Fixed::from_int(5) * spread,
-            Color::rgb(72, 68, 48),
-        );
-        if spread < Fixed::ONE {
-            let radius = Fixed::from_int(14) + Fixed::from_int(12) * spread;
-            painter.border(
-                ring(center, radius),
-                Color::rgba(247, 239, 196, fading(spread, 220)),
-                Fixed::from_int(2),
-                radius,
-            );
+#[system(order=PreRender)]
+pub(super) fn beam_damage(
+    boards: query!(Entity, LumenBoard, ComputedRect, mut BeamDamage),
+    commands: commands!(),
+) {
+    for (entity, board, rect, mut tracker) in boards {
+        let revision = board.model.visual_revision();
+        if tracker.revision == Some(revision) {
+            continue;
         }
+        tracker.revision = Some(revision);
+        let area = Rect::new(0, 0, rect.0.w, rect.0.h);
+        let fit = fit_logical_canvas(area, Transform::IDENTITY, BOARD_WIDTH, BOARD_HEIGHT);
+        let now = ModelHandle::read(&board.model, |model| {
+            (!model.motion().moving()).then(|| pulses(model))
+        });
+        if let (Some(old), Some(new)) = (tracker.steady, now) {
+            for (before, after) in old.into_iter().zip(new) {
+                if before == after {
+                    continue;
+                }
+                for point in [before, after].into_iter().flatten() {
+                    commands.invalidate_local_rect(entity, fit.apply_rect_bbox(square(point, 8)));
+                }
+            }
+        } else {
+            commands.invalidate_local_rect(entity, area);
+        }
+        tracker.steady = now;
     }
-    let mut lamp = painter.transformed(Transform::translate(center.x, center.y));
-    lamp.fill_path(
-        &LAMP,
-        if light.is_some() {
-            LIGHT
-        } else {
-            Color::rgb(30, 41, 43)
-        },
-    );
-    lamp.stroke_path(
-        &LAMP,
-        if light.is_some() {
-            ACCENT
-        } else {
-            Color::rgb(138, 156, 146)
-        },
-        Fixed::from_int(2),
-    );
 }
 
-/// A rotatable mirror: a framed plate with gold pivots at both ends.
-fn paint_mirror(
-    painter: &mut PlayPainter<'_, '_>,
-    center: Point,
+// Axis-aligned strips, from broad bloom to the incandescent core.
+// Merge cells along a straight run so adjacent glows never darken a seam.
+fn shine(p: &mut PlayPainter<'_, '_>, a: Point, b: Point) {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    let dx = (a.x - b.x).abs();
+    let dy = (a.y - b.y).abs();
+    let area = Rect::new(x, y, dx, dy);
+    if !p.visible(area.inflate(Fixed::from_int(11))) {
+        return;
+    }
+    for (radius, c) in [
+        (10, Color::rgba(255, 32, 108, 16)),
+        (8, Color::rgba(255, 15, 80, 24)),
+        (6, Color::rgba(255, 8, 74, 49)),
+        (4, Color::rgba(255, 0, 65, 96)),
+        (3, RED),
+        (2, Color::rgb(255, 98, 113)),
+        (1, LIGHT),
+    ] {
+        let r = Fixed::from_int(radius);
+        p.fill(area.inflate(r), c, r);
+    }
+}
+
+fn laser(p: &mut PlayPainter<'_, '_>, points: &[GridPoint], front: Fixed, drawing: bool) {
+    let Some(first) = points.first() else {
+        return;
+    };
+    let mut from = cell_center(*first);
+    let mut end = from;
+    for (index, pair) in points.windows(2).enumerate() {
+        let start = Fixed::from_int(index as i32);
+        if front <= start {
+            break;
+        }
+        let to = between(
+            cell_center(pair[0]),
+            cell_center(pair[1]),
+            (front - start).min(Fixed::ONE),
+        );
+        if from.x != to.x && from.y != to.y {
+            shine(p, from, end);
+            from = end;
+        }
+        end = to;
+    }
+    if from != end {
+        shine(p, from, end);
+    }
+    if drawing {
+        spark(p, end);
+    }
+}
+
+fn spark(p: &mut PlayPainter<'_, '_>, at: Point) {
+    if !p.visible(square(at, 7)) {
+        return;
+    }
+    p.fill(
+        square(at, 6),
+        Color::rgba(255, 224, 228, 72),
+        Fixed::from_int(6),
+    );
+    p.fill(square(at, 3), LIGHT, Fixed::from_int(3));
+    p.fill(centered(at, 1, 11), LIGHT, Fixed::ZERO);
+}
+
+fn draw_mirror(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    at: Point,
     angle: Fixed,
     selected: bool,
     hinted: bool,
 ) {
-    painter.fill(
-        square(center, 20),
-        if hinted {
-            Color::rgb(72, 60, 54)
-        } else if selected {
-            Color::rgb(56, 68, 71)
-        } else {
-            Color::rgb(44, 57, 61)
-        },
-        Fixed::from_int(8),
-    );
-    painter.border(
-        square(center, 20),
-        if hinted {
-            HINT
-        } else if selected {
-            ACCENT
-        } else {
-            Color::rgb(115, 134, 133)
-        },
-        if hinted {
-            Fixed::from_int(2)
-        } else {
-            Fixed::ONE
-        },
-        Fixed::from_int(8),
-    );
-    let (first, second) = mirror_ends(center, angle, 17);
-    painter.line(
-        first,
-        second,
-        Color::rgb(220, 234, 221),
-        Fixed::from_ratio(5, 2),
-    );
-    painter.circle(first, Fixed::from_ratio(5, 2), ACCENT);
-    painter.circle(second, Fixed::from_ratio(5, 2), ACCENT);
-}
-
-/// A fixed mirror: a square, riveted plate with a plain steel line.
-fn paint_fixed_mirror(
-    painter: &mut PlayPainter<'_, '_>,
-    center: Point,
-    orientation: MirrorOrientation,
-) {
-    painter.fill(
-        square(center, 20),
-        Color::rgb(36, 45, 48),
-        Fixed::from_int(3),
-    );
-    painter.border(
-        square(center, 20),
-        Color::rgb(76, 88, 89),
-        Fixed::ONE,
-        Fixed::from_int(3),
-    );
-    for (dx, dy) in [(-15, -15), (15, -15), (-15, 15), (15, 15)] {
-        painter.circle(
-            Point::new(
-                center.x + Fixed::from_int(dx),
-                center.y + Fixed::from_int(dy),
-            ),
+    if !p.visible(square(at, 30)) {
+        return;
+    }
+    if selected || hinted {
+        p.border(
+            square(at, 24),
+            if hinted { HINT } else { ACCENT },
             Fixed::from_int(2),
-            Color::rgb(112, 124, 120),
+            Fixed::from_int(6),
         );
     }
-    let (first, second) = mirror_ends(center, mirror_angle(orientation), 18);
-    painter.line(first, second, Color::rgb(170, 182, 177), Fixed::from_int(4));
+    let pivot = Transform::translate(at.x, at.y);
+    let turn = Transform::rotate_deg(angle);
+    let shadow = Transform::translate(at.x + Fixed::from_int(3), at.y + Fixed::from_int(5));
+    p.transformed(shadow.compose(&turn)).fill(
+        Rect::new(-21, -3, 44, 8),
+        Color::rgba(19, 44, 108, 55),
+        Fixed::from_int(4),
+    );
+    tiles.draw(
+        &mut p.transformed(pivot.compose(&turn)),
+        2,
+        Rect::new(-23, -4, 46, 8),
+    );
 }
 
-/// The receiver: a ring that turns green with a check once it is lit, and
-/// sends one ring of light outwards as it does.
-fn paint_receiver(
-    painter: &mut PlayPainter<'_, '_>,
-    center: Point,
+fn prism(p: &mut PlayPainter<'_, '_>, tiles: &Tiles, at: Point, light: Option<Fixed>) {
+    let pulse = light.map_or(0, |t| fading(t, 200));
+    if light.is_some() {
+        p.fill(
+            square(at, 19),
+            Color::rgba(255, 47, 121, 53),
+            Fixed::from_int(19),
+        );
+        p.border(square(at, 17), RED, Fixed::from_int(2), Fixed::from_int(17));
+    }
+    tiles.draw(p, 10, square(at, 13 + i32::from(pulse) / 40));
+    if light.is_some() {
+        spark(p, at);
+    }
+}
+
+fn receiver(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    at: Point,
     status: Option<BeamStatus>,
     glow: Option<Fixed>,
 ) {
-    if let Some(glow) = glow {
-        let radius = Fixed::from_int(17) + Fixed::from_int(16) * glow;
-        painter.border(
-            ring(center, radius),
-            Color::rgba(189, 225, 154, fading(glow, 230)),
-            Fixed::from_int(3),
-            radius,
+    if let Some(t) = glow {
+        let r = Fixed::from_int(16) + t * 18;
+        p.border(
+            centered(at, r.to_int() * 2, r.to_int() * 2),
+            Color::rgba(255, 20, 93, fading(t, 210)),
+            Fixed::from_int(2),
+            r,
         );
     }
-    let edge = match status {
-        Some(BeamStatus::Lit) => SUCCESS,
-        Some(BeamStatus::LampsDark) => HINT,
-        _ => Color::rgb(161, 195, 176),
-    };
-    painter.circle(center, Fixed::from_int(16), edge);
-    painter.circle(center, Fixed::from_int(13), Color::rgb(26, 41, 39));
-    if status != Some(BeamStatus::Lit) {
-        return;
+    let powered = status == Some(BeamStatus::Lit);
+    if powered {
+        p.fill(
+            square(at, 21),
+            Color::rgba(255, 15, 65, 48),
+            Fixed::from_int(21),
+        );
+    } else if status == Some(BeamStatus::LampsDark) {
+        p.border(
+            square(at, 19),
+            HINT,
+            Fixed::from_int(3),
+            Fixed::from_int(19),
+        );
     }
-    painter.circle(center, Fixed::from_int(8), SUCCESS);
-    painter.line(
-        Point::new(center.x - Fixed::from_int(5), center.y),
-        Point::new(center.x - Fixed::ONE, center.y + Fixed::from_int(4)),
-        BACKGROUND,
-        Fixed::from_ratio(5, 2),
-    );
-    painter.line(
-        Point::new(center.x - Fixed::ONE, center.y + Fixed::from_int(4)),
-        Point::new(center.x + Fixed::from_int(6), center.y - Fixed::from_int(5)),
-        BACKGROUND,
-        Fixed::from_ratio(5, 2),
-    );
+    tiles.draw(p, if powered { 4 } else { 5 }, square(at, 16));
+    if powered {
+        spark(p, at);
+    }
 }
 
-fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &LumenModel) {
+#[crate::view(component=LumenBoard,name="LumenBoard",priority=60)]
+pub(super) fn board_render(
+    model: model!(
+        component.model,
+        watch(level_index, moves, hint, note, solved, levels_open)
+    ),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
+    paint.set_background_handled(true);
+    let fit = fit_logical_canvas(paint.rect(), paint.transform(), BOARD_WIDTH, BOARD_HEIGHT);
+    let mut p = PlayPainter::new(paint, fit);
+    draw_optics(&mut p, &tiles, model);
+}
+
+fn draw_optics(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &LumenModel) {
     let level = model.level();
     let motion = model.motion();
     let trace = model.trace();
     let points = trace.points();
     let front = motion.front();
     let complete = motion.beam_complete();
-    painter.fill(
-        Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT),
-        BOARD,
-        Fixed::from_int(10),
-    );
-    painter.border(
-        Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT),
-        Color::rgb(54, 68, 67),
-        Fixed::ONE,
-        Fixed::from_int(10),
-    );
-    for row in 0..5 {
-        for column in 0..7 {
-            let center = cell_center(GridPoint { x: column, y: row });
-            painter.fill(square(center, 23), TILE, Fixed::from_int(6));
-            painter.circle(center, Fixed::ONE, Color::rgb(82, 96, 91));
+    let all = Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+    painter.fill(all, Color::rgba(150, 188, 237, 187), Fixed::from_int(10));
+    painter.border(all, LIGHT, Fixed::from_int(2), Fixed::from_int(10));
+    for y in 0..5 {
+        for x in 0..7 {
+            tiles.draw(painter, 0, square(cell_center(GridPoint { x, y }), 26));
         }
     }
-
-    paint_beam(painter, points, front, !complete);
+    laser(painter, points, front, !complete);
     if complete {
-        for offset in [0_u16, 21_845, 43_690] {
-            if let Some(point) = scan_point(points, model.scan_phase().wrapping_add(offset)) {
-                painter.circle(point, Fixed::from_ratio(5, 2), LIGHT);
-            }
+        for at in pulses(model).into_iter().flatten() {
+            spark(painter, at);
         }
     }
-
     for wall in level.walls {
-        paint_wall(painter, cell_center(*wall));
+        tiles.draw(painter, 1, square(cell_center(*wall), 26));
     }
     for (index, lamp) in level.lamps.iter().enumerate() {
         let lit = trace.lit_lamps & (1 << index) != 0;
@@ -364,15 +335,16 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &LumenModel) {
         } else {
             None
         };
-        paint_lamp(painter, cell_center(*lamp), light);
+        prism(painter, tiles, cell_center(*lamp), light);
     }
     for (index, mirror) in level.mirrors.iter().enumerate() {
         let resting = mirror_angle(model.orientations()[index]);
         let angle = motion.turn_of(index).map_or(resting, |turn| {
             resting - Fixed::from_int(90) + Fixed::from_int(90) * turn
         });
-        paint_mirror(
+        draw_mirror(
             painter,
+            tiles,
             cell_center(mirror.position),
             angle,
             model.selected() == Some(index),
@@ -385,43 +357,49 @@ fn paint_board(painter: &mut PlayPainter<'_, '_>, model: &LumenModel) {
             x: center.x + motion.shake_of(index),
             y: center.y,
         };
-        paint_fixed_mirror(painter, shaken, mirror.orientation);
+        painter.fill(
+            square(shaken, 21),
+            Color::rgb(147, 174, 207),
+            Fixed::from_int(6),
+        );
+        draw_mirror(
+            painter,
+            tiles,
+            shaken,
+            mirror_angle(mirror.orientation),
+            false,
+            false,
+        );
+        // The fixed mirror is visibly bolted through its center.
+        painter.circle(shaken, Fixed::from_int(5), Color::rgb(5, 37, 97));
+        painter.line(
+            Point::new(shaken.x - Fixed::from_int(3), shaken.y),
+            Point::new(shaken.x + Fixed::from_int(3), shaken.y),
+            LIGHT,
+            Fixed::from_int(2),
+        );
     }
-    paint_receiver(
+    receiver(
         painter,
+        tiles,
         cell_center(level.target),
         complete.then(|| model.beam_status()),
         motion.glow(),
     );
 
-    let source_y = cell_center(GridPoint {
-        x: 0,
-        y: level.source_row,
-    })
-    .y;
-    painter.line(
-        Point::new(1, source_y - Fixed::from_int(6)),
-        Point::new(7, source_y),
-        ACCENT,
-        Fixed::from_int(2),
-    );
-    painter.line(
-        Point::new(7, source_y),
-        Point::new(1, source_y + Fixed::from_int(6)),
-        ACCENT,
-        Fixed::from_int(2),
-    );
+    let source = Point::new(12, ORIGIN.1 + i32::from(level.source_row) * PITCH);
+    tiles.draw(painter, 6, square(source, 12));
 }
 
-#[crate::view(component = LumenBoard, name = "LumenBoard", priority = 60)]
-pub(super) fn board_render(
-    model: model!(component.model, watch(visual_revision)),
-    paint: paint!(),
-) {
+#[component]
+pub(super) struct Glass;
+
+#[view(component=Glass,name="LumenGlass",priority=60)]
+pub(super) fn glass_render(ice: res!(Backdrop), paint: paint!()) {
     paint.set_background_handled(true);
-    let transform = fit_logical_canvas(paint.rect(), paint.transform(), BOARD_WIDTH, BOARD_HEIGHT);
-    let mut painter = PlayPainter::new(paint, transform);
-    paint_board(&mut painter, model);
+    let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
+    let mut p = PlayPainter::new(paint, transform);
+    ice.draw(&mut p, Rect::new(0, 0, 480, 320));
 }
 
 /// The cell under a tap, in board columns and rows.

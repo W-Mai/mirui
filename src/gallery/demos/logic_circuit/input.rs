@@ -142,11 +142,44 @@ pub(super) fn surface_tap(surface: &CircuitSurface, rect: Rect, x: Fixed, y: Fix
     true
 }
 
+// Give a dragged plug a larger capture radius than a tap. Pick the
+// nearest pin when the capture circles of a two-input gate intersect.
+fn socket(surface: &CircuitSurface, point: Point) -> Option<(Option<u8>, u8, Point)> {
+    if inside(point, OUTPUT_PAD) || within(point, output_pin(), 15) {
+        return Some((None, 0, output_pin()));
+    }
+    let gates = surface.model.gates();
+    let positions = surface.model.gate_positions();
+    let mut nearest = None;
+    let mut distance = Fixed::from_int(15 * 15);
+    for gate in gates.iter().flatten() {
+        for pin in 0..gate.kind.inputs() {
+            let Some(at) = gate_input_position(&gates, &positions, gate.id, pin) else {
+                continue;
+            };
+            let dx = at.x - point.x;
+            let dy = at.y - point.y;
+            let d = dx * dx + dy * dy;
+            if d <= distance {
+                distance = d;
+                nearest = Some((Some(gate.id), pin, at));
+            }
+        }
+    }
+    nearest
+}
+
 pub(super) fn surface_drag_start(surface: &CircuitSurface, rect: Rect, x: Fixed, y: Fixed) -> bool {
     let Some(point) = local_point(rect, x, y) else {
         return false;
     };
     if surface.model.page() != CircuitPage::Wire || surface.model.modal() != CircuitModal::None {
+        return true;
+    }
+    if let Some(SurfaceAction::SelectSource(source)) = tap_action(surface, point) {
+        surface
+            .model
+            .begin_lead(source, point.x.to_int() as i16, point.y.to_int() as i16);
         return true;
     }
     let gates = surface.model.gates();
@@ -163,6 +196,16 @@ pub(super) fn surface_drag_move(surface: &CircuitSurface, rect: Rect, x: Fixed, 
     let Some(point) = local_point(rect, x, y) else {
         return false;
     };
+    if surface.model.lead().is_some() {
+        let snap = socket(surface, point);
+        let tip = snap.map_or(point, |(_, _, at)| at);
+        surface.model.move_lead(
+            tip.x.to_int().clamp(7, 350) as i16,
+            tip.y.to_int().clamp(33, 290) as i16,
+            snap.is_some(),
+        );
+        return true;
+    }
     surface
         .model
         .move_drag(point.x.to_int() as i16, point.y.to_int() as i16);
@@ -176,10 +219,24 @@ pub(super) fn surface_drag_end(
     y: Fixed,
     cancelled: bool,
 ) -> bool {
-    if local_point(rect, x, y).is_none() {
+    let Some(point) = local_point(rect, x, y) else {
+        if cancelled && surface.model.lead().is_some() {
+            surface.model.cancel_drag();
+            return true;
+        }
         return false;
+    };
+    if cancelled {
+        surface.model.cancel_drag();
+        return true;
     }
-    if cancelled || surface.model.end_drag().is_err() {
+    if surface.model.lead().is_some() {
+        if let Some((gate, pin, _)) = socket(surface, point) {
+            surface.model.plug(gate, pin);
+        } else {
+            surface.model.cancel_drag();
+        }
+    } else if surface.model.end_drag().is_err() {
         surface.model.cancel_drag();
     }
     true

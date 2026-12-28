@@ -12,10 +12,11 @@ use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::lumen::LumenModel;
 use crate::prelude::*;
 
-use self::board::board_render;
+use self::board::{beam_damage, board_render, glass_render};
 use self::runtime::{keyboard, lumen_tick_system};
 use self::shell::build_widgets;
 use self::stars::stars_render;
+use crate::gallery::play::art::{Backdrop, Tiles, cap_render, emblem_render};
 
 pub const VIEWPORT: (u16, u16) = (480, 320);
 
@@ -27,11 +28,17 @@ where
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     persistence::install_persistence(app);
+    app.add_resource(Backdrop::open(include_bytes!("assets/play/ice.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("assets/play/prisms.mirx"), 48));
+    app.with_widget(glass_render::view())
+        .with_widget(cap_render::view())
+        .with_widget(emblem_render::view());
     app.with_widget(board_render::view())
         .with_widget(stars_render::view());
     let model = app.add_model(LumenModel::new()).finish();
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
     app.add_system(lumen_tick_system::system(model.clone()));
+    app.add_system(beam_damage::system());
     app.compose(parent, build_widgets(model));
 }
 

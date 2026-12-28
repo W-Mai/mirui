@@ -62,6 +62,19 @@ impl CircuitSnapshot {
     }
 }
 
+// A pointer owns either a component or a loose patch lead. Neither
+// operation affects the circuit history before a valid drop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Drag {
+    Gate(GateDrag),
+    Lead {
+        source: SignalSource,
+        x: i16,
+        y: i16,
+        snapped: bool,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct GateDrag {
     id: u8,
@@ -101,7 +114,7 @@ pub(crate) struct CircuitModel {
     trace: [TraceSample; MAX_TRACE],
     output: SignalSource,
     pending: SignalSource,
-    drag: Option<GateDrag>,
+    drag: Option<Drag>,
     verify: Option<VerifyResult>,
     page: CircuitPage,
     modal: CircuitModal,
@@ -352,7 +365,9 @@ impl CircuitModel {
     }
 
     pub(crate) fn visual_gate_position(&self, id: u8) -> Option<(i16, i16)> {
-        if let Some(drag) = self.drag.filter(|drag| drag.id == id) {
+        if let Some(Drag::Gate(drag)) = self.drag
+            && drag.id == id
+        {
             return Some((drag.x, drag.y));
         }
         self.gate_by_id(id).map(|gate| (gate.x, gate.y))
@@ -647,6 +662,9 @@ impl CircuitModel {
     }
 
     pub(crate) fn clear_pending(&mut self) -> ChangeSet {
+        if self.lead().is_some() {
+            return self.cancel_drag();
+        }
         if self.pending == SignalSource::None && self.notice.is_none() {
             return ChangeSet::NONE;
         }
@@ -742,12 +760,70 @@ impl CircuitModel {
         self.begin_drag_at(id, gate.x, gate.y)
     }
 
+    pub(crate) fn lead(&self) -> Option<(SignalSource, i16, i16, bool)> {
+        match self.drag {
+            Some(Drag::Lead {
+                source,
+                x,
+                y,
+                snapped,
+            }) => Some((source, x, y, snapped)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn begin_lead(&mut self, source: SignalSource, x: i16, y: i16) -> ChangeSet {
+        if self.page != CircuitPage::Wire
+            || self.modal != CircuitModal::None
+            || !self.valid_source(source)
+        {
+            return ChangeSet::NONE;
+        }
+        self.drag = Some(Drag::Lead {
+            source,
+            x,
+            y,
+            snapped: false,
+        });
+        ChangeSet::VISUAL
+    }
+
+    pub(crate) fn move_lead(&mut self, x: i16, y: i16, snapped: bool) -> ChangeSet {
+        let Some((source, _, _, _)) = self.lead() else {
+            return ChangeSet::NONE;
+        };
+        let next = Some(Drag::Lead {
+            source,
+            x,
+            y,
+            snapped,
+        });
+        if self.drag == next {
+            return ChangeSet::NONE;
+        }
+        self.drag = next;
+        ChangeSet::VISUAL
+    }
+
+    pub(crate) fn plug(&mut self, gate: Option<u8>, pin: u8) -> ChangeSet {
+        let Some((source, _, _, _)) = self.lead() else {
+            return ChangeSet::NONE;
+        };
+        self.drag = None;
+        let previous = core::mem::replace(&mut self.pending, source);
+        let result = self.connect_pending_to(gate, pin);
+        if result.is_err() {
+            self.pending = previous;
+        }
+        self.report(result) | ChangeSet::VISUAL
+    }
+
     pub(crate) fn begin_drag_at(&mut self, id: u8, pointer_x: i16, pointer_y: i16) -> ChangeSet {
         let Some(gate) = self.gate_by_id(id) else {
             return ChangeSet::NONE;
         };
         self.selected = id;
-        self.drag = Some(GateDrag {
+        self.drag = Some(Drag::Gate(GateDrag {
             id,
             origin_x: gate.x,
             origin_y: gate.y,
@@ -755,12 +831,12 @@ impl CircuitModel {
             grab_y: pointer_y - gate.y,
             x: gate.x,
             y: gate.y,
-        });
+        }));
         ChangeSet::MODEL | ChangeSet::VISUAL
     }
 
     pub(crate) fn move_drag(&mut self, x: i16, y: i16) -> ChangeSet {
-        let Some(drag) = &mut self.drag else {
+        let Some(Drag::Gate(drag)) = &mut self.drag else {
             return ChangeSet::NONE;
         };
         let x = snap((x - drag.grab_x).clamp(GATE_X.0, GATE_X.1));
@@ -774,7 +850,7 @@ impl CircuitModel {
     }
 
     pub(crate) fn end_drag(&mut self) -> Result<ChangeSet, CircuitError> {
-        let Some(drag) = self.drag else {
+        let Some(Drag::Gate(drag)) = self.drag else {
             return Ok(ChangeSet::NONE);
         };
         if drag.x == drag.origin_x && drag.y == drag.origin_y {

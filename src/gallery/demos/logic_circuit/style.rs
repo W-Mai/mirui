@@ -1,23 +1,19 @@
 use crate::prelude::Color;
 
-pub(super) const INK: Color = Color::rgb(32, 41, 50);
-pub(super) const BACKGROUND: Color = Color::rgb(237, 238, 232);
-pub(super) const PANEL: Color = Color::rgb(252, 252, 246);
-pub(super) const WORK: Color = Color::rgb(229, 233, 227);
-pub(super) const LINE: Color = Color::rgb(201, 207, 205);
-pub(super) const MUTED: Color = Color::rgb(116, 128, 138);
-pub(super) const ACCENT: Color = Color::rgb(245, 107, 56);
-pub(super) const SIGNAL_OFF: Color = Color::rgb(139, 154, 155);
-pub(super) const SIGNAL_ON: Color = ACCENT;
-pub(super) const GREEN: Color = Color::rgb(102, 130, 86);
-pub(super) const RED: Color = Color::rgb(189, 83, 72);
-/// Secondary text on the dark header and tiles.
-pub(super) const DIM: Color = Color::rgb(174, 186, 190);
-/// The task button on the dark header.
-pub(super) const HEADER_BUTTON: Color = Color::rgb(52, 64, 74);
-/// A star not earned on the result card.
-pub(super) const STAR_EMPTY: Color = Color::rgb(214, 218, 212);
-
+pub(super) const INK: Color = Color::rgb(8, 40, 104);
+pub(super) const BACKGROUND: Color = Color::rgb(244, 251, 255);
+pub(super) const PANEL: Color = Color::rgb(222, 240, 255);
+pub(super) const WORK: Color = Color::rgb(186, 220, 251);
+pub(super) const LINE: Color = Color::rgb(131, 179, 231);
+pub(super) const MUTED: Color = Color::rgb(51, 87, 132);
+pub(super) const ACCENT: Color = Color::rgb(0, 83, 216);
+pub(super) const SIGNAL_OFF: Color = Color::rgb(13, 39, 87);
+pub(super) const SIGNAL_ON: Color = Color::rgb(12, 234, 242);
+pub(super) const GREEN: Color = Color::rgb(0, 104, 81);
+pub(super) const RED: Color = Color::rgb(199, 29, 63);
+pub(super) const DIM: Color = Color::rgb(197, 223, 250);
+pub(super) const HEADER_BUTTON: Color = Color::rgb(29, 70, 152);
+pub(super) const STAR_EMPTY: Color = Color::rgb(143, 186, 226);
 /// The side column right of the board: left, top, width and height.
 pub(super) const SIDE: (i32, i32, i32, i32) = (358, 30, 118, 264);
 /// Left edge and width of the side column's contents.
@@ -33,9 +29,9 @@ pub(super) const LIVE_STEP: i32 = 15;
 /// The input pads: left edge, width and height.
 pub(super) const PAD_LEFT: i32 = 8;
 pub(super) const PAD_WIDTH: i32 = 36;
-pub(super) const PAD_HEIGHT: i32 = 28;
+pub(super) const PAD_HEIGHT: i32 = 54;
 /// The Y pad right of the output pin.
-pub(super) const OUTPUT_PAD: (i32, i32, i32, i32) = (322, 144, 28, 36);
+pub(super) const OUTPUT_PAD: (i32, i32, i32, i32) = (322, 135, 30, 54);
 /// The result card over the board.
 pub(super) const CARD: (i32, i32, i32, i32) = (70, 84, 300, 150);
 /// Rows of the full table on the truth page.
