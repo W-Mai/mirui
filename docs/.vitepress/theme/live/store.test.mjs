@@ -471,6 +471,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
   const { store, sessions } = fixture();
   await store.connect();
   const [s] = sessions;
+  assert.equal(store.protocolVersion.value, 0);
   assert.equal(store.deviceDisplay.value, null);
   assert.equal(store.deviceShell.value, null);
   const shell = {
@@ -492,6 +493,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     shell,
     device_name: 'ESP32-S31 Mosaico',
   });
+  assert.equal(store.protocolVersion.value, PROTOCOL_VERSION);
   assert.deepEqual(store.deviceDisplay.value, {
     w: 240,
     h: 240,
@@ -504,6 +506,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
   });
   assert.deepEqual(store.deviceShell.value, shell);
   await store.disconnect();
+  assert.equal(store.protocolVersion.value, 0);
   assert.equal(store.deviceDisplay.value, null);
   assert.equal(store.deviceShell.value, null);
 });

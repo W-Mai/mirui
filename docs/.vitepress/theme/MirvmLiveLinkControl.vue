@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { deviceSummary, nativeIssueText } from './live/diagnostics.js';
+import { PROTOCOL_VERSION, SHELL_KIND } from './live/wire.js';
 import { miruiLiveLink } from './mirvm-live-link.js';
 
 const props = defineProps({
@@ -39,6 +40,42 @@ const transportNames = computed(() =>
   store.value.transports.map((t) => (props.zh ? t.labelZh : t.label)).join(' / '),
 );
 
+const protoTag = computed(() => {
+  const v = store.value.protocolVersion?.value || PROTOCOL_VERSION;
+  return `v${v}`;
+});
+
+const displayScaleTag = computed(() => {
+  const scale = store.value.deviceDisplay?.value?.scale;
+  if (!scale || scale === 1) return '';
+  return Number.isInteger(scale) ? `@${scale}x` : `@${scale.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`;
+});
+
+const displayMetaLine = computed(() => {
+  const d = store.value.deviceDisplay?.value;
+  if (!d) return '';
+  const parts = [];
+  if (d.scale && d.scale !== 1) {
+    parts.push(props.zh
+      ? `物理 ${d.physicalW}×${d.physicalH} (${displayScaleTag.value})`
+      : `${d.physicalW}×${d.physicalH} px (${displayScaleTag.value})`);
+  }
+  if (d.screenRadius > 0) {
+    parts.push(props.zh ? `圆角 R${d.screenRadius}` : `R${d.screenRadius}`);
+  }
+  if (Array.isArray(d.safeInsets) && d.safeInsets.some((n) => n > 0)) {
+    parts.push(props.zh ? `安全区 ${d.safeInsets.join('/')}` : `safe ${d.safeInsets.join('/')}`);
+  }
+  const sh = store.value.deviceShell?.value;
+  if (sh && sh.kind !== SHELL_KIND.NONE) {
+    const names = props.zh
+      ? { 1: '开发板外壳', 2: '圆表外壳', 3: '掌机外壳', 4: '宽屏外壳', 5: '参数化外壳' }
+      : { 1: 'DevBoard shell', 2: 'Watch shell', 3: 'Handheld shell', 4: 'Bar shell', 5: 'Parametric shell' };
+    if (names[sh.kind]) parts.push(names[sh.kind]);
+  }
+  return parts.join(' / ');
+});
+
 const pillTitle = computed(() => {
   const s = store.value;
   if (s.renderError.value) return s.renderError.value;
@@ -46,13 +83,14 @@ const pillTitle = computed(() => {
   if (s.connected.value) {
     const ms = s.lastMs.value ? ` (${s.lastMs.value}ms)` : '';
     const vp = s.viewport.value;
-    const dim = vp?.w && vp?.h ? ` · ${vp.w}×${vp.h}` : '';
-    return `${checkLabel.value} · ${s.statusText.value}${dim} · ${s.fps.value.toFixed(1)} fps · ${s.heapKb.value} KB free · ${s.reloads.value} reloads${ms}`;
+    const scaleSuffix = displayScaleTag.value ? ` ${displayScaleTag.value}` : '';
+    const dim = vp?.w && vp?.h ? ` | ${vp.w}×${vp.h}${scaleSuffix}` : '';
+    return `${checkLabel.value} | mirui-live ${protoTag.value} | ${s.statusText.value}${dim} | ${s.fps.value.toFixed(1)} fps | ${s.heapKb.value} KB free | ${s.reloads.value} reloads${ms}`;
   }
   const p = activeProvider.value;
   return props.zh
-    ? `${p.labelZh} — 点击连接支持 mirui-live v2 协议的设备`
-    : `${p.label} — click to connect any mirui-live v2 device`;
+    ? `${p.labelZh} — 点击连接支持 mirui-live v${PROTOCOL_VERSION} 协议的设备`
+    : `${p.label} — click to connect any mirui-live v${PROTOCOL_VERSION} device`;
 });
 
 function onPillClick() {
@@ -146,14 +184,15 @@ onBeforeUnmount(() => {
 
     <div v-if="menuOpen" class="mv-live-pop" role="menu">
       <div class="mv-live-pop-head">
-        <span>{{ zh ? 'mirui-live 协议连接' : 'mirui-live Transport' }}</span>
+        <span>{{ zh ? `mirui-live ${protoTag} 协议连接` : `mirui-live ${protoTag} Transport` }}</span>
         <span v-if="store.connected.value" class="mv-live-pop-state online">
-          {{ store.viewport.value.w }}×{{ store.viewport.value.h }} · {{ store.heapKb.value }}K
+          {{ store.viewport.value.w }}×{{ store.viewport.value.h }}<template v-if="displayScaleTag"> {{ displayScaleTag }}</template> · {{ store.heapKb.value }}K
         </span>
       </div>
 
       <div v-if="store.connected.value" class="mv-live-check" :class="{ blocked }">
         <strong>{{ checkLabel }}</strong>
+        <span v-if="displayMetaLine">{{ displayMetaLine }}</span>
         <span v-if="check.bytes && check.status !== 'too_large'">{{ check.bytes }} / {{ check.limit }} B</span>
         <span v-for="api in check.apis?.filter(api => api.namespace !== 'lang')" :key="api.namespace">
           {{ api.namespace }} v{{ api.version }} · {{ api.count }} {{ zh ? '项调用' : 'calls' }}

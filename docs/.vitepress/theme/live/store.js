@@ -1,4 +1,4 @@
-// Protocol-driven reactive store for `mirui-live` v2 browser & bridge transports.
+// Protocol-driven reactive store for `mirui-live` v3 browser & bridge transports.
 // Hardware-agnostic: device name, viewport dimensions, capabilities, and heap telemetry
 // all come from the device's `Welcome` / `Telemetry` wire frames.
 
@@ -62,6 +62,7 @@ export function createLiveLinkStore(providers, options = {}) {
   const connected = ref(false);
   const port = ref('');
   const deviceName = ref('');
+  const protocolVersion = ref(0);
   const viewport = ref({ w: 128, h: 128 });
   const deviceDisplay = ref(null);
   const deviceShell = ref(null);
@@ -174,6 +175,7 @@ export function createLiveLinkStore(providers, options = {}) {
       if (!msg.connected || !wasConnected) {
         resetLogs();
         deviceName.value = '';
+        protocolVersion.value = 0;
         deviceDisplay.value = null;
         deviceShell.value = null;
         renderError.value = '';
@@ -206,6 +208,7 @@ export function createLiveLinkStore(providers, options = {}) {
       renderError.value = '';
       resetLogs(msg);
       modules.welcome(msg);
+      protocolVersion.value = Number(msg.proto_version) || 0;
       deviceName.value = msg.device_name?.trim() || '';
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
       const scaleQ8 = Number(msg.scale_q8) > 0 ? Number(msg.scale_q8) : 256;
@@ -290,6 +293,7 @@ export function createLiveLinkStore(providers, options = {}) {
     modules.reset();
     connected.value = false;
     deviceName.value = '';
+    protocolVersion.value = 0;
     deviceDisplay.value = null;
     deviceShell.value = null;
     resetLogs();
@@ -359,6 +363,7 @@ export function createLiveLinkStore(providers, options = {}) {
 
   function reconnect() {
     deviceName.value = '';
+    protocolVersion.value = 0;
     deviceDisplay.value = null;
     deviceShell.value = null;
     resetLogs();
@@ -441,6 +446,7 @@ export function createLiveLinkStore(providers, options = {}) {
     connected,
     port,
     deviceName,
+    protocolVersion,
     viewport,
     deviceDisplay,
     deviceShell,

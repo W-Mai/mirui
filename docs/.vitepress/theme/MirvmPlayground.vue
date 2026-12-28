@@ -523,6 +523,7 @@ const activeFile = ref('lib.rs');
 const source = computed({
   get: () => files.value[activeFile.value] ?? '',
   set: next => {
+    if (files.value[activeFile.value] === next) return;
     files.value = { ...files.value, [activeFile.value]: next };
   },
 });
@@ -1641,7 +1642,9 @@ function openStudioProject(proj) {
   loadVirtualFilesIntoEditor(normalizeProjectFiles(proj), 'lib.rs', proj.binaryAssets);
   activeLine.value = 1;
   activePreviewIdx.value = 0;
-  deviceFrame.value = 'free';
+  if (!(deviceFrame.value === 'live' && liveDeviceFrame.value)) {
+    deviceFrame.value = 'free';
+  }
   userResized.value = false;
   matrixMode.value = false;
   if (isStudio.value) saveLastStudioSession({ projectId: proj.id, presetId: activePreset.value, activeFile: activeFile.value });
@@ -1991,7 +1994,7 @@ async function boot() {
           selectPreviewVariant(startIdx, { preservePrefs: true });
         } else {
           const p = report.value.previews[startIdx];
-          if (p?.width && p?.height) applyStageViewportSize(p.width, p.height);
+          syncStageSizeForPreview(p);
           syncLivePalette();
         }
       }
@@ -2015,12 +2018,14 @@ async function boot() {
         playground.set_dark(wantDark);
         syncLivePalette();
       }
-      if (restoredFrame && restoredFrame !== 'free') {
+      if (liveDeviceFrame.value && isStudio.value) {
+        setDeviceFrame('live');
+      } else if (restoredFrame && restoredFrame !== 'free') {
         setDeviceFrame(restoredFrame);
       }
       if (rafId === undefined) draw();
     }
-    if (isStudio.value && useInitial && playground && report.value.ok) {
+    if (isStudio.value && playground && report.value.ok) {
       liveLink.value.pushMirx(playground.download_mirx(), {
         token: liveModuleToken.value,
         checkDevice: wasmModule.MirvmPlayground.check_device_json,
@@ -2114,6 +2119,23 @@ function compileNow(forceDevice = false, restart = false, syncDevice = !restart)
   if (rafId === undefined) draw();
 }
 
+function syncStageSizeForPreview(preview) {
+  if (deviceFrame.value !== 'free') {
+    const f = deviceFrame.value === 'live' ? liveDeviceFrame.value : DEVICE_FRAMES[deviceFrame.value];
+    if (f) {
+      applyStageViewportSize(f.w, f.h);
+      syncSafeAreaToPlayground();
+      return;
+    }
+  }
+  if (preview?.width && preview?.height) {
+    applyStageViewportSize(preview.width, preview.height);
+  } else {
+    applyStageViewportSize(null, null);
+  }
+  syncSafeAreaToPlayground();
+}
+
 function switchProjectRuntime() {
   if (!playground) {
     faultMode.value = false;
@@ -2134,9 +2156,7 @@ function switchProjectRuntime() {
       selectPreviewVariant(startIdx, { preservePrefs: true });
     } else {
       const p = report.value.previews[startIdx];
-      if (p?.width && p?.height) {
-        applyStageViewportSize(p.width, p.height);
-      }
+      syncStageSizeForPreview(p);
       if (p?.locale) {
         localeZh.value = p.locale.toLowerCase().startsWith('zh');
       }
@@ -2145,21 +2165,19 @@ function switchProjectRuntime() {
     }
   } else {
     syncLivePalette();
-    applyStageViewportSize(null, null);
+    syncStageSizeForPreview(null);
   }
 }
 
 function selectPreviewVariant(idx, opts = {}) {
   activePreviewIdx.value = idx;
-  if (!opts.preservePrefs) {
+  if (!opts.preservePrefs && !(deviceFrame.value === 'live' && liveDeviceFrame.value)) {
     deviceFrame.value = 'free';
   }
   userResized.value = false;
   if (playground && playground.select_preview(idx)) {
     const p = report.value.previews?.[idx];
-    if (p?.width && p?.height) {
-      applyStageViewportSize(p.width, p.height);
-    }
+    syncStageSizeForPreview(p);
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
     }
@@ -2234,7 +2252,9 @@ function selectPreset(preset) {
   }
   activeLine.value = 1;
   activePreviewIdx.value = 0;
-  deviceFrame.value = 'free';
+  if (!(deviceFrame.value === 'live' && liveDeviceFrame.value)) {
+    deviceFrame.value = 'free';
+  }
   userResized.value = false;
   matrixMode.value = false;
   if (isStudio.value) saveLastStudioSession({ projectId: null, presetId: preset.id, activeFile: activeFile.value });
@@ -3148,6 +3168,7 @@ onMounted(() => {
       getLivePalette: () => livePalette.value,
       onChange: (val, fileKey) => {
         const target = fileKey || activeFile.value;
+        if (files.value[target] === val) return;
         files.value = { ...files.value, [target]: val };
         scheduleStudioPersist();
         scheduleAutoCompile(260);
