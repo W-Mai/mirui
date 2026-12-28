@@ -438,7 +438,7 @@ impl<'a> TexturePixelsMut<'a> {
 }
 
 impl TexturePixelsMut<'_> {
-    pub(crate) fn alpha_mode(&self) -> AlphaMode {
+    pub fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
     }
 
