@@ -1,16 +1,24 @@
 use super::motion::Bloom;
 use super::state::{MossModalSurface, MossSurface};
-use super::style::{ACTIVE, BACKGROUND, BOARD};
+use super::style::{BACKGROUND, BOARD, TEXT};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
-use crate::gallery::play::moss::{GRID_HEIGHT, GRID_WIDTH, MossCells, MossModal};
+use crate::gallery::play::art::{Backdrop, Tiles, centered, snap_cuts};
+use crate::gallery::play::moss::{
+    GRID_HEIGHT, GRID_WIDTH, MossCells, MossModal, MossModel, MossTool,
+};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::{Color, Fixed, Point, Rect};
 
+use crate::render::path::Path;
+use crate::render::{NineSlice, texture::Texture};
+use crate::types::Transform;
+use crate::ui::theme::WidgetState;
+use crate::ui::view::{BlitOptions, PaintCtx};
+
 pub(super) const CELL_ORIGIN: (i32, i32) = (10, 38);
 pub(super) const CELL_PITCH: i32 = 23;
-pub(super) const SEED_CARD_TOP: i32 = 88;
-pub(super) const SEED_CARD_LEFT: [i32; 3] = [29, 171, 313];
+pub(super) const SEED_CARD_TOP: i32 = 75;
+pub(super) const SEED_CARD_LEFT: [i32; 3] = [33, 173, 313];
 
 fn slot(x: u8, y: u8, age: u8) -> u8 {
     let pair = match age {
@@ -147,89 +155,263 @@ pub(super) fn surface_render(
         model.previous(),
         &bloom,
     );
-}
 
-/// The panel a dialog sits on: the seeds need more room than a question.
-pub(super) fn modal_frame(modal: MossModal) -> Rect {
-    if modal == MossModal::Seeds {
-        Rect::new(17, 40, 446, 258)
-    } else {
-        Rect::new(17, 65, 446, 206)
+    if model.tool() == MossTool::Glider
+        && let Some((x, y)) = model.brush_tip()
+    {
+        placement(&mut p, &tiles, x, y, model.rotation());
     }
 }
 
-fn paint_seed_preview(
-    painter: &mut PlayPainter<'_, '_>,
-    tiles: &Tiles,
-    cells: &MossCells,
-    origin_x: i32,
-    origin_y: i32,
+/// A pinned leaf on the field guide, or one of the three tools.
+#[derive(Clone, Copy)]
+pub(super) enum Face {
+    Tool(MossTool),
+    Seed(u8),
+}
+
+#[crate::component]
+pub(super) struct GardenKey {
+    pub(super) model: model!(MossModel),
+    pub(super) face: Face,
+}
+
+#[crate::view(component=GardenKey,name="GardenKey",priority=61)]
+pub(super) fn key_render(
+    component: component!(),
+    model: model!(component.model, watch(seed_id, tool, rotation)),
+    tiles: res!(Tiles),
+    paint: paint!(),
 ) {
-    for y in 0..GRID_HEIGHT {
-        for x in 0..GRID_WIDTH {
-            if cells.get(x, y) != 0 {
-                tiles.draw(
-                    painter,
-                    slot(x, y, 1),
-                    Rect::new(
-                        origin_x + i32::from(x) * 6,
-                        origin_y + i32::from(y) * 6,
-                        6,
-                        6,
-                    ),
+    let active = match component.face {
+        Face::Tool(tool) => tool == model.tool(),
+        Face::Seed(id) => id == model.seed_id(),
+    };
+    tiles.key(paint, if active { 11 } else { 10 });
+    let Face::Tool(tool) = component.face else {
+        return;
+    };
+    let area = paint.rect();
+    let dy = if paint.state() == WidgetState::Pressed {
+        2
+    } else {
+        0
+    };
+    let transform = paint
+        .transform()
+        .compose(&Transform::translate(area.x, area.y + Fixed::from_int(dy)));
+    let mut p = PlayPainter::new(paint, transform);
+    match tool {
+        MossTool::Plant => tiles.draw(&mut p, 9, Rect::new(5, 4, 18, 18)),
+        MossTool::Erase => {
+            // A rubber with a green sleeve. All three contours are static.
+            static EDGE: Path = crate::path!(
+                "M 5 14 L 14 5 Q 16 3 18 5 L 23 10 Q 25 12 23 14 L 14 23 L 10 23 L 5 18 Q 3 16 5 14 Z"
+            );
+            static RUBBER: Path = crate::path!("M 6 16 L 10 12 L 16 18 L 13 21 L 11 21 Z");
+            static SLEEVE: Path = crate::path!("M 11.5 10.5 L 16 6 L 22 12 L 17.5 16.5 Z");
+            p.fill_path(&EDGE, TEXT);
+            p.fill_path(&RUBBER, Color::rgb(255, 232, 204));
+            p.fill_path(&SLEEVE, Color::rgb(136, 213, 174));
+            p.fill(Rect::new(15, 21, 7, 2), TEXT, Fixed::ONE);
+        }
+        MossTool::Glider => {
+            for (x, y) in MossCells::glider(1, 1, model.rotation()) {
+                p.fill(
+                    Rect::new(5 + i32::from(x) * 5, 6 + i32::from(y) * 5, 4, 4),
+                    TEXT,
+                    Fixed::from_int(1),
                 );
             }
         }
     }
 }
 
-#[crate::view(
-    component = MossModalSurface,
-    name = "MossModalSurface",
-    priority = 70
-)]
+/// The same five cells are used for the preview, the key and the stamp.
+fn placement(p: &mut PlayPainter<'_, '_>, tiles: &Tiles, x: u8, y: u8, rotation: u8) {
+    let stamp = MossCells::glider(x, y, rotation);
+    let (left, top) = stamp
+        .iter()
+        .fold((GRID_WIDTH, GRID_HEIGHT), |(l, t), &(x, y)| {
+            (l.min(x), t.min(y))
+        });
+    let origin = |x, y| {
+        (
+            CELL_ORIGIN.0 + i32::from(x) * CELL_PITCH,
+            CELL_ORIGIN.1 + i32::from(y) * CELL_PITCH,
+        )
+    };
+    let (x0, y0) = origin(left, top);
+    let area = Rect::new(x0, y0, 3 * CELL_PITCH, 3 * CELL_PITCH);
+    p.fill(area, Color::rgba(7, 46, 49, 106), Fixed::from_int(3));
+    for (x, y) in stamp {
+        let (l, t) = origin(x, y);
+        let tile = Rect::new(l + 1, t + 1, CELL_PITCH - 2, CELL_PITCH - 2);
+        tiles.overlay(p, slot(x, y, 1), tile, 201);
+        p.border(
+            tile,
+            Color::rgb(199, 253, 132),
+            Fixed::from_int(2),
+            Fixed::from_int(4),
+        );
+    }
+    for i in 0..12 {
+        let step = i * 6;
+        for edge in [0, 3 * CELL_PITCH - 1] {
+            p.fill(
+                Rect::new(x0 + edge, y0 + step, 1, 3),
+                BACKGROUND,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(x0 + step, y0 + edge, 3, 1),
+                BACKGROUND,
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
+pub(super) fn modal_frame(modal: MossModal) -> Rect {
+    if modal == MossModal::Seeds {
+        Rect::new(14, 14, 452, 292)
+    } else {
+        Rect::new(38, 58, 404, 204)
+    }
+}
+
+/// The two branches reach past the horizontal centre of the paper at
+/// opposite edges. Give each half its own cuts so only paper stretches.
+pub(super) struct Herbarium(Texture<'static>);
+
+impl Herbarium {
+    pub(super) fn open() -> Self {
+        Self(
+            Texture::from_mirx(include_bytes!("../assets/play/clover.mirx"))
+                .expect("bundled seed guide"),
+        )
+    }
+
+    fn draw(&self, paint: &mut PaintCtx<'_>, frame: Rect, transform: Transform) {
+        let mid = frame.x + frame.w / 2;
+        for (x, width, u, cuts) in [
+            (
+                frame.x,
+                frame.w / 2 + Fixed::ONE,
+                0,
+                NineSlice::new_px(88, 4, 12, 96),
+            ),
+            (mid, frame.w / 2, 128, NineSlice::new_px(12, 96, 72, 4)),
+        ] {
+            let area = snap_cuts(
+                Rect::new(x, frame.y, width, frame.h),
+                transform,
+                paint.output_scale(),
+                cuts,
+            );
+            paint.blit_nine_slice_with(
+                &self.0,
+                area,
+                cuts,
+                BlitOptions::new()
+                    .with_transform(transform)
+                    .with_src_rect(Rect::new(u, 0, 128, 136)),
+            );
+        }
+    }
+}
+
+/// Miniature of the live field. Each cell is an actual age-dependent tile.
+fn sample(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    rain: &Backdrop,
+    cells: &MossCells,
+    area: Rect,
+) {
+    let w = area.w.to_int() / i32::from(GRID_WIDTH);
+    p.fill(area.inflate(Fixed::from_int(2)), BOARD, Fixed::from_int(2));
+    rain.draw(p, area);
+    p.fill(area, Color::rgba(10, 50, 57, 64), Fixed::ZERO);
+    for y in 0..GRID_HEIGHT {
+        for x in 0..GRID_WIDTH {
+            let age = cells.get(x, y);
+            if age != 0 {
+                tiles.draw(
+                    p,
+                    slot(x, y, age),
+                    Rect::new(
+                        area.x.to_int() + i32::from(x) * w,
+                        area.y.to_int() + i32::from(y) * w,
+                        w,
+                        w,
+                    ),
+                );
+            }
+        }
+    }
+    p.fill(
+        Rect::new(area.x, area.y, area.w, 1),
+        Color::rgba(207, 246, 251, 137),
+        Fixed::ZERO,
+    );
+}
+
+#[crate::view(component=MossModalSurface,name="MossModalSurface",priority=70)]
 pub(super) fn modal_render(
-    model: model!(component.model, watch(modal, seed_id)),
+    model: model!(component.model, watch(modal, seed_id, preview)),
     tiles: res!(Tiles),
+    page: res!(Herbarium),
+    rain: res!(Backdrop),
     paint: paint!(),
 ) {
-    if model.modal() == MossModal::None {
+    let modal = model.modal();
+    if modal == MossModal::None {
         return;
     }
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
-    let mut painter = PlayPainter::new(paint, transform);
-    painter.fill(
+    let mut p = PlayPainter::new(paint, transform);
+    p.fill(
         Rect::new(0, 0, 480, 320),
-        Color::rgba(1, 24, 45, 174),
+        Color::rgba(0, 29, 38, 162),
         Fixed::ZERO,
     );
-    let frame = modal_frame(model.modal());
-    painter.fill(frame, BACKGROUND, Fixed::from_int(10));
-    painter.border(
-        frame,
-        Color::rgb(72, 96, 67),
-        Fixed::ONE,
-        Fixed::from_int(10),
-    );
-    if model.modal() == MossModal::Seeds {
-        for (seed_id, left) in SEED_CARD_LEFT.into_iter().enumerate() {
-            let card = Rect::new(left, SEED_CARD_TOP, 135, 96);
-            painter.fill(card, BOARD, Fixed::from_int(7));
-            painter.border(
-                card,
-                if usize::from(model.seed_id()) == seed_id {
-                    ACTIVE
-                } else {
-                    Color::rgb(72, 96, 67)
-                },
-                Fixed::ONE,
-                Fixed::from_int(7),
+    let frame = modal_frame(modal);
+    page.draw(paint, frame, transform);
+    let mut p = PlayPainter::new(paint, transform);
+    let hairline = Color::rgba(72, 110, 62, 85);
+    if modal == MossModal::Seeds {
+        for (id, left) in SEED_CARD_LEFT.into_iter().enumerate() {
+            let card = Rect::new(left, SEED_CARD_TOP, 134, 91);
+            if !p.visible(card) {
+                continue;
+            }
+            let selected = id == usize::from(model.seed_id());
+            tiles.case(&mut p, if selected { 11 } else { 10 }, card);
+            let cells = model.preview_cells(id as u8).expect("built-in seed");
+            sample(
+                &mut p,
+                &tiles,
+                &rain,
+                &cells,
+                Rect::new(left + 7, SEED_CARD_TOP + 8, 120, 72),
             );
-            let cells = MossCells::seed(seed_id as u8).expect("built-in seed");
-            paint_seed_preview(&mut painter, &tiles, &cells, left + 8, SEED_CARD_TOP + 12);
         }
+        p.fill(Rect::new(35, 208, 408, 1), hairline, Fixed::ZERO);
+        for (index, slot) in [0, 3, 5, 7].into_iter().enumerate() {
+            tiles.draw(&mut p, slot, Rect::new(36 + index as i32 * 14, 216, 13, 13));
+        }
+        p.fill(Rect::new(35, 237, 399, 1), hairline, Fixed::ZERO);
     } else {
-        tiles.draw(&mut painter, 4, Rect::new(60, 124, 75, 75));
+        p.fill(Rect::new(59, 120, 354, 1), hairline, Fixed::ZERO);
+        tiles.case(&mut p, 10, Rect::new(59, 133, 155, 103));
+        sample(
+            &mut p,
+            &tiles,
+            &rain,
+            model.cells(),
+            Rect::new(66, 142, 140, 84),
+        );
     }
 }

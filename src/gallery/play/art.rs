@@ -13,13 +13,18 @@ pub(crate) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
 /// Snap the *inner* cuts in physical pixels. Rounding just the outer
 /// rectangle leaves hairlines between adjacent pieces at fractional DPI.
-fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, edge: (i32, i32)) -> Rect {
+pub(crate) fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, cuts: NineSlice) -> Rect {
     if !transform.m01.is_zero() || !transform.m10.is_zero() || dpi <= Fixed::ZERO {
         return area;
     }
-    let adjust = |start: &mut Fixed, size: &mut Fixed, scale: Fixed, shift: Fixed, border: i32| {
+    let adjust = |start: &mut Fixed,
+                  size: &mut Fixed,
+                  scale: Fixed,
+                  shift: Fixed,
+                  before: Fixed,
+                  after: Fixed| {
         let factor = dpi * scale;
-        if factor <= Fixed::ZERO || *size <= Fixed::from_int(border * 2) {
+        if factor <= Fixed::ZERO || *size <= before + after {
             return;
         }
         let delta = |cut: Fixed| {
@@ -30,9 +35,8 @@ fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, edge: (i32, i32))
                 (pixel.round() - pixel) / factor
             }
         };
-        let inset = Fixed::from_int(border);
-        let head = delta(*start + inset);
-        let tail = delta(*start + *size - inset);
+        let head = delta(*start + before);
+        let tail = delta(*start + *size - after);
         *start += head;
         *size += tail - head;
     };
@@ -41,14 +45,16 @@ fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, edge: (i32, i32))
         &mut area.w,
         transform.m00,
         transform.tx,
-        edge.0,
+        cuts.left,
+        cuts.right,
     );
     adjust(
         &mut area.y,
         &mut area.h,
         transform.m11,
         transform.ty,
-        edge.1,
+        cuts.top,
+        cuts.bottom,
     );
     area
 }
@@ -95,11 +101,12 @@ impl PanelArt {
     }
 
     pub(crate) fn draw_at(&self, paint: &mut PaintCtx<'_>, area: Rect, transform: Transform) {
-        let area = snap_cuts(area, transform, paint.output_scale(), (56, 44));
+        let cuts = NineSlice::hv_px(56, 44);
+        let area = snap_cuts(area, transform, paint.output_scale(), cuts);
         paint.blit_nine_slice_with(
             &self.0,
             area,
-            NineSlice::hv_px(56, 44),
+            cuts,
             crate::ui::view::BlitOptions::new().with_transform(transform),
         );
     }
@@ -226,14 +233,14 @@ impl Tiles {
         opacity: u8,
         transform: Transform,
     ) {
-        let edge = self.side / 4;
+        let cuts = NineSlice::px(self.side / 4);
         let viewport = paint.output_scale();
-        let area = snap_cuts(area, transform, viewport, (edge, edge));
+        let area = snap_cuts(area, transform, viewport, cuts);
         let output = Transform::scale(viewport, viewport).compose(&transform);
         paint.blit_nine_slice_with(
             &self.image,
             area,
-            NineSlice::hv_px(edge, edge),
+            cuts,
             crate::ui::view::BlitOptions::new()
                 .with_src_rect(self.cap_source(slot, output.apply_rect_bbox(area)))
                 .with_transform(transform)

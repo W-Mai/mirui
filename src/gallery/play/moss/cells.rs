@@ -49,6 +49,18 @@ impl MossCells {
         self.ages.iter().filter(|age| **age != 0).count() as u16
     }
 
+    /// Clamp the centre, keeping the same five live cells at every edge.
+    pub(crate) fn glider(x: u8, y: u8, rotation: u8) -> [(u8, u8); 5] {
+        let left = x.clamp(1, GRID_WIDTH - 2) - 1;
+        let top = y.clamp(1, GRID_HEIGHT - 2) - 1;
+        GLIDER.map(|(mut col, mut row)| {
+            for _ in 0..rotation % 4 {
+                (col, row) = (2 - row, col);
+            }
+            (left + col as u8, top + row as u8)
+        })
+    }
+
     pub(crate) fn seed(kind: u8) -> Option<Self> {
         if kind > 2 {
             return None;

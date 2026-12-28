@@ -136,7 +136,7 @@ impl Bloom {
                 if diff & bit == 0 && !aging {
                     continue;
                 }
-                let dir = if !next_gen && model.tool() == MossTool::Glider && tip.is_some() {
+                let dir = if !next_gen && model.tool() == MossTool::Glider && rows[r] & bit != 0 {
                     (3 + 2 * model.rotation()) % 8
                 } else if let Some(direction) = drag {
                     direction

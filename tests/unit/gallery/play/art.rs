@@ -223,9 +223,17 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
 #[test]
 fn book_and_key_cuts_meet_on_the_same_device_pixel() {
     for (area, edges) in [
-        (Rect::new(13, 43, 454, 241), (56, 44)),
-        (Rect::new(29, 209, 87, 28), (6, 6)),
-        (Rect::new(4, 0, 44, 25), (12, 12)),
+        (Rect::new(13, 43, 454, 241), NineSlice::hv_px(56, 44)),
+        (Rect::new(29, 209, 87, 28), NineSlice::px(6)),
+        (Rect::new(4, 0, 44, 25), NineSlice::px(12)),
+        (
+            Rect::new(14, 14, 227, 292),
+            NineSlice::new_px(88, 4, 12, 96),
+        ),
+        (
+            Rect::new(240, 58, 202, 204),
+            NineSlice::new_px(12, 96, 72, 4),
+        ),
     ] {
         assert_eq!(
             snap_cuts(area, Transform::IDENTITY, Fixed::ONE, edges),
@@ -237,11 +245,11 @@ fn book_and_key_cuts_meet_on_the_same_device_pixel() {
             Fixed::from_ratio(19, 8),
         ] {
             let result = snap_cuts(area, Transform::IDENTITY, dpi, edges);
-            for (start, size, margin) in
-                [(result.x, result.w, edges.0), (result.y, result.h, edges.1)]
-            {
-                let edge = Fixed::from_int(margin);
-                for seam in [start + edge, start + size - edge] {
+            for (start, size, before, after) in [
+                (result.x, result.w, edges.left, edges.right),
+                (result.y, result.h, edges.top, edges.bottom),
+            ] {
+                for seam in [start + before, start + size - after] {
                     let pixel = seam * dpi;
                     assert!((pixel - pixel.round()).abs() <= Fixed::from_ratio(1, 64));
                 }

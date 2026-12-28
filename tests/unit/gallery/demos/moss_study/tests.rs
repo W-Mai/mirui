@@ -178,7 +178,7 @@ fn observed_text_and_modal_branches_follow_the_model() {
     assert_text(
         &world,
         "moss_modal_subtitle",
-        "Loads paused. Undo takes it back.",
+        "Plant this generation. Undo restores your garden.",
     );
 
     model.open_clear();
@@ -189,7 +189,7 @@ fn observed_text_and_modal_branches_follow_the_model() {
     assert_text(
         &world,
         "moss_modal_subtitle",
-        "15 live cells go; generation back to 0.",
+        "Clear 15 cells and reset the count?",
     );
 }
 
@@ -497,4 +497,74 @@ fn the_fastest_garden_finishes_its_petals_before_the_following_step() {
     assert!(sliced.advance(1).is_some());
     assert!(sliced.progress(5, 3).is_none());
     assert!(sliced.advance(1).is_none());
+}
+
+#[test]
+fn dropping_the_stamp_uses_the_release_position_even_without_a_last_drag_move() {
+    let mut world = fixture();
+    let target = world.find_by_id("moss_surface").unwrap();
+    let handle = world.get::<MossSurface>(target).unwrap().model.clone();
+    world.insert(target, ComputedRect(Rect::new(0, 0, 480, 320)));
+    handle.open_clear();
+    handle.confirm_clear();
+    handle.pick_glider();
+    for x in [474, 469] {
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::DragStart {
+                x: Fixed::from_int(33),
+                y: Fixed::from_int(53),
+                target
+            }
+        ));
+        assert_eq!(handle.live_count(), 0);
+        assert!(trigger(
+            &mut world,
+            &GestureEvent::DragEnd {
+                x: Fixed::from_int(x),
+                y: Fixed::from_int(308),
+                target,
+                vx: Fixed::ZERO,
+                vy: Fixed::ZERO
+            }
+        ));
+        if x == 474 {
+            assert_eq!(handle.live_count(), 0);
+        }
+    }
+    assert_eq!(handle.live_count(), 5);
+    with_model(&world, |m| {
+        for (x, y) in crate::gallery::play::moss::MossCells::glider(19, 11, 0) {
+            assert_eq!(m.cells().get(x, y), 1);
+        }
+    });
+}
+
+#[test]
+fn preview_arrows_and_thumbnails_use_the_same_generation_on_screen() {
+    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let target = app.world.find_by_id("moss_surface").unwrap();
+    let model = app.world.get::<MossSurface>(target).unwrap().model.clone();
+    let tap = |app: &mut App<_, _>, x: i32, y: i32| {
+        let (x, y) = (Fixed::from_int(x), Fixed::from_int(y));
+        let target =
+            crate::input::event::hit_test::hit_test(&app.world, root, x, y, 480, 320).unwrap();
+        trigger(&mut app.world, &GestureEvent::Tap { x, y, target });
+        app.render_dirty().unwrap();
+    };
+    tap(&mut app, 451, 16);
+    tap(&mut app, 370, 34);
+    tap(&mut app, 370, 34);
+    tap(&mut app, 258, 34);
+    assert_eq!(model.preview(), 1);
+    assert_eq!(model.generation(), 0);
+    let shown = with_model(&app.world, |m| m.preview_cells(1).unwrap());
+    assert_text(&app.world, "moss_preview_generation", "Gen 001");
+    tap(&mut app, 233, 121);
+    assert_eq!(model.modal(), MossModal::None);
+    assert_eq!(model.generation(), 1);
+    assert_eq!(shown, with_model(&app.world, |m| *m.cells()));
 }

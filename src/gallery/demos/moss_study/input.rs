@@ -37,6 +37,8 @@ pub(super) fn surface_drag_start(surface: &MossSurface, rect: Rect, x: Fixed, y:
 pub(super) fn surface_drag_move(surface: &MossSurface, rect: Rect, x: Fixed, y: Fixed) -> bool {
     if let Some((cell_x, cell_y)) = local_cell(rect, x, y) {
         surface.model.continue_stroke(cell_x, cell_y);
+    } else {
+        surface.model.leave_board();
     }
     true
 }

@@ -245,3 +245,118 @@ fn a_saved_garden_grows_back_paused_with_its_generation() {
     assert!(MossModel::decode_garden(&corrupt).is_err());
     assert!(MossModel::decode_garden(&bytes[..SAVE_LEN - 1]).is_err());
 }
+
+#[test]
+fn glider_preview_moves_without_planting_and_always_fits_at_the_edges() {
+    for turn in 0..4 {
+        for &(x, y) in &[(0, 0), (19, 11), (0, 11), (19, 0), (9, 6)] {
+            let mut m = MossModel::default();
+            m.open_clear();
+            m.confirm_clear();
+            m.pick_glider();
+            for _ in 0..turn {
+                m.rotate_glider();
+            }
+            let history = m.history_len();
+            m.begin_stroke(3, 3);
+            m.continue_stroke(11, 8);
+            assert_eq!(m.brush_tip(), Some((11, 8)));
+            m.leave_board();
+            assert_eq!(m.brush_tip(), None);
+            m.continue_stroke(x, y);
+            assert_eq!(m.live_count(), 0);
+            assert_eq!(m.history_len(), history);
+            m.end_stroke(false);
+            assert_eq!(m.live_count(), 5);
+            assert_eq!(m.history_len(), history + 1);
+            for (col, row) in MossCells::glider(x, y, turn) {
+                assert_eq!(m.cells().get(col, row), 1);
+            }
+            m.undo();
+            assert_eq!(m.live_count(), 0);
+            assert_eq!(m.history_len(), history);
+        }
+    }
+}
+
+#[test]
+fn glider_cancellation_and_release_off_the_glass_discard_only_the_preview() {
+    let mut m = MossModel::default();
+    m.pick_glider();
+    let start = *m.cells();
+    for cancel in [true, false] {
+        m.begin_stroke(7, 6);
+        m.continue_stroke(4, 8);
+        if !cancel {
+            m.leave_board();
+        }
+        m.end_stroke(cancel);
+        assert_eq!(*m.cells(), start);
+        assert_eq!(m.brush_tip(), None);
+        assert_eq!(m.history_len(), 0);
+    }
+}
+
+#[test]
+fn gliders_take_a_diagonal_step_in_the_displayed_direction() {
+    for (rotation, (dx, dy)) in [(1i8, 1i8), (-1, 1), (-1, -1), (1, -1)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut m = MossModel::default();
+        m.open_clear();
+        m.confirm_clear();
+        m.pick_glider();
+        for _ in 0..rotation {
+            m.rotate_glider();
+        }
+        m.paint_cell(10, 6);
+        for _ in 0..4 {
+            m.step();
+        }
+        assert_eq!(m.live_count(), 5);
+        for (x, y) in MossCells::glider(10, 6, rotation as u8) {
+            assert_ne!(
+                m.cells().get(
+                    x.checked_add_signed(dx).unwrap(),
+                    y.checked_add_signed(dy).unwrap()
+                ),
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn seed_thumbnails_use_real_generations_and_loading_one_costs_a_single_undo() {
+    let mut m = MossModel::default();
+    m.paint_cell(0, 0);
+    let initial = *m.cells();
+    for id in 0..3 {
+        let mut next = MossCells::seed(id).unwrap();
+        for step in 0u8..=4 {
+            let before = m.history_len();
+            m.open_seeds();
+            assert_eq!(m.preview(), 0);
+            m.turn_preview(false);
+            assert_eq!(m.preview(), 4);
+            m.turn_preview(true);
+            for _ in 0..step {
+                m.turn_preview(true);
+            }
+            assert_eq!(m.preview_cells(id), Some(next));
+            assert_eq!(*m.cells(), initial);
+            assert_eq!(m.history_len(), before);
+            m.load_seed(id);
+            assert_eq!(m.generation(), u32::from(step));
+            assert_eq!(*m.cells(), next);
+            assert_eq!(m.live_count(), next.live_count());
+            assert!(!m.running());
+            assert_eq!(m.history_len(), before + 1);
+            m.undo();
+            assert_eq!(*m.cells(), initial);
+            assert_eq!(m.generation(), 0);
+            next = next.evolve();
+        }
+    }
+}

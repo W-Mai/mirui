@@ -1,6 +1,6 @@
 #[cfg(any(feature = "persistence", test))]
 use super::cells::CELL_COUNT;
-use super::cells::{GLIDER, GRID_HEIGHT, GRID_WIDTH, MossCells};
+use super::cells::{GRID_HEIGHT, GRID_WIDTH, MossCells};
 use crate::gallery::play::change::ChangeSet;
 #[cfg(any(feature = "persistence", test))]
 use crate::gallery::play::expeditions::{ExpeditionSaveError, finish_packet, validate_packet};
@@ -63,8 +63,7 @@ pub(crate) enum MossModal {
 #[derive(Clone, Copy, Debug)]
 struct PaintTransaction {
     snapshot: Snapshot,
-    last_x: u8,
-    last_y: u8,
+    tip: Option<(u8, u8)>,
 }
 
 #[crate::model(
@@ -83,6 +82,7 @@ pub(crate) struct MossModel {
     elapsed_ms: u16,
     tool: MossTool,
     modal: MossModal,
+    preview: u8,
     seed_id: u8,
     rate_index: u8,
     rotation: u8,
@@ -102,6 +102,7 @@ impl Default for MossModel {
             elapsed_ms: 0,
             tool: MossTool::Plant,
             modal: MossModal::None,
+            preview: 0,
             seed_id: 0,
             rate_index: 2,
             rotation: 0,
@@ -126,9 +127,17 @@ impl MossModel {
 
     /// Current cell of the live planting or erasing gesture.
     pub(crate) fn brush_tip(&self) -> Option<(u8, u8)> {
-        self.transaction
-            .as_ref()
-            .map(|stroke| (stroke.last_x, stroke.last_y))
+        self.transaction.as_ref().and_then(|stroke| stroke.tip)
+    }
+
+    /// The catalogue is paused. Generate only the requested thumbnail and
+    /// keep the working garden, undo history and save untouched until a tap.
+    pub(crate) fn preview_cells(&self, id: u8) -> Option<MossCells> {
+        let mut patch = MossCells::seed(id)?;
+        for _ in 0..self.preview {
+            patch = patch.evolve();
+        }
+        Some(patch)
     }
 
     /// A drag is painting and not committed yet.
@@ -232,19 +241,8 @@ impl MossModel {
             MossTool::Erase => self.set_cell(x, y, 0),
             MossTool::Glider => {
                 let mut changed = false;
-                for (mut offset_x, mut offset_y) in GLIDER {
-                    for _ in 0..self.rotation {
-                        (offset_x, offset_y) = (2 - offset_y, offset_x);
-                    }
-                    let cell_x = x as i8 + offset_x - 1;
-                    let cell_y = y as i8 + offset_y - 1;
-                    if cell_x >= 0
-                        && cell_x < GRID_WIDTH as i8
-                        && cell_y >= 0
-                        && cell_y < GRID_HEIGHT as i8
-                    {
-                        changed |= self.set_cell(cell_x as u8, cell_y as u8, 1);
-                    }
+                for (cell_x, cell_y) in MossCells::glider(x, y, self.rotation) {
+                    changed |= self.set_cell(cell_x, cell_y, 1);
                 }
                 changed
             }
@@ -311,6 +309,20 @@ impl MossModel {
         self.live_count
     }
 
+    #[observe]
+    pub(crate) fn preview(&self) -> u8 {
+        self.preview
+    }
+
+    /// Four steps let a glider reach its original pose one cell further on.
+    pub(crate) fn turn_preview(&mut self, forward: bool) -> ChangeSet {
+        if self.modal != MossModal::Seeds {
+            return ChangeSet::NONE;
+        }
+        self.preview = (self.preview + if forward { 1 } else { 4 }) % 5;
+        ChangeSet::MODEL
+    }
+
     pub(crate) fn begin_stroke(&mut self, x: u8, y: u8) -> ChangeSet {
         if self.modal != MossModal::None || x >= GRID_WIDTH || y >= GRID_HEIGHT {
             return ChangeSet::NONE;
@@ -320,28 +332,45 @@ impl MossModel {
         if self.transaction.is_none() {
             self.transaction = Some(PaintTransaction {
                 snapshot: self.snapshot(),
-                last_x: x,
-                last_y: y,
+                tip: Some((x, y)),
             });
         }
-        if self.paint_inner(x, y) {
+        if self.tool == MossTool::Glider || self.paint_inner(x, y) {
             ChangeSet::MODEL | ChangeSet::VISUAL
         } else {
             ChangeSet::MODEL
         }
     }
 
-    pub(crate) fn continue_stroke(&mut self, x: u8, y: u8) -> ChangeSet {
-        if x >= GRID_WIDTH || y >= GRID_HEIGHT || self.tool == MossTool::Glider {
-            return ChangeSet::NONE;
+    pub(crate) fn leave_board(&mut self) -> ChangeSet {
+        if self.tool == MossTool::Glider
+            && let Some(stroke) = self.transaction.as_mut()
+            && stroke.tip.take().is_some()
+        {
+            return ChangeSet::VISUAL;
         }
-        let Some(transaction) = self.transaction.as_mut() else {
+        ChangeSet::NONE
+    }
+
+    pub(crate) fn continue_stroke(&mut self, x: u8, y: u8) -> ChangeSet {
+        if x >= GRID_WIDTH || y >= GRID_HEIGHT {
+            return self.leave_board();
+        }
+        let Some(stroke) = self.transaction.as_mut() else {
             return ChangeSet::NONE;
         };
-        let (mut x0, mut y0) = (i16::from(transaction.last_x), i16::from(transaction.last_y));
+        let previous = stroke.tip.replace((x, y));
+        if self.tool == MossTool::Glider {
+            return if previous == Some((x, y)) {
+                ChangeSet::NONE
+            } else {
+                ChangeSet::VISUAL
+            };
+        }
+        let (mut x0, mut y0) = previous.map_or((i16::from(x), i16::from(y)), |(i, j)| {
+            (i16::from(i), i16::from(j))
+        });
         let (x1, y1) = (i16::from(x), i16::from(y));
-        transaction.last_x = x;
-        transaction.last_y = y;
         let dx = (x1 - x0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
         let dy = -(y1 - y0).abs();
@@ -374,7 +403,14 @@ impl MossModel {
         let Some(transaction) = self.transaction.take() else {
             return ChangeSet::NONE;
         };
-        if cancelled {
+        if self.tool == MossTool::Glider {
+            let Some((x, y)) = transaction.tip else {
+                return ChangeSet::VISUAL;
+            };
+            if cancelled || !self.paint_inner(x, y) {
+                return ChangeSet::VISUAL;
+            }
+        } else if cancelled {
             let changed = self.cells != transaction.snapshot.cells;
             if !changed {
                 return ChangeSet::NONE;
@@ -409,7 +445,7 @@ impl MossModel {
             return ChangeSet::NONE;
         }
         self.rotation = (self.rotation + 1) % 4;
-        ChangeSet::MODEL
+        ChangeSet::MODEL | ChangeSet::VISUAL
     }
 
     /// The glider tool: picks it, or turns it a quarter once it is picked.
@@ -477,6 +513,7 @@ impl MossModel {
         self.running = false;
         self.elapsed_ms = 0;
         self.modal = MossModal::Seeds;
+        self.preview = 0;
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::LAYOUT
     }
 
@@ -500,14 +537,14 @@ impl MossModel {
         if self.modal != MossModal::Seeds {
             return ChangeSet::NONE;
         }
-        let Some(cells) = MossCells::seed(seed_id) else {
+        let Some(cells) = self.preview_cells(seed_id) else {
             return ChangeSet::NONE;
         };
         self.push_current();
         self.cells = cells;
         self.previous = MossCells::EMPTY;
         self.live_count = cells.live_count();
-        self.generation = 0;
+        self.generation = u32::from(self.preview);
         self.seed_id = seed_id;
         self.modal = MossModal::None;
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::LAYOUT | ChangeSet::PERSISTENCE
