@@ -291,14 +291,81 @@ fn paint_tracks(paint: &mut PaintCtx<'_>, transform: Transform, model: &OrbitMod
     }
 }
 
-/// The first slice-stack view faces up. The 32 camera headings advance
+/// The first slice-stack view faces up. The 48 camera headings advance
 /// clockwise in screen coordinates, including across the zero angle.
 pub(super) fn heading(dx: Fixed, dy: Fixed) -> u8 {
     if dx == Fixed::ZERO && dy == Fixed::ZERO {
         return 0;
     }
-    let turns = Fixed::atan2(dx, -dy) * 16 / Fixed::PI;
-    ((turns + Fixed::from_ratio(65, 2)).to_int() % 32) as u8
+    let turns = Fixed::atan2(dx, -dy) * 24 / Fixed::PI;
+    ((turns + Fixed::from_ratio(97, 2)).to_int() % 48) as u8
+}
+
+/// Follow the recorded thrust, which may point across or opposite the
+/// trajectory. The next aim on the dial can already be somewhere else.
+fn exhaust(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    craft: Point,
+    velocity: Point,
+    [dx, dy]: [Fixed; 2],
+    t: Fixed,
+) -> u8 {
+    let pulse = Fixed::sin_deg(t * 180).max(Fixed::ZERO);
+    let alpha = ((Fixed::ONE - t) * 255).to_int();
+    let point = |along: Fixed, side: Fixed| {
+        Point::new(
+            craft.x + along * dx - side * dy,
+            craft.y + along * dy + side * dx,
+        )
+    };
+    let length = Fixed::from_int(19) + pulse * 10;
+    let fold = (pulse * 4).round().to_int() as u8;
+    if velocity.x * dx + velocity.y * dy > Fixed::HALF {
+        // The two braking nozzles are mounted alongside the folded wings.
+        for sign in [-1, 1] {
+            let offset = (Fixed::from_int(8) - pulse * 2) * sign;
+            let aft = Fixed::from_int(5);
+            let port = Point::new(
+                craft.x - velocity.x * aft - velocity.y * offset,
+                craft.y - velocity.y * aft + velocity.x * offset,
+            );
+            let at = |r: Fixed| Point::new(port.x + dx * r, port.y + dy * r);
+            let reach = length - Fixed::from_int(3);
+            p.line(port, at(reach), faded(ORANGE, alpha), Fixed::from_int(3));
+            p.line(
+                port,
+                at(reach - Fixed::from_int(2)),
+                faded(PANEL, alpha),
+                Fixed::from_ratio(3, 2),
+            );
+            tiles.overlay(p, 2, centered(at(reach), 12, 12), alpha as u8);
+        }
+        return fold;
+    }
+    let root = point(Fixed::from_int(5), Fixed::ZERO);
+    let tip = point(length, Fixed::ZERO);
+    p.line(root, tip, faded(ORANGE, alpha), Fixed::from_int(4));
+    p.line(
+        root,
+        point(length - Fixed::from_int(3), Fixed::ZERO),
+        faded(PANEL, alpha),
+        Fixed::from_int(2),
+    );
+    tiles.overlay(p, 2, centered(tip, 16, 16), alpha as u8);
+    for (s, delay) in [(-1, 0), (1, 1)] {
+        let stray = (t * 2 + Fixed::from_ratio(delay, 2)).fract();
+        let at = point(
+            Fixed::from_int(13) + stray * 20,
+            (Fixed::from_int(2) + stray * 6) * s,
+        );
+        p.circle(
+            at,
+            Fixed::from_ratio(5, 4),
+            faded(ORANGE, ((Fixed::ONE - stray) * alpha).to_int()),
+        );
+    }
+    fold
 }
 
 fn paint_craft(
@@ -324,6 +391,7 @@ fn paint_craft(
     let speed = body.speed().max(crate::types::Fixed64::ONE);
     let ux = (body.velocity.x / speed).to_fixed();
     let uy = (body.velocity.y / speed).to_fixed();
+    let mut fold = 0;
     if !model.status().terminal() {
         let angle = Fixed::from_int(i32::from(model.angle_degrees()));
         let (cosine, sine) = (Fixed::cos_deg(angle), Fixed::sin_deg(angle));
@@ -346,19 +414,8 @@ fn paint_craft(
                 Fixed::from_ratio(3, 2),
             );
         }
-        if let Some((OrbitCue::Burn, _, played)) = model.cue_flash() {
-            let reach = Fixed::from_int(16) + (Fixed::ONE - played) * 11;
-            let tail = Point {
-                x: craft.x - ux * reach,
-                y: craft.y - uy * reach,
-            };
-            painter.line(craft, tail, ORANGE, Fixed::from_int(3));
-            tiles.overlay(
-                painter,
-                2,
-                centered(tail, 18, 18),
-                ((Fixed::ONE - played) * 255).to_int() as u8,
-            );
+        if let Some((axis, t)) = model.exhaust() {
+            fold = exhaust(painter, tiles, craft, Point::new(ux, uy), axis, t);
         }
     }
     let shadow = Point {
@@ -366,9 +423,11 @@ fn paint_craft(
         y: craft.y + Fixed::from_int(2),
     };
     painter.circle(shadow, Fixed::from_int(10), faded(SPACE, 116));
-    sprite
-        .0
-        .draw(painter, heading(ux, uy), centered(craft, 28, 28));
+    sprite.0.draw(
+        painter,
+        heading(ux, uy) + 48 * fold,
+        centered(craft, 34, 34),
+    );
 }
 
 /// A ring that grows from `from` by `grow` pixels as a flash plays and fades.

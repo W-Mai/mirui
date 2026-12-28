@@ -598,3 +598,44 @@ fn prograde_and_retrograde_impulses_diverge() {
 fn energy(body: OrbitBody) -> Fixed64 {
     body.speed() * body.speed() / 2 - MU / body.radius()
 }
+
+#[test]
+fn plume_opposes_the_applied_impulse_even_after_the_dial_changes() {
+    use crate::types::Fixed;
+    for (angle, expected) in [(0, [0, -1]), (90, [1, 0]), (-90, [-1, 0]), (180, [0, 1])] {
+        let mut model = OrbitModel::default();
+        model.angle_degrees = angle;
+        model.burn().unwrap();
+        model.flip_angle();
+        let (dir, t) = model.exhaust().unwrap();
+        assert_eq!(t, Fixed::ZERO);
+        for (actual, expected) in dir.into_iter().zip(expected) {
+            assert!((actual - Fixed::from_int(expected)).abs() < Fixed::from_ratio(1, 100));
+        }
+        model.advance_ms(190);
+        let (later, t) = model.exhaust().unwrap();
+        assert_eq!(later, dir);
+        assert_eq!(t, Fixed::HALF);
+        model.advance_ms(190);
+        assert!(model.exhaust().is_none());
+    }
+}
+
+#[test]
+fn delayed_retrograde_burn_uses_the_node_heading_at_ignition() {
+    let mut model = OrbitModel::default();
+    model.delay_seconds = 1;
+    model.angle_degrees = 180;
+    model.schedule().unwrap();
+    model.angle_degrees = 0;
+    for _ in 0..65 {
+        model.step();
+    }
+    let ([dx, dy], _) = model.exhaust().unwrap();
+    let speed = model.body().speed();
+    let vel = model.body().velocity;
+    assert!(
+        vel.x * Fixed64::from_fixed(dx) + vel.y * Fixed64::from_fixed(dy)
+            > speed * Fixed64::from_ratio(99, 100)
+    );
+}

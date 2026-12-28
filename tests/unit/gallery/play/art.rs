@@ -149,7 +149,7 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
         (
             include_bytes!("../../../../src/gallery/demos/assets/play/shuttle.mirx"),
             28,
-            32,
+            240,
         ),
         (
             include_bytes!("../../../../src/gallery/demos/assets/play/havens.mirx"),

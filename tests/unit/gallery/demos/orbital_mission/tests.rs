@@ -380,12 +380,12 @@ fn changing_aim_and_burning_keeps_the_flight_trail_clean() {
 fn shuttle_banks_clockwise_from_up_in_screen_coordinates() {
     for (x, y, index) in [
         (0, -1, 0),
-        (1, -1, 4),
-        (1, 0, 8),
-        (1, 1, 12),
-        (0, 1, 16),
-        (-1, 0, 24),
-        (-1, -1, 28),
+        (1, -1, 6),
+        (1, 0, 12),
+        (1, 1, 18),
+        (0, 1, 24),
+        (-1, 0, 36),
+        (-1, -1, 42),
         (0, 0, 0),
     ] {
         assert_eq!(

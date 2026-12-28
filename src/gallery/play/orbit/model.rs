@@ -199,6 +199,7 @@ pub(crate) struct OrbitModel {
     cue: OrbitCue,
     cue_at: TrackPoint,
     cue_motion: Tween,
+    exhaust_axis: [Fixed; 2],
     /// Why the last command from a button or key was refused.
     #[observe]
     pub(crate) refusal: Option<OrbitError>,
@@ -255,6 +256,7 @@ impl Default for OrbitModel {
             cue: OrbitCue::Burn,
             cue_at: TrackPoint::default(),
             cue_motion: still(),
+            exhaust_axis: [Fixed::ZERO; 2],
             refusal: None,
             refusal_ms: 0,
         };
@@ -421,7 +423,19 @@ impl OrbitModel {
         }
     }
 
-    fn apply_flight(&mut self, flight: Flight) {
+    /// Capture only the impulse here, before gravity bends the trajectory.
+    fn apply_burn(&mut self, flight: Flight) {
+        let delta = OrbitPoint {
+            x: self.body.velocity.x - flight.body.velocity.x,
+            y: self.body.velocity.y - flight.body.velocity.y,
+        };
+        let length = delta.radius();
+        self.exhaust_axis = if length > Fixed64::ZERO {
+            [(delta.x / length).to_fixed(), (delta.y / length).to_fixed()]
+        } else {
+            [Fixed::ZERO; 2]
+        };
+        self.flash(OrbitCue::Burn);
         self.body = flight.body;
         self.fuel = flight.fuel;
         self.heat = flight.heat;
@@ -449,8 +463,7 @@ impl OrbitModel {
         }
         let mut flight = self.flight();
         flight.burn(self.dv_tenths, self.angle_degrees)?;
-        self.apply_flight(flight);
-        self.flash(OrbitCue::Burn);
+        self.apply_burn(flight);
         self.push_event(OrbitEventKind::Burn(self.dv_tenths));
         self.refresh_forecasts(true);
         Ok(ChangeSet::MODEL | ChangeSet::VISUAL)
@@ -557,8 +570,7 @@ impl OrbitModel {
             let mut flight = self.flight();
             match flight.burn(node.dv_tenths, node.angle_degrees) {
                 Ok(()) => {
-                    self.apply_flight(flight);
-                    self.flash(OrbitCue::Burn);
+                    self.apply_burn(flight);
                     self.push_event(OrbitEventKind::NodeBurn(node.dv_tenths));
                 }
                 Err(error) => self.push_event(OrbitEventKind::NodeSkipped(error)),
@@ -881,6 +893,19 @@ impl OrbitModel {
     /// from 0 to 1.
     pub(crate) fn cue_flash(&self) -> Option<(OrbitCue, TrackPoint, Fixed)> {
         (!self.cue_motion.is_finished()).then(|| (self.cue, self.cue_at, self.cue_motion.value()))
+    }
+
+    /// Fixed world direction and linear fraction of this burn's flare.
+    pub(crate) fn exhaust(&self) -> Option<([Fixed; 2], Fixed)> {
+        (self.cue == OrbitCue::Burn && !self.cue_motion.is_finished()).then(|| {
+            (
+                self.exhaust_axis,
+                Fixed::from_ratio(
+                    i32::from(self.cue_motion.elapsed_ms),
+                    i32::from(self.cue_motion.duration_ms),
+                ),
+            )
+        })
     }
 
     fn confirm_raw(&mut self) -> ChangeSet {
