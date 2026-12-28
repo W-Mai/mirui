@@ -1,5 +1,6 @@
 use crate::prelude::{Color, Dimension, Padding};
 
+pub(super) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 pub(super) const INK: Color = color(0xc6cefd);
 pub(super) const PANEL: Color = color(0xf3f4ff);
 pub(super) const CONTROL: Color = color(0xfafaff);

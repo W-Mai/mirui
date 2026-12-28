@@ -1,7 +1,7 @@
 use super::art::{Finish, Part};
 use super::layout::layout;
-use super::settings::{CLEAR, Ruler};
-use super::style::{ACTIVE, ALERT, CONTROL, MUTED, PANEL, TEXT};
+use super::settings::Ruler;
+use super::style::{ACTIVE, ALERT, CLEAR, CONTROL, MUTED, PANEL, TEXT};
 use crate::gallery::play::marble::{MarbleModel, PAD_PITCHES, PALETTE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
@@ -222,7 +222,10 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     fill_color: CLEAR,
                     thumb_color: CLEAR
                 ) [
-                    Ruler { ink: ACTIVE, divisions: 7 },
+                    Ruler {
+                        ink: ACTIVE.into(),
+                        divisions: 7,
+                    },
                 ] on ValueChanged { model.set_bounce(Fixed64::from_fixed(event.new)); }
                 Text (
                     text: ${
@@ -247,7 +250,10 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     fill_color: CLEAR,
                     thumb_color: CLEAR
                 ) [
-                    Ruler { ink: ALERT, divisions: 10 },
+                    Ruler {
+                        ink: ALERT.into(),
+                        divisions: 10,
+                    },
                 ] on ValueChanged { model.set_radius(Fixed64::from_fixed(event.new)); }
             }
         } on Tap { }

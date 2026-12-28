@@ -1,4 +1,4 @@
-use super::settings::CLEAR;
+use super::style::CLEAR;
 #[cfg(feature = "audio")]
 use super::style::{CONTROL, PANEL};
 #[cfg(feature = "audio")]

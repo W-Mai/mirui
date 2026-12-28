@@ -1,10 +1,10 @@
 //! Invalidate the old and new extents of moving parts. Each board keeps its
 //! own coverage so two views can show the same game at different sizes.
 use super::board::{MarbleBoard, compass_x};
-use crate::core::model::{ModelHandle, with_model_read_only};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::marble::ORIGIN_Y;
-use crate::gallery::play::marble::{MAX_BALLS, MAX_PADS, MarbleModel, PALETTE, Page, Vec2};
+use crate::gallery::play::marble::{
+    MAX_BALLS, MAX_PADS, MarbleModel, ORIGIN_Y, PALETTE, Page, Vec2,
+};
 use crate::prelude::*;
 use crate::types::Transform;
 use crate::ui::ComputedRect;
@@ -31,7 +31,7 @@ struct Motion {
     target: Vec2,
 }
 
-#[crate::component]
+#[component]
 #[derive(Default)]
 pub(super) struct BoardDamage {
     previous: Motion,
@@ -138,23 +138,19 @@ impl Motion {
     }
 }
 
-#[mirui_macros::system(order = PreRender)]
+#[system(order = PreRender)]
 pub(super) fn marble_damage_system(
     boards: query!(Entity, MarbleBoard, ComputedRect, mut BoardDamage),
     commands: commands!(),
 ) {
     for (entity, board, rect, mut damage) in boards {
         let revision = board.model.visual_revision();
-        if damage.revision == Some(revision)
-            || !matches!(board.model.page(), Page::Play | Page::Edit)
-        {
+        if damage.revision == Some(revision) {
             continue;
         }
-        let (now, field) = with_model_read_only(|| {
-            board
-                .model
-                .read(|model| (Motion::capture(model), model.field))
-        });
+        let Some((field, now)) = board.model.sample_board(Motion::capture) else {
+            continue;
+        };
         let fit = fit_logical_canvas(
             Rect::new(0, 0, rect.0.w, rect.0.h),
             Transform::IDENTITY,

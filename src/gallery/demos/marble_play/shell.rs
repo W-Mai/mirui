@@ -1,5 +1,4 @@
 use super::art::{Finish, Part, Sky};
-use super::settings::CLEAR;
 #[cfg(feature = "audio")]
 use crate::audio::AudioHandle;
 use crate::core::i18n::{Locale, Phrase, locale};
@@ -18,7 +17,7 @@ use super::inspector::marble_inspector;
 use super::layout::{self, layout};
 use super::scenes::marble_scenes_page;
 use super::settings::marble_settings_page;
-use super::style::{ACTIVE, ALERT, CONTROL, INK, MUTED, TEXT, symmetric_padding};
+use super::style::{ACTIVE, ALERT, CLEAR, CONTROL, INK, MUTED, TEXT, symmetric_padding};
 
 /// The status line: a toast while one shows, otherwise what the page does.
 fn marble_status(page: Page, paused: bool, add_mode: bool, toast: Phrase, compact: bool) -> Phrase {
@@ -486,12 +485,12 @@ impl fmt::Display for Tempo {
     }
 }
 
-#[crate::component]
+#[component]
 struct Meter {
     model: model!(MarbleModel),
 }
 
-#[crate::view(component=Meter, name="MarbleMeter",priority=60)]
+#[view(component=Meter, name="MarbleMeter",priority=60)]
 pub(super) fn meter_render(
     model: model!(component.model, watch(ball_count, beat, recording, looping)),
     paint: paint!(),

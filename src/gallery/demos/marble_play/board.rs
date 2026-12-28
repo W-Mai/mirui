@@ -15,7 +15,7 @@ pub(super) fn compass_x(field: Field) -> i32 {
     field.width / 2
 }
 
-#[crate::component]
+#[component]
 pub(super) struct MarbleBoard {
     pub(super) model: model!(MarbleModel),
 }
@@ -311,7 +311,7 @@ fn paint_gravity_arrow(
     }
 }
 
-#[crate::view(component = MarbleBoard, name = "MarbleBoard", priority = 60)]
+#[view(component = MarbleBoard, name = "MarbleBoard", priority = 60)]
 pub(super) fn board_render(
     model: model!(component.model, watch(viewport, page, scene, gravity)),
     art: res!(Artwork),

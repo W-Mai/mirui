@@ -60,7 +60,7 @@ const TEXT_LAYOUT_CAPACITY: TextLayoutCapacity = TextLayoutCapacity {
     },
 };
 
-#[mirui_macros::system(order = Animation)]
+#[system(order = Animation)]
 fn marble_tick_system(model: model!(MarbleModel), delta: res!(DeltaTimeMs)) {
     model.advance_ms(delta.0);
 }
@@ -114,44 +114,36 @@ where
         .expect("register Marble text raster extent");
     app.compose(parent, register_labels());
     app.add_resource(art::Artwork::load());
-    app.with_widget(art::finish_render::view());
-    app.with_widget(art::sky_render::view());
-    app.with_widget(shell::meter_render::view());
-    app.with_widget(board::board_render::view());
-    app.with_widget(scenes::scene_board_render::view());
-    app.with_widget(settings::settings_panel_render::view());
-    app.with_widget(settings::ruler_render::view());
+    app.with_widgets([
+        art::finish_render::view(),
+        art::sky_render::view(),
+        shell::meter_render::view(),
+        board::board_render::view(),
+        scenes::scene_card_render::view(),
+        settings::ruler_render::view(),
+    ]);
     #[cfg(feature = "persistence")]
     persistence::install_persistence(app);
     let size = app.backend.viewport().logical_size();
     let mut game = MarbleModel::new();
     game.resize(size, layout::layout(size).field());
     let model = app.add_model(game).finish();
-    #[cfg(feature = "audio")]
-    {
-        let audio = app.audio();
-        model
-            .on_effect(move |sound: &MarbleSound| {
-                if let Some(audio) = &audio {
-                    audio::submit_sound(audio, sound);
-                }
-            })
-            .expect("Marble sound consumer is registered once");
-    }
     app.add_system(marble_tick_system::system(model.clone()));
     app.add_system(motion::marble_damage_system::system());
     #[cfg(feature = "audio")]
     {
         let audio = app.audio();
-        app.compose(parent, shell::build_widgets(model.clone(), audio.clone()));
+        if let Some(output) = audio.clone() {
+            output.set_master_gain(107);
+            output.set_muted(true);
+            model
+                .on_effect(move |sound: &MarbleSound| audio::submit_sound(&output, sound))
+                .expect("Marble sound consumer is registered once");
+        }
+        app.compose(parent, shell::build_widgets(model, audio));
     }
     #[cfg(not(feature = "audio"))]
-    app.compose(parent, shell::build_widgets(model.clone()));
-    #[cfg(feature = "audio")]
-    if let Some(audio) = app.audio() {
-        let _ = audio.set_master_gain(107);
-        let _ = audio.set_muted(true);
-    }
+    app.compose(parent, shell::build_widgets(model));
 }
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::range(240, 240, 480, 480);

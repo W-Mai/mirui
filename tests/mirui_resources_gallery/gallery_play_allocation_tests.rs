@@ -193,10 +193,9 @@ fn compact_marble_hits_reuse_warmed_strip_and_input_storage() {
     app.persistence().autosave(0).unwrap();
 
     let mut play = |frame: usize| {
-        if frame % 6 == 1 {
-            // Alternate taps between the first two pads.
-            let x = Fixed::from_int(if frame % 12 == 1 { 48 } else { 192 });
-            let y = Fixed::from_int(69);
+        let mut hit = |x, y| {
+            let x = Fixed::from_int(x);
+            let y = Fixed::from_int(y);
             let kind = PointerKind::Touch;
             let button = PointerButton::Primary;
             app.send_input(InputEvent::PointerDown {
@@ -213,6 +212,14 @@ fn compact_marble_hits_reuse_warmed_strip_and_input_storage() {
                 x,
                 y,
             });
+        };
+        if frame == 49 {
+            // One input batch lights every pad, ring and note trail together.
+            for (x, y) in [(49, 68), (191, 68), (120, 108), (46, 146), (194, 146)] {
+                hit(x, y);
+            }
+        } else if frame % 6 == 1 {
+            hit(if frame % 12 == 1 { 48 } else { 192 }, 69);
         }
         app.advance_clock_ns(16_000_000).try_step().unwrap();
     };
@@ -406,9 +413,17 @@ fn marble_scene_cards_ignore_gaps_and_margins_but_load_a_selected_scene() {
     );
 
     let board_rect = app.world.get::<ComputedRect>(scene_board).unwrap().0;
+    let card_rect = app.world.get::<ComputedRect>(second_card).unwrap().0;
     let label_rect = app.world.get::<ComputedRect>(scene_label).unwrap().0;
-    assert_eq!(label_rect.x, board_rect.x + Fixed::from_int(183));
-    assert_eq!(label_rect.y, board_rect.y + Fixed::from_int(172));
+    assert_eq!(
+        card_rect.x + card_rect.w / 2,
+        board_rect.x + board_rect.w / 2
+    );
+    assert_eq!(label_rect.x, card_rect.x + Fixed::from_int(14));
+    assert_eq!(
+        label_rect.y,
+        card_rect.y + card_rect.h - Fixed::from_int(68)
+    );
     let board_point = |local_x: i32, local_y: i32| {
         (
             board_rect.x + board_rect.w * Fixed::from_int(local_x) / Fixed::from_int(480),

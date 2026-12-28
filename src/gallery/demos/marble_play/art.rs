@@ -2,8 +2,7 @@
 //! Open them once at mount. All sampling below uses axis-aligned rectangles.
 use super::board::Rows;
 use super::painter::BoardPainter;
-use super::settings::CLEAR;
-use super::style::{ACTIVE, CONTROL, PANEL, TEXT};
+use super::style::{ACTIVE, CLEAR, CONTROL, PANEL, TEXT};
 use crate::gallery::play::marble::{Field, MarbleModel, ORIGIN_Y, PALETTE, RAILS};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
@@ -118,12 +117,12 @@ impl Artwork {
     }
 }
 
-#[crate::component]
+#[component]
 pub(super) struct Sky {
     pub(super) model: model!(MarbleModel),
 }
 
-#[crate::view(component = Sky, name = "MarbleSky", priority = 60)]
+#[view(component = Sky, name = "MarbleSky", priority = 60)]
 pub(super) fn sky_render(
     model: model!(component.model, watch(scene, viewport)),
     art: res!(Artwork),
@@ -168,16 +167,17 @@ pub(super) enum Part {
     Drop,
     Swatch(usize),
     Panel,
+    Settings,
     Speaker,
     Pause,
 }
 
-#[crate::component]
+#[component]
 pub(super) struct Finish {
     pub(super) part: Part,
 }
 
-#[crate::view(component = Finish, name = "MarbleFinish", priority = 61)]
+#[view(component = Finish, name = "MarbleFinish", priority = 61)]
 pub(super) fn finish_render(
     component: component!(),
     node: entity!(),
@@ -249,6 +249,19 @@ pub(super) fn finish_render(
             );
         }
         Part::Panel => art.panel(paint, rect, 255),
+        Part::Settings => {
+            let margin = Fixed::from_int(super::layout::settings_inset(rect.w.round().to_int()));
+            art.panel(
+                paint,
+                Rect::new(
+                    rect.x + margin,
+                    rect.y + Fixed::from_int(2),
+                    rect.w - margin * 2,
+                    rect.h - Fixed::from_int(4),
+                ),
+                185,
+            );
+        }
         Part::Pause | Part::Speaker => {
             let Some(button) = buttons.get(node) else {
                 return;

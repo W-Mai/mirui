@@ -9,6 +9,7 @@ use crate::core::i18n::Phrase;
 use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::clock::BoundedClock;
 use crate::gallery::play::input::DragTransaction;
+use crate::prelude::model;
 use crate::tr;
 use crate::types::Fixed64;
 
@@ -24,7 +25,7 @@ struct Drag {
     position: Option<DragTransaction<Vec2>>,
 }
 
-#[crate::model(
+#[model(
     change = ChangeSet,
     watch(visual = ChangeSet::VISUAL),
     persistence(key = "marble_play/layout")
@@ -281,8 +282,13 @@ impl MarbleModel {
     }
 }
 
-#[crate::model]
+#[model]
 impl MarbleModel {
+    /// Inspect the visible field in one borrow without copying the simulation.
+    pub(crate) fn sample_board<T>(&self, sample: fn(&Self) -> T) -> Option<(Field, T)> {
+        matches!(self.page, Page::Play | Page::Edit).then(|| (self.field, sample(self)))
+    }
+
     #[observe]
     pub(crate) fn pad_count(&self) -> usize {
         self.pads.iter().flatten().count()

@@ -3,8 +3,8 @@ use super::art::{Artwork, finish_render};
 use super::audio::audio_bank;
 use super::board::{MarbleBoard, board_render, event_point, paint_play_board};
 use super::painter::BoardPainter;
-use super::scenes::scene_board_render;
-use super::settings::{ruler_render, settings_panel_render};
+use super::scenes::scene_card_render;
+use super::settings::ruler_render;
 use super::shell::build_widgets;
 use super::{TEXT_LAYOUT_CAPACITY, VIEWPORT, marble_tick_system, setup_app};
 #[cfg(feature = "audio")]
@@ -81,8 +81,7 @@ fn fixture() -> TestApp {
     app.with_widget(super::art::sky_render::view());
     app.with_widget(super::shell::meter_render::view());
     app.with_widget(board_render::view())
-        .with_widget(scene_board_render::view())
-        .with_widget(settings_panel_render::view())
+        .with_widget(scene_card_render::view())
         .with_widget(ruler_render::view());
     let model = app.add_model(MarbleModel::new()).finish();
     #[cfg(feature = "audio")]
@@ -957,7 +956,7 @@ fn audio_display_tracks_shared_controls() {
     icon_only(world);
     assert_eq!(
         world.get::<Button>(audio).unwrap().normal_color,
-        crate::ui::theme::ThemedColor::Raw(super::settings::CLEAR)
+        crate::ui::theme::ThemedColor::Raw(super::style::CLEAR)
     );
 }
 
@@ -1470,178 +1469,6 @@ fn compare_marble_strips((width, height): (u16, u16)) {
 }
 
 #[test]
-fn touch_controls_and_board_follow_the_same_game_across_device_sizes() {
-    use crate::core::i18n::Locale;
-    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
-    use crate::surface::framebuf::FramebufSurface;
-
-    #[track_caller]
-    fn settle(app: &mut TestApp) {
-        for _ in 0..3 {
-            if let Err(err) = app.advance_clock_ns(16_000_000).try_step() {
-                panic!(
-                    "{err:?} at {:?}, text failure {:?}",
-                    app.backend.viewport().logical_size(),
-                    app.last_text_layout_failure(),
-                );
-            }
-        }
-    }
-
-    fn tap(app: &mut TestApp, id: &str, percent: (i32, i32)) {
-        let entity = app.find_by_id(id).unwrap();
-        assert!(!is_hidden_in_tree(&app.world, entity), "{id}");
-        let r = app.rect_of(entity).unwrap();
-        let (width, height) = app.backend.viewport().logical_size();
-        assert!(
-            r.x >= 0
-                && r.y >= 0
-                && r.w >= 22
-                && r.h >= 22
-                && r.x + r.w <= i32::from(width)
-                && r.y + r.h <= i32::from(height),
-            "{id} at {width}x{height} {r:?}"
-        );
-        let x = r.x + r.w * Fixed::from_ratio(percent.0, 100);
-        let y = r.y + r.h * Fixed::from_ratio(percent.1, 100);
-        let kind = PointerKind::Touch;
-        let button = PointerButton::Primary;
-        app.send_input(InputEvent::PointerDown {
-            kind,
-            id: 1,
-            button,
-            x,
-            y,
-        });
-        app.send_input(InputEvent::PointerUp {
-            kind,
-            id: 1,
-            button,
-            x,
-            y,
-        });
-        settle(app);
-    }
-
-    let mut app = App::builder(FramebufSurface::headless(240, 240))
-        .manual_clock()
-        .rasterizer(SwRasterizer::BASIC)
-        .build();
-    #[cfg(feature = "audio")]
-    app.add_plugin(crate::app::plugins::AudioPlugin::new(
-        crate::audio::SilentAudioSink::default(),
-        audio_bank(),
-    ));
-    let root = app.spawn_root().id();
-    setup_app(&mut app, root);
-    app.set_root(root);
-    settle(&mut app);
-    let board = app.find_by_id("marble_play_board").unwrap();
-    let model = app.world.get::<MarbleBoard>(board).unwrap().model.clone();
-    let mid = (50, 50);
-    tap(&mut app, "marble_status_bar", mid);
-    assert!(model.details());
-    tap(&mut app, "marble_status_bar", mid);
-    assert!(!model.details());
-    #[cfg(feature = "audio")]
-    {
-        tap(&mut app, "marble_audio", mid);
-        assert!(!app.audio().unwrap().state().unwrap().muted);
-        tap(&mut app, "marble_record", mid);
-        assert!(model.recording());
-        tap(&mut app, "marble_record", mid);
-    }
-    let mut last = model.scene();
-    for (width, height) in [(240, 240), (320, 240), (240, 320), (480, 320)] {
-        app.set_locale(if height > width {
-            Locale::ZhCn
-        } else {
-            Locale::EnUs
-        });
-        app.resize(width, height);
-        settle(&mut app);
-        assert_eq!(model.viewport(), (width, height));
-        assert_eq!(model.scene(), last);
-        if width < 480 {
-            let rect = |id: &str| app.rect_of(app.find_by_id(id).unwrap()).unwrap();
-            let settings = rect("marble_nav_settings");
-            let drop = rect("marble_drop");
-            let first = rect(if cfg!(feature = "audio") {
-                "marble_audio"
-            } else {
-                "marble_pause"
-            });
-            assert!(settings.x + settings.w >= i32::from(width) - 5);
-            assert!(first.x <= 5 && drop.x + drop.w >= i32::from(width) - 5);
-        }
-        tap(&mut app, "marble_play_board", (80, 24));
-        assert_eq!(model.selected_letter(), b'B');
-        tap(&mut app, "marble_drop", mid);
-        assert_eq!(model.ball_count(), 6);
-        tap(&mut app, "marble_pause", mid);
-        assert!(model.paused());
-        tap(&mut app, "marble_nav_edit", mid);
-        assert_eq!(model.page(), Page::Edit);
-        tap(&mut app, "marble_properties", mid);
-        assert!(model.inspector());
-        tap(&mut app, "marble_color_5", mid);
-        assert_eq!(
-            model.selected_color(),
-            crate::gallery::play::marble::PALETTE[5]
-        );
-        let pitch = model.selected_pitch();
-        tap(&mut app, "marble_pitch_up", mid);
-        assert_ne!(model.selected_pitch(), pitch);
-        // The outgoing and incoming labels share a fixed cache during
-        // reflow, including the inspector and localized audio controls.
-        app.set_locale(Locale::ZhCn);
-        settle(&mut app);
-        app.set_locale(Locale::EnUs);
-        settle(&mut app);
-        app.resize(height, width);
-        settle(&mut app);
-        assert!(model.inspector());
-        assert_eq!(model.selected_letter(), b'B');
-        assert!(model.paused());
-        assert_eq!(model.ball_count(), 6);
-        tap(&mut app, "marble_inspector_close", mid);
-        assert!(!model.inspector());
-        tap(&mut app, "marble_nav_settings", mid);
-        app.resize(width, height);
-        settle(&mut app);
-        let trails = model.trails();
-        tap(&mut app, "marble_setting_trails_control", mid);
-        assert_eq!(model.trails(), !trails);
-        tap(&mut app, "marble_setting_bpm_control", (90, 50));
-        assert!(model.bpm() > 130);
-        tap(&mut app, "marble_nav_scenes", mid);
-        // A narrow row becomes a large card while its caption is visible.
-        app.resize(240, 240);
-        settle(&mut app);
-        app.resize(480, 320);
-        settle(&mut app);
-        app.set_locale(Locale::ZhCn);
-        settle(&mut app);
-        app.set_locale(Locale::EnUs);
-        settle(&mut app);
-        app.resize(width, height);
-        settle(&mut app);
-        last = if last == 1 { 2 } else { 1 };
-        tap(
-            &mut app,
-            if last == 1 {
-                "marble_scene_card_1"
-            } else {
-                "marble_scene_card_2"
-            },
-            mid,
-        );
-        assert_eq!(model.scene(), last);
-        assert_eq!(model.page(), Page::Play);
-    }
-}
-
-#[test]
 fn atlas_installation_borrows_indexed_pixels_without_heap_storage() {
     use crate::render::texture::IndexedFormat;
     let allocations = crate::test_support::tracked_allocations(|| {
@@ -1655,100 +1482,4 @@ fn atlas_installation_borrows_indexed_pixels_without_heap_storage() {
     assert_eq!(allocations, 0);
 }
 
-#[test]
-fn native_touch_strikes_before_lift_and_never_retriggers_on_drag_start() {
-    use crate::core::model::ModelHandle;
-    use crate::gallery::play::marble::MarbleSound;
-    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
-    use alloc::rc::Rc;
-    use core::cell::Cell;
-    let mut app = fixture();
-    let model = app.world.resource::<MarbleModelHandle>().unwrap().clone();
-    let notes = Rc::new(Cell::new(0));
-    let count = notes.clone();
-    model
-        .on_effect(move |_: &MarbleSound| count.set(count.get() + 1))
-        .unwrap();
-    model.toggle_pause();
-    app.try_step().unwrap();
-    let kind = PointerKind::Touch;
-    let id = 1;
-    let button = PointerButton::Primary;
-    let x = Fixed::from_int(92);
-    let y = Fixed::from_int(90);
-    let down = InputEvent::PointerDown {
-        kind,
-        id,
-        button,
-        x,
-        y,
-    };
-    let up = InputEvent::PointerUp {
-        kind,
-        id,
-        button,
-        x,
-        y,
-    };
-    app.send_input(down.clone());
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 1);
-    assert_eq!(model.read(MarbleModel::held_pad), Some(0));
-    app.send_input(up);
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 1);
-    assert_eq!(model.read(MarbleModel::held_pad), None);
-    app.send_input(down);
-    app.send_input(InputEvent::PointerMove {
-        kind,
-        id,
-        x: x + Fixed::from_int(14),
-        y,
-    });
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 2);
-    assert_eq!(model.read(MarbleModel::held_pad), Some(0));
-    app.send_input(InputEvent::PointerMove {
-        kind,
-        id,
-        x: Fixed::from_int(388),
-        y,
-    });
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 3);
-    assert_eq!(model.read(MarbleModel::held_pad), Some(1));
-    app.send_input(InputEvent::PointerCancel { kind, id, x, y });
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 3);
-    assert_eq!(model.read(MarbleModel::held_pad), None);
-
-    // A complete diagonal slide can fit into a single input batch.
-    let to_x = Fixed::from_int(394);
-    let to_y = Fixed::from_int(223);
-    app.send_input(InputEvent::PointerDown {
-        kind,
-        id,
-        button,
-        x,
-        y,
-    });
-    app.send_input(InputEvent::PointerMove {
-        kind,
-        id,
-        x: to_x,
-        y: to_y,
-    });
-    app.send_input(InputEvent::PointerUp {
-        kind,
-        id,
-        button,
-        x: to_x,
-        y: to_y,
-    });
-    app.try_step().unwrap();
-    assert_eq!(notes.get(), 6);
-    assert_eq!(model.read(MarbleModel::held_pad), None);
-    assert_eq!(model.selected_letter(), b'E');
-}
-
-mod sliders;
+mod touch;

@@ -27,11 +27,17 @@ pub(super) struct Layout {
     pub compact: bool,
 }
 
+const WIDE: u16 = 480;
+
+pub(super) fn settings_inset(width: i32) -> i32 {
+    if width < i32::from(WIDE) { 8 } else { 16 }
+}
+
 pub(super) fn layout((width, height): (u16, u16)) -> Layout {
     // A host can briefly report zero during a window transition. Keep
     // geometry valid until it publishes the final content size.
     let (width, height) = (width.max(240), height.max(240));
-    let compact = width < 480;
+    let compact = width < WIDE;
     let bar = if !compact {
         28
     } else if height >= 300 {
