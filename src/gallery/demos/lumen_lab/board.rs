@@ -116,7 +116,7 @@ pub(super) fn beam_damage(
         let area = Rect::new(0, 0, rect.0.w, rect.0.h);
         let fit = fit_logical_canvas(area, Transform::IDENTITY, BOARD_WIDTH, BOARD_HEIGHT);
         let now = ModelHandle::read(&board.model, |model| {
-            (!model.motion().moving()).then(|| pulses(model))
+            (!model.motion().optics_moving()).then(|| pulses(model))
         });
         if let (Some(old), Some(new)) = (tracker.steady, now) {
             for (before, after) in old.into_iter().zip(new) {

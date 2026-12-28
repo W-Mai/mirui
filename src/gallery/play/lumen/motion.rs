@@ -149,11 +149,12 @@ impl BoardMotion {
         }
     }
 
+    pub(in crate::gallery) fn optics_moving(&self) -> bool {
+        !self.beam.is_finished() || self.nudged != Nudge::None || !self.glow.is_finished()
+    }
+
     pub(in crate::gallery) fn moving(&self) -> bool {
-        !self.beam.is_finished()
-            || self.nudged != Nudge::None
-            || !self.glow.is_finished()
-            || self.stars.iter().any(|star| !star.is_settled())
+        self.optics_moving() || self.stars.iter().any(|star| !star.is_settled())
     }
 
     /// How far along the trace the beam is drawn, in segments.

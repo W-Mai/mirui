@@ -1,6 +1,7 @@
 extern crate alloc;
 
 mod input;
+mod motion;
 mod render;
 mod shell;
 mod state;

@@ -529,3 +529,22 @@ fn model_storage_stays_within_embedded_budget() {
     // adds about 250 bytes.
     assert!(core::mem::size_of::<LumenModel>() <= 768);
 }
+
+#[test]
+fn a_completed_card_stops_the_scan_and_the_next_board_resumes_it() {
+    let mut model = LumenModel::new();
+    settle(&mut model);
+    model.rotate(1);
+    settle(&mut model);
+    assert!(model.won());
+    let at_rest = model.scan_phase;
+    for _ in 0..120 {
+        assert_eq!(model.advance_ms(17), ChangeSet::NONE);
+    }
+    assert_eq!(model.scan_phase, at_rest);
+    model.next_level();
+    settle(&mut model);
+    let starting = model.scan_phase;
+    assert!(model.advance_ms(16).contains(ChangeSet::VISUAL));
+    assert_ne!(model.scan_phase, starting);
+}

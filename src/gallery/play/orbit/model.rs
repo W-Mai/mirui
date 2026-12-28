@@ -191,6 +191,10 @@ pub(crate) struct OrbitModel {
     coast_at: Fixed64,
     coast_marks: [u8; MAX_NODES],
     coast_stale: bool,
+    /// A new course can change pixels anywhere on the map. Ordinary
+    /// travel along the same prediction only changes the leading segment.
+    #[observe]
+    pub(crate) course_revision: u32,
     /// The last flash on the map, where it happened and how far it has played.
     cue: OrbitCue,
     cue_at: TrackPoint,
@@ -247,6 +251,7 @@ impl Default for OrbitModel {
             coast_at: Fixed64::ZERO,
             coast_marks: [UNMARKED; MAX_NODES],
             coast_stale: true,
+            course_revision: 0,
             cue: OrbitCue::Burn,
             cue_at: TrackPoint::default(),
             cue_motion: still(),
@@ -637,7 +642,11 @@ impl OrbitModel {
             self.aim_dv_tenths = self.dv_tenths;
             self.aim_angle_degrees = self.angle_degrees;
         }
-        if force || self.coast_stale || self.time - self.coast_at >= COAST_REFRESH {
+        let coast_due = force || self.coast_stale || self.time - self.coast_at >= COAST_REFRESH;
+        if coast_due || (aim_due && self.preview) {
+            self.course_revision = self.course_revision.wrapping_add(1);
+        }
+        if coast_due {
             self.coast_len = if self.status.terminal() {
                 0
             } else {
@@ -842,6 +851,11 @@ impl OrbitModel {
     /// Where the craft goes if the dial's burn fires now, then the plan.
     pub(crate) fn aim(&self) -> &[TrackPoint] {
         &self.aim[..usize::from(self.aim_len)]
+    }
+
+    /// Time over which at most one point of each track can change.
+    pub(crate) fn path_interval() -> Fixed64 {
+        FORECAST_STEP.min(RECORD_INTERVAL)
     }
 
     /// The forecast points the craft has already passed.

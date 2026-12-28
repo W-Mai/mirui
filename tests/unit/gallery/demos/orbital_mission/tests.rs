@@ -423,3 +423,52 @@ fn sampling_animates_the_actual_flight_log_without_moving_the_craft() {
     }
     assert!(flashed);
 }
+
+#[test]
+fn short_steps_and_time_warp_erase_old_paths_and_the_tail_of_a_full_trail() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    let model = model_handle(&app.world);
+    model.toggle_preview();
+    model.press_run();
+    // A circular coast never reaches the outer goal. Fill the ring off
+    // screen to exercise a dropped segment without painting 30 seconds.
+    for _ in 0..360 {
+        model.advance_ms(100);
+    }
+    assert_eq!(
+        with_model(&app.world, OrbitModel::trail_len),
+        crate::gallery::play::orbit::MAX_TRAIL
+    );
+    app.advance_ms(16);
+    app.render().unwrap();
+    for frame in 0..36 {
+        match frame {
+            6 | 12 => {
+                model.cycle_warp();
+            }
+            18 => {
+                model.press_schedule();
+            }
+            22 => {
+                model.toggle_preview();
+            }
+            26 => {
+                model.set_page(OrbitPage::Record);
+            }
+            30 => {
+                model.set_page(OrbitPage::Map);
+            }
+            _ => {}
+        }
+        app.advance_ms(if frame % 5 == 4 { 90 } else { 16 });
+        app.render_dirty().unwrap();
+        let actual = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(
+            actual == app.backend.pixels(),
+            "partial pass at frame {frame}"
+        );
+    }
+}

@@ -34,7 +34,7 @@ fn map_length(units: i64) -> Fixed {
     Fixed::from_int(units as i32) * MAP_SCALE
 }
 
-fn track_point(point: TrackPoint) -> Point {
+pub(super) fn track_point(point: TrackPoint) -> Point {
     let center = map_center();
     let scale = MAP_SCALE / 4;
     Point {
@@ -575,7 +575,18 @@ pub(super) fn surface_render(
     sky: res!(Backdrop),
     tiles: res!(Tiles),
     shuttle: res!(Shuttle),
-    model: model!(component.model, watch(visual_revision)),
+    model: model!(
+        component.model,
+        watch(
+            page,
+            modal,
+            status,
+            preview,
+            dv_tenths,
+            angle_degrees,
+            course_revision
+        )
+    ),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);

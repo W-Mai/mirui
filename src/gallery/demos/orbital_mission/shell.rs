@@ -1,4 +1,5 @@
 use super::input::{keyboard, orbit_tick_system};
+use super::motion::{FlightDamage, flight_damage};
 use super::render::{modal_render, surface_render};
 use super::state::{OrbitModalSurface, OrbitSurface};
 use super::style::{
@@ -1600,6 +1601,7 @@ fn build_widgets(model: model!(OrbitModel)) {
             OrbitSurface {
                 model: model.clone(),
             },
+            FlightDamage::default(),
         ] {
             compose_header (model)
             compose_map_page (model)
@@ -1637,6 +1639,7 @@ where
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());
     app.add_system(orbit_tick_system::system(model.clone()));
+    app.add_system(flight_damage::system());
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
     app.compose(parent, build_widgets(model));
 }

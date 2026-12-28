@@ -536,9 +536,12 @@ impl LumenModel {
             return ChangeSet::NONE;
         }
         let moving = self.motion.moving();
-        self.motion
-            .advance(elapsed_ms, self.trace.solved, self.earned);
-        let flowing = self.motion.beam_complete() && self.trace.points().len() >= 2;
+        if moving {
+            self.motion
+                .advance(elapsed_ms, self.trace.solved, self.earned);
+        }
+        // The card has its own stars. Freeze the settled beam behind it.
+        let flowing = !self.won() && self.motion.beam_complete() && self.trace.points().len() >= 2;
         if flowing {
             self.scan_phase = self.scan_phase.wrapping_add(elapsed_ms.saturating_mul(23));
         }
