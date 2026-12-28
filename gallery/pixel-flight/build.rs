@@ -13,10 +13,25 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/jet.mirx");
     println!("cargo:rerun-if-changed=assets/cumulus.mirx");
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    prepare_sky(&output).expect("cannot write sky angles");
     prepare_clouds(include_bytes!("assets/cumulus.mirx"), &output)
         .expect("invalid Pixel Flight cloud strip or unwritable build output");
     prepare(include_bytes!("assets/jet.mirx"), &output)
         .expect("invalid Pixel Flight jet.mirx or unwritable build output");
+}
+
+// One octant of a cylindrical panorama. Store the bearing and the
+// vertical scale in Q8 texels. The other octants use the same 132 bytes.
+fn prepare_sky(output: &Path) -> std::io::Result<()> {
+    let units = 1024.0 * 256.0 / std::f64::consts::TAU;
+    let rays: [[u16; 2]; 33] = std::array::from_fn(|i| {
+        let angle = (i as f64 / 32.0).atan();
+        [
+            (angle * units).round() as u16,
+            (angle.cos() * units).round() as u16,
+        ]
+    });
+    std::fs::write(output.join("sky_angles.rs"), format!("{rays:?}"))
 }
 
 // Store only the relief of the distant clouds. Each nibble selects a

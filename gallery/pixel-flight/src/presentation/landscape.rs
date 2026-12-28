@@ -351,6 +351,71 @@ fn cloud_sample(palette: &Palette, x: i32, rise: i32) -> Option<u32> {
     }
 }
 
+// The projection of a distant point at bearing b is x = f tan(yaw - b).
+// Invert it to sample the same bearing at any zoom, also on the roll sheet.
+#[derive(Clone, Copy)]
+struct Panorama {
+    heading: Fixed,
+    scale: Fixed,
+    pixels_per_texel: Fixed,
+}
+
+impl Panorama {
+    fn new(yaw: Fixed, focal: Fixed) -> Self {
+        let turn = crate::math::TAU;
+        Self {
+            heading: Fixed::from_bits(yaw.to_bits().rem_euclid(turn.to_bits())) * 1024 / turn,
+            // Keep fractional ray slopes at the largest viewport.
+            scale: Fixed::from_int(1024) / focal,
+            pixels_per_texel: (focal * turn / 1024).clamp(Fixed::from_ratio(1, 3), Fixed::ONE),
+        }
+    }
+
+    fn sample(self, across: Fixed, rise: Fixed) -> [Fixed; 2] {
+        static RAYS: [[u16; 2]; 33] = include!(concat!(env!("OUT_DIR"), "/sky_angles.rs"));
+        let slope = across.abs() * self.scale / 32;
+        let edge = Fixed::from_int(32);
+        let t = if slope > edge {
+            edge * edge / slope
+        } else {
+            slope
+        };
+        let i = t.to_int().min(31) as usize;
+        let frac = t - Fixed::from_int(i as i32);
+        let [bearing, height] = [0, 1].map(|k| {
+            let a = Fixed::from_bits(i32::from(RAYS[i][k]));
+            let b = Fixed::from_bits(i32::from(RAYS[i + 1][k]));
+            a + (b - a) * frac
+        });
+        let (bearing, height) = if slope > edge {
+            (Fixed::from_int(256) - bearing, height * t / 32)
+        } else {
+            (bearing, height)
+        };
+        let offset = if across < Fixed::ZERO {
+            -bearing
+        } else {
+            bearing
+        };
+        [
+            offset - self.heading,
+            (rise * self.scale / 32) * height / 32,
+        ]
+    }
+
+    // A star has a stable subpixel center even when a single pixel covers
+    // several texels. Fade along both axes as it crosses the pixel edge.
+    fn starlight(self, [u, v]: [Fixed; 2]) -> Fixed {
+        let x = u.to_int() >> 4;
+        let y = v.to_int() >> 4;
+        let seed = world::hash8(((x & 63) + y * 64) as u32);
+        let dx = u - Fixed::from_int(x * 16 + 3 + i32::from(seed & 15) * 2 / 3);
+        let dy = v - Fixed::from_int(y * 16 + 3 + i32::from(seed >> 4) * 2 / 3);
+        let falloff = |d: Fixed| (Fixed::ONE - d.abs() * self.pixels_per_texel).max(Fixed::ZERO);
+        falloff(dx) * falloff(dy)
+    }
+}
+
 pub(super) fn draw_sky(
     canvas: &mut SceneCanvas<'_, '_>,
     p: &Projection,
@@ -366,13 +431,14 @@ pub(super) fn draw_sky(
             } else {
                 -Fixed::from_int(1_000_000)
             };
-            let mut star_offset = 0;
+            let focal = if Fixed::from_int(top) < horizon {
+                p.camera.divide_perspective(p.camera.scale).max(Fixed::ONE)
+            } else {
+                Fixed::ONE
+            };
+            let panorama = Panorama::new(p.yaw, focal);
             let mut disk = None;
             if Fixed::from_int(top) < horizon && pal.day != Daylight::Day {
-                let focal = p.camera.divide_perspective(p.camera.scale);
-                if pal.day == Daylight::Night {
-                    star_offset = (p.yaw * focal).trunc_to_int();
-                }
                 let length = (pal.sun[0] * pal.sun[0] + pal.sun[1] * pal.sun[1]).sqrt();
                 let dx = -pal.sun[0] / length;
                 let dy = -pal.sun[1] / length;
@@ -391,11 +457,9 @@ pub(super) fn draw_sky(
                     ));
                 }
             }
-            let phase = (p.yaw * 512 / Fixed::PI).round().to_int();
-            let slope = Fixed::from_ratio(210, frame_height.max(1) as i32);
-            (horizon, star_offset, disk, phase, slope)
+            (horizon, panorama, disk)
         },
-        |&(horizon, _, _, _, slope), y| {
+        |&(horizon, _, _), y| {
             (Fixed::from_int(y) < horizon).then(|| {
                 let rise = horizon - Fixed::from_int(y);
                 let t = (rise * Fixed::from_ratio(13, frame_height.max(1) as i32))
@@ -406,20 +470,20 @@ pub(super) fn draw_sky(
                     pal.sky[(band + 1).min(7)],
                     t - Fixed::from_int(band as i32),
                 );
-                let cloud = (rise * slope).trunc_to_int();
-                (band, sky, cloud)
+                (band, sky, rise)
             })
         },
-        |&(_, star_offset, disk, phase, slope), &gradient, x, y| {
+        |&(_, panorama, disk), &gradient, x, y| {
             let mut color = pal.haze;
-            if let Some((band, sky, cloud)) = gradient {
+            if let Some((band, sky, rise)) = gradient {
+                let ray = panorama.sample(Fixed::from_int(x) - p.camera.center[0], rise);
                 let dither = Fixed::from_int(BAYER[((y & 3) * 4 + (x & 3)) as usize] as i32);
                 color = sky;
-                if pal.day == Daylight::Night
-                    && band > 1
-                    && world::hash8((((x + star_offset) & 4095) * 73 + y * 9973) as u32) < 2
-                {
-                    color = pal.sun_color;
+                if pal.day == Daylight::Night && band > 1 {
+                    let light = panorama.starlight(ray);
+                    if light > Fixed::ZERO {
+                        color = blend(sky, pal.sun_color, light.sqrt());
+                    }
                 }
                 if let Some((sx, sy, radius)) = disk {
                     let distance = ((Fixed::from_int(x) - sx).powi(2)
@@ -434,16 +498,15 @@ pub(super) fn draw_sky(
                         color = pal.sun_glow;
                     }
                 }
-                if (0..=70).contains(&cloud) {
-                    let column =
-                        ((Fixed::from_int(x) - p.camera.center[0]) * slope).trunc_to_int() + phase;
-                    if let Some(sample) = cloud_sample(pal, column, cloud) {
-                        color = if cloud < 6 {
-                            blend(pal.haze, sample, Fixed::from_ratio(cloud, 6))
-                        } else {
-                            sample
-                        };
-                    }
+                let cloud = ray[1].round().to_int();
+                if cloud <= 70
+                    && let Some(sample) = cloud_sample(pal, ray[0].round().to_int(), cloud)
+                {
+                    color = if cloud < 6 {
+                        blend(pal.haze, sample, Fixed::from_ratio(cloud, 6))
+                    } else {
+                        sample
+                    };
                 }
             } else if p.camera.perspective.is_zero() {
                 color = pal.top[0];

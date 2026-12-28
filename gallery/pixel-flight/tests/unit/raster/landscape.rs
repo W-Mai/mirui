@@ -80,3 +80,53 @@ fn terrain_frame_preparation_keeps_every_active_shadow_caster() {
     let shadow = prepared.shadows[1];
     assert_eq!((shadow.sin, shadow.cos, shadow.span), (sin, cos, span));
 }
+
+// Sweep the camera while keeping a landmark at a fixed world bearing.
+// Reproject its *direction*, so world travel does not add parallax.
+#[test]
+fn distant_clouds_and_stars_stay_above_their_own_compass_bearing() {
+    for focal in [17, 94, 141, 288] {
+        let focal = Fixed::from_int(focal);
+        for azimuth in [-804, -313, 0, 201, 608] {
+            let angle = Fixed::from_bits(azimuth);
+            let [u, v] = Panorama::new(angle, focal).sample(Fixed::ZERO, focal / 4);
+            for step in -14..=14 {
+                let delta = Fixed::from_ratio(step, 16);
+                let (s, c) = delta.sin_cos();
+                let panorama = Panorama::new(angle + delta, focal);
+                let [x, y] = panorama.sample(focal * s / c, focal / 4 / c);
+                let shift = ((x - u).round().to_int() + 512).rem_euclid(1024) - 512;
+                assert!(shift.abs() <= 2, "focal {focal:?}, {step}: {u:?} -> {x:?}");
+                assert!((v - y).abs() <= Fixed::ONE);
+            }
+        }
+    }
+}
+
+#[test]
+fn sky_wraps_at_a_full_turn_and_survives_a_change_of_focal_length() {
+    let palette = Palette::new(Daylight::Day);
+    for step in [-3167, -26, 0, 1, 27, 804, 1608] {
+        let angle = Fixed::from_bits(step);
+        let f = Fixed::from_int(96);
+        let a = Panorama::new(angle, f);
+        let b = Panorama::new(angle + crate::math::TAU, f);
+        let zoom = Panorama::new(angle, f * 2);
+        for x in -150..=150 {
+            let offset = Fixed::from_int(x);
+            let sample = a.sample(offset, f / 3);
+            assert_eq!(sample, b.sample(offset, f / 3));
+            let u = sample[0].round().to_int();
+            let v = sample[1].round().to_int();
+            assert_eq!(
+                cloud_sample(&palette, u, v),
+                cloud_sample(&palette, u + 1024, v)
+            );
+            assert_eq!(
+                a.starlight(sample),
+                a.starlight([sample[0] + Fixed::from_int(1024), sample[1]])
+            );
+            assert_eq!(sample, zoom.sample(offset * 2, f * 2 / 3));
+        }
+    }
+}
