@@ -345,7 +345,7 @@ fn find_const(desc: &'static crate::api::ApiDescription, ty: &str, name: &str) -
 
 #[test]
 fn mirx_and_mirui_font_descriptions_roundtrip_and_match_thunks() {
-    assert_eq!(API_FORMAT_VERSION, 1);
+    assert_eq!(API_FORMAT_VERSION, 2);
     for desc in [Mirx::description(), Mirui::description()] {
         assert!(desc.is_sealed());
         let encoded = wire::encode(desc);

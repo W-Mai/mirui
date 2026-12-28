@@ -482,10 +482,10 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
             for sop in &plan.shifts {
                 renderer.scroll_target_region(&sop.area, sop.dx, sop.dy)?;
             }
-            paint.paint_regions(&mut renderer, physical)
+            paint.paint_regions(&mut renderer, physical)?;
+            Renderer::flush(&mut renderer)
         })();
-        let flush_result = Renderer::flush(&mut renderer);
-        if let Err(error) = render_result.and(flush_result) {
+        if let Err(error) = render_result {
             return Err(PresentError::render(error, sample_clock(clock_ns)));
         }
     }
@@ -549,7 +549,6 @@ pub fn snapshot_full_frame<B: Surface, F: FullFrameFactory<B>, R>(
             Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
         };
         if let Err(error) = paint.paint_regions(&mut renderer, &[area]) {
-            let _ = Renderer::flush(&mut renderer);
             return Err(PresentError::render(error, sample_clock(clock_ns)));
         }
         let readback_output = readback(&mut renderer, viewport);
@@ -639,9 +638,10 @@ pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
                     Ok(renderer) => renderer,
                     Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
                 };
-                let painted = paint.paint_single_region(&mut renderer, strip);
-                let flushed = Renderer::flush(&mut renderer);
-                if let Err(error) = painted.and(flushed) {
+                let painted = paint
+                    .paint_single_region(&mut renderer, strip)
+                    .and_then(|()| Renderer::flush(&mut renderer));
+                if let Err(error) = painted {
                     return Err(PresentError::render(error, sample_clock(clock_ns)));
                 }
                 slot
@@ -968,7 +968,11 @@ impl<S: FramebufferAccess, B: PixelBlitter> RendererFactory<S> for SwRendererFac
         clock_ns: Option<fn() -> u64>,
         paint: &mut FramePaintContext<'_>,
     ) -> Result<PresentTimings, PresentError> {
-        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+        let result = present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint);
+        if result.is_err() && !self.blitter.is_noop() {
+            self.blitter.sync();
+        }
+        result
     }
 
     fn snapshot_frame<R>(
@@ -981,7 +985,12 @@ impl<S: FramebufferAccess, B: PixelBlitter> RendererFactory<S> for SwRendererFac
         paint: &mut FramePaintContext<'_>,
         readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
     ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
-        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+        let result =
+            snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback);
+        if result.is_err() && !self.blitter.is_noop() {
+            self.blitter.sync();
+        }
+        result
     }
 
     fn trim_memory(&mut self) {
@@ -1177,7 +1186,11 @@ impl<S: BandAccess, B: PixelBlitter> RendererFactory<S> for SwBandRendererFactor
         clock_ns: Option<fn() -> u64>,
         paint: &mut FramePaintContext<'_>,
     ) -> Result<PresentTimings, PresentError> {
-        present_band_frame(self, flush, viewport, physical, clock_ns, paint)
+        let result = present_band_frame(self, flush, viewport, physical, clock_ns, paint);
+        if result.is_err() && !self.blitter.is_noop() {
+            self.blitter.sync();
+        }
+        result
     }
 
     fn trim_memory(&mut self) {
