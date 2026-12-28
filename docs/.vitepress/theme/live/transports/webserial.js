@@ -103,7 +103,14 @@ export const webSerialTransport = {
       })();
 
       onEvent({ type: 'serial_status', connected: true, port: label, error: '' });
-      client.hello(1500).catch(() => client?.ping());
+      client
+        .hello(1500)
+        .catch(() => (closing ? null : client?.hello(1500)))
+        .catch((err) => {
+          if (!closing) {
+            onEvent({ type: 'transport_error', error: String(err?.message || err) });
+          }
+        });
     };
 
     const connect = async ({ interactive = true } = {}) => {
