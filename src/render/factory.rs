@@ -740,6 +740,13 @@ impl SwRendererFactory {
         self
     }
 
+    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
+    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
+    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
+        self.scratch.configure_sdf_cache(bytes);
+        self
+    }
+
     /// Active software rasterizer configuration.
     pub const fn rasterizer(&self) -> SwRasterizer {
         self.rasterizer
@@ -910,7 +917,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
     }
 
     fn trim_memory(&mut self) {
-        self.scratch = SwScratch::new();
+        self.scratch.trim_memory();
     }
 }
 
@@ -946,6 +953,13 @@ impl SwBandRendererFactory {
     /// Configure per-primitive software rasterization quality switches.
     pub fn with_quality(mut self, quality: SwQuality) -> Self {
         self.rasterizer = self.rasterizer.with_quality(quality);
+        self
+    }
+
+    /// Configure a bounded, zero-fragmentation A8 coverage cache for rasterized
+    /// axis-aligned SDF glyphs (`0` disables caching and allocates zero bytes).
+    pub fn with_sdf_cache_bytes(mut self, bytes: usize) -> Self {
+        self.scratch.configure_sdf_cache(bytes);
         self
     }
 
@@ -1070,7 +1084,7 @@ impl<B: BandAccess> RendererFactory<B> for SwBandRendererFactory {
     }
 
     fn trim_memory(&mut self) {
-        self.scratch = SwScratch::new();
+        self.scratch.trim_memory();
     }
 }
 

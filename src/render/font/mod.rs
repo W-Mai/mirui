@@ -394,6 +394,7 @@ pub struct FontMetrics {
 /// Physical placement for one glyph in an axis-aligned run. The source
 /// region is nonempty and borrows its samples from the selected strike.
 pub(super) struct PositionedRaster<'a> {
+    pub(super) surface_id: FontSurfaceId,
     pub(super) samples: &'a [u8],
     pub(super) stride: u32,
     pub(super) region: ::mirx::image::Region,
@@ -501,6 +502,7 @@ impl Font {
                 Point::new(pen_x + offset_x, pen_y - offset_y)
             };
             Some(PositionedRaster {
+                surface_id: raster.surface.id(),
                 samples: raster.surface.samples(),
                 stride: raster.surface.stride(),
                 region,

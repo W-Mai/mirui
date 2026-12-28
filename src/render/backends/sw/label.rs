@@ -1,10 +1,10 @@
 mod bitmap;
-mod sdf;
+pub(super) mod sdf;
 
 use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
-use crate::render::font::{Font, GlyphKind, PositionedRaster, magnified_bitmap};
+use crate::render::font::{Font, FontSurfaceId, GlyphKind, PositionedRaster, magnified_bitmap};
 use crate::render::renderer::{RenderError, RenderFeature};
 use crate::render::texture::TexturePixelsMut;
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
@@ -253,6 +253,7 @@ impl SwRenderer<'_> {
         let pos = self.local_point(self.viewport.point_to_physical(*pos));
         let bounds = self.physical_draw_clip(*clip).pixel_bounds();
         for PositionedRaster {
+            surface_id,
             samples,
             stride,
             region,
@@ -289,8 +290,8 @@ impl SwRenderer<'_> {
                         return;
                     };
                     (sdf_ops.blit_scaled_sdf)(
-                        self, samples, stride, region, bits, spread, origin, texel, bounds, color,
-                        opa,
+                        self, surface_id, samples, stride, region, bits, spread, origin, texel,
+                        bounds, color, opa,
                     );
                 }
                 _ => {}
@@ -1206,6 +1207,7 @@ impl SwRenderer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blit_scaled_sdf(
         &mut self,
+        surface_id: FontSurfaceId,
         samples: &[u8],
         stride: u32,
         region: mirx::image::Region,
@@ -1218,13 +1220,23 @@ impl SwRenderer<'_> {
         opa: u8,
     ) {
         if let Some(field) = SignedDistanceField::new(samples, stride, region, bits, spread) {
-            self.blit_scaled_sdf_field(field, origin, texel, bounds, color, opa);
+            self.blit_scaled_sdf_field(
+                Some((surface_id, region, spread)),
+                field,
+                origin,
+                texel,
+                bounds,
+                color,
+                opa,
+            );
         }
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn blit_scaled_sdf_field(
         &mut self,
+        cache_meta: Option<(FontSurfaceId, mirx::image::Region, u16)>,
         field: SignedDistanceField<'_>,
         origin: Point,
         texel: Fixed,
@@ -1237,8 +1249,10 @@ impl SwRenderer<'_> {
         }
         let (source_width, source_height) = (field.width(), field.height());
         let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
-        let x0 = origin.x.floor().to_int().max(clip_x).max(0);
-        let y0 = origin.y.floor().to_int().max(clip_y).max(0);
+        let gx0 = origin.x.floor().to_int();
+        let gy0 = origin.y.floor().to_int();
+        let x0 = gx0.max(clip_x).max(0);
+        let y0 = gy0.max(clip_y).max(0);
         let end = |start: Fixed, length: u32, limit: i32| {
             let last = i64::from(start.to_bits()) + i64::from(length) * i64::from(texel.to_bits());
             ((last + 255) >> 8).min(i64::from(limit)) as i32
@@ -1258,10 +1272,76 @@ impl SwRenderer<'_> {
         }
         let step = Fixed::ONE / texel;
         let half = Fixed::HALF;
-        let Some(mut target) = self.glyph_target(color) else {
-            return;
-        };
         if let Some(sampler) = sdf::ByteSdf::new(&field, step) {
+            if let Some((surface_id, region, spread)) = cache_meta
+                && self.scratch.sdf_cache.is_some()
+                && let Some(key) = sdf::SdfGlyphKey::new(surface_id, region, spread, step, origin)
+            {
+                let gx1 = end(origin.x, source_width, i32::MAX);
+                let gy1 = end(origin.y, source_height, i32::MAX);
+                if let (Ok(gw), Ok(gh)) = (usize::try_from(gx1 - gx0), usize::try_from(gy1 - gy0)) {
+                    let first_unclipped = Point {
+                        x: (Fixed::from_int(gx0) + half - origin.x) * step - half,
+                        y: (Fixed::from_int(gy0) + half - origin.y) * step - half,
+                    };
+                    let target_w = usize::from(self.target.width);
+                    let fast_565 = self.rasterizer.quality().fast_blend_565;
+                    let scratch = &mut *self.scratch;
+                    let clip_mask = scratch
+                        .clip
+                        .as_deref()
+                        .and_then(|clip| clip.clip_stack.last())
+                        .map(|mask| mask.alpha.as_slice());
+                    if let Some(cache) = scratch.sdf_cache.as_deref_mut()
+                        && let Some(cached) =
+                            cache.get_or_rasterize(key, &sampler, first_unclipped, gw, gh)
+                    {
+                        if cached.ink_w == 0 || cached.ink_h == 0 {
+                            return;
+                        }
+                        let Some(pixels) = super::write_pixels(&mut self.target, &mut self.failure)
+                        else {
+                            return;
+                        };
+                        let format = pixels.format();
+                        let swapped_565 =
+                            format == crate::render::texture::ColorFormat::RGB565Swapped;
+                        let is_565 =
+                            swapped_565 || format == crate::render::texture::ColorFormat::RGB565;
+                        let opaque_565 = clip_mask.is_none()
+                            && is_565
+                            && pixels.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+                        let (packed_565, src_le_565) = if is_565 {
+                            let src_le =
+                                crate::render::math::rgb565_pack(color.r, color.g, color.b);
+                            let packed = if swapped_565 {
+                                src_le.to_be_bytes()
+                            } else {
+                                src_le.to_le_bytes()
+                            };
+                            (packed, src_le)
+                        } else {
+                            ([0, 0], 0)
+                        };
+                        let mut target = GlyphTarget {
+                            width: target_w,
+                            pixels,
+                            mask: clip_mask,
+                            color,
+                            packed_565,
+                            src_le_565,
+                            opaque_565,
+                            swapped_565,
+                            fast_565,
+                        };
+                        sdf::blit_cached_mask(&cached, gx0, gy0, x0..x1, y0..y1, &mut target, opa);
+                        return;
+                    }
+                }
+            }
+            let Some(mut target) = self.glyph_target(color) else {
+                return;
+            };
             let first = Point {
                 x: (Fixed::from_int(x0) + half - origin.x) * step - half,
                 y: (Fixed::from_int(y0) + half - origin.y) * step - half,
@@ -1269,6 +1349,9 @@ impl SwRenderer<'_> {
             sampler.draw(&mut target, first, x0..x1, y0..y1, opa);
             return;
         }
+        let Some(mut target) = self.glyph_target(color) else {
+            return;
+        };
         for py in y0..y1 {
             let sy = (Fixed::from_int(py) + half - origin.y) * step - half;
             for px in x0..x1 {

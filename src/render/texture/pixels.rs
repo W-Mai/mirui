@@ -296,13 +296,43 @@ pub(crate) fn blend_565_span_fast(bytes: &mut [u8], color: &Color, alpha: u8, sw
             pixel[1] = packed[1];
         }
     } else {
-        for pixel in bytes.chunks_exact_mut(2) {
-            let d = u32::from(u16::from_le_bytes([pixel[0], pixel[1]]));
+        // Process 2 native little-endian RGB565 pixels per u32 word, caching the
+        // last blended pixel pair (initialized to `(s, s) -> (s, s)`, a bit-exact
+        // fixed point of the 5-bit SWAR formula) so uniform-background spans skip
+        // redundant math and same-color spans skip PSRAM writes altogether.
+        let s_pair = (s & 0xFFFF) | ((s & 0xFFFF) << 16);
+        let mut prev_in = s_pair;
+        let mut prev_out = s_pair;
+        let mut chunks = bytes.chunks_exact_mut(4);
+        for pair in &mut chunks {
+            let w = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
+            if w == prev_in {
+                if prev_out != prev_in {
+                    pair.copy_from_slice(&prev_out.to_le_bytes());
+                }
+                continue;
+            }
+            let d0 = w & 0xFFFF;
+            let d1 = w >> 16;
+            let dp0 = (d0 | (d0 << 16)) & 0x07E0_F81F;
+            let dp1 = (d1 | (d1 << 16)) & 0x07E0_F81F;
+            let o0 = ((sp_a5_r + dp0 * inv) >> 5) & 0x07E0_F81F;
+            let o1 = ((sp_a5_r + dp1 * inv) >> 5) & 0x07E0_F81F;
+            let p0 = (o0 | (o0 >> 16)) & 0xFFFF;
+            let p1 = (o1 | (o1 >> 16)) & 0xFFFF;
+            let out_w = p0 | (p1 << 16);
+            prev_in = w;
+            prev_out = out_w;
+            pair.copy_from_slice(&out_w.to_le_bytes());
+        }
+        let rem = chunks.into_remainder();
+        if rem.len() >= 2 {
+            let d = u32::from(u16::from_le_bytes([rem[0], rem[1]]));
             let dp = (d | (d << 16)) & 0x07E0_F81F;
             let out = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
             let packed = ((out | (out >> 16)) as u16).to_le_bytes();
-            pixel[0] = packed[0];
-            pixel[1] = packed[1];
+            rem[0] = packed[0];
+            rem[1] = packed[1];
         }
     }
 }

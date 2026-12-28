@@ -37,6 +37,7 @@ impl SwRenderer<'_> {
         let stride = (u32::from(source_size) * u32::from(bit_depth)).div_ceil(8);
         let field = SignedDistanceField::new(atlas, stride, region, bit_depth, spread).unwrap();
         self.blit_scaled_sdf_field(
+            None,
             field,
             Point::new(cx, cy),
             Fixed::from_ratio(i32::from(target_size), i32::from(source_size)),
@@ -279,6 +280,7 @@ fn byte_sampler_respects_atlas_borders_clipping_and_mask_without_allocating() {
                 });
             let allocations = crate::test_support::tracked_allocations(|| {
                 renderer.blit_scaled_sdf_field(
+                    None,
                     field,
                     origin,
                     size,
@@ -314,5 +316,97 @@ fn packed_and_wide_range_distances_use_the_general_sampler() {
     for (bits, spread, step) in [(4, 1, 256), (8, 9, 128), (8, 2, 513), (8, 2, 1)] {
         let field = SignedDistanceField::new(&[0, 128, 0, 255], 2, region, bits, spread).unwrap();
         assert!(ByteSdf::new(&field, Fixed::from_bits(step)).is_none());
+    }
+}
+
+#[test]
+fn fast_bounds_are_exact_and_sdf_cache_matches_uncached_rgb565() {
+    let region = mirx::image::Region::new(0, 0, 2, 2).unwrap();
+    for spread in [1u16, 2, 4, 8] {
+        for step in [2, 39, 102, 133, 205, 256, 383, 512].map(Fixed::from_bits) {
+            let dummy = [0u8; 4];
+            let field = SignedDistanceField::new(&dummy, 2, region, 8, spread).unwrap();
+            let sampler = ByteSdf::new(&field, step).unwrap();
+            // Worst-case gradient within [0..=low_bound] is [0, low, low, 0] / [0, low, 0, low].
+            let lo = sampler.low_bound;
+            for pat in [[lo; 4], [0, lo, lo, 0], [lo, 0, 0, lo], [lo, lo, 0, 0]] {
+                for fx in [0, 1, 127, 128, 255] {
+                    for fy in [0, 1, 127, 128, 255] {
+                        assert_eq!(
+                            sampler.coverage(pat, fx, fy),
+                            0,
+                            "low_bound={lo} failed on {pat:?} spread={spread} step={step:?}"
+                        );
+                    }
+                }
+            }
+            let hi = sampler.high_bound;
+            for pat in [
+                [hi; 4],
+                [255, hi, hi, 255],
+                [hi, 255, 255, hi],
+                [hi, hi, 255, 255],
+            ] {
+                for fx in [0, 1, 127, 128, 255] {
+                    for fy in [0, 1, 127, 128, 255] {
+                        assert_eq!(
+                            sampler.coverage(pat, fx, fy),
+                            256,
+                            "high_bound={hi} failed on {pat:?} spread={spread} step={step:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Verify SdfGlyphCache produces identical RGB565 output under fast_blend_565 + clipping
+    // with zero allocations after cache creation.
+    let samples = [
+        0, 20, 80, 128, 200, 255, 190, 40, 10, 60, 140, 220, 255, 255, 160, 20, 0, 90, 210, 255,
+        255, 230, 110, 0, 0, 40, 130, 190, 220, 170, 50, 0,
+    ];
+    let reg = mirx::image::Region::new(0, 0, 8, 4).unwrap();
+    let sid = crate::render::font::FontSurfaceId::new(42);
+    let origin = Point::new(Fixed::from_ratio(9, 4), Fixed::from_ratio(11, 4));
+    let texel = Fixed::from_ratio(5, 2);
+    let clip = (3, 3, 21, 13);
+    let color = Color::rgb(52, 82, 255);
+    for opacity in [64u8, 172, 255] {
+        let mut ref_buf = vec![0x77u8; 24 * 16 * 2];
+        let mut cache_buf = ref_buf.clone();
+        {
+            let tex = Texture::new(&mut ref_buf, 24, 16, ColorFormat::RGB565).unwrap();
+            let mut r = crate::render::sw::SwRasterizer::AFFINE
+                .with_quality(crate::render::SwQuality::CRISP)
+                .renderer(tex);
+            r.blit_scaled_sdf(
+                sid, &samples, 8, reg, 8, 4, origin, texel, clip, &color, opacity,
+            );
+        }
+        {
+            let mut scratch = crate::render::backends::sw::SwScratch::new();
+            scratch.configure_sdf_cache(4096);
+            let tex = Texture::new(&mut cache_buf, 24, 16, ColorFormat::RGB565).unwrap();
+            let mut r = crate::render::sw::SwRasterizer::AFFINE
+                .with_quality(crate::render::SwQuality::CRISP)
+                .with_scratch(tex, &mut scratch);
+            let allocs = crate::test_support::tracked_allocations(|| {
+                // Miss + rasterize
+                r.blit_scaled_sdf(
+                    sid, &samples, 8, reg, 8, 4, origin, texel, clip, &color, opacity,
+                );
+                // Re-seed buffer and hit cache
+                r.target.pixels_mut().unwrap().bytes_mut().fill(0x77);
+                r.blit_scaled_sdf(
+                    sid, &samples, 8, reg, 8, 4, origin, texel, clip, &color, opacity,
+                );
+            });
+            assert_eq!(allocs, 0);
+        }
+        assert_eq!(
+            cache_buf, ref_buf,
+            "cached RGB565 mismatch for opacity={opacity}"
+        );
     }
 }

@@ -452,6 +452,14 @@ impl SwRenderer<'_> {
         if format.can_batch_solid(alpha_mode) && clip_mask.is_none() {
             if !path_aa {
                 let alpha = combined_alpha.map01(255).to_int() as u8;
+                let fast_565 = self.rasterizer.quality().fast_blend_565
+                    && alpha_mode == crate::render::texture::AlphaMode::Opaque
+                    && matches!(
+                        format,
+                        crate::render::texture::ColorFormat::RGB565
+                            | crate::render::texture::ColorFormat::RGB565Swapped
+                    );
+                let swapped = format == crate::render::texture::ColorFormat::RGB565Swapped;
                 raster::scanline_fill_spans_aet_hard(
                     segs,
                     px_x0,
@@ -465,12 +473,21 @@ impl SwRenderer<'_> {
                         let local_y = (py - oy) as usize;
                         let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
                         let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
-                        format.blend_solid_span(
-                            &mut target_bytes[begin..end],
-                            &solid_color,
-                            alpha,
-                            alpha_mode,
-                        );
+                        if fast_565 {
+                            crate::render::texture::pixels::blend_565_span_fast(
+                                &mut target_bytes[begin..end],
+                                &solid_color,
+                                alpha,
+                                swapped,
+                            );
+                        } else {
+                            format.blend_solid_span(
+                                &mut target_bytes[begin..end],
+                                &solid_color,
+                                alpha,
+                                alpha_mode,
+                            );
+                        }
                     },
                 );
                 return;

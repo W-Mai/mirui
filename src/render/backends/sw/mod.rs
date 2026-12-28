@@ -245,6 +245,7 @@ type DispatchBlitQuadPixelsFn = fn(
 
 type BlitScaledSdfFn = fn(
     &mut SwRenderer<'_>,
+    crate::render::font::FontSurfaceId,
     &[u8],
     u32,
     mirx::image::Region,
@@ -511,6 +512,7 @@ const BLUR_OPS: BlurOps = BlurOps {
 
 const SDF_FONT_OPS: SdfFontOps = SdfFontOps {
     blit_scaled_sdf: |renderer,
+                      surface_id,
                       samples,
                       stride,
                       region,
@@ -522,7 +524,7 @@ const SDF_FONT_OPS: SdfFontOps = SdfFontOps {
                       color,
                       opa| {
         renderer.blit_scaled_sdf(
-            samples, stride, region, bits, spread, origin, texel, bounds, color, opa,
+            surface_id, samples, stride, region, bits, spread, origin, texel, bounds, color, opa,
         )
     },
     blit_transformed_sdf: |renderer,
@@ -866,6 +868,8 @@ impl SwClipScratch {
 pub(crate) struct SwScratch {
     pub(super) path: Option<alloc::boxed::Box<SwPathScratch>>,
     pub(super) clip: Option<alloc::boxed::Box<SwClipScratch>>,
+    pub(in crate::render::backends::sw) sdf_cache:
+        Option<alloc::boxed::Box<label::sdf::SdfGlyphCache>>,
     pub(super) readback_buf: core::cell::Cell<alloc::vec::Vec<u8>>,
 }
 
@@ -903,8 +907,28 @@ impl SwScratch {
         Self {
             path: None,
             clip: None,
+            sdf_cache: None,
             readback_buf: core::cell::Cell::new(alloc::vec::Vec::new()),
         }
+    }
+
+    pub(crate) fn configure_sdf_cache(&mut self, budget_bytes: usize) {
+        if budget_bytes == 0 {
+            self.sdf_cache = None;
+        } else {
+            self.sdf_cache = Some(alloc::boxed::Box::new(label::sdf::SdfGlyphCache::new(
+                budget_bytes,
+            )));
+        }
+    }
+
+    pub(crate) fn trim_memory(&mut self) {
+        self.path = None;
+        self.clip = None;
+        if let Some(cache) = self.sdf_cache.as_deref_mut() {
+            cache.clear();
+        }
+        self.readback_buf.set(alloc::vec::Vec::new());
     }
 
     #[inline]
@@ -1689,6 +1713,9 @@ impl<'a> Canvas for SwRenderer<'a> {
             return;
         }
         if self.try_aligned_line(p1, p2, clip, width, color, opa) {
+            return;
+        }
+        if self.try_crisp_line(p1, p2, clip, width, color, opa) {
             return;
         }
         let Some(path_ops) = self.rasterizer.path else {
