@@ -8,6 +8,7 @@ use crate::gallery::play::orbit::{
     OrbitError, OrbitModal, OrbitModel, OrbitModelHandle, OrbitPage, OrbitStatus,
 };
 use crate::input::event::dispatch_input;
+use crate::input::event::gesture::GestureEvent;
 use crate::input::event::input::KeyModifiers;
 use crate::prelude::*;
 use crate::ui::dirty::VisualDirty;
@@ -276,7 +277,7 @@ fn a_won_flight_shows_its_star_and_offers_the_next_mission() {
     assert!(!world.has::<Hidden>(world.find_by_id("orbit_modal").unwrap()));
     model.set_modal(OrbitModal::None);
     flush(&mut world);
-    assert_text(&world, "orbit_goal", "Goal 1/1 · Beacon · max 24");
+    assert_text(&world, "orbit_goal", "1/1  Left beacon · max 24");
 }
 
 #[test]
@@ -470,5 +471,105 @@ fn short_steps_and_time_warp_erase_old_paths_and_the_tail_of_a_full_trail() {
             actual == app.backend.pixels(),
             "partial pass at frame {frame}"
         );
+    }
+}
+
+fn tap_at<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, root: Entity, x: i32, y: i32) {
+    let (x, y) = (Fixed::from_int(x), Fixed::from_int(y));
+    let target = crate::input::event::hit_test::hit_test(&app.world, root, x, y, 480, 320).unwrap();
+    crate::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Tap { x, y, target },
+        0,
+    )
+    .unwrap();
+    crate::__macro_support::flush_entity_events(&mut app.world).unwrap();
+    app.render_dirty().unwrap();
+}
+
+#[test]
+fn time_keys_set_relative_delays_and_remove_only_the_selected_node() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    tap_at(&mut app, root, 250, 13);
+    for seconds in [5, 10, 15, 20, 25, 30] {
+        tap_at(&mut app, root, 10 + 9 * seconds, 260);
+        assert_eq!(model.delay_seconds(), seconds as u8);
+    }
+    tap_at(&mut app, root, 407, 302);
+    tap_at(&mut app, root, 100, 260);
+    tap_at(&mut app, root, 407, 302);
+    assert_eq!(model.queue_len(), 2);
+    assert_eq!(
+        model.queue()[0].unwrap().at,
+        crate::types::Fixed64::from_int(10)
+    );
+    tap_at(&mut app, root, 286, 73);
+    assert_eq!(model.queue_len(), 1);
+    assert_eq!(
+        model.queue()[0].unwrap().at,
+        crate::types::Fixed64::from_int(30)
+    );
+    assert_eq!(model.page(), OrbitPage::Plan);
+}
+
+#[test]
+fn tapping_text_on_the_page_does_not_dismiss_the_flight_book() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    tap_at(&mut app, root, 458, 15);
+    assert_eq!(model.modal(), OrbitModal::Brief);
+    tap_at(&mut app, root, 112, 104);
+    assert_eq!(model.modal(), OrbitModal::Brief);
+    tap_at(&mut app, root, 127, 239);
+    assert!(model.hint_shown());
+    tap_at(&mut app, root, 13, 190);
+    assert_eq!(model.modal(), OrbitModal::None);
+}
+
+#[test]
+fn lens_centers_the_planet_and_fits_the_extreme_points_of_a_flight() {
+    use super::scope::{Scope, marker};
+    use crate::gallery::play::orbit::TrackPoint;
+    use crate::types::Fixed64;
+    let points = [TrackPoint { x: -850, y: 0 }, TrackPoint { x: 0, y: 850 }];
+    let lens = Scope::fit(Point::new(53, 53), 38, points.into_iter());
+    assert_eq!(lens.project(TrackPoint::default()), Point::new(53, 53));
+    assert_eq!(lens.project(points[0]), Point::new(15, 53));
+    assert_eq!(lens.project(points[1]), Point::new(53, 91));
+    assert_eq!(marker(Fixed64::ZERO), Fixed::from_int(10));
+    assert_eq!(marker(Fixed64::from_int(10)), Fixed::from_int(100));
+    assert_eq!(marker(Fixed64::from_int(30)), Fixed::from_int(280));
+}
+
+#[test]
+fn the_two_beacons_have_distinct_targets_in_the_briefing() {
+    let mut world = fixture();
+    let model = model_handle(&world);
+    model.choose_mission(6);
+    flush(&mut world);
+    let list = texts_under(&world, "orbit_modal");
+    assert!(list.iter().any(|s| s.contains("Left beacon")));
+    assert!(list.iter().any(|s| s.contains("Right beacon")));
+}
+
+#[test]
+fn escape_courses_stay_inside_the_instrument_free_window() {
+    use super::render::Chart;
+    use crate::gallery::play::orbit::TrackPoint;
+    let start = TrackPoint { x: 312, y: 0 };
+    for (x, y) in [(1040, 0), (-1040, 0), (10, 1040), (0, -1040), (800, 660)] {
+        let end = TrackPoint { x, y };
+        let chart = Chart::with_path(start, &[end]);
+        let point = chart.point(end);
+        assert!((36..=278).contains(&point.x.to_int()));
+        assert!((64..=250).contains(&point.y.to_int()));
+        assert!(chart.point(start).x > Fixed::from_int(157));
     }
 }

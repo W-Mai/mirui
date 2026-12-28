@@ -13,8 +13,10 @@ use crate::types::{Fixed, Fixed64};
 const RECORD_INTERVAL: Fixed64 = Fixed64::from_ratio(4, 25);
 /// The charts keep every second record, so they span the trail's 30 s.
 const TELEMETRY_EVERY: u8 = 2;
-/// Seconds between forecast points.
-const FORECAST_STEP: Fixed64 = Fixed64::from_ratio(1, 10);
+/// Include even a node at the far end of the planning ruler without
+/// lengthening either of the two fixed-size tracks.
+const MAX_DELAY_SECONDS: u8 = 30;
+const FORECAST_STEP: Fixed64 = Fixed64::from_ratio(MAX_DELAY_SECONDS as i64, MAX_PREVIEW as i64);
 /// While coasting, the burn preview is recomputed this often.
 const AIM_REFRESH: Fixed64 = Fixed64::from_ratio(7, 20);
 /// The planned coast is recomputed once the craft has flown this far along it.
@@ -73,8 +75,8 @@ impl Flight {
     }
 }
 
-/// Flies `flight` ahead one tenth of a second per point: the planned nodes
-/// fire at their time and `marks[k]` records the point where node `k` fired.
+/// Simulate the plan in equal steps, splitting each step at any scheduled
+/// burns. `marks[k]` records the first point after a successful burn.
 fn forecast(
     mut flight: Flight,
     queue: &[Option<ManeuverNode>],
@@ -476,7 +478,7 @@ impl OrbitModel {
             Some(OrbitError::NoContact)
         } else if usize::from(self.queue_len) >= MAX_NODES {
             Some(OrbitError::QueueFull)
-        } else if !(1..=30).contains(&self.delay_seconds) {
+        } else if !(1..=MAX_DELAY_SECONDS).contains(&self.delay_seconds) {
             Some(OrbitError::InvalidDelay)
         } else {
             None
@@ -767,7 +769,8 @@ impl OrbitModel {
     }
 
     fn adjust_delay_raw(&mut self, delta: i8) -> ChangeSet {
-        let delay_seconds = (i16::from(self.delay_seconds) + i16::from(delta)).clamp(1, 30) as u8;
+        let delay_seconds = (i16::from(self.delay_seconds) + i16::from(delta))
+            .clamp(1, i16::from(MAX_DELAY_SECONDS)) as u8;
         if self.delay_seconds == delay_seconds {
             return ChangeSet::NONE;
         }
@@ -877,9 +880,15 @@ impl OrbitModel {
             .clamp(0, i64::from(self.coast_len)) as usize
     }
 
+    /// The full forecast since the last burn or chart refresh, including
+    /// the part flown. Use its bounds to frame the flight without panning.
+    pub(crate) fn coast_path(&self) -> &[TrackPoint] {
+        &self.coast[..usize::from(self.coast_len)]
+    }
+
     /// Where the craft goes from here with the plan as it stands.
     pub(crate) fn coast(&self) -> &[TrackPoint] {
-        &self.coast[self.coast_passed()..usize::from(self.coast_len)]
+        &self.coast_path()[self.coast_passed()..]
     }
 
     /// Where each planned node fires on the coast, if it fires within it.

@@ -1,8 +1,10 @@
 extern crate alloc;
 
 mod input;
+mod keys;
 mod motion;
 mod render;
+mod scope;
 mod shell;
 mod state;
 mod style;

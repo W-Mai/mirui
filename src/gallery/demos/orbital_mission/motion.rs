@@ -1,7 +1,7 @@
 //! Between forecast updates only the craft, the ends of the paths,
 //! the last burn and the heat needle move. Keep their previous footprints
 //! rather than a second copy of the forecast points.
-use super::render::track_point;
+use super::render::Chart;
 use super::state::OrbitSurface;
 use crate::core::model::ModelHandle;
 use crate::gallery::fit_logical_canvas;
@@ -12,6 +12,7 @@ use crate::types::{Fixed64, Transform};
 use crate::ui::ComputedRect;
 
 struct FlightFrame {
+    chart: Chart,
     time: Fixed64,
     ship: Rect,
     oldest: Option<TrackPoint>,
@@ -31,9 +32,10 @@ impl FlightFrame {
             None => None,
         };
         // Include the burn pointer (up to 35 px) and the tail flare.
-        let at = track_point(TrackPoint::from_point(m.body().position));
+        let chart = Chart::fit(m);
+        let at = chart.point(TrackPoint::from_point(m.body().position));
         let mut ship = centered(at, 80, 80);
-        let mut include = |pt| ship = ship.union(&centered(track_point(pt), 14, 14));
+        let mut include = |pt| ship = ship.union(&centered(chart.point(pt), 14, 14));
         if let Some(&point) = m.coast().first() {
             include(point);
         }
@@ -46,6 +48,7 @@ impl FlightFrame {
             include(point);
         }
         Some(Self {
+            chart,
             time: m.time,
             ship,
             oldest: m.trail(0),
@@ -76,6 +79,7 @@ pub(super) fn flight_damage(
         let fit = fit_logical_canvas(area, Transform::IDENTITY, 480, 320);
         let frame = ModelHandle::read(&surface.model, FlightFrame::sample);
         if let (Some(last), Some(now)) = (&damage.previous, &frame)
+            && last.chart == now.chart
             && now.time >= last.time
             && now.time - last.time <= OrbitModel::path_interval()
         {
@@ -86,18 +90,18 @@ pub(super) fn flight_damage(
             if last.oldest != now.oldest
                 && let (Some(a), Some(b)) = (last.oldest, now.oldest)
             {
-                mark(centered(track_point(a), 6, 6).union(&centered(track_point(b), 6, 6)));
+                mark(centered(now.chart.point(a), 6, 6).union(&centered(now.chart.point(b), 6, 6)));
             }
             if let Some(at) = last.flash {
-                mark(centered(track_point(at), 72, 72));
+                mark(centered(now.chart.point(at), 72, 72));
             }
             if let Some(at) = now.flash
                 && last.flash != now.flash
             {
-                mark(centered(track_point(at), 72, 72));
+                mark(centered(now.chart.point(at), 72, 72));
             }
             if last.heat != now.heat {
-                mark(Rect::new(349, 125, 118, 65));
+                mark(Rect::new(335, 132, 114, 60));
             }
         } else {
             commands.invalidate_local_rect(node, area);

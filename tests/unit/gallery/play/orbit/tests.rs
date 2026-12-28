@@ -356,7 +356,7 @@ fn forecast_follows_the_plan() {
     let mark = model
         .node_mark(0)
         .expect("the node fires inside the forecast");
-    let ahead = model.coast()[149];
+    let ahead = model.coast()[MAX_PREVIEW / 2 - 1];
     assert!(model.aim().len() <= MAX_PREVIEW);
     assert!(model.coast().len() <= MAX_PREVIEW);
     while model.time() < Fixed64::from_int(15) {
@@ -367,6 +367,28 @@ fn forecast_follows_the_plan() {
         + (i32::from(flown.y) - i32::from(ahead.y)).abs();
     assert!(error < 4 * 4, "forecast drifted {error} quarter units");
     assert!(mark.x < 0, "the node fires on the far side");
+}
+
+#[test]
+fn late_burn_marks_are_visible_and_match_the_flown_orbit() {
+    let mut model = OrbitModel::default();
+    model.load_mission(0);
+    model.dv_tenths = 20;
+    for delay in [30, 10, 25] {
+        model.delay_seconds = delay;
+        model.schedule().unwrap();
+    }
+    let marks = [0, 1, 2].map(|i| model.node_mark(i).expect("node on the planning ruler"));
+    assert_eq!(model.coast().last(), marks.last());
+    for (delay, mark) in [10, 25, 30].into_iter().zip(marks) {
+        while model.time() < Fixed64::from_int(delay) {
+            assert!(model.step());
+        }
+        let flown = super::types::TrackPoint::from_point(model.body().position);
+        let error = (i32::from(flown.x) - i32::from(mark.x)).abs()
+            + (i32::from(flown.y) - i32::from(mark.y)).abs();
+        assert!(error < 4 * 4, "drift at {delay}s was {error} quarter units");
+    }
 }
 
 #[test]

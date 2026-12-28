@@ -1,13 +1,14 @@
+use super::scope::{self, Scope};
 use super::state::{OrbitModalSurface, OrbitSurface};
 use super::style::{
-    ANGLE_BOX, BACKGROUND, COAST, CYAN, DEEP, DV_BOX, FOOTER_TOP, INK, LINE, ORANGE, PAGE_TOP,
-    PANEL, RED, SPACE, VIOLET,
+    ANGLE_BOX, BACKGROUND, COAST, CYAN, DEEP, DV_BOX, FOOTER_TOP, LINE, ORANGE, PAGE_TOP, PANEL,
+    RED, SPACE, VIOLET,
 };
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered};
 use crate::gallery::play::orbit::{
-    CRASH_RADIUS, MAX_NODES, MAX_TELEMETRY, MISSION_COUNT, OrbitCue, OrbitGoal, OrbitModal,
-    OrbitModel, OrbitPage, OrbitStatus, START_RADIUS, TrackPoint,
+    CRASH_RADIUS, MAX_TELEMETRY, MISSION_COUNT, OrbitCue, OrbitGoal, OrbitModal, OrbitModel,
+    OrbitPage, OrbitStatus, START_RADIUS, TrackPoint,
 };
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
@@ -22,30 +23,54 @@ const MAP: Rect = Rect {
     w: Fixed::from_int(480),
     h: Fixed::from_int(FOOTER_TOP - PAGE_TOP),
 };
-/// Map pixels per unit of distance.
-const MAP_SCALE: Fixed = Fixed::from_ratio(9, 10);
-pub(super) struct Shuttle(pub(super) Tiles);
+/// Keep a stable scale throughout a planned orbit. Turning the dial only
+/// changes the dashed line. A committed burn can change the field of view.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Chart(Fixed);
 
 fn map_center() -> Point {
-    Point::new(183, 157)
+    Point::new(157, 157)
 }
 
-fn map_length(units: i64) -> Fixed {
-    Fixed::from_int(units as i32) * MAP_SCALE
-}
+impl Chart {
+    pub(super) fn fit(model: &OrbitModel) -> Self {
+        let craft = TrackPoint::from_point(model.body().position);
+        Self::with_path(craft, model.coast_path())
+    }
 
-pub(super) fn track_point(point: TrackPoint) -> Point {
-    let center = map_center();
-    let scale = MAP_SCALE / 4;
-    Point {
-        x: center.x + Fixed::from_int(i32::from(point.x)) * scale,
-        y: center.y + Fixed::from_int(i32::from(point.y)) * scale,
+    pub(super) fn with_path(craft: TrackPoint, path: &[TrackPoint]) -> Self {
+        let (wide, high) = path
+            .iter()
+            .fold((craft.x.abs(), craft.y.abs()), |(w, h), p| {
+                (w.max(p.x.abs()), h.max(p.y.abs()))
+            });
+        // Leave a nose length and braking plume on all four sides.
+        Self(
+            Fixed::from_ratio(9, 10)
+                .min(Fixed::from_ratio(120 * 4, i32::from(wide).max(1)))
+                .min(Fixed::from_ratio(92 * 4, i32::from(high).max(1))),
+        )
+    }
+
+    fn length(self, units: i64) -> Fixed {
+        Fixed::from_int(units as i32) * self.0
+    }
+
+    pub(super) fn point(self, p: TrackPoint) -> Point {
+        let center = map_center();
+        let scale = self.0 / 4;
+        Point::new(
+            center.x + Fixed::from_int(i32::from(p.x)) * scale,
+            center.y + Fixed::from_int(i32::from(p.y)) * scale,
+        )
+    }
+
+    fn beacon(self, x: i16, y: i16) -> Point {
+        self.point(TrackPoint { x: x * 4, y: y * 4 })
     }
 }
 
-fn goal_point(x: i16, y: i16) -> Point {
-    track_point(TrackPoint { x: x * 4, y: y * 4 })
-}
+pub(super) struct Shuttle(pub(super) Tiles);
 
 fn faded(color: Color, alpha: i32) -> Color {
     Color {
@@ -77,7 +102,7 @@ fn goal_states(model: &OrbitModel) -> impl Iterator<Item = (OrbitGoal, GoalState
 fn paint_shell(painter: &mut PlayPainter<'_, '_>, scenery: &Backdrop, map: bool) {
     scenery.draw(painter, Rect::new(0, 0, 480, 320));
     if !map {
-        painter.fill(MAP, BACKGROUND, Fixed::ZERO);
+        painter.fill(MAP, faded(SPACE, 170), Fixed::ZERO);
     }
     painter.fill(
         Rect::new(0, 0, 480, PAGE_TOP),
@@ -98,13 +123,19 @@ fn paint_shell(painter: &mut PlayPainter<'_, '_>, scenery: &Backdrop, map: bool)
     }
 }
 
-fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalState, tiles: &Tiles) {
+fn paint_goal(
+    chart: Chart,
+    painter: &mut PlayPainter<'_, '_>,
+    goal: OrbitGoal,
+    state: GoalState,
+    tiles: &Tiles,
+) {
     let center = map_center();
     let full = Fixed::from_int(360);
     match goal {
         OrbitGoal::Band { min, max } => {
-            let inner = map_length(i64::from(min));
-            let outer = map_length(i64::from(max));
+            let inner = chart.length(i64::from(min));
+            let outer = chart.length(i64::from(max));
             let (fill, edge) = match state {
                 GoalState::Current => (70, 210),
                 GoalState::Done => (24, 0),
@@ -134,7 +165,7 @@ fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalSta
             }
         }
         OrbitGoal::Beacon { x, y, range, .. } => {
-            let point = goal_point(x, y);
+            let point = chart.beacon(x, y);
             let (alpha, width) = match state {
                 GoalState::Current => (255, Fixed::from_int(2)),
                 GoalState::Done => (70, Fixed::ONE),
@@ -143,7 +174,7 @@ fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalSta
             let color = faded(VIOLET, alpha);
             painter.arc(
                 point,
-                map_length(i64::from(range)),
+                chart.length(i64::from(range)),
                 Fixed::ZERO,
                 full,
                 color,
@@ -155,10 +186,10 @@ fn paint_goal(painter: &mut PlayPainter<'_, '_>, goal: OrbitGoal, state: GoalSta
 }
 
 fn paint_gauge(p: &mut PlayPainter<'_, '_>, y: i32, value: i32, full: i32, color: Color) {
-    let at = Point::new(408, y);
+    let at = Point::new(392, y);
     let start = Fixed::from_int(187);
     let sweep = Fixed::from_int(166);
-    let radius = Fixed::from_int(52);
+    let radius = Fixed::from_int(48);
     p.arc(
         at,
         radius,
@@ -178,13 +209,7 @@ fn paint_gauge(p: &mut PlayPainter<'_, '_>, y: i32, value: i32, full: i32, color
     p.circle(hand, Fixed::from_int(3), BACKGROUND);
 }
 
-fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tiles) {
-    // Keep the far corners legible without hiding the orbital window.
-    painter.fill(
-        Rect::new(342, 39, 132, 205),
-        faded(SPACE, 109),
-        Fixed::from_int(12),
-    );
+fn paint_map(chart: Chart, painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tiles) {
     for (x, y, side) in [
         (43, 102, 9),
         (33, 219, 5),
@@ -204,7 +229,7 @@ fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tile
     ] {
         painter.arc(
             center,
-            map_length(radius),
+            chart.length(radius),
             Fixed::ZERO,
             Fixed::from_int(360),
             color,
@@ -212,26 +237,34 @@ fn paint_map(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tile
         );
     }
     for (goal, state) in goal_states(model) {
-        paint_goal(painter, goal, state, tiles);
+        paint_goal(chart, painter, goal, state, tiles);
     }
-    // The bright limb stays inside the actual crash radius.
-    for radius in [31, 28, 25] {
-        painter.circle(center, Fixed::from_int(radius), faded(ORANGE, 25));
+    let disc = (chart.length(CRASH_RADIUS) * 2).to_int().max(1);
+    for glow in [7, 4, 1] {
+        painter.circle(center, Fixed::from_int(disc / 2 + glow), faded(ORANGE, 25));
     }
-    tiles.draw(painter, 0, centered(center, 47, 47));
+    tiles.draw(painter, 0, centered(center, disc, disc));
+}
+
+fn paint_readouts(p: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tiles) {
+    p.fill(
+        Rect::new(308, 34, 168, 215),
+        faded(SPACE, 190),
+        Fixed::from_int(11),
+    );
     paint_gauge(
-        painter,
-        111,
+        p,
+        127,
         model.fuel().to_fixed().to_int(),
         model.mission().fuel.into(),
         Color::rgb(146, 235, 185),
     );
-    paint_gauge(painter, 185, model.heat().to_fixed().to_int(), 100, ORANGE);
-    tiles.draw(painter, 8, Rect::new(373, 89, 15, 15));
-    tiles.draw(painter, 9, Rect::new(373, 163, 15, 15));
-    painter.line(
-        Point::new(354, 192),
-        Point::new(462, 192),
+    paint_gauge(p, 188, model.heat().to_fixed().to_int(), 100, ORANGE);
+    tiles.draw(p, 8, Rect::new(358, 103, 15, 15));
+    tiles.draw(p, 9, Rect::new(358, 164, 15, 15));
+    p.line(
+        Point::new(323, 192),
+        Point::new(461, 192),
         faded(BACKGROUND, 147),
         Fixed::ONE,
     );
@@ -243,13 +276,13 @@ fn polyline(
     transform: Transform,
     clip: Rect,
     from: Option<Point>,
-    points: impl Iterator<Item = TrackPoint>,
+    points: impl Iterator<Item = Point>,
     color: Color,
     dashed: bool,
 ) {
     let mut previous = from;
     let mut dotted = false;
-    for point in points.map(track_point) {
+    for point in points {
         if let Some(from) = previous
             && !(dashed && dotted)
         {
@@ -276,17 +309,22 @@ fn polyline(
 
 /// The past trail, the planned coast and the burn preview, cut to the
 /// map window.
-fn paint_tracks(paint: &mut PaintCtx<'_>, transform: Transform, model: &OrbitModel) {
-    let Some(clip) = transform.apply_rect_bbox(MAP).intersect(&paint.clip()) else {
+fn paint_tracks(chart: Chart, paint: &mut PaintCtx<'_>, transform: Transform, model: &OrbitModel) {
+    let Some(clip) = transform
+        .apply_rect_bbox(Rect::new(0, PAGE_TOP, 305, FOOTER_TOP - PAGE_TOP))
+        .intersect(&paint.clip())
+    else {
         return;
     };
-    let craft = Some(track_point(TrackPoint::from_point(model.body().position)));
-    let trail = (0..model.trail_len()).filter_map(|index| model.trail(index));
+    let craft = Some(chart.point(TrackPoint::from_point(model.body().position)));
+    let trail = (0..model.trail_len())
+        .filter_map(|index| model.trail(index))
+        .map(|pt| chart.point(pt));
     polyline(paint, transform, clip, None, trail, ORANGE, false);
-    let coast = model.coast().iter().copied();
+    let coast = model.coast().iter().map(|&pt| chart.point(pt));
     polyline(paint, transform, clip, craft, coast, COAST, false);
     if model.preview() {
-        let aim = model.aim().iter().copied();
+        let aim = model.aim().iter().map(|&pt| chart.point(pt));
         polyline(paint, transform, clip, craft, aim, CYAN, true);
     }
 }
@@ -369,25 +407,26 @@ fn exhaust(
 }
 
 fn paint_craft(
+    chart: Chart,
     painter: &mut PlayPainter<'_, '_>,
     model: &OrbitModel,
     sprite: &Shuttle,
     tiles: &Tiles,
 ) {
-    for index in 0..MAX_NODES {
+    for (index, &ink) in scope::PINS.iter().enumerate() {
         if let Some(mark) = model.node_mark(index) {
             painter.arc(
-                track_point(mark),
+                chart.point(mark),
                 Fixed::from_int(4),
                 Fixed::ZERO,
                 Fixed::from_int(360),
-                ORANGE,
+                ink,
                 Fixed::from_ratio(3, 2),
             );
         }
     }
     let body = model.body();
-    let craft = track_point(TrackPoint::from_point(body.position));
+    let craft = chart.point(TrackPoint::from_point(body.position));
     let speed = body.speed().max(crate::types::Fixed64::ONE);
     let ux = (body.velocity.x / speed).to_fixed();
     let uy = (body.velocity.y / speed).to_fixed();
@@ -450,12 +489,12 @@ fn flash_ring(
 }
 
 /// The flash of the last burn, arrival, sample or crash.
-fn paint_cue(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
+fn paint_cue(chart: Chart, painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
     let Some((cue, at, played)) = model.cue_flash() else {
         return;
     };
     let alpha = ((Fixed::ONE - played) * 255).to_int();
-    let craft = track_point(at);
+    let craft = chart.point(at);
     match cue {
         OrbitCue::Burn => {
             painter.disc(
@@ -478,7 +517,7 @@ fn paint_cue(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
             match model.mission().goal(model.completed()) {
                 Some(OrbitGoal::Band { min, max }) => {
                     for (radius, sign) in [(min, -1), (max, 1)] {
-                        let radius = map_length(i64::from(radius)) + played * 6 * sign;
+                        let radius = chart.length(i64::from(radius)) + played * 6 * sign;
                         painter.arc(
                             map_center(),
                             radius,
@@ -490,8 +529,8 @@ fn paint_cue(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
                     }
                 }
                 Some(OrbitGoal::Beacon { x, y, range, .. }) => {
-                    let reach = map_length(i64::from(range)).to_int();
-                    flash_ring(painter, goal_point(x, y), played, (reach, 12), VIOLET);
+                    let reach = chart.length(i64::from(range)).to_int();
+                    flash_ring(painter, chart.beacon(x, y), played, (reach, 12), VIOLET);
                 }
                 None => {}
             }
@@ -499,25 +538,57 @@ fn paint_cue(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
     }
 }
 
-fn paint_plan(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
-    painter.fill(Rect::new(316, PAGE_TOP, 164, 254), SPACE, Fixed::ZERO);
-    for index in 0..MAX_NODES {
+fn paint_plan(
+    painter: &mut PlayPainter<'_, '_>,
+    model: &OrbitModel,
+    tiles: &Tiles,
+    shuttle: &Shuttle,
+) {
+    painter.fill(
+        Rect::new(316, 34, 161, 246),
+        faded(SPACE, 218),
+        Fixed::from_int(8),
+    );
+    painter.border(
+        Rect::new(316, 34, 161, 246),
+        faded(LINE, 72),
+        Fixed::ONE,
+        Fixed::from_int(8),
+    );
+    for (index, &ink) in scope::PINS.iter().enumerate() {
         let y = 54 + index as i32 * 44;
-        let planned = model.queue(index).is_some();
+        let filled = model.queue(index).is_some();
+        let rect = Rect::new(8, y, 299, 38);
         painter.fill(
-            Rect::new(8, y, 300, 38),
-            if planned {
-                Color::rgb(231, 233, 226)
+            rect,
+            if filled {
+                faded(DEEP, 235)
             } else {
-                PANEL
+                faded(SPACE, 175)
             },
-            Fixed::ZERO,
+            Fixed::from_int(7),
         );
-        painter.border(Rect::new(8, y, 300, 38), LINE, Fixed::ONE, Fixed::ZERO);
-        if planned {
-            painter.fill(Rect::new(8, y, 4, 38), ORANGE, Fixed::ZERO);
+        painter.border(
+            rect,
+            if filled { ink } else { faded(LINE, 85) },
+            Fixed::ONE,
+            Fixed::from_int(7),
+        );
+        let center = Point::new(24, y + 19);
+        if filled {
+            painter.circle(center, Fixed::from_int(4), ink);
+        } else {
+            painter.arc(
+                center,
+                Fixed::from_int(4),
+                Fixed::ZERO,
+                Fixed::from_int(360),
+                faded(LINE, 146),
+                Fixed::ONE,
+            );
         }
     }
+    scope::plan(painter, model, tiles, shuttle);
     // Fuel now, with the part the planned nodes will burn in orange.
     let full = i32::from(model.mission().fuel).max(1);
     let width = |fuel: crate::types::Fixed64| 146 * fuel.to_fixed().to_int().clamp(0, full) / full;
@@ -541,7 +612,27 @@ fn paint_chart(
     color: Color,
     max: i32,
 ) {
-    painter.fill(rect, PANEL, Fixed::ZERO);
+    painter.fill(rect, faded(SPACE, 198), Fixed::from_int(7));
+    painter.border(rect, faded(LINE, 108), Fixed::ONE, Fixed::from_int(7));
+    let rect = rect.inset_uniform(Fixed::from_int(6));
+    for stripe in 1..6 {
+        let x = rect.x + rect.w * stripe / 6;
+        painter.line(
+            Point::new(x, rect.y),
+            Point::new(x, rect.y + rect.h),
+            faded(LINE, 38),
+            Fixed::ONE,
+        );
+    }
+    for i in 1..4 {
+        let y = rect.y + rect.h * i / 4;
+        painter.line(
+            Point::new(rect.x, y),
+            Point::new(rect.x + rect.w, y),
+            faded(LINE, 33),
+            Fixed::ONE,
+        );
+    }
     let level = |tenths: i32| {
         rect.y + rect.h - rect.h * Fixed::from_int(tenths.clamp(0, max * 10)) / (max * 10)
     };
@@ -585,7 +676,7 @@ fn paint_chart(
             OrbitGoal::Band { .. } => {}
         }
     }
-    painter.border(rect, LINE, Fixed::ONE, Fixed::ZERO);
+
     let len = model.telemetry_len();
     let mut previous = None;
     for index in 0..len {
@@ -606,9 +697,12 @@ fn paint_chart(
         }
         previous = Some(point);
     }
+    if let Some(at) = previous {
+        painter.disc(at, Fixed::from_int(3), color);
+    }
 }
 
-fn paint_record(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
+fn paint_record(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel, tiles: &Tiles) {
     paint_chart(
         painter,
         model,
@@ -625,8 +719,30 @@ fn paint_record(painter: &mut PlayPainter<'_, '_>, model: &OrbitModel) {
         CYAN,
         60,
     );
-    painter.fill(Rect::new(340, 34, 134, 244), PANEL, Fixed::ZERO);
-    painter.border(Rect::new(340, 34, 134, 244), LINE, Fixed::ONE, Fixed::ZERO);
+    let diary = Rect::new(340, 34, 134, 244);
+    painter.fill(diary, faded(SPACE, 211), Fixed::from_int(7));
+    painter.border(diary, faded(LINE, 108), Fixed::ONE, Fixed::from_int(7));
+    for y in [55, 248] {
+        painter.line(
+            Point::new(348, y),
+            Point::new(465, y),
+            faded(LINE, 90),
+            Fixed::ONE,
+        );
+    }
+    if model.trail_len() > 1 {
+        let route = (0..model.trail_len()).filter_map(|i| model.trail(i));
+        let lens = Scope::fit(Point::new(407, 206), 33, route.clone());
+        lens.trace(painter, route, ORANGE);
+        tiles.draw(painter, 0, Rect::new(399, 198, 16, 16));
+        painter.circle(
+            lens.project(TrackPoint::from_point(model.body().position)),
+            Fixed::from_int(3),
+            CYAN,
+        );
+    } else {
+        tiles.draw(painter, 1, Rect::new(384, 185, 46, 40));
+    }
 }
 
 #[crate::view(component = OrbitSurface, name = "OrbitSurface", priority = 60)]
@@ -653,15 +769,17 @@ pub(super) fn surface_render(
     let mut painter = PlayPainter::new(paint, transform);
     paint_shell(&mut painter, &sky, model.page() == OrbitPage::Map);
     match model.page() {
-        OrbitPage::Map => paint_map(&mut painter, model, &tiles),
-        OrbitPage::Plan => paint_plan(&mut painter, model),
-        OrbitPage::Record => paint_record(&mut painter, model),
-    }
-    if model.page() == OrbitPage::Map {
-        paint_tracks(paint, transform, model);
-        let mut painter = PlayPainter::new(paint, transform);
-        paint_cue(&mut painter, model);
-        paint_craft(&mut painter, model, &shuttle, &tiles);
+        OrbitPage::Map => {
+            let chart = Chart::fit(model);
+            paint_map(chart, &mut painter, model, &tiles);
+            paint_tracks(chart, paint, transform, model);
+            let mut painter = PlayPainter::new(paint, transform);
+            paint_cue(chart, &mut painter, model);
+            paint_craft(chart, &mut painter, model, &shuttle, &tiles);
+            paint_readouts(&mut painter, model, &tiles);
+        }
+        OrbitPage::Plan => paint_plan(&mut painter, model, &tiles, &shuttle),
+        OrbitPage::Record => paint_record(&mut painter, model, &tiles),
     }
 }
 
@@ -674,36 +792,29 @@ fn paint_log(
     tiles: &Tiles,
     shuttle: &Shuttle,
 ) {
-    let window = Rect::new(285, 115, 140, 103);
+    let window = Rect::new(285, 102, 140, 110);
     sky.region(p, Rect::new(208, 117, 140, 103), window);
     let body = model.body();
     let end = TrackPoint::from_point(body.position);
     let route = (0..model.trail_len())
         .filter_map(|i| model.trail(i))
         .chain(core::iter::once(end));
-    let extent = route.clone().fold(320, |bound, pt| {
-        bound.max(i32::from(pt.x).abs()).max(i32::from(pt.y).abs())
-    });
-    let center = Point::new(355, 166);
-    let project = |point: TrackPoint| Point {
-        x: center.x + Fixed::from_ratio(i32::from(point.x) * 37, extent),
-        y: center.y + Fixed::from_ratio(i32::from(point.y) * 37, extent),
-    };
-    let mut previous = None;
-    for point in route.map(project) {
-        if let Some(prev) = previous {
-            p.line(prev, point, CYAN, Fixed::from_ratio(3, 2));
-        }
-        previous = Some(point);
-    }
+    let center = Point::new(355, 157);
+    let lens = Scope::fit(center, 38, route.clone());
+    lens.trace(p, route, CYAN);
     tiles.draw(p, 0, centered(center, 21, 21));
-    let craft = project(end);
+    let craft = lens.project(end);
     if let Some((_, _, played)) = model.cue_flash() {
         flash_ring(p, craft, played, (3, 10), VIOLET);
     }
     let nose = heading(body.velocity.x.to_fixed(), body.velocity.y.to_fixed());
     shuttle.0.draw(p, nose, centered(craft, 20, 20));
-    p.border(window, INK, Fixed::ONE, Fixed::ZERO);
+    p.border(
+        window,
+        faded(BACKGROUND, 192),
+        Fixed::ONE,
+        Fixed::from_int(3),
+    );
     if model.status() == OrbitStatus::Won {
         for index in 0..MISSION_COUNT {
             let point = Point::new(67 + index as i32 * 27, 193);
@@ -724,6 +835,7 @@ fn paint_log(
 pub(super) fn modal_render(
     model: model!(component.model, watch(modal, visual_revision)),
     sky: res!(Backdrop),
+    panel: res!(PanelArt),
     tiles: res!(Tiles),
     shuttle: res!(Shuttle),
     paint: paint!(),
@@ -739,16 +851,30 @@ pub(super) fn modal_render(
         Color::rgba(12, 20, 30, 220),
         Fixed::ZERO,
     );
-    painter.fill(Rect::new(38, 69, 404, 194), PANEL, Fixed::ZERO);
-    painter.border(
-        Rect::new(38, 69, 404, 194),
-        INK,
-        Fixed::from_int(2),
-        Fixed::ZERO,
+    panel.draw_at(paint, Rect::new(23, 38, 434, 244), transform);
+    let mut p = PlayPainter::new(paint, transform);
+    p.line(
+        Point::new(51, 87),
+        Point::new(429, 87),
+        faded(BACKGROUND, 137),
+        Fixed::ONE,
     );
-    painter.fill(Rect::new(42, 73, 396, 32), INK, Fixed::ZERO);
-    if model.modal() == OrbitModal::Result {
-        painter.fill(Rect::new(42, 105, 396, 3), VIOLET, Fixed::ZERO);
-        paint_log(&mut painter, model, &sky, &tiles, &shuttle);
+    match model.modal() {
+        OrbitModal::Result => paint_log(&mut p, model, &sky, &tiles, &shuttle),
+        OrbitModal::Brief => {
+            super::keys::stamp(&mut p, &tiles, model.mission, Point::new(377, 151), false)
+        }
+        OrbitModal::Confirm(next) => {
+            super::keys::stamp(&mut p, &tiles, model.mission, Point::new(131, 168), false);
+            p.line(
+                Point::new(201, 168),
+                Point::new(273, 168),
+                ORANGE,
+                Fixed::ONE,
+            );
+            tiles.draw(&mut p, 2, Rect::new(230, 158, 20, 20));
+            super::keys::stamp(&mut p, &tiles, next, Point::new(349, 168), false);
+        }
+        OrbitModal::None | OrbitModal::Missions => {}
     }
 }

@@ -1,14 +1,15 @@
 use super::input::{keyboard, orbit_tick_system};
+use super::keys::{Action, FlightKey, IgnitionKey, Mark, flight_key, ignition_key};
 use super::motion::{FlightDamage, flight_damage};
 use super::render::{modal_render, surface_render};
 use super::state::{OrbitModalSurface, OrbitSurface};
 use super::style::{
-    ANGLE_BOX, BACKGROUND, CLEAR, CYAN, DEEP, DV_BOX, FOOTER_TOP, INK, LINE, MUTED, ORANGE, SPACE,
+    ANGLE_BOX, BACKGROUND, CLEAR, CYAN, DV_BOX, FOOTER_TOP, INK, LINE, MUTED, ORANGE, SPACE,
     body_style,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::art::{Backdrop, Keycap, PanelArt, Tiles, cap_render};
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::orbit::{
     MISSION_COUNT, MISSIONS, ManeuverNode, OrbitError, OrbitEvent, OrbitEventKind, OrbitGoal,
     OrbitModal, OrbitModel, OrbitPage, OrbitStatus, START_RADIUS,
@@ -21,16 +22,6 @@ use core::fmt;
 
 /// Footer buttons sit this far below the top of the footer.
 const FOOTER_BUTTON: i32 = FOOTER_TOP + 4;
-
-fn control_color(active: bool, enabled: bool) -> Color {
-    if !enabled {
-        DEEP
-    } else if active {
-        ORANGE
-    } else {
-        INK
-    }
-}
 
 fn control_text_color(enabled: bool) -> Color {
     if enabled { BACKGROUND } else { MUTED }
@@ -111,12 +102,17 @@ impl fmt::Display for GoalName {
                 };
                 write!(out, "{side} {min}~{max}")
             }
-            OrbitGoal::Beacon { max_speed, .. } => {
-                write!(
-                    out,
-                    "{} {max_speed}",
-                    tr!(en: "Beacon · max", zh: "信标 · 限速")
-                )
+            OrbitGoal::Beacon { x, max_speed, .. } => {
+                let side = if x < 0 {
+                    tr!(en: "Left", zh: "左侧")
+                } else {
+                    tr!(en: "Right", zh: "右侧")
+                };
+                if chinese() {
+                    write!(out, "{side}信标 · 限速 {max_speed}")
+                } else {
+                    write!(out, "{side} beacon · max {max_speed}")
+                }
             }
         }
     }
@@ -134,6 +130,9 @@ impl fmt::Display for GoalLine {
         let total = mission.goal_count();
         let goal = tr!(en: "Goal", zh: "目标");
         match mission.goal(usize::from(self.completed)) {
+            Some(next @ OrbitGoal::Beacon { .. }) => {
+                write!(out, "{}/{total}  {}", self.completed + 1, GoalName(next))
+            }
             Some(next) => write!(
                 out,
                 "{goal} {}/{total} · {}",
@@ -190,10 +189,10 @@ impl fmt::Display for ZoneNotice {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(refusal) = self.refusal {
             let reason = match refusal {
-                OrbitError::Fuel => tr!(en: "Not enough fuel for this Δv", zh: "燃料不足，调小 Δv"),
+                OrbitError::Fuel => tr!(en: "Low fuel · reduce Δv", zh: "燃料不足，调小 Δv"),
                 OrbitError::Heat => tr!(en: "Too hot · let it cool", zh: "过热，等它冷却"),
                 OrbitError::NoContact => {
-                    tr!(en: "Contact lost · only nodes fire", zh: "已失联，只执行节点")
+                    tr!(en: "No link · nodes only", zh: "已失联，只执行节点")
                 }
                 OrbitError::QueueFull => tr!(en: "Three nodes at most", zh: "最多 3 个节点"),
                 OrbitError::OutsideWindow => match self.too_fast(out) {
@@ -602,21 +601,11 @@ fn modal_right_label(modal: OrbitModal, status: OrbitStatus, has_next: bool) -> 
     }
 }
 
-/// A page shows its controls only while no dialog covers it.
-fn page_shown(page: OrbitPage, current: OrbitPage, modal: OrbitModal) -> bool {
-    page == current && modal == OrbitModal::None
-}
-
 fn has_actions(modal: OrbitModal) -> bool {
     matches!(
         modal,
         OrbitModal::Brief | OrbitModal::Confirm(_) | OrbitModal::Result
     )
-}
-
-/// The header tab colors: orange for the page on show.
-fn tab_color(page: OrbitPage, current: OrbitPage) -> Color {
-    if page == current { BACKGROUND } else { DEEP }
 }
 
 fn tab_text_color(page: OrbitPage, current: OrbitPage) -> Color {
@@ -657,13 +646,16 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             top: 3,
             frame: (50, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tab_color(OrbitPage::Map, model.page()) },
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: ${ tab_text_color(OrbitPage::Map, model.page()) },
-            border_radius: 5
-        ) on Tap { model.set_page(OrbitPage::Map); }
+            font_size: 11,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ tab_text_color(OrbitPage::Map, model.page()) }
+        ) [
+            FlightKey {
+                model: model.clone(),
+                mark: Mark::Tab(OrbitPage::Map),
+            },
+        ] on Tap { model.set_page(OrbitPage::Map); }
     };
     ui! {
         Button (
@@ -674,13 +666,16 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             top: 3,
             frame: (66, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tab_color(OrbitPage::Plan, model.page()) },
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: ${ tab_text_color(OrbitPage::Plan, model.page()) },
-            border_radius: 5
-        ) on Tap { model.set_page(OrbitPage::Plan); }
+            font_size: 11,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ tab_text_color(OrbitPage::Plan, model.page()) }
+        ) [
+            FlightKey {
+                model: model.clone(),
+                mark: Mark::Tab(OrbitPage::Plan),
+            },
+        ] on Tap { model.set_page(OrbitPage::Plan); }
     };
     ui! {
         Button (
@@ -690,13 +685,16 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             top: 3,
             frame: (50, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tab_color(OrbitPage::Record, model.page()) },
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: ${ tab_text_color(OrbitPage::Record, model.page()) },
-            border_radius: 5
-        ) on Tap { model.set_page(OrbitPage::Record); }
+            font_size: 11,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ tab_text_color(OrbitPage::Record, model.page()) }
+        ) [
+            FlightKey {
+                model: model.clone(),
+                mark: Mark::Tab(OrbitPage::Record),
+            },
+        ] on Tap { model.set_page(OrbitPage::Record); }
     };
     ui! {
         Text (
@@ -719,13 +717,13 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             top: 3,
             frame: (28, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: DEEP,
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: ${ control_text_color(model.can_restart()) },
-            border_radius: 5
-        ) on Tap { model.restart(); }
+            font_size: 14,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ control_text_color(model.can_restart()) }
+        ) [
+            Keycap(6),
+        ] on Tap { model.restart(); }
     };
     ui! {
         Button (
@@ -735,13 +733,13 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             top: 3,
             frame: (30, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: DEEP,
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.set_modal(OrbitModal::Brief); }
+            font_size: 14,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: BACKGROUND
+        ) [
+            Keycap(6),
+        ] on Tap { model.set_modal(OrbitModal::Brief); }
     }
 }
 
@@ -750,7 +748,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
     ui! {
         View (
             id: "orbit_map_page",
-            visible: ${ page_shown(OrbitPage::Map, model.page(), model.modal()) },
+            visible: ${ model.page() == OrbitPage::Map },
             left: 0,
             top: 0,
             frame: (480, 284)
@@ -764,12 +762,12 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "orbit_goal",
-                left: 8,
-                top: 35,
-                frame: (300, 14),
+                left: 313,
+                top: 39,
+                frame: (158, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${
@@ -782,19 +780,19 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "orbit_notice",
-                left: 8,
-                top: 50,
-                frame: (300, 14),
+                left: 313,
+                top: 54,
+                frame: (158, 14),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "FUEL", zh : "燃料"), Decimal1(model.fuel())) },
                 capacity: 24,
                 id: "orbit_fuel",
-                left: 391,
-                top: 91,
+                left: 376,
+                top: 104,
                 frame: (83, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
@@ -804,7 +802,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}%", tr!(en : "HEAT", zh : "热量"), model.heat().to_int()) },
                 capacity: 24,
                 id: "orbit_heat",
-                left: 391,
+                left: 376,
                 top: 165,
                 frame: (83, 14),
                 font_size: 10,
@@ -815,23 +813,23 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "RADIUS", zh : "距离"), Decimal1(model.radius())) },
                 capacity: 24,
                 id: "orbit_radius",
-                left: 355,
-                top: 202,
-                frame: (116, 14),
+                left: 325,
+                top: 197,
+                frame: (134, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "SPEED", zh : "速度"), Decimal1(model.speed())) },
                 capacity: 24,
                 id: "orbit_speed",
-                left: 355,
-                top: 222,
-                frame: (116, 14),
+                left: 325,
+                top: 212,
+                frame: (134, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
             Button (
                 text: ${
@@ -843,24 +841,24 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "orbit_preview",
-                left: 4,
+                left: 308,
                 top: 256,
-                frame: (80, 24),
+                frame: (118, 24),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: SPACE,
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: ${ if model.preview() { CYAN } else { LINE } },
-                border_radius: 5
-            ) on Tap { model.toggle_preview(); }
+                font_size: 11,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ if model.preview() { CYAN } else { LINE } }
+            ) [
+                Keycap(6),
+            ] on Tap { model.toggle_preview(); }
             Text (
                 text: ${ ContactText(model.contact_left()) },
                 capacity: 48,
                 id: "orbit_contact",
-                left: 120,
-                top: 261,
-                frame: (240, 14),
+                left: 313,
+                top: 229,
+                frame: (158, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: ParagraphStyle::label()
@@ -873,13 +871,13 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 top: 256,
                 frame: (42, 24),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: SPACE,
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.cycle_warp(); }
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(6),
+            ] on Tap { model.cycle_warp(); }
         }
     }
 }
@@ -900,27 +898,27 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                     }
                 },
                 capacity: 48,
-                left: 14,
-                top: 12,
-                frame: (240, 14),
-                font_size: 10,
-                text_color: ${ if model.queue()[index].is_some() { INK } else { MUTED } },
+                left: 29,
+                top: 11,
+                frame: (230, 16),
+                font_size: 12,
+                text_color: ${ if model.queue()[index].is_some() { BACKGROUND } else { LINE } },
                 paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",
                 visible: ${ model.queue()[index].is_some() },
                 left: 264,
-                top: 7,
-                frame: (30, 24),
+                top: 4,
+                frame: (30, 30),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.cancel_at(index).ok(); }
+                font_size: 14,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(6),
+            ] on Tap { model.cancel_at(index).ok(); }
         }
     }
 }
@@ -935,13 +933,39 @@ fn delay_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
             top: 88,
             frame: (34, 26),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: DEEP,
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.adjust_delay(delta); }
+            font_size: 11,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: INK
+        ) [
+            Keycap(4),
+        ] on Tap { model.adjust_delay(delta); }
+    }
+}
+
+#[compose]
+fn preset(model: model!(OrbitModel), seconds: u8) -> Entity {
+    const LABELS: [&str; 6] = ["5 s", "10 s", "15 s", "20 s", "25 s", "30 s"];
+    ui! {
+        Button (
+            LABELS[usize::from(seconds / 5 - 1)],
+            left: 34 + i32::from(seconds - 5) * 9,
+            top: 245,
+            frame: (42, 30),
+            size: ButtonSize::Compact,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            font_size: 11,
+            text_color: ${ if model.delay_seconds() == seconds { SPACE } else { BACKGROUND } }
+        ) [
+            FlightKey {
+                model: model.clone(),
+                mark: Mark::Seconds(seconds),
+            },
+        ] on Tap {
+            let change = seconds as i8 - model.delay_seconds() as i8;
+            model.adjust_delay(change);
+        }
     }
 }
 
@@ -950,7 +974,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
     ui! {
         View (
             id: "orbit_plan_page",
-            visible: ${ page_shown(OrbitPage::Plan, model.page(), model.modal()) },
+            visible: ${ model.page() == OrbitPage::Plan },
             left: 0,
             top: 0,
             frame: (480, 284)
@@ -963,23 +987,28 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 top: 37,
                 frame: (200, 14),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             node_row (model, 0)
             node_row (model, 1)
             node_row (model, 2)
+            preset (model, 5)
+            preset (model, 10)
+            preset (model, 15)
+            preset (model, 20)
+            preset (model, 25)
+            preset (model, 30)
             Text (
                 tr!(
                     en : "A node fires on time, even after contact is lost.", zh :
                     "节点到时自动点火，失联后也会执行。"
                 ),
-                visible: ${ model.queue_len() == 0 },
                 left: 12,
-                top: 192,
+                top: 194,
                 frame: (296, 14),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
@@ -1012,8 +1041,9 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 capacity: 8,
                 id: "orbit_delay",
                 left: 326,
-                top: 56,
-                frame: (146, 24),
+                top: 55,
+                frame: (146, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label()
@@ -1044,7 +1074,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                     "节点按下方的 Δv 和角度点火。"
                 ),
                 left: 326,
-                top: 160,
+                top: 156,
                 frame: (146, 45),
                 font_size: 10,
                 text_color: LINE,
@@ -1069,7 +1099,7 @@ fn log_line(model: model!(OrbitModel), line: usize) -> Entity {
             top: 58 + 18 * line as i32,
             frame: (124, 14),
             font_size: 10,
-            text_color: INK,
+            text_color: BACKGROUND,
             paragraph: ParagraphStyle::label_start()
         )
     }
@@ -1080,7 +1110,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
     ui! {
         View (
             id: "orbit_record_page",
-            visible: ${ page_shown(OrbitPage::Record, model.page(), model.modal()) },
+            visible: ${ model.page() == OrbitPage::Record },
             left: 0,
             top: 0,
             frame: (480, 284)
@@ -1091,7 +1121,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 top: 37,
                 frame: (160, 12),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
@@ -1111,7 +1141,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 top: 157,
                 frame: (160, 12),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
@@ -1132,7 +1162,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 top: 94,
                 frame: (320, 14),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label()
             )
             Text (
@@ -1141,7 +1171,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 top: 40,
                 frame: (120, 12),
                 font_size: 10,
-                text_color: MUTED,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             log_line (model, 0)
@@ -1306,14 +1336,15 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 top: FOOTER_BUTTON,
                 frame: (68, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ control_color(true, model.burn_block().is_none()) },
-                pressed_color: INK,
-                pressed_text_color: BACKGROUND,
-                text_color: ${ if model.burn_block().is_none() { BACKGROUND } else { INK } },
-                border_radius: 5
+                font_size: 11,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ if model.burn_block().is_none() { BACKGROUND } else { LINE } }
             ) [
-                Keycap(5),
+                IgnitionKey {
+                    model: model.clone(),
+                    action: Action::Burn,
+                },
             ] on Tap { model.press_burn(); }
             Button (
                 text: ${
@@ -1329,13 +1360,16 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 top: FOOTER_BUTTON,
                 frame: (66, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ if model.eligible() { CYAN } else { DEEP } },
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: ${ if model.eligible() { SPACE } else { MUTED } },
-                border_radius: 5
-            ) on Tap { model.press_scan(); }
+                font_size: 11,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ if model.eligible() { SPACE } else { LINE } }
+            ) [
+                IgnitionKey {
+                    model: model.clone(),
+                    action: Action::Scan,
+                },
+            ] on Tap { model.press_scan(); }
         }
     };
     ui! {
@@ -1354,13 +1388,16 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             top: FOOTER_BUTTON,
             frame: (138, 28),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(true, model.schedule_block().is_none()) },
-            pressed_color: INK,
-            pressed_text_color: BACKGROUND,
-            text_color: ${ if model.schedule_block().is_none() { SPACE } else { MUTED } },
-            border_radius: 5
-        ) on Tap { model.press_schedule(); }
+            font_size: 11,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ if model.schedule_block().is_none() { SPACE } else { LINE } }
+        ) [
+            IgnitionKey {
+                model: model.clone(),
+                action: Action::Schedule,
+            },
+        ] on Tap { model.press_schedule(); }
     }
 }
 
@@ -1376,16 +1413,26 @@ fn mission_tile(model: model!(OrbitModel), mission: u8) -> Entity {
             },
             capacity: 40,
             left: 50 + 97 * i32::from(mission % 4),
-            top: 114 + 70 * i32::from(mission / 4),
-            frame: (89, 62),
+            top: 94 + 82 * i32::from(mission / 4),
+            frame: (90, 77),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(model.mission() == mission, true) },
-            pressed_color: ORANGE,
-            pressed_text_color: SPACE,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.choose_mission(mission); }
+            font_size: 11,
+            line_height: 13,
+            padding: Padding {
+                left: Dimension::px(2),
+                right: Dimension::px(2),
+                top: Dimension::px(42),
+                bottom: Dimension::px(5),
+            },
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ if model.mission() == mission { SPACE } else { BACKGROUND } }
+        ) [
+            FlightKey {
+                model: model.clone(),
+                mark: Mark::Mission(mission),
+            },
+        ] on Tap { model.choose_mission(mission); }
     }
 }
 
@@ -1401,10 +1448,10 @@ fn brief_goal(model: model!(OrbitModel), index: usize) -> Entity {
             },
             capacity: 48,
             left: 55,
-            top: 148 + 14 * index as i32,
-            frame: (370, 14),
-            font_size: 10,
-            text_color: INK,
+            top: 129 + 16 * index as i32,
+            frame: (282, 16),
+            font_size: 11,
+            text_color: CYAN,
             paragraph: ParagraphStyle::label_start()
         )
     }
@@ -1436,6 +1483,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 text_color: CLEAR,
                 border_radius: 5
             ) on Tap { model.set_modal(OrbitModal::None); }
+            View (left: 23, top: 38, frame: (434, 244)) on Tap { }
             Text (
                 text: ${
                     ModalTitle {
@@ -1447,10 +1495,10 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "orbit_modal_title",
-                left: 55,
-                top: 80,
-                frame: (260, 18),
-                font_size: 10,
+                left: 79,
+                top: 55,
+                frame: (311, 23),
+                font_size: 14,
                 text_color: BACKGROUND,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -1459,10 +1507,10 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 16,
                 visible: ${ model.modal() == OrbitModal::Missions },
                 id: "orbit_modal_count",
-                left: 318,
-                top: 80,
-                frame: (78, 18),
-                font_size: 10,
+                left: 309,
+                top: 57,
+                frame: (81, 18),
+                font_size: 12,
                 text_color: ORANGE,
                 paragraph: ParagraphStyle::label_end()
             )
@@ -1479,10 +1527,10 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 160,
                 id: "orbit_modal_body",
                 left: 55,
-                top: 114,
+                top: 94,
                 frame: (370, 30),
                 font_size: 10,
-                text_color: INK,
+                text_color: BACKGROUND,
                 paragraph: body_style()
             )
             Text (
@@ -1497,10 +1545,10 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 64,
                 id: "orbit_modal_note",
                 left: 55,
-                top: 150,
-                frame: (370, 14),
-                font_size: 10,
-                text_color: DEEP,
+                top: 151,
+                frame: (225, 17),
+                font_size: 11,
+                text_color: LINE,
                 paragraph: ParagraphStyle::label_start()
             )
             View (
@@ -1522,10 +1570,10 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                     capacity: 256,
                     id: "orbit_brief_foot",
                     left: 55,
-                    top: 192,
-                    frame: (370, 30),
+                    top: 181,
+                    frame: (370, 34),
                     font_size: 10,
-                    text_color: ${ if model.hint_shown() { ORANGE } else { MUTED } },
+                    text_color: ${ if model.hint_shown() { ORANGE } else { LINE } },
                     paragraph: body_style()
                 )
             }
@@ -1549,47 +1597,44 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 24,
                 visible: ${ has_actions(model.modal()) },
                 id: "orbit_modal_left",
-                left: 55,
-                top: 226,
-                frame: (176, 28),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.modal_secondary(); }
+                left: 54,
+                top: 225,
+                frame: (166, 32),
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(6),
+            ] on Tap { model.modal_secondary(); }
             Button (
                 text: ${ modal_right_label(model.modal(), model.status(), model.has_next()) },
                 capacity: 24,
                 visible: ${ has_actions(model.modal()) },
                 id: "orbit_modal_right",
-                left: 249,
-                top: 226,
-                frame: (176, 28),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ORANGE,
-                pressed_color: INK,
-                pressed_text_color: BACKGROUND,
-                text_color: SPACE,
-                border_radius: 5
-            ) on Tap { model.modal_primary(); }
+                left: 229,
+                top: 225,
+                frame: (177, 32),
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: SPACE
+            ) [
+                Keycap(4),
+            ] on Tap { model.modal_primary(); }
             Button (
                 "×",
                 id: "orbit_modal_close",
-                left: 404,
-                top: 77,
-                frame: (27, 24),
-                size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ORANGE,
-                pressed_text_color: SPACE,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.set_modal(OrbitModal::None); }
+                left: 402,
+                top: 51,
+                frame: (32, 31),
+                font_size: 16,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(6),
+            ] on Tap { model.set_modal(OrbitModal::None); }
         }
     }
 }
@@ -1619,6 +1664,9 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(PanelArt::open(include_bytes!("../assets/play/cosmos.mirx")));
+    app.with_widget(flight_key::view())
+        .with_widget(ignition_key::view());
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/galaxy.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/orbit.mirx"), 40));
     app.add_resource(super::render::Shuttle(Tiles::open(
