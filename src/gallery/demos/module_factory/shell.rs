@@ -4,19 +4,19 @@ use super::persistence::install_persistence;
 use super::render::{LineDamage, line_damage, modal_render, surface_render, tile_left, tile_top};
 use super::state::{FactoryModalSurface, FactorySurface};
 use super::style::{
-    ACCENT, BACKGROUND, CELL, DIM, GRID_LEFT, HEADER_BUTTON, INK, LINE, MUTED, PRIMARY_TOP,
-    SIDE_LEFT, SIDE_WIDTH, TILE_HEIGHT, TILE_WIDTH, TOOL_TOP, TOOLS_TOP,
+    ACCENT, BACKGROUND, CELL, DIM, GRID_LEFT, INK, MUTED, PRIMARY_TOP, SIDE_LEFT, SIDE_WIDTH,
+    TILE_HEIGHT, TILE_WIDTH, TOOL_TOP, TOOLS_TOP,
 };
 use super::text::{
     HELP_CONTROLS, HELP_FLOW, HELP_KEYS, ModalTitle, ModuleDetail, ModuleName, NextLabel,
-    OrderGoal, OrderMeta, OrderNumber, OrderSpecs, OrderTitle, ResultLine, ResultTitle, RunLabel,
-    SPEC_NAMES, StarRow, StatusText, TITLE, ToolLabel, modal_button_label, modal_subtitle,
+    OrderGoal, OrderLedger, OrderMeta, OrderNumber, OrderSpecs, OrderTitle, ResultLine,
+    ResultTitle, RunLabel, SPEC_NAMES, StarRow, StatusText, TITLE, ToolLabel, modal_button_label,
+    modal_subtitle,
 };
+use super::workshop::{Face, WorkshopKey, key_render, lettering, option_active, option_number};
 use crate::core::i18n::{Locale, locale};
-use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
-use crate::gallery::play::factory::{
-    FactoryModal, FactoryModel, FactoryPage, FactoryTool, GRID_WIDTH, ModuleKind,
-};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, PanelArt, Tiles, cap_render};
+use crate::gallery::play::factory::{FactoryModal, FactoryModel, FactoryPage, GRID_WIDTH};
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
@@ -24,37 +24,16 @@ use crate::tr;
 use crate::ui::ComputedRect;
 use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 
-/// A control that cannot act looks idle even when it is the highlighted one.
-fn control_color(active: bool, enabled: bool) -> Color {
-    if !enabled {
-        LINE
-    } else if active {
-        ACCENT
-    } else {
-        INK
-    }
-}
-
 fn control_text_color(enabled: bool) -> Color {
-    if enabled { BACKGROUND } else { MUTED }
-}
-
-/// A header button lights up while it is on.
-fn header_color(active: bool) -> Color {
-    if active { ACCENT } else { HEADER_BUTTON }
-}
-
-/// A page shows while it is chosen and no dialog covers it.
-fn page_shown(page: FactoryPage, modal: FactoryModal, wanted: FactoryPage) -> bool {
-    page == wanted && modal == FactoryModal::None
+    if enabled { INK } else { MUTED }
 }
 
 /// Order tiles keep their number and name at the left edge.
 const TILE_PADDING: Padding = Padding {
     top: Dimension::px(0),
-    right: Dimension::px(0),
+    right: Dimension::px(7),
     bottom: Dimension::px(0),
-    left: Dimension::px(10),
+    left: Dimension::px(47),
 };
 
 const COLUMN_NAMES: [&str; GRID_WIDTH] = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"];
@@ -62,22 +41,7 @@ const COLUMN_NAMES: [&str; GRID_WIDTH] = ["C1", "C2", "C3", "C4", "C5", "C6", "C
 fn modal_button_visible(modal: FactoryModal, index: usize) -> bool {
     match modal {
         FactoryModal::Tools => true,
-        FactoryModal::Confirm { .. } => index < 2,
-        FactoryModal::Help | FactoryModal::None | FactoryModal::Result => false,
-    }
-}
-
-fn modal_button_active(modal: FactoryModal, tool: FactoryTool, index: usize) -> bool {
-    match modal {
-        FactoryModal::Tools => match index {
-            0 => tool == FactoryTool::Select,
-            1 => tool == FactoryTool::Build(ModuleKind::Belt),
-            2 => tool == FactoryTool::Build(ModuleKind::Furnace),
-            3 => tool == FactoryTool::Build(ModuleKind::Assembler),
-            4 => tool == FactoryTool::Build(ModuleKind::Inspector),
-            _ => tool == FactoryTool::Erase,
-        },
-        FactoryModal::Confirm { .. } => index == 1,
+        FactoryModal::Confirm { .. } => index >= 4,
         FactoryModal::Help | FactoryModal::None | FactoryModal::Result => false,
     }
 }
@@ -105,12 +69,15 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ if model.page() == FactoryPage::Line { INK } else { super::style::PANEL } },
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: ${ if model.page() == FactoryPage::Line { BACKGROUND } else { INK } },
-            border_radius: 5
-        ) on Tap { model.set_page(FactoryPage::Line); }
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(model.page() == FactoryPage::Line) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Tab(FactoryPage::Line),
+            },
+        ] on Tap { model.set_page(FactoryPage::Line); }
     };
     ui! {
         Button (
@@ -121,12 +88,15 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ if model.page() == FactoryPage::Orders { INK } else { super::style::PANEL } },
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: ${ if model.page() == FactoryPage::Orders { BACKGROUND } else { INK } },
-            border_radius: 5
-        ) on Tap { model.set_page(FactoryPage::Orders); }
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(model.page() == FactoryPage::Orders) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Tab(FactoryPage::Orders),
+            },
+        ] on Tap { model.set_page(FactoryPage::Orders); }
     };
     ui! {
         Button (
@@ -137,12 +107,15 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (42, 24),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ if model.page() == FactoryPage::Telemetry { INK } else { super::style::PANEL } },
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: ${ if model.page() == FactoryPage::Telemetry { BACKGROUND } else { INK } },
-            border_radius: 5
-        ) on Tap { model.set_page(FactoryPage::Telemetry); }
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(model.page() == FactoryPage::Telemetry) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Tab(FactoryPage::Telemetry),
+            },
+        ] on Tap { model.set_page(FactoryPage::Telemetry); }
     };
     ui! {
         Text (
@@ -179,13 +152,16 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             top: 1,
             frame: (30, 24),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ header_color(model.fast()) },
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.toggle_speed(); }
+            font_size: 12,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(model.fast()) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Speed,
+            },
+        ] on Tap { model.toggle_speed(); }
     };
     ui! {
         Button (
@@ -195,13 +171,13 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             top: 1,
             frame: 24,
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: HEADER_BUTTON,
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.open_modal(FactoryModal::Help); }
+            font_size: 14,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: BACKGROUND
+        ) [
+            Keycap(15),
+        ] on Tap { model.open_modal(FactoryModal::Help); }
     }
 }
 
@@ -226,7 +202,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
     ui! {
         View (
             id: "factory_line_page",
-            visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Line) },
+            visible: ${ model.page() == FactoryPage::Line },
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -256,8 +232,9 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 capacity: 16,
                 id: "factory_delivered",
                 left: SIDE_LEFT,
-                top: 47,
-                frame: (SIDE_WIDTH, 26),
+                top: 46,
+                frame: (SIDE_WIDTH, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
@@ -341,7 +318,7 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
     ui! {
         View (
             id: "factory_controls",
-            visible: ${ model.page() != FactoryPage::Orders && model.modal() == FactoryModal::None },
+            visible: ${ model.page() != FactoryPage::Orders },
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -354,12 +331,10 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: TOOL_TOP,
                 frame: (SIDE_WIDTH, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ control_color(model.tool() != FactoryTool::Select, true) },
-                pressed_color: ACCENT,
-                pressed_text_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
+                font_size: 11,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
             ) [
                 Keycap(15),
             ] on Tap { model.open_modal(FactoryModal::Tools); }
@@ -370,12 +345,13 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: TOOLS_TOP,
                 frame: (30, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ control_color(false, model.can_rotate()) },
-                pressed_color: ACCENT,
-                text_color: ${ control_text_color(model.can_rotate()) },
-                border_radius: 5
-            ) on Tap { let _ = model.rotate_active(); }
+                font_size: 14,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ control_text_color(model.can_rotate()) }
+            ) [
+                Keycap(14),
+            ] on Tap { let _ = model.rotate_active(); }
             Button (
                 "↺",
                 id: "factory_undo",
@@ -383,12 +359,13 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: TOOLS_TOP,
                 frame: (30, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ control_color(false, model.history_len() > 0) },
-                pressed_color: ACCENT,
-                text_color: ${ control_text_color(model.history_len() > 0) },
-                border_radius: 5
-            ) on Tap { model.undo(); }
+                font_size: 14,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ control_text_color(model.history_len() > 0) }
+            ) [
+                Keycap(14),
+            ] on Tap { model.undo(); }
             Button (
                 tr!(en : "Step", zh : "单步"),
                 id: "factory_step",
@@ -397,11 +374,12 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 frame: (30, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: ${ control_color(false, model.power() <= model.mission().power) },
-                pressed_color: ACCENT,
-                text_color: ${ control_text_color(model.power() <= model.mission().power) },
-                border_radius: 5
-            ) on Tap { let _ = model.step_once(); }
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: ${ control_text_color(model.power() <= model.mission().power) }
+            ) [
+                Keycap(14),
+            ] on Tap { let _ = model.step_once(); }
             Button (
                 text: ${
                     RunLabel {
@@ -415,11 +393,10 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 top: PRIMARY_TOP,
                 frame: (SIDE_WIDTH, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ${ control_color(true, model.power() <= model.mission().power) },
-                pressed_color: INK,
-                text_color: ${ control_text_color(model.power() <= model.mission().power) },
-                border_radius: 5
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
             ) [
                 Keycap(15),
             ] on Tap {
@@ -436,39 +413,26 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
 #[compose]
 fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
     ui! {
-        View (
+        Button (
+            text: ${ OrderTitle(usize::from(index), model.stars()[usize::from(index)]) },
+            capacity: 56,
             left: tile_left(index),
             top: tile_top(index),
-            frame: (TILE_WIDTH, TILE_HEIGHT)
-        ) {
-            Button (
-                text: ${ OrderTitle(usize::from(index)) },
-                capacity: 32,
-                left: 0,
-                top: 0,
-                frame: (TILE_WIDTH, TILE_HEIGHT),
-                size: ButtonSize::Compact,
-                padding: TILE_PADDING,
-                paragraph: ParagraphStyle::label_start(),
-                font_size: 10,
-                normal_color: ${ control_color(model.browse() == index, true) },
-                pressed_color: ACCENT,
-                pressed_text_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.browse_order(index); }
-            Text (
-                text: ${ StarRow(model.stars()[usize::from(index)]) },
-                capacity: 12,
-                visible: ${ model.stars()[usize::from(index)] > 0 },
-                left: TILE_WIDTH - 44,
-                top: 22,
-                frame: (36, 14),
-                font_size: 10,
-                text_color: BACKGROUND,
-                paragraph: ParagraphStyle::label_end()
-            )
-        }
+            frame: (TILE_WIDTH, TILE_HEIGHT),
+            size: ButtonSize::Compact,
+            padding: TILE_PADDING,
+            paragraph: ParagraphStyle::label_start(),
+            font_size: 12,
+            line_height: 18,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(model.browse() == index) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Order(index),
+            },
+        ] on Tap { model.browse_order(index); }
     }
 }
 
@@ -477,7 +441,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
     ui! {
         View (
             id: "factory_orders_page",
-            visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Orders) },
+            visible: ${ model.page() == FactoryPage::Orders },
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -581,28 +545,29 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 id: "factory_start",
                 left: SIDE_LEFT,
                 top: PRIMARY_TOP,
-                frame: (46, 28),
+                frame: (SIDE_WIDTH, 28),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ACCENT,
-                pressed_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.request_browsed(false); }
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(15),
+            ] on Tap { model.request_browsed(false); }
             Button (
                 tr!(en : "Example", zh : "示范布局"),
                 id: "factory_reference",
-                left: SIDE_LEFT + 48,
-                top: PRIMARY_TOP,
-                frame: (46, 28),
+                left: SIDE_LEFT,
+                top: 226,
+                frame: (SIDE_WIDTH, 30),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ACCENT,
-                pressed_text_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.request_browsed(true); }
+                font_size: 11,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK
+            ) [
+                Keycap(14),
+            ] on Tap { model.request_browsed(true); }
         }
     }
 }
@@ -628,7 +593,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
     ui! {
         View (
             id: "factory_telemetry_page",
-            visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Telemetry) },
+            visible: ${ model.page() == FactoryPage::Telemetry },
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -673,6 +638,26 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
             )
+            Text (
+                tr!(en : "Run the line to see deliveries", zh : "开始试产后显示交付数量"),
+                visible: ${ model.telemetry_len() == 0 },
+                left: 35,
+                top: 94,
+                frame: (300, 20),
+                font_size: 12,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label()
+            )
+            Text (
+                tr!(en : "Blocked cells appear here", zh : "试产时显示堵塞格数"),
+                visible: ${ model.telemetry_len() == 0 },
+                left: 35,
+                top: 228,
+                frame: (300, 20),
+                font_size: 12,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label()
+            )
             compose_stat_name (tr!(en : "Fed", zh : "投料"), 34)
             compose_stat_name (tr!(en : "Shipped", zh : "交付"), 74)
             compose_stat_name (tr!(en : "Sent back", zh : "退回"), 114)
@@ -683,7 +668,8 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 id: "factory_telemetry_produced",
                 left: SIDE_LEFT + 50,
                 top: 38,
-                frame: (SIDE_WIDTH - 50, 26),
+                frame: (SIDE_WIDTH - 50, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
@@ -694,7 +680,8 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 id: "factory_telemetry_delivered",
                 left: SIDE_LEFT + 50,
                 top: 78,
-                frame: (SIDE_WIDTH - 50, 26),
+                frame: (SIDE_WIDTH - 50, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
@@ -705,7 +692,8 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 id: "factory_telemetry_rejected",
                 left: SIDE_LEFT + 50,
                 top: 118,
-                frame: (SIDE_WIDTH - 50, 26),
+                frame: (SIDE_WIDTH - 50, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: ${ if model.rejected() > 0 { ACCENT } else { INK } },
                 paragraph: ParagraphStyle::label_end()
@@ -716,7 +704,8 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 id: "factory_telemetry_wip",
                 left: SIDE_LEFT + 50,
                 top: 158,
-                frame: (SIDE_WIDTH - 50, 26),
+                frame: (SIDE_WIDTH - 50, 28),
+                font: TITLE_FACE,
                 font_size: 20,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_end()
@@ -727,6 +716,20 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
 
 #[compose]
 fn compose_status(model: model!(FactoryModel)) -> Entity {
+    ui! {
+        Text (
+            text: ${ OrderLedger(model.stars()) },
+            capacity: 64,
+            id: "factory_ledger",
+            visible: ${ model.page() == FactoryPage::Orders },
+            left: 10,
+            top: 299,
+            frame: (460, 18),
+            font_size: 11,
+            text_color: INK,
+            paragraph: ParagraphStyle::label()
+        )
+    };
     ui! {
         Text (
             text: ${
@@ -748,7 +751,7 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
             },
             capacity: 128,
             id: "factory_status",
-            visible: ${ model.modal() == FactoryModal::None && model.page() != FactoryPage::Orders },
+            visible: ${ model.page() != FactoryPage::Orders },
             left: 12,
             top: 299,
             frame: (456, 18),
@@ -764,20 +767,28 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
 fn compose_modal_button(model: model!(FactoryModel), index: usize) -> Entity {
     ui! {
         Button (
-            text: ${ modal_button_label(model.modal(), index) },
-            capacity: 48,
+            text: ${ modal_button_label(model.modal(), option_number(model.modal(), index)) },
+            capacity: 56,
             visible: ${ modal_button_visible(model.modal(), index) },
-            left: 43 + (index % 2) as i32 * 206,
-            top: 128 + (index / 2) as i32 * 44,
-            frame: (188, 35),
+            left: 43 + (index % 2) as i32 * 201,
+            top: 123 + (index / 2) as i32 * 46,
+            frame: (192, 41),
             size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ control_color(modal_button_active(model.modal(), model.tool(), index), true) },
-            pressed_color: ACCENT,
-            pressed_text_color: INK,
-            text_color: BACKGROUND,
-            border_radius: 5
-        ) on Tap { model.select_modal_option(index); }
+            font_size: 11,
+            line_height: 14,
+            padding: TILE_PADDING,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: ${ lettering(option_active(model.modal(), model.tool(), index)) }
+        ) [
+            WorkshopKey {
+                model: model.clone(),
+                face: Face::Option(index),
+            },
+        ] on Tap {
+            let action = option_number(model.modal(), index);
+            model.select_modal_option(action);
+        }
     }
 }
 
@@ -797,11 +808,11 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 text: ${ ResultTitle(model.mission_index()) },
                 capacity: 32,
                 id: "factory_result_title",
-                left: 82,
-                top: 89,
-                frame: (276, 18),
-                font_size: 10,
-                text_color: BACKGROUND,
+                left: 90,
+                top: 83,
+                frame: (300, 23),
+                font_size: 16,
+                text_color: INK,
                 paragraph: ParagraphStyle::label()
             )
             Text (
@@ -814,41 +825,42 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "factory_result_line",
-                left: 82,
-                top: 168,
-                frame: (276, 14),
-                font_size: 10,
+                left: 86,
+                top: 166,
+                frame: (308, 17),
+                font_size: 12,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label()
             )
             Button (
                 tr!(en : "Stay", zh : "留在本单"),
                 id: "factory_result_stay",
-                left: 84,
-                top: 194,
-                frame: (104, 30),
+                left: 93,
+                top: 195,
+                frame: (116, 35),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ACCENT,
-                pressed_text_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.select_modal_option(1); }
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: INK
+            ) [
+                Keycap(14),
+            ] on Tap { model.select_modal_option(1); }
             Button (
                 text: ${ NextLabel(model.has_next()) },
                 capacity: 24,
                 id: "factory_result_next",
-                left: 196,
-                top: 194,
-                frame: (160, 30),
+                left: 218,
+                top: 195,
+                frame: (164, 35),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: ACCENT,
-                pressed_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.select_modal_option(0); }
+                font_size: 12,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(15),
+            ] on Tap { model.select_modal_option(0); }
         }
     }
 }
@@ -876,21 +888,21 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "factory_modal_title",
-                left: 43,
-                top: 66,
-                frame: (360, 20),
-                font_size: 10,
-                text_color: BACKGROUND,
+                left: 45,
+                top: 65,
+                frame: (358, 23),
+                font_size: 14,
+                text_color: INK,
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ modal_subtitle(model.modal()) },
                 capacity: 96,
                 id: "factory_modal_subtitle",
-                left: 43,
-                top: 101,
-                frame: (386, 18),
-                font_size: 10,
+                left: 45,
+                top: 96,
+                frame: (385, 19),
+                font_size: 11,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -905,17 +917,17 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 visible: ${ model.modal() == FactoryModal::Help },
                 left: 43,
                 top: 102,
-                frame: (150, 12),
-                font_size: 10,
+                frame: (150, 14),
+                font_size: 11,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
                 HELP_FLOW,
                 visible: ${ model.modal() == FactoryModal::Help },
-                left: 43,
-                top: 118,
-                frame: (150, 108),
+                left: 68,
+                top: 119,
+                frame: (123, 109),
                 font_size: 10,
                 line_height: 15,
                 text_color: INK,
@@ -926,8 +938,8 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 visible: ${ model.modal() == FactoryModal::Help },
                 left: 205,
                 top: 102,
-                frame: (150, 12),
-                font_size: 10,
+                frame: (150, 14),
+                font_size: 11,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -936,9 +948,9 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 visible: ${ model.modal() == FactoryModal::Help },
                 left: 205,
                 top: 118,
-                frame: (238, 93),
-                font_size: 10,
-                line_height: 15,
+                frame: (230, 110),
+                font_size: 11,
+                line_height: 18,
                 text_color: INK,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -946,8 +958,8 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 HELP_KEYS,
                 visible: ${ model.modal() == FactoryModal::Help },
                 left: 43,
-                top: 246,
-                frame: (398, 14),
+                top: 241,
+                frame: (386, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label_start()
@@ -956,17 +968,17 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 "×",
                 id: "factory_modal_close",
                 visible: ${ model.modal() != FactoryModal::Result },
-                left: 420,
-                top: 64,
-                frame: 24,
+                left: 407,
+                top: 61,
+                frame: (31, 30),
                 size: ButtonSize::Compact,
-                font_size: 10,
-                normal_color: INK,
-                pressed_color: ACCENT,
-                pressed_text_color: INK,
-                text_color: BACKGROUND,
-                border_radius: 5
-            ) on Tap { model.close_modal(); }
+                font_size: 15,
+                normal_color: CLEAR,
+                pressed_color: CLEAR,
+                text_color: BACKGROUND
+            ) [
+                Keycap(15),
+            ] on Tap { model.close_modal(); }
             compose_result_card (model)
         } on Tap { }
     }
@@ -1005,9 +1017,12 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(PanelArt::open(include_bytes!("../assets/play/enamel.mirx")));
+    app.with_widget(key_render::view());
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/alps.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/mills.mirx"), 40));
     app.add_resource(super::render::Machinery {
+        tracks: Tiles::open(include_bytes!("../assets/play/conveyor.mirx"), 72),
         spindle: Tiles::open(include_bytes!("../assets/play/wheel.mirx"), 22),
         cargo: Tiles::open(include_bytes!("../assets/play/parcels.mirx"), 22),
     });

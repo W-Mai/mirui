@@ -372,3 +372,104 @@ fn freight_rolls_in_the_direction_of_travel_and_lands_on_the_same_face() {
         }
     }
 }
+
+#[test]
+fn all_eight_elbows_join_both_edges_and_park_on_the_curve() {
+    use super::conveyor::{contact, hub};
+    use crate::gallery::play::factory::GRID_WIDTH;
+    let at = 4 * GRID_WIDTH + 3;
+    let adjacent = [at + 1, at + GRID_WIDTH, at - 1, at - GRID_WIDTH];
+    let near = |p: Point, q: Point| (p.x - q.x).abs() + (p.y - q.y).abs() < Fixed::from_ratio(1, 4);
+    for output in 0..4u8 {
+        for side in [1, 3] {
+            let mut m = FactoryModel::default();
+            let from = adjacent[usize::from((output + side) % 4)];
+            let to = adjacent[usize::from(output)];
+            m.edit(at, Some(ModuleKind::Belt), output).unwrap();
+            m.edit(from, Some(ModuleKind::Belt), (output + side + 2) % 4)
+                .unwrap();
+            assert_eq!(m.belt_inlets(at), 1 << (side - 1));
+            let mid = hub(at);
+            for (a, b) in [(from, at), (at, to)] {
+                let edge = Point::new((hub(a).x + hub(b).x) / 2, (hub(a).y + hub(b).y) / 2);
+                assert!(near(contact(&m, a, b, Fixed::HALF), edge));
+            }
+            let rest = contact(&m, at, at, Fixed::HALF);
+            assert!(near(contact(&m, from, at, Fixed::ONE), rest));
+            assert!(near(contact(&m, at, to, Fixed::ZERO), rest));
+            for value in [(mid.x - rest.x).abs(), (mid.y - rest.y).abs()] {
+                assert!(value > Fixed::from_int(5) && value < Fixed::from_int(6));
+            }
+            let before = contact(&m, from, at, Fixed::from_ratio(15, 16));
+            let after = contact(&m, at, to, Fixed::from_ratio(1, 16));
+            let chord = Point::new((before.x + after.x) / 2, (before.y + after.y) / 2);
+            assert!(near(rest, chord));
+        }
+    }
+}
+
+#[test]
+fn branches_follow_real_outputs_and_rejoin_without_a_jump() {
+    use super::conveyor::contact;
+    use crate::gallery::play::factory::GRID_WIDTH;
+    let at = 4 * GRID_WIDTH + 3;
+    let mut m = FactoryModel::default();
+    for (index, direction) in [
+        (at, 0),
+        (at - 1, 0),
+        (at + GRID_WIDTH, 3),
+        (at - GRID_WIDTH, 0),
+    ] {
+        m.edit(index, Some(ModuleKind::Belt), direction).unwrap();
+    }
+    assert_eq!(m.belt_inlets(at), 3);
+    m.edit(at - GRID_WIDTH, Some(ModuleKind::Belt), 1).unwrap();
+    assert_eq!(m.belt_inlets(at), 7);
+    for from in [at - 1, at - GRID_WIDTH, at + GRID_WIDTH] {
+        assert_eq!(
+            contact(&m, from, at, Fixed::ONE),
+            contact(&m, at, at, Fixed::ONE)
+        );
+    }
+    m.undo();
+    assert_eq!(m.belt_inlets(at), 3);
+    m.undo();
+    m.undo();
+    assert_eq!(m.belt_inlets(at), 2);
+}
+
+#[test]
+fn comparing_plans_keeps_the_order_in_place_until_the_player_accepts() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    for (x, y) in [
+        (420, 210),
+        (328, 141),
+        (223, 154),
+        (163, 13),
+        (275, 65),
+        (402, 276),
+    ] {
+        tap_at(&mut app, root, x, y);
+    }
+    assert!(matches!(
+        model.modal(),
+        FactoryModal::Confirm {
+            mission: 1,
+            reference: false
+        }
+    ));
+    tap_at(&mut app, root, 200, 12);
+    assert_eq!(model.page(), FactoryPage::Orders);
+    tap_at(&mut app, root, 141, 236);
+    assert_eq!(model.modal(), FactoryModal::None);
+    assert_eq!(model.mission_index(), 0);
+    assert_eq!(model.history_len(), 1);
+    tap_at(&mut app, root, 402, 276);
+    tap_at(&mut app, root, 345, 236);
+    assert_eq!(model.mission_index(), 1);
+    assert_eq!(model.history_len(), 0);
+}

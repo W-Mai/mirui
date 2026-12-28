@@ -1,5 +1,6 @@
 extern crate alloc;
 
+mod conveyor;
 mod input;
 #[cfg(feature = "persistence")]
 mod persistence;
@@ -8,6 +9,7 @@ mod shell;
 mod state;
 mod style;
 mod text;
+mod workshop;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/gallery/demos/module_factory/tests.rs"]

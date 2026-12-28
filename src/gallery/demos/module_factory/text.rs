@@ -1,7 +1,7 @@
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::factory::{
-    FactoryCell, FactoryError, FactoryModal, FactoryStatus, FactoryTool, MISSIONS, MaterialStage,
-    ModuleKind,
+    FactoryCell, FactoryError, FactoryModal, FactoryStatus, FactoryTool, MISSION_COUNT, MISSIONS,
+    MaterialStage, ModuleKind,
 };
 use crate::tr;
 use core::fmt;
@@ -181,12 +181,36 @@ impl fmt::Display for StarRow {
     }
 }
 
-/// `01  Trial Run`, the label of an order tile.
-pub(super) struct OrderTitle(pub(super) usize);
+/// The product icon is on the left, its quantity and rating under the name.
+pub(super) struct OrderTitle(pub(super) usize, pub(super) u8);
 
 impl fmt::Display for OrderTitle {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{:02}  {}", self.0 + 1, MISSIONS[self.0].name)
+        let order = MISSIONS[self.0];
+        write!(
+            out,
+            "{:02}  {}\n× {}     {}",
+            self.0 + 1,
+            order.name,
+            order.goal,
+            StarRow(self.1)
+        )
+    }
+}
+
+pub(super) struct OrderLedger(pub(super) [u8; MISSION_COUNT]);
+
+impl fmt::Display for OrderLedger {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = self.0.iter().filter(|n| **n > 0).count();
+        let stars = self.0.iter().sum::<u8>();
+        let label = tr!(en:"Orders complete",zh:"已完成订单");
+        write!(
+            out,
+            "{label}   {count} / {}     ·     ★ {stars} / {}",
+            self.0.len(),
+            self.0.len() * 3
+        )
     }
 }
 
@@ -363,10 +387,10 @@ pub(super) fn modal_button_label(modal: FactoryModal, index: usize) -> Phrase {
     match modal {
         FactoryModal::Tools => [
             tr!(en: "Select", zh: "选择"),
-            tr!(en: "Belt · 1 credit", zh: "传送带 · 1 信用"),
-            tr!(en: "Furnace · 4 credits · 3 power", zh: "熔炼炉 · 4 信用 · 3 功率"),
-            tr!(en: "Assembler · 5 credits · 4 power", zh: "装配机 · 5 信用 · 4 功率"),
-            tr!(en: "Inspector · 3 credits · 2 power", zh: "质检台 · 3 信用 · 2 功率"),
+            tr!(en: "Belt\n1 credit", zh: "传送带\n1 信用"),
+            tr!(en: "Furnace\n4 credits · 3 power", zh: "熔炼炉\n4 信用 · 3 功率"),
+            tr!(en: "Assembler\n5 credits · 4 power", zh: "装配机\n5 信用 · 4 功率"),
+            tr!(en: "Inspector\n3 credits · 2 power", zh: "质检台\n3 信用 · 2 功率"),
             tr!(en: "Remove", zh: "拆除"),
         ][index],
         FactoryModal::Confirm { .. } if index == 0 => tr!(en: "Cancel", zh: "取消"),
@@ -386,7 +410,7 @@ pub(super) const HELP_CONTROLS: Phrase = tr!(
 );
 
 pub(super) const HELP_KEYS: Phrase = tr!(
-    en: "Keys: arrows move · Enter places · R turns · Z undo · Space run · T step",
+    en: "Arrows move · Enter place · R turn · Z undo · Space run · T step",
     zh: "按键：方向键 移动 · 回车 放置 · R 旋转 · Z 撤销 · 空格 运行 · T 单步"
 );
 

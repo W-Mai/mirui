@@ -359,6 +359,22 @@ impl FactoryModel {
         }
     }
 
+    /// The three potential feeds clockwise from the output. A wall,
+    /// a dock, or a machine pointing past this belt is not an inlet.
+    pub(crate) fn belt_inlets(&self, index: usize) -> u8 {
+        let Some(cell) = self.cell(index) else {
+            return 0;
+        };
+        let mut mask = 0;
+        for i in 0..3 {
+            let side = cell.direction + 1 + i;
+            if neighbor(index, side).is_some_and(|other| feeds(&self.cells, other, index)) {
+                mask |= 1 << i;
+            }
+        }
+        mask
+    }
+
     /// The module at `index` pushes its items into nothing.
     pub(crate) fn dead_end(&self, index: usize) -> bool {
         index < CELL_COUNT
