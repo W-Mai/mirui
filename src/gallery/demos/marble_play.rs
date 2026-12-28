@@ -10,7 +10,6 @@ mod settings;
 mod shell;
 mod style;
 
-#[cfg(feature = "std")]
 use crate::ecs::DeltaTimeMs;
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::marble::MarbleModel;
@@ -56,7 +55,6 @@ where
     #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
     app.prefer_text_raster_scratch(256, 8)
         .expect("register Marble text raster extent");
-    #[cfg(feature = "std")]
     // Status lines use "·", which the builtin ASCII face lacks.
     app.add_plugin(GameFontPlugin);
     app.with_widget(board::board_render::view());

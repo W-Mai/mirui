@@ -3,7 +3,6 @@ use super::composition::build_widgets;
 #[cfg(feature = "std")]
 use super::motion::AnimateX;
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::*;

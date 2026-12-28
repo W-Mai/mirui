@@ -97,7 +97,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     let model = app.add_model(GlassModel::default()).finish();
     app.with_widget(glass_render::view());
     app.compose(parent, build_widgets(model));

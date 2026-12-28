@@ -71,7 +71,6 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
     app.with_widget(pixel::search_sprite::view());
     app.with_widget(pixel::actor_sprite::view());
     app.with_widget(snapshot::backdrop_snapshot::view());
-    #[cfg(feature = "std")]
     let state = app.add_model(model::DisplayState::default()).finish();
     let configuration = state.launcher().configuration_control();
     state

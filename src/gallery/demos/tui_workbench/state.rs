@@ -14,13 +14,13 @@ use super::analyzer::{CompletionCandidate, RustAnalysis, analyze_rust_source, by
 use super::completion::{compute_completions, inspect_at_cursor};
 use super::data::{
     DEMO_SERVICES, DEMO_TREE_NAMES, HISTOGRAM_BINS, MAX_LOGS, MAX_SPIKES, MAX_TASKS,
-    SAMPLE_RUST_SOURCE, ShowcaseTree, WAVE_SAMPLES, WAVE_WINDOW_SEC,
+    SAMPLE_RUST_SOURCE, ShowcaseTree, WAVE_SAMPLES, WAVE_WINDOW_MS,
 };
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SpikePulse {
-    pub(crate) time_sec: f64,
-    pub(crate) amplitude: f32,
+    pub(crate) time_ms: i64,
+    pub(crate) amplitude: Fixed,
 }
 
 #[crate::model]
@@ -133,13 +133,13 @@ pub(crate) struct WorkbenchState {
     pub(crate) status: String,
     #[observe]
     pub(crate) last_log: String,
-    pub(crate) sim_time_sec: f64,
-    pub(crate) wall_time_sec: f64,
-    pub(crate) cpu_smooth: f32,
-    pub(crate) mem_smooth: f32,
-    pub(crate) latency_bins_f: [f32; HISTOGRAM_BINS],
-    core_loads_f: [f32; 4],
-    core_override_bias: [f32; 4],
+    pub(crate) sim_time_ms: i64,
+    pub(crate) wall_time_ms: i64,
+    pub(crate) cpu_smooth: Fixed,
+    pub(crate) mem_smooth: Fixed,
+    pub(crate) latency_bins: [Fixed; HISTOGRAM_BINS],
+    core_loads_q: [Fixed; 4],
+    core_override_bias: [Fixed; 4],
     pub(crate) spikes: [SpikePulse; MAX_SPIKES],
     next_spike_slot: usize,
     fps_window_ms: u32,
@@ -156,6 +156,67 @@ pub(crate) struct WorkbenchState {
     last_analysis: RustAnalysis,
     pub(crate) tasks: model!(owned ModelList<TaskItem>),
     pub(crate) logs: model!(owned ModelList<LogEntry>),
+}
+
+/// Wrap `(t_ms * deg_per_sec / 1000 + offset_deg)` into `[0, 360)` as Q24.8 `Fixed`.
+#[inline]
+pub(super) fn phase_deg(t_ms: i64, deg_per_sec: i64, offset_deg: i32) -> Fixed {
+    const TURN_BITS: i64 = 360 * 256;
+    let bits = (t_ms.saturating_mul(deg_per_sec).saturating_mul(256) / 1000
+        + i64::from(offset_deg) * 256)
+        .rem_euclid(TURN_BITS);
+    Fixed::from_bits(bits as i32)
+}
+
+/// Smooth exponential-like decay `exp(-x)` for `x >= 0` in pure Q24.8 `Fixed`.
+#[inline]
+fn decay_fixed(x: Fixed) -> Fixed {
+    if x <= Fixed::ZERO {
+        return Fixed::ONE;
+    }
+    if x >= Fixed::from_int(10) {
+        return Fixed::ZERO;
+    }
+    let half_x = x / Fixed::from_int(2);
+    if half_x.is_zero() {
+        return Fixed::ONE - x;
+    }
+    let q = Fixed::ONE + half_x + (half_x * half_x) / Fixed::from_int(2);
+    Fixed::ONE / (q * q)
+}
+
+#[inline]
+fn round_u8(val: Fixed) -> u8 {
+    val.round().to_int().clamp(0, 255) as u8
+}
+
+pub(super) fn eval_signals(t_ms: i64, spikes: [SpikePulse; MAX_SPIKES]) -> (Fixed, Fixed, Fixed) {
+    let mut spike = Fixed::ZERO;
+    for pulse in spikes {
+        if pulse.amplitude > Fixed::from_ratio(1, 10) {
+            let dt_ms = t_ms - pulse.time_ms;
+            if dt_ms.abs() < 2_200 {
+                let dt_s = Fixed::from_ratio(dt_ms as i32, 1000);
+                spike += pulse.amplitude * decay_fixed(dt_s * dt_s * Fixed::from_ratio(38, 10));
+            }
+        }
+    }
+    let cpu = (Fixed::from_int(48)
+        + Fixed::from_int(20) * Fixed::sin_deg(phase_deg(t_ms, 66, 0))
+        + Fixed::from_int(11) * Fixed::cos_deg(phase_deg(t_ms, 149, 40))
+        + Fixed::from_int(5) * Fixed::sin_deg(phase_deg(t_ms, 246, 0))
+        + spike)
+        .clamp(Fixed::from_int(6), Fixed::from_int(98));
+    let net = (Fixed::from_int(32)
+        + Fixed::from_int(18) * Fixed::sin_deg(phase_deg(t_ms, 49, 80))
+        + Fixed::from_int(10) * Fixed::cos_deg(phase_deg(t_ms, 120, 0))
+        + spike * Fixed::from_ratio(42, 100))
+    .clamp(Fixed::from_int(4), Fixed::from_int(95));
+    let mem = (Fixed::from_int(44)
+        + Fixed::from_int(12) * Fixed::sin_deg(phase_deg(t_ms, 20, 23))
+        + spike * Fixed::from_ratio(25, 100))
+    .clamp(Fixed::from_int(12), Fixed::from_int(96));
+    (cpu, net, mem)
 }
 
 impl WorkbenchState {
@@ -245,13 +306,27 @@ impl WorkbenchState {
             fps_display: target_fps.min(999) as u16,
             status: String::from("RUN"),
             last_log: String::from("1-3:Tabs | R:Pause | S:Spike | P:Palette | T:Theme"),
-            sim_time_sec: 4.5,
-            wall_time_sec: 0.0,
-            cpu_smooth: 52.0,
-            mem_smooth: 46.0,
-            latency_bins_f: [18.0, 34.0, 62.0, 85.0, 58.0, 40.0, 24.0, 14.0],
-            core_loads_f: [58.0, 44.0, 62.0, 41.0],
-            core_override_bias: [0.0; 4],
+            sim_time_ms: 4_500,
+            wall_time_ms: 0,
+            cpu_smooth: Fixed::from_int(52),
+            mem_smooth: Fixed::from_int(46),
+            latency_bins: [
+                Fixed::from_int(18),
+                Fixed::from_int(34),
+                Fixed::from_int(62),
+                Fixed::from_int(85),
+                Fixed::from_int(58),
+                Fixed::from_int(40),
+                Fixed::from_int(24),
+                Fixed::from_int(14),
+            ],
+            core_loads_q: [
+                Fixed::from_int(58),
+                Fixed::from_int(44),
+                Fixed::from_int(62),
+                Fixed::from_int(41),
+            ],
+            core_override_bias: [Fixed::ZERO; 4],
             spikes: [SpikePulse::default(); MAX_SPIKES],
             next_spike_slot: 0,
             fps_window_ms: 0,
@@ -270,34 +345,8 @@ impl WorkbenchState {
             logs: logs.into(),
         };
         // Seed smooth continuous state so frame 0 looks immediately alive and consistent.
-        state.sync_continuous_metrics(0.0, true);
+        state.sync_continuous_metrics(0, true);
         state
-    }
-
-    fn eval_signals(&self, t: f64) -> (f32, f32, f32) {
-        let tf = t as f32;
-        let mut spike = 0.0f32;
-        for pulse in self.spikes {
-            if pulse.amplitude > 0.1 {
-                let dt = (t - pulse.time_sec) as f32;
-                if dt.abs() < 2.2 {
-                    spike += pulse.amplitude * libm::expf(-dt * dt * 3.8);
-                }
-            }
-        }
-        let cpu = (48.0
-            + 20.0 * libm::sinf(tf * 1.15)
-            + 11.0 * libm::cosf(tf * 2.6 + 0.7)
-            + 5.0 * libm::sinf(tf * 4.3)
-            + spike)
-            .clamp(6.0, 98.0);
-        let net = (32.0
-            + 18.0 * libm::sinf(tf * 0.85 + 1.4)
-            + 10.0 * libm::cosf(tf * 2.1)
-            + spike * 0.42)
-            .clamp(4.0, 95.0);
-        let mem = (44.0 + 12.0 * libm::sinf(tf * 0.35 + 0.4) + spike * 0.25).clamp(12.0, 96.0);
-        (cpu, net, mem)
     }
 
     fn push_log_inner(&mut self, tag: &str, message: String) {
@@ -317,58 +366,61 @@ impl WorkbenchState {
         });
     }
 
-    fn sync_continuous_metrics(&mut self, dt_sec: f32, snap: bool) {
-        let (cpu_f, net_f, mem_f) = self.eval_signals(self.sim_time_sec);
+    fn sync_continuous_metrics(&mut self, dt_ms: u16, snap: bool) {
+        let (cpu_q, net_q, mem_q) = eval_signals(self.sim_time_ms, self.spikes);
         let ease = if snap {
-            1.0
+            Fixed::ONE
         } else {
-            1.0 - libm::expf(-dt_sec * 14.0)
+            Fixed::ONE - decay_fixed(Fixed::from_ratio(14 * i32::from(dt_ms), 1000))
         };
         let bias_decay = if snap {
-            1.0
+            Fixed::ONE
         } else {
-            libm::expf(-dt_sec * 0.45)
+            decay_fixed(Fixed::from_ratio(45 * i32::from(dt_ms), 100_000))
         };
 
-        self.cpu_smooth += (cpu_f - self.cpu_smooth) * ease;
-        self.mem_smooth += (mem_f - self.mem_smooth) * ease;
+        self.cpu_smooth += (cpu_q - self.cpu_smooth) * ease;
+        self.mem_smooth += (mem_q - self.mem_smooth) * ease;
 
-        let tf = self.sim_time_sec as f32;
         let mut next_cores = self.core_loads;
-        for (i, load_f) in self.core_loads_f.iter_mut().enumerate() {
-            let offset = (i as f32) * 1.35;
-            self.core_override_bias[i] *= bias_decay;
-            if self.core_override_bias[i].abs() < 0.2 {
-                self.core_override_bias[i] = 0.0;
+        for (i, load_q) in self.core_loads_q.iter_mut().enumerate() {
+            self.core_override_bias[i] = self.core_override_bias[i] * bias_decay;
+            if self.core_override_bias[i].abs() < Fixed::from_ratio(2, 10) {
+                self.core_override_bias[i] = Fixed::ZERO;
             }
-            let target =
-                (cpu_f + 14.0 * libm::sinf(tf * 1.4 + offset) + self.core_override_bias[i])
-                    .clamp(4.0, 99.0);
-            *load_f += (target - *load_f) * ease;
-            next_cores[i] = load_f.round() as u8;
+            let target = (cpu_q
+                + Fixed::from_int(14)
+                    * Fixed::sin_deg(phase_deg(self.sim_time_ms, 80, (i as i32) * 77))
+                + self.core_override_bias[i])
+                .clamp(Fixed::from_int(4), Fixed::from_int(99));
+            *load_q += (target - *load_q) * ease;
+            next_cores[i] = round_u8(*load_q);
         }
         if self.core_loads != next_cores {
             self.core_loads = next_cores;
         }
 
         // Smooth 8-bin latency distribution tracking live CPU load at 60 Hz.
-        let center = 1.6 + (self.cpu_smooth / 100.0) * 4.2;
-        for (i, bin_f) in self.latency_bins_f.iter_mut().enumerate() {
-            let d = (i as f32) - center;
-            let bell = libm::expf(-0.55 * d * d);
-            let wobble = 0.85 + 0.15 * libm::sinf(tf * 1.7 + i as f32 * 0.9);
-            let target = ((bell * 92.0 * wobble) + 6.0).clamp(6.0, 98.0);
-            *bin_f += (target - *bin_f) * ease;
+        let center = Fixed::from_ratio(16, 10) + self.cpu_smooth * Fixed::from_ratio(42, 1000);
+        for (i, bin_q) in self.latency_bins.iter_mut().enumerate() {
+            let d = Fixed::from_int(i as i32) - center;
+            let bell = decay_fixed(Fixed::from_ratio(55, 100) * d * d);
+            let wobble = Fixed::from_ratio(85, 100)
+                + Fixed::from_ratio(15, 100)
+                    * Fixed::sin_deg(phase_deg(self.sim_time_ms, 97, (i as i32) * 52));
+            let target = (bell * Fixed::from_int(92) * wobble + Fixed::from_int(6))
+                .clamp(Fixed::from_int(6), Fixed::from_int(98));
+            *bin_q += (target - *bin_q) * ease;
         }
 
         // Compute rolling window stats across the visible curve.
-        let mut min_v = 100.0f32;
-        let mut max_v = 0.0f32;
-        let mut sum_v = 0.0f32;
+        let mut min_v = Fixed::from_int(100);
+        let mut max_v = Fixed::ZERO;
+        let mut sum_v = Fixed::ZERO;
+        let denom = (WAVE_SAMPLES - 1) as i64;
         for i in 0..WAVE_SAMPLES {
-            let frac = i as f64 / (WAVE_SAMPLES - 1) as f64;
-            let sample_t = self.sim_time_sec - (1.0 - frac) * WAVE_WINDOW_SEC;
-            let (c, _, _) = self.eval_signals(sample_t);
+            let sample_t_ms = self.sim_time_ms - ((denom - i as i64) * WAVE_WINDOW_MS) / denom;
+            let (c, _, _) = eval_signals(sample_t_ms, self.spikes);
             min_v = min_v.min(c);
             max_v = max_v.max(c);
             sum_v += c;
@@ -376,13 +428,16 @@ impl WorkbenchState {
 
         // Only mutate `#[observe]` integer fields when rounded values actually change so
         // 60 Hz canvas animations don't trigger redundant text layout passes every frame.
-        let cpu = self.cpu_smooth.round() as u8;
-        let mem = self.mem_smooth.round() as u8;
-        let net = net_f.round() as u8;
-        let temp = (41.0 + self.cpu_smooth * 0.34).clamp(38.0, 89.0).round() as u8;
-        let min_u = min_v.round() as u8;
-        let max_u = max_v.round() as u8;
-        let avg_u = (sum_v / WAVE_SAMPLES as f32).round() as u8;
+        let cpu = round_u8(self.cpu_smooth);
+        let mem = round_u8(self.mem_smooth);
+        let net = round_u8(net_q);
+        let temp = round_u8(
+            (Fixed::from_int(41) + self.cpu_smooth * Fixed::from_ratio(34, 100))
+                .clamp(Fixed::from_int(38), Fixed::from_int(89)),
+        );
+        let min_u = round_u8(min_v);
+        let max_u = round_u8(max_v);
+        let avg_u = round_u8(sum_v / Fixed::from_int(WAVE_SAMPLES as i32));
 
         if self.cpu_pct != cpu {
             self.cpu_pct = cpu;
@@ -775,13 +830,16 @@ impl WorkbenchState {
 
     pub(crate) fn set_core_load(&mut self, idx: usize, ratio: Fixed) {
         if idx < self.core_loads.len() {
-            let pct_f = (ratio.clamp(Fixed::ZERO, Fixed::ONE).to_f32() * 100.0).clamp(0.0, 100.0);
-            let pct = pct_f.round() as u8;
-            let tf = self.sim_time_sec as f32;
-            let (cpu_f, _, _) = self.eval_signals(self.sim_time_sec);
-            let natural = (cpu_f + 14.0 * (tf * 1.4 + (idx as f32) * 1.35).sin()).clamp(4.0, 99.0);
-            self.core_override_bias[idx] = pct_f - natural;
-            self.core_loads_f[idx] = pct_f;
+            let pct_q = (ratio.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_int(100))
+                .clamp(Fixed::ZERO, Fixed::from_int(100));
+            let pct = round_u8(pct_q);
+            let (cpu_q, _, _) = eval_signals(self.sim_time_ms, self.spikes);
+            let natural = (cpu_q
+                + Fixed::from_int(14)
+                    * Fixed::sin_deg(phase_deg(self.sim_time_ms, 80, (idx as i32) * 77)))
+            .clamp(Fixed::from_int(4), Fixed::from_int(99));
+            self.core_override_bias[idx] = pct_q - natural;
+            self.core_loads_q[idx] = pct_q;
             if self.core_loads[idx] != pct {
                 self.core_loads[idx] = pct;
                 self.push_log_inner("CORE", format!("Core C{idx} override -> {pct}%"));
@@ -793,10 +851,10 @@ impl WorkbenchState {
         let slot = self.next_spike_slot % MAX_SPIKES;
         self.next_spike_slot = slot + 1;
         self.spikes[slot] = SpikePulse {
-            time_sec: self.sim_time_sec,
-            amplitude: 44.0,
+            time_ms: self.sim_time_ms,
+            amplitude: Fixed::from_int(44),
         };
-        self.sync_continuous_metrics(0.0, true);
+        self.sync_continuous_metrics(0, true);
         self.push_log_inner(
             "SPIKE",
             format!("Injected load burst -> CPU {}%", self.cpu_pct),
@@ -821,13 +879,17 @@ impl WorkbenchState {
             self.fps_window_frames = 0;
         }
 
-        let dt_sec = f64::from(dt_clamped) * 0.001;
-        let freq = f64::from(self.sample_freq.to_f32().clamp(1.0, 10.0));
         // Continuous velocity integration so changing `Freq` smoothly speeds/slows without jumps.
-        let speed = 0.28 + freq * 0.22;
-        self.sim_time_sec += dt_sec * speed;
-        self.wall_time_sec += dt_sec;
-        self.sync_continuous_metrics(dt_sec as f32, false);
+        let freq = self.sample_freq.clamp(Fixed::ONE, Fixed::from_int(10));
+        let speed = Fixed::from_ratio(28, 100) + freq * Fixed::from_ratio(22, 100);
+        let sim_dt_ms = i64::from(
+            (Fixed::from_int(i32::from(dt_clamped)) * speed)
+                .round()
+                .to_int(),
+        );
+        self.sim_time_ms = self.sim_time_ms.saturating_add(sim_dt_ms);
+        self.wall_time_ms = self.wall_time_ms.saturating_add(i64::from(dt_clamped));
+        self.sync_continuous_metrics(dt_clamped, false);
     }
 
     pub(crate) fn toggle_cursor_shape(&mut self) {

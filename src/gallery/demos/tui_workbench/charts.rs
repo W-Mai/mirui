@@ -6,8 +6,8 @@ use crate::prelude::*;
 use crate::ui::theme::ColorToken;
 use crate::ui::widgets::Canvas;
 
-use super::data::{HISTOGRAM_BINS, WAVE_SAMPLES, WAVE_WINDOW_SEC};
-use super::state::WorkbenchState;
+use super::data::{HISTOGRAM_BINS, WAVE_SAMPLES, WAVE_WINDOW_MS};
+use super::state::{WorkbenchState, eval_signals, phase_deg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChartKind {
@@ -43,12 +43,12 @@ pub(crate) fn paint_charts(
     state: model!(WorkbenchState),
     stages: query!(mut Canvas, mut ChartStage),
 ) {
-    // Snapshot smooth telemetry once per frame (0 heap allocations).
+    // Snapshot smooth telemetry once per frame (0 heap allocations, pure Q24.8 Fixed).
     let (
         active_tab,
         chart_rev,
-        sim_t,
-        wall_t,
+        sim_t_ms,
+        wall_t_ms,
         spikes,
         bins,
         cpu_smooth,
@@ -61,43 +61,19 @@ pub(crate) fn paint_charts(
         (
             s.active_tab,
             s.chart_rev,
-            s.sim_time_sec,
-            s.wall_time_sec,
+            s.sim_time_ms,
+            s.wall_time_ms,
             s.spikes,
-            s.latency_bins_f,
+            s.latency_bins,
             s.cpu_smooth,
             s.mem_smooth,
-            s.alert_threshold.to_f32().clamp(10.0, 95.0),
+            s.alert_threshold
+                .clamp(Fixed::from_int(10), Fixed::from_int(95)),
             s.show_grid,
             s.show_net,
             s.alert_active,
         )
     });
-
-    let eval_at = |t: f64| -> (f32, f32) {
-        let tf = t as f32;
-        let mut spike = 0.0f32;
-        for pulse in spikes {
-            if pulse.amplitude > 0.1 {
-                let dt = (t - pulse.time_sec) as f32;
-                if dt.abs() < 2.2 {
-                    spike += pulse.amplitude * libm::expf(-dt * dt * 3.8);
-                }
-            }
-        }
-        let cpu = (48.0
-            + 20.0 * libm::sinf(tf * 1.15)
-            + 11.0 * libm::cosf(tf * 2.6 + 0.7)
-            + 5.0 * libm::sinf(tf * 4.3)
-            + spike)
-            .clamp(6.0, 98.0);
-        let net = (32.0
-            + 18.0 * libm::sinf(tf * 0.85 + 1.4)
-            + 10.0 * libm::cosf(tf * 2.1)
-            + spike * 0.42)
-            .clamp(4.0, 95.0);
-        (cpu, net)
-    };
 
     for (mut canvas, mut stage) in stages {
         let visible_tab = match stage.kind {
@@ -122,44 +98,40 @@ pub(crate) fn paint_charts(
                     }
                 }
                 // Interactive Alert Threshold horizontal marker (10 crisp red dashes).
-                let ty = (92.0 - thresh * 0.84).clamp(8.0, 92.0);
+                let y_scale = Fixed::from_ratio(84, 100);
+                let y_base = Fixed::from_int(92);
+                let ty = (y_base - thresh * y_scale).clamp(Fixed::from_int(8), y_base);
                 for seg in 0..10 {
                     let tx = 8 + seg * 31;
                     canvas.line(
                         tx,
-                        Fixed::from_f32(ty),
+                        ty,
                         (tx + 15).min(314),
-                        Fixed::from_f32(ty),
-                        Fixed::from_f32(1.5),
+                        ty,
+                        Fixed::from_ratio(3, 2),
                         ColorToken::Error,
                     );
                 }
 
-                let mut cpu_pts = [0.0f32; WAVE_SAMPLES];
-                let mut net_pts = [0.0f32; WAVE_SAMPLES];
+                let mut cpu_pts = [Fixed::ZERO; WAVE_SAMPLES];
+                let mut net_pts = [Fixed::ZERO; WAVE_SAMPLES];
+                let denom = (WAVE_SAMPLES - 1) as i64;
                 for i in 0..WAVE_SAMPLES {
-                    let frac = i as f64 / (WAVE_SAMPLES - 1) as f64;
-                    let sample_t = sim_t - (1.0 - frac) * WAVE_WINDOW_SEC;
-                    let (c, n) = eval_at(sample_t);
+                    let sample_t_ms = sim_t_ms - ((denom - i as i64) * WAVE_WINDOW_MS) / denom;
+                    let (c, n, _) = eval_signals(sample_t_ms, spikes);
                     cpu_pts[i] = c;
                     net_pts[i] = n;
                 }
 
-                let step_x = 308.0 / (WAVE_SAMPLES - 1) as f32;
+                let x_origin = Fixed::from_int(6);
+                let step_x = Fixed::from_ratio(308, (WAVE_SAMPLES - 1) as i32);
                 if show_net {
                     for i in 0..(WAVE_SAMPLES - 1) {
-                        let x1 = 6.0 + i as f32 * step_x;
-                        let y1 = 92.0 - net_pts[i] * 0.84;
-                        let x2 = 6.0 + (i + 1) as f32 * step_x;
-                        let y2 = 92.0 - net_pts[i + 1] * 0.84;
-                        canvas.line(
-                            Fixed::from_f32(x1),
-                            Fixed::from_f32(y1),
-                            Fixed::from_f32(x2),
-                            Fixed::from_f32(y2),
-                            Fixed::from_f32(2.0),
-                            ColorToken::Secondary,
-                        );
+                        let x1 = x_origin + Fixed::from_int(i as i32) * step_x;
+                        let y1 = y_base - net_pts[i] * y_scale;
+                        let x2 = x_origin + Fixed::from_int((i + 1) as i32) * step_x;
+                        let y2 = y_base - net_pts[i + 1] * y_scale;
+                        canvas.line(x1, y1, x2, y2, Fixed::from_int(2), ColorToken::Secondary);
                     }
                 }
 
@@ -169,24 +141,21 @@ pub(crate) fn paint_charts(
                     ColorToken::Primary
                 };
                 for i in 0..(WAVE_SAMPLES - 1) {
-                    let x1 = 6.0 + i as f32 * step_x;
-                    let y1 = 92.0 - cpu_pts[i] * 0.84;
-                    let x2 = 6.0 + (i + 1) as f32 * step_x;
-                    let y2 = 92.0 - cpu_pts[i + 1] * 0.84;
-                    canvas.line(
-                        Fixed::from_f32(x1),
-                        Fixed::from_f32(y1),
-                        Fixed::from_f32(x2),
-                        Fixed::from_f32(y2),
-                        Fixed::from_f32(2.8),
-                        cpu_color,
-                    );
+                    let x1 = x_origin + Fixed::from_int(i as i32) * step_x;
+                    let y1 = y_base - cpu_pts[i] * y_scale;
+                    let x2 = x_origin + Fixed::from_int((i + 1) as i32) * step_x;
+                    let y2 = y_base - cpu_pts[i + 1] * y_scale;
+                    canvas.line(x1, y1, x2, y2, Fixed::from_ratio(28, 10), cpu_color);
                 }
             }
             ChartKind::Donuts => {
-                let cpu_sweep = (cpu_smooth * 3.6).clamp(8.0, 359.0);
-                let mem_sweep = (mem_smooth * 3.6).clamp(8.0, 359.0);
-                let pulse_r = 9.5 + 2.2 * libm::sinf(wall_t as f32 * 4.2);
+                let deg_per_pct = Fixed::from_ratio(36, 10);
+                let cpu_sweep =
+                    (cpu_smooth * deg_per_pct).clamp(Fixed::from_int(8), Fixed::from_int(359));
+                let mem_sweep =
+                    (mem_smooth * deg_per_pct).clamp(Fixed::from_int(8), Fixed::from_int(359));
+                let pulse_r = Fixed::from_ratio(95, 10)
+                    + Fixed::from_ratio(22, 10) * Fixed::sin_deg(phase_deg(wall_t_ms, 241, 0));
                 let cpu_color = if alert {
                     ColorToken::Error
                 } else {
@@ -199,11 +168,11 @@ pub(crate) fn paint_charts(
                     50,
                     35,
                     -90,
-                    Fixed::from_f32(-90.0 + cpu_sweep),
+                    Fixed::from_int(-90) + cpu_sweep,
                     11,
                     cpu_color,
                 );
-                canvas.fill_circle(62, 50, Fixed::from_f32(pulse_r), ColorToken::Focus);
+                canvas.fill_circle(62, 50, pulse_r, ColorToken::Focus);
                 // Right donut: MEM %
                 canvas.arc(178, 50, 35, 0, 360, 11, ColorToken::Outline);
                 canvas.arc(
@@ -211,20 +180,21 @@ pub(crate) fn paint_charts(
                     50,
                     35,
                     -90,
-                    Fixed::from_f32(-90.0 + mem_sweep),
+                    Fixed::from_int(-90) + mem_sweep,
                     11,
                     ColorToken::Secondary,
                 );
                 canvas.fill_circle(178, 50, 10, ColorToken::Success);
             }
             ChartKind::Histogram => {
-                let slot_w = 240.0 / HISTOGRAM_BINS as f32;
-                let bar_w = slot_w * 0.68;
-                let pad = (slot_w - bar_w) * 0.5;
+                let slot_w = Fixed::from_ratio(240, HISTOGRAM_BINS as i32);
+                let bar_w = slot_w * Fixed::from_ratio(68, 100);
+                let pad = (slot_w - bar_w) / Fixed::from_int(2);
                 for (i, &val) in bins.iter().enumerate() {
-                    let h = (val * 0.44).clamp(4.0, 44.0);
-                    let x = i as f32 * slot_w + pad;
-                    let y = 46.0 - h;
+                    let h = (val * Fixed::from_ratio(44, 100))
+                        .clamp(Fixed::from_int(4), Fixed::from_int(44));
+                    let x = Fixed::from_int(i as i32) * slot_w + pad;
+                    let y = Fixed::from_int(46) - h;
                     let color = if i >= 6 {
                         ColorToken::Error
                     } else if i >= 4 {
@@ -232,38 +202,29 @@ pub(crate) fn paint_charts(
                     } else {
                         ColorToken::Primary
                     };
-                    canvas.fill_rect(
-                        Fixed::from_f32(x),
-                        Fixed::from_f32(y),
-                        Fixed::from_f32(bar_w),
-                        Fixed::from_f32(h),
-                        color,
-                    );
+                    canvas.fill_rect(x, y, bar_w, h, color);
                 }
             }
             ChartKind::Emblem => {
-                let theta = wall_t as f32 * 2.1;
-                let tilt = 36.0 + 8.0 * libm::sinf(theta * 0.5);
+                let theta = phase_deg(wall_t_ms, 120, 0);
+                let half_theta = phase_deg(wall_t_ms, 60, 0);
+                let tilt = Fixed::from_int(36) + Fixed::from_int(8) * Fixed::sin_deg(half_theta);
+                let mid_y = Fixed::from_int(50);
                 canvas.line(
                     12,
-                    Fixed::from_f32(50.0 + tilt),
+                    mid_y + tilt,
                     228,
-                    Fixed::from_f32(50.0 - tilt),
+                    mid_y - tilt,
                     5,
                     ColorToken::Secondary,
                 );
                 canvas.fill_circle(120, 50, 36, ColorToken::Primary);
                 canvas.stroke_circle(120, 50, 36, 5, ColorToken::Focus);
                 // Orbiting moon gliding smoothly along the tilted ring at 60 FPS.
-                let phase = libm::cosf(theta);
-                let mx = 120.0 + phase * 96.0;
-                let my = 50.0 - phase * tilt;
-                canvas.fill_circle(
-                    Fixed::from_f32(mx),
-                    Fixed::from_f32(my),
-                    9,
-                    ColorToken::Success,
-                );
+                let phase = Fixed::cos_deg(theta);
+                let mx = Fixed::from_int(120) + phase * Fixed::from_int(96);
+                let my = mid_y - phase * tilt;
+                canvas.fill_circle(mx, my, 9, ColorToken::Success);
             }
         }
     }

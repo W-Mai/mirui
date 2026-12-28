@@ -46,8 +46,7 @@ impl Feedback {
         let delta = now.saturating_sub(self.last_ms).min(u64::from(u16::MAX)) as u16;
         self.last_ms = now;
         self.press.tick(delta);
-        let press = self.press.value().to_f32();
-        let stamp = theme.resolve(if press > 0.0 {
+        let stamp = theme.resolve(if self.press.value().is_positive() {
             ColorToken::Primary
         } else {
             ColorToken::custom("sky")
@@ -60,7 +59,7 @@ impl Feedback {
                     accent.r,
                     accent.g,
                     accent.b,
-                    (48.0 + self.activity[index].value().to_f32() * 207.0) as u8,
+                    (48 + (self.activity[index].value() * Fixed::from_int(207)).to_int()) as u8,
                 )
             } else {
                 theme.resolve(ColorToken::Surface)

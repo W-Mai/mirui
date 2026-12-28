@@ -7,7 +7,6 @@ use super::persistence::install_persistence;
 use super::render::{SEED_CARD_LEFT, SEED_CARD_TOP, modal_frame, modal_render, surface_render};
 use super::state::{MossModalSurface, MossSurface};
 use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, TEXT};
-#[cfg(feature = "std")]
 use crate::core::i18n::{Locale, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::moss::{MossModal, MossModel, MossTool};
@@ -580,7 +579,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);

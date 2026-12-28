@@ -285,7 +285,7 @@ fn row(
                         Fixed::ZERO,
                         Fixed::from_int(
                             if (if modal { state.selected() } else { state.list_selection() }) == index {
-                                super::motion::hop(state.age(), 2.0)
+                                super::motion::hop(state.age(), 2)
                             } else {
                                 0
                             },

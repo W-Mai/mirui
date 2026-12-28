@@ -28,8 +28,8 @@ pub(crate) mod timing {
     pub const ACTIVITY_MS: u16 = 450;
     pub const ACTIVITY_STAGGER_MS: u16 = 105;
 
-    pub fn progress(age: u16, duration: u16) -> f32 {
-        f32::from(age.min(duration)) / f32::from(duration)
+    pub fn progress(age: u16, duration: u16) -> super::Fixed {
+        super::Fixed::from_ratio(i32::from(age.min(duration)), i32::from(duration))
     }
 }
 
@@ -361,23 +361,29 @@ impl Timeline {
     }
 }
 
-pub(super) fn hop(age: u16, height: f32) -> i32 {
+pub(super) fn hop(age: u16, height: i32) -> i32 {
     let p = timing::progress(age, timing::HOP_MS);
-    -libm::roundf(libm::sinf(p * core::f32::consts::PI) * height) as i32
+    -(Fixed::sin_deg(p * Fixed::from_int(180)) * Fixed::from_int(height))
+        .round()
+        .to_int()
 }
 
 pub(super) fn recoil(age: u16) -> i32 {
     let p = timing::progress(age, timing::RECOIL_MS);
-    libm::roundf(libm::sinf(p * core::f32::consts::PI * 5.0) * 3.0 * (1.0 - p) * (1.0 - p)) as i32
+    let inv = Fixed::ONE - p;
+    (Fixed::sin_deg(p * Fixed::from_int(900)) * Fixed::from_int(3) * inv * inv)
+        .round()
+        .to_int()
 }
 
 impl Frame {
     pub(super) fn expansion(self) -> (Fixed, Fixed) {
         let p = timing::progress(self.pulse, timing::FOCUS_PULSE_MS);
-        let amount = 16.0 * (p * p) * ((1.0 - p) * (1.0 - p));
+        let u = Fixed::from_int(4) * p * (Fixed::ONE - p);
+        let amount = u * u;
         (
-            Fixed::from_f32(amount * FOCUS_OUTSET_X_PERCENT),
-            Fixed::from_f32(amount * FOCUS_OUTSET_Y_PERCENT),
+            amount * FOCUS_OUTSET_X_PERCENT,
+            amount * FOCUS_OUTSET_Y_PERCENT,
         )
     }
 
@@ -391,7 +397,7 @@ impl Frame {
         } else {
             self.selection
         };
-        Transform::translate(recoil(age).into(), (hop(age, 3.0) + pressed).into())
+        Transform::translate(recoil(age).into(), (hop(age, 3) + pressed).into())
     }
 
     pub(super) fn card_color(self, index: usize) -> ColorToken {

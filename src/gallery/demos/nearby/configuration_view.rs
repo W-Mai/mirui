@@ -106,7 +106,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                         Fixed::ZERO,
                         Fixed::from_int(
                             if state.selected() == index {
-                                super::motion::hop(state.age(), 2.0)
+                                super::motion::hop(state.age(), 2)
                             } else {
                                 0
                             },

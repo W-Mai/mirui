@@ -137,10 +137,7 @@ fn snapshots_do_not_replay_motion_and_bursts_cannot_accumulate_scale() {
         timeline
             .sample(&view, Some(1), 120, 0, copy::loading(&view.presentation()))
             .expansion(),
-        (
-            Fixed::from_f32(FOCUS_OUTSET_X_PERCENT),
-            Fixed::from_f32(FOCUS_OUTSET_Y_PERCENT)
-        )
+        (FOCUS_OUTSET_X_PERCENT, FOCUS_OUTSET_Y_PERCENT)
     );
     for i in 0..100 {
         let frame = timeline.sample(
@@ -152,8 +149,8 @@ fn snapshots_do_not_replay_motion_and_bursts_cannot_accumulate_scale() {
         );
         let (x, y) = frame.expansion();
         assert!(
-            (Fixed::ZERO..=Fixed::from_f32(FOCUS_OUTSET_X_PERCENT)).contains(&x)
-                && (Fixed::ZERO..=Fixed::from_f32(FOCUS_OUTSET_Y_PERCENT)).contains(&y)
+            (Fixed::ZERO..=FOCUS_OUTSET_X_PERCENT).contains(&x)
+                && (Fixed::ZERO..=FOCUS_OUTSET_Y_PERCENT).contains(&y)
         );
     }
     let mut next = view.clone();

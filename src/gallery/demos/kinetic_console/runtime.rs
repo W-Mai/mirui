@@ -3,7 +3,6 @@ use alloc::vec;
 use super::composition::build_widgets;
 use super::render::{orbit_render, wave_render};
 use super::state::{ConsoleModel, ConsoleMotion};
-#[cfg(feature = "std")]
 use crate::ecs::DeltaTimeMs;
 use crate::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use crate::prelude::*;

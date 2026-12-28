@@ -44,7 +44,6 @@ textflow-rs = { version = "0.5.0", default-features = false, features = ["alloc"
 critical-section = { version = "1.2", default-features = false }
 hashbrown = { version = "0.17", default-features = false }
 rustc-hash = { version = "2", default-features = false }
-libm = { version = "0.2", optional = true }
 
 [features]
 default = ["quad-aa", "log-stderr", "complex-scripts"]
@@ -96,7 +95,7 @@ persistence = ["dep:serde", "dep:postcard"]
 # hard-edge binary fill back — embedded targets that can't spare the
 # cycles should `default-features = false`.
 quad-aa = []
-gallery = ["dep:libm", "complex-scripts"]
+gallery = ["complex-scripts"]
 audio = []
 web-audio = ["audio", "web-canvas"]
 sdl-audio = ["audio", "sdl"]

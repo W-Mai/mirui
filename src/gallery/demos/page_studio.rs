@@ -16,7 +16,6 @@ pub use model::{Route, Scene, Studio};
 pub fn setup_app<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, parent: Entity) {
     crate::gallery::showcase_theme::install(app);
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
-    #[cfg(feature = "std")]
     let path = app
         .add_model(navigation::NavigationPath::<model::Route>::with_capacity(8))
         .finish();

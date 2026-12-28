@@ -7,7 +7,6 @@ use super::style::{
     ACCENT, BACKGROUND, CELL, CLEAR, CONTROL, DARK, GAIN_TOP, MUTED, PANEL_W, PANEL_X, PAPER,
     RACK_PITCH, RACK_Y, TEXT, cell_origin, eighths,
 };
-#[cfg(feature = "std")]
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::tidal::{
@@ -1098,7 +1097,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());

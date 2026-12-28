@@ -49,14 +49,11 @@ pub(super) fn actor_sprite(
             Phase::HostReady | Phase::WaitingStart | Phase::NetworkConnected
         );
     let hop = if celebrate {
-        motion::hop(
-            frame.phase_age.saturating_sub(timing::HOST_HOP_DELAY_MS),
-            7.0,
-        )
+        motion::hop(frame.phase_age.saturating_sub(timing::HOST_HOP_DELAY_MS), 7)
     } else if session {
         0
     } else {
-        motion::hop(frame.selection, 4.0)
+        motion::hop(frame.selection, 4)
     };
     let mut painter = Painter {
         theme: &theme,
@@ -142,32 +139,6 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
                 }
             }
         }
-    }
-}
-#[cfg(not(feature = "std"))]
-trait FloatOps {
-    fn round(self) -> Self;
-    fn sin(self) -> Self;
-    fn cos(self) -> Self;
-    fn powi(self, exponent: i32) -> Self;
-    fn mul_add(self, multiplier: Self, addend: Self) -> Self;
-}
-#[cfg(not(feature = "std"))]
-impl FloatOps for f32 {
-    fn round(self) -> Self {
-        libm::roundf(self)
-    }
-    fn sin(self) -> Self {
-        libm::sinf(self)
-    }
-    fn cos(self) -> Self {
-        libm::cosf(self)
-    }
-    fn powi(self, exponent: i32) -> Self {
-        libm::powf(self, exponent as f32)
-    }
-    fn mul_add(self, multiplier: Self, addend: Self) -> Self {
-        libm::fmaf(self, multiplier, addend)
     }
 }
 use super::data::{Page, Phase};
@@ -273,7 +244,9 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         }
     }
     fn flag(&mut self, x: i32, y: i32, age: u16) {
-        let h = (56.0 * timing::progress(age, timing::FLAG_RISE_MS)).round() as i32;
+        let h = (Fixed::from_int(56) * timing::progress(age, timing::FLAG_RISE_MS))
+            .round()
+            .to_int();
         self.fill(x, y - h, 3, h, FOREGROUND);
         if h > 22 {
             self.fill(x + 3, y - h, 29, 17, ACCENT);
@@ -292,11 +265,14 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                     (wave + index * (timing::WAVE_MS / timing::WAVE_COUNT)) % timing::WAVE_MS,
                     timing::WAVE_MS,
                 );
-                let r = 12 + (p * (reach - 12).max(0) as f32).round() as i32;
+                let r = 12 + (p * Fixed::from_int((reach - 12).max(0))).round().to_int();
                 if reach < 12 {
                     continue;
                 }
-                let color = self.alpha(ACCENT, ((1.0 - p) * 150.0) as u8);
+                let color = self.alpha(
+                    ACCENT,
+                    ((Fixed::ONE - p) * Fixed::from_int(150)).to_int() as u8,
+                );
                 for (dx, dy, w, h) in [
                     (-r, -22 - r, 4, 12),
                     (r - 4, -22 - r, 4, 12),
@@ -313,20 +289,15 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
             return;
         }
         let p = timing::progress(age - timing::HOP_MS, timing::DUST_MS);
+        let alpha = ((Fixed::ONE - p) * Fixed::from_int(180)).to_int() as u8;
+        let sin_arc = Fixed::sin_deg(p * Fixed::from_int(180));
         for i in 0..6 {
-            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
-            let dx = (side * (8.0 + (i + 1) as f32 * 6.0 * p)).round() as i32;
-            let dy = -(p * core::f32::consts::PI)
-                .sin()
-                .mul_add((3 + i * 2) as f32, 0.0)
-                .round() as i32;
-            self.fill(
-                x + dx,
-                y + dy,
-                3,
-                3,
-                self.alpha(SECONDARY, ((1.0 - p) * 180.0) as u8),
-            );
+            let side = if i % 2 == 0 { -Fixed::ONE } else { Fixed::ONE };
+            let dx = (side * (Fixed::from_int(8) + Fixed::from_int((i + 1) * 6) * p))
+                .round()
+                .to_int();
+            let dy = -(sin_arc * Fixed::from_int(3 + i * 2)).round().to_int();
+            self.fill(x + dx, y + dy, 3, 3, self.alpha(SECONDARY, alpha));
         }
     }
     fn stars(&mut self, x: i32, y: i32, age: u16) {
@@ -334,20 +305,26 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
             return;
         }
         let p = timing::progress(age, timing::STARS_MS);
-        for i in 0..8 {
-            let a = i as f32 * core::f32::consts::FRAC_PI_4;
-            let reach = (x - 4)
+        let inv = Fixed::ONE - p;
+        let inv3 = inv * inv * inv;
+        let reach = Fixed::from_int(
+            (x - 4)
                 .min(self.width - x - 6)
                 .min(y - 2)
                 .min(self.height - y - 6)
-                .clamp(0, 26) as f32;
-            let r = reach * (0.35 + 0.65 * (1.0 - (1.0 - p).powi(3)));
+                .clamp(0, 26),
+        );
+        let r =
+            reach * (Fixed::from_ratio(35, 100) + Fixed::from_ratio(65, 100) * (Fixed::ONE - inv3));
+        let alpha = (inv * Fixed::from_int(255)).to_int() as u8;
+        for i in 0..8 {
+            let deg = Fixed::from_int(i * 45);
             self.fill(
-                x + (a.cos() * r).round() as i32,
-                y + (a.sin() * r).round() as i32,
+                x + (Fixed::cos_deg(deg) * r).round().to_int(),
+                y + (Fixed::sin_deg(deg) * r).round().to_int(),
                 4,
                 4,
-                self.alpha(ACCENT, ((1.0 - p) * 255.0) as u8),
+                self.alpha(ACCENT, alpha),
             );
         }
     }
@@ -395,10 +372,7 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 host,
                 floor - 34
                     + if celebrate {
-                        motion::hop(
-                            frame.phase_age.saturating_sub(timing::HOST_HOP_DELAY_MS),
-                            7.0,
-                        )
+                        motion::hop(frame.phase_age.saturating_sub(timing::HOST_HOP_DELAY_MS), 7)
                     } else {
                         0
                     },
@@ -416,7 +390,7 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 guest,
                 floor - 34
                     + if celebrate {
-                        motion::hop(frame.phase_age, 11.0)
+                        motion::hop(frame.phase_age, 11)
                     } else {
                         0
                     },
@@ -617,7 +591,7 @@ fn draw(
             } else {
                 timing::SETTLED_MS
             };
-            let jump = motion::hop(age, 10.0);
+            let jump = motion::hop(age, 10);
             let y = h - 10;
             p.fill(8, y, w - 16, 2, DIVIDER);
             if mode && index == 1 {
@@ -647,7 +621,7 @@ fn draw(
                         + if frame.selection >= timing::TRAVEL.duration_ms {
                             motion::hop(
                                 frame.selection - timing::TRAVEL.duration_ms,
-                                (h - 38).min(4) as f32,
+                                (h - 38).min(4),
                             )
                         } else {
                             0
@@ -685,7 +659,7 @@ fn draw(
                 let hbar = 6 + i32::from(i) * 4;
                 p.fill(
                     i32::from(i) * 7 + 2,
-                    h - hbar - 2 + motion::hop(age, 3.0),
+                    h - hbar - 2 + motion::hop(age, 3),
                     4,
                     hbar,
                     if available && u16::from(strength) > i * 25 {

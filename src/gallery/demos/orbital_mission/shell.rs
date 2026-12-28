@@ -5,7 +5,6 @@ use super::style::{
     ANGLE_BOX, BACKGROUND, CLEAR, CYAN, DEEP, DV_BOX, FOOTER_TOP, INK, LINE, MUTED, ORANGE, SPACE,
     body_style,
 };
-#[cfg(feature = "std")]
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::orbit::{
@@ -1604,7 +1603,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     match crate::gallery::play::storage::gallery_storage("mirui_orbital_mission.bin") {

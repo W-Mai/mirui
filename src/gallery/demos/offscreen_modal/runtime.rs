@@ -5,7 +5,6 @@ use super::composition::build_widgets;
 #[cfg(feature = "std")]
 use super::state::ModeToggle;
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::ecs::Entity;
 #[cfg(feature = "std")]
 use crate::prelude::*;

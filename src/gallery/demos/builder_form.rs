@@ -1,6 +1,5 @@
 //! Typed widget builders with reactive properties and events, composed through App without the UI DSL.
 
-#[cfg(feature = "std")]
 use crate::app::{App, RendererFactory};
 use crate::ecs::Entity;
 use crate::input::event::contract::Event;

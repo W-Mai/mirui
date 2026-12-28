@@ -25,8 +25,8 @@ pub(super) const DEEP: ColorToken = ColorToken::custom("deep");
 pub(super) const CLAY: ColorToken = ColorToken::custom("clay");
 pub(super) const HEADER_TEXT: ColorToken = ColorToken::custom("header-text");
 pub(super) const HEADER_DETAIL: ColorToken = ColorToken::custom("header-detail");
-pub(super) const FOCUS_OUTSET_X_PERCENT: f32 = 3.25;
-pub(super) const FOCUS_OUTSET_Y_PERCENT: f32 = 3.5;
+pub(super) const FOCUS_OUTSET_X_PERCENT: Fixed = Fixed::from_ratio(325, 100);
+pub(super) const FOCUS_OUTSET_Y_PERCENT: Fixed = Fixed::from_ratio(35, 10);
 pub(super) const FONT_PAINT: crate::ui::dirty::PaintInflate =
     crate::ui::dirty::PaintInflate::uniform(Fixed::ONE);
 pub(super) const LABEL_LEADING: i32 = 6;

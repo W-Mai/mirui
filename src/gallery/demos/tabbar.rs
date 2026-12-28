@@ -1,7 +1,6 @@
 extern crate alloc;
 
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
 use crate::ui::widgets::{ParagraphStyle, TabContent, Text};

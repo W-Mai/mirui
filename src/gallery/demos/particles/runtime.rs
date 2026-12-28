@@ -1,7 +1,6 @@
 use super::composition::build_widgets;
 use super::render::field_view;
 use super::state::Swarm;
-#[cfg(feature = "std")]
 use crate::prelude::*;
 
 /// One step of the dots every 16 ms.

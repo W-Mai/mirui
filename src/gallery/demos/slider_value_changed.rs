@@ -1,4 +1,3 @@
-#[cfg(feature = "std")]
 use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE};
 use crate::prelude::*;
 

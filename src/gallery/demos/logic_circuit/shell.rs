@@ -11,7 +11,6 @@ use super::style::{
     OUTPUT_PAD, PAD_HEIGHT, PAD_LEFT, PAD_WIDTH, PRIMARY_TOP, RED, SCAN_TOP, SIDE_LEFT, SIDE_WIDTH,
     TOOLS_TOP, TRUTH_STEP, TRUTH_TOP,
 };
-#[cfg(feature = "std")]
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::circuit::{
     CircuitError, CircuitGate, CircuitModal, CircuitModel, CircuitPage, Controls, Evaluation,
@@ -1801,7 +1800,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);

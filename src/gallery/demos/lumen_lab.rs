@@ -8,7 +8,6 @@ mod shell;
 mod stars;
 mod style;
 
-#[cfg(feature = "std")]
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::lumen::LumenModel;
 use crate::prelude::*;
@@ -25,7 +24,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     persistence::install_persistence(app);

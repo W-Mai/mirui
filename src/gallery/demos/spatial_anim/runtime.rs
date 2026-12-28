@@ -3,7 +3,6 @@ use super::composition::build_widgets;
 #[cfg(feature = "std")]
 use super::motion::{AnimateTweenY, spring_system};
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::ecs::Entity;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;

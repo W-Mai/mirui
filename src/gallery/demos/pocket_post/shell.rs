@@ -8,7 +8,6 @@ use super::state::{PostModalSurface, PostSurface};
 use super::style::{
     ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, MISS, MUTED, STATION_COLORS, TEXT,
 };
-#[cfg(feature = "std")]
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::post::{
@@ -1018,7 +1017,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    #[cfg(feature = "std")]
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);

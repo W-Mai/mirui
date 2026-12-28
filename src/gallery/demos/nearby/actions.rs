@@ -331,7 +331,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         Fixed::ZERO,
                         Fixed::from_int(
                             if state.menu_selection() == index {
-                                super::motion::hop(state.selection_age(), 3.0)
+                                super::motion::hop(state.selection_age(), 3)
                             } else {
                                 0
                             },
@@ -454,7 +454,7 @@ fn action_tile(
                     Fixed::ZERO,
                     Fixed::from_int(
                         if state.menu_selection() == index {
-                            super::motion::hop(state.selection_age(), 4.0)
+                            super::motion::hop(state.selection_age(), 4)
                         } else {
                             0
                         },

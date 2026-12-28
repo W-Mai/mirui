@@ -80,7 +80,7 @@ pub(crate) const SERVICE_COLUMNS: &[TableColumn] = &[
 ];
 
 pub(crate) const WAVE_SAMPLES: usize = 64;
-pub(crate) const WAVE_WINDOW_SEC: f64 = 6.4;
+pub(crate) const WAVE_WINDOW_MS: i64 = 6_400;
 pub(crate) const HISTOGRAM_BINS: usize = 8;
 pub(crate) const MAX_SPIKES: usize = 8;
 pub(crate) const MAX_TASKS: usize = 16;

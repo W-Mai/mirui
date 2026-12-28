@@ -2,7 +2,6 @@ use super::binding::slider_to_progress_system;
 use super::composition::build_widgets;
 use super::state::{ThemeCycle, cycle, dark_with_accent};
 use crate::anim::ease;
-#[cfg(feature = "std")]
 use crate::input::event::sim::{SimAction, SimTimeline};
 #[cfg(feature = "std")]
 use crate::prelude::plugin::{FpsSummaryPlugin, InputFeedbackPlugin};

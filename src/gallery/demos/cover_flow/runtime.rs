@@ -3,7 +3,6 @@ use super::composition::build_widgets;
 #[cfg(feature = "std")]
 use super::layout::layout_system;
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::*;
