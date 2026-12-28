@@ -72,6 +72,11 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
     ];
     const SHEETS: &[(&[u8], i32, u8)] = &[
         (
+            include_bytes!("../../../../src/gallery/demos/assets/play/parcels.mirx"),
+            22,
+            120,
+        ),
+        (
             include_bytes!("../../../../src/gallery/demos/assets/play/lantern.mirx"),
             36,
             64,

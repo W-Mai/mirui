@@ -24,7 +24,10 @@ fn rect((x, y, w, h): (i32, i32, i32, i32)) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-pub(super) struct Wheel(pub(super) Tiles);
+pub(super) struct Machinery {
+    pub(super) spindle: Tiles,
+    pub(super) cargo: Tiles,
+}
 
 /// A new layout or tick is a board change. While goods slide between
 /// ticks only the occupied rows (including the previous item cells)
@@ -162,7 +165,7 @@ fn paint_module(
     kind: ModuleKind,
     dir: u8,
     tiles: &Tiles,
-    wheel: &Wheel,
+    machinery: &Machinery,
     phase: i32,
 ) {
     let x = at.x.to_int();
@@ -193,7 +196,7 @@ fn paint_module(
     tiles.draw(p, slot, Rect::new(x - 18, y - 18, 36, 36));
     if kind == ModuleKind::Assembler {
         // Fifteen slices of a beveled steel wheel, lit at 80 angles.
-        wheel.0.draw(
+        machinery.spindle.draw(
             p,
             ((phase * 20 / 36) % 80) as u8,
             Rect::new(x - 11, y - 7, 22, 22),
@@ -251,30 +254,160 @@ fn product(stage: MaterialStage) -> u8 {
     }
 }
 
-fn paint_item(
-    p: &mut PlayPainter<'_, '_>,
-    tiles: &Tiles,
-    at: Point,
+/// One revolution per cell for ore, a small pitch change for an ingot,
+/// half a turn for a six-tooth wheel. Poses close on the same rest frame.
+pub(super) fn freight_slot(stage: MaterialStage, from: usize, to: usize, travel: Fixed) -> u8 {
+    let k = (travel * 12).round().to_int() as u8 % 12;
+    let dir = if to == from || k == 0 {
+        0
+    } else if to > from {
+        u8::from(to - from == GRID_WIDTH)
+    } else {
+        2 + u8::from(from - to == GRID_WIDTH)
+    };
+    match stage {
+        MaterialStage::Ore => 12 * dir + k,
+        MaterialStage::Plate => 48 + 12 * dir + k,
+        MaterialStage::Gear | MaterialStage::Certified => {
+            let base = if stage == MaterialStage::Gear {
+                96
+            } else {
+                108
+            };
+            base + if dir >= 2 { (12 - k) % 12 } else { k }
+        }
+    }
+}
+
+struct Shipment {
+    from: usize,
+    to: usize,
     stage: MaterialStage,
     rejected: bool,
-) {
-    p.circle(
-        at,
-        Fixed::from_int(10),
-        if rejected {
+}
+
+impl Shipment {
+    fn paint(
+        &self,
+        p: &mut PlayPainter<'_, '_>,
+        machinery: &Machinery,
+        model: &FactoryModel,
+        glide: Fixed,
+    ) {
+        let start = center(cell_rect(self.from));
+        let end = center(cell_rect(self.to));
+        let module = model.cell(self.from).map(|c| c.kind);
+        let traveling = self.to != self.from;
+        let working = !traveling
+            && module
+                .and_then(ModuleKind::process)
+                .is_some_and(|(input, _, _)| input == self.stage);
+        let progress = if self.rejected && glide > Fixed::from_ratio(3, 4) {
+            Fixed::from_ratio(3, 4) - (glide - Fixed::from_ratio(3, 4)) / 2
+        } else {
+            glide
+        };
+        let foot = between(start, end, progress);
+        let arc = glide * (Fixed::ONE - glide) * 4;
+        let lift = if traveling {
+            arc * if self.rejected {
+                7
+            } else if self.stage == MaterialStage::Ore {
+                2
+            } else {
+                3
+            }
+        } else if working {
+            -arc * 2
+        } else {
+            Fixed::ZERO
+        };
+        let at = Point::new(foot.x, foot.y - lift);
+        let turn = if traveling {
+            progress
+        } else if working && self.stage == MaterialStage::Gear {
+            glide
+        } else {
+            Fixed::ZERO
+        };
+        let slot = freight_slot(self.stage, self.from, self.to, turn);
+        let shadow = if self.rejected {
             RED
         } else {
-            Color::rgba(7, 18, 51, 193)
-        },
-    );
-    tiles.draw(p, product(stage), centered(at, 16, 16));
+            Color::rgba(7, 18, 51, 180)
+        };
+        p.circle(foot, Fixed::from_int(10), shadow);
+        let heat = match (module, self.stage, traveling) {
+            (Some(ModuleKind::Furnace), MaterialStage::Ore, false) => arc,
+            (Some(ModuleKind::Furnace), MaterialStage::Plate, true) => Fixed::ONE - glide,
+            _ => Fixed::ZERO,
+        };
+        if heat > Fixed::ZERO {
+            p.circle(
+                at,
+                Fixed::from_int(11),
+                Color::rgba(255, 106, 22, (heat * 176).to_int() as u8),
+            );
+        }
+        let size = if working {
+            22 - (arc * 4).round().to_int()
+        } else {
+            22
+        };
+        machinery.cargo.draw(p, slot, centered(at, size, size));
+        if heat > Fixed::ZERO {
+            for side in [-1, 1] {
+                let dx = Fixed::from_int(side) * (Fixed::from_int(6) + glide * 5);
+                let tip = Point::new(at.x + dx, at.y - Fixed::from_int(6) - glide * 8);
+                p.line(
+                    tip,
+                    Point::new(tip.x - Fixed::from_int(side), tip.y + Fixed::from_int(2)),
+                    Color::rgba(255, 221, 106, (heat * 255).to_int() as u8),
+                    Fixed::from_int(2),
+                );
+            }
+        }
+        if working && module == Some(ModuleKind::Assembler) {
+            for sign in [-1, 1] {
+                let jaw = at.x + (Fixed::from_int(14) - arc * 6) * sign;
+                p.fill(
+                    Rect::new(jaw - Fixed::from_int(2), at.y - Fixed::from_int(5), 4, 10),
+                    GILT,
+                    Fixed::ONE,
+                );
+                p.fill(
+                    Rect::new(jaw - Fixed::ONE, at.y - Fixed::from_int(3), 2, 6),
+                    BRASS,
+                    Fixed::ZERO,
+                );
+            }
+        }
+        if working && module == Some(ModuleKind::Inspector) {
+            let y = at.y - Fixed::from_int(7) + glide * 14;
+            p.line(
+                Point::new(at.x - Fixed::from_int(9), y),
+                Point::new(at.x + Fixed::from_int(9), y),
+                Color::rgba(96, 255, 213, (arc * 255).to_int() as u8),
+                Fixed::from_int(2),
+            );
+        }
+        if self.stage == MaterialStage::Certified {
+            let knee = Point::new(at.x - Fixed::ONE, at.y + Fixed::from_int(2));
+            for tip in [
+                Point::new(at.x - Fixed::from_int(3), at.y),
+                Point::new(at.x + Fixed::from_int(3), at.y - Fixed::from_int(3)),
+            ] {
+                p.line(knee, tip, PANEL, Fixed::from_int(2));
+            }
+        }
+    }
 }
 
 fn paint_grid(
     painter: &mut PlayPainter<'_, '_>,
     model: &FactoryModel,
     tiles: &Tiles,
-    wheel: &Wheel,
+    machinery: &Machinery,
 ) {
     let glide = model.glide();
     let phase = if model.tick() == 0 {
@@ -301,7 +434,7 @@ fn paint_grid(
                 cell.kind,
                 cell.direction,
                 tiles,
-                wheel,
+                machinery,
                 phase,
             );
         }
@@ -318,22 +451,24 @@ fn paint_grid(
 
     for index in 0..CELL_COUNT {
         if let Some(item) = model.item(index) {
-            let at = between(
-                center(cell_rect(usize::from(item.from))),
-                center(cell_rect(index)),
-                glide,
-            );
-            paint_item(painter, tiles, at, item.stage, false);
+            Shipment {
+                from: usize::from(item.from),
+                to: index,
+                stage: item.stage,
+                rejected: false,
+            }
+            .paint(painter, machinery, model, glide);
         }
     }
     if glide < Fixed::ONE {
         for arrival in (0..MAX_ARRIVALS).filter_map(|index| model.arrival(index)) {
-            let at = between(
-                center(cell_rect(usize::from(arrival.from))),
-                center(cell_rect(usize::from(arrival.dock))),
-                glide,
-            );
-            paint_item(painter, tiles, at, arrival.stage, !arrival.accepted);
+            Shipment {
+                from: usize::from(arrival.from),
+                to: usize::from(arrival.dock),
+                stage: arrival.stage,
+                rejected: !arrival.accepted,
+            }
+            .paint(painter, machinery, model, glide);
             if arrival.accepted && glide > Fixed::from_ratio(1, 2) {
                 let to = center(cell_rect(usize::from(arrival.dock)));
                 let rise = ((glide - Fixed::from_ratio(1, 2)) * 32).to_int();
@@ -380,7 +515,7 @@ fn paint_line_page(
     painter: &mut PlayPainter<'_, '_>,
     model: &FactoryModel,
     tiles: &Tiles,
-    wheel: &Wheel,
+    machinery: &Machinery,
 ) {
     card(
         painter,
@@ -393,7 +528,7 @@ fn paint_line_page(
         INK,
     );
     card(painter, rect(SIDE), PANEL);
-    paint_grid(painter, model, tiles, wheel);
+    paint_grid(painter, model, tiles, machinery);
     let order = model.mission();
     let goal = i32::from(order.goal.max(1));
     tiles.draw(
@@ -534,11 +669,11 @@ fn paint_factory_surface(
     model: &FactoryModel,
     scenery: &Backdrop,
     tiles: &Tiles,
-    wheel: &Wheel,
+    machinery: &Machinery,
 ) {
     paint_shell(painter, scenery, model.page() == FactoryPage::Orders);
     match model.page() {
-        FactoryPage::Line => paint_line_page(painter, model, tiles, wheel),
+        FactoryPage::Line => paint_line_page(painter, model, tiles, machinery),
         FactoryPage::Orders => paint_orders_page(painter, model),
         FactoryPage::Telemetry => paint_telemetry_page(painter, model),
     }
@@ -548,14 +683,14 @@ fn paint_factory_surface(
 pub(super) fn surface_render(
     scenery: res!(Backdrop),
     tiles: res!(Tiles),
-    wheel: res!(Wheel),
+    machinery: res!(Machinery),
     model: model!(component.model, watch(board_revision)),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_factory_surface(&mut painter, model, &scenery, &tiles, &wheel);
+    paint_factory_surface(&mut painter, model, &scenery, &tiles, &machinery);
 }
 
 fn paint_star(painter: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, color: Color) {
@@ -571,7 +706,7 @@ fn paint_star(painter: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, c
 
 /// The card after a finished order: a title band and three stars, the
 /// earned ones growing in one after another.
-fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel, wheel: &Wheel) {
+fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel, machinery: &Machinery) {
     let (x, y, w, h) = CARD;
     painter.fill(Rect::new(x, y, w, h), PANEL, Fixed::ZERO);
     painter.border(Rect::new(x, y, w, h), INK, Fixed::from_int(2), Fixed::ZERO);
@@ -584,12 +719,12 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel, wheel: 
     for (side, axis) in [(1, x + 31), (-1, x + w - 31)] {
         let large = Point::new(axis, y + 56);
         let small = Point::new(axis + side * 19, y + 68);
-        wheel.0.draw(
+        machinery.spindle.draw(
             painter,
             (side * turn).rem_euclid(80) as u8,
             centered(large, 35, 35),
         );
-        wheel.0.draw(
+        machinery.spindle.draw(
             painter,
             (5 - side * turn * 2).rem_euclid(80) as u8,
             centered(small, 21, 21),
@@ -616,7 +751,7 @@ fn paint_result(painter: &mut PlayPainter<'_, '_>, model: &FactoryModel, wheel: 
 )]
 pub(super) fn modal_render(
     model: model!(component.model, watch(visual_revision)),
-    wheel: res!(Wheel),
+    machinery: res!(Machinery),
     paint: paint!(),
 ) {
     if model.modal() == FactoryModal::None {
@@ -631,7 +766,7 @@ pub(super) fn modal_render(
         Fixed::ZERO,
     );
     if model.modal() == FactoryModal::Result {
-        paint_result(&mut painter, model, &wheel);
+        paint_result(&mut painter, model, &machinery);
         return;
     }
     // A question needs only its two answers; the picker and the manual

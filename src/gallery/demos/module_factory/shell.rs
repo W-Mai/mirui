@@ -1007,10 +1007,10 @@ where
     app.add_plugin(GameFontPlugin);
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/alps.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/mills.mirx"), 40));
-    app.add_resource(super::render::Wheel(Tiles::open(
-        include_bytes!("../assets/play/wheel.mirx"),
-        22,
-    )));
+    app.add_resource(super::render::Machinery {
+        spindle: Tiles::open(include_bytes!("../assets/play/wheel.mirx"), 22),
+        cargo: Tiles::open(include_bytes!("../assets/play/parcels.mirx"), 22),
+    });
     app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);

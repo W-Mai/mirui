@@ -350,3 +350,25 @@ fn line_motion_repaints_furnaces_wheels_and_deliveries() {
     }
     assert!(model.delivered() > 0);
 }
+
+#[test]
+fn freight_rolls_in_the_direction_of_travel_and_lands_on_the_same_face() {
+    use super::render::freight_slot;
+    use crate::gallery::play::factory::{GRID_WIDTH, MaterialStage::*};
+    let at = GRID_WIDTH + 1;
+    let neighbors = [at + 1, at + GRID_WIDTH, at - 1, at - GRID_WIDTH];
+    for stage in [Ore, Plate, Gear, Certified] {
+        let poses = neighbors.map(|to| freight_slot(stage, at, to, Fixed::from_ratio(1, 4)));
+        assert_ne!(poses[0], poses[2]);
+        assert_ne!(poses[1], poses[3]);
+        if matches!(stage, Ore | Plate) {
+            assert_ne!(poses[0], poses[1]);
+        }
+        for to in neighbors {
+            assert_eq!(
+                freight_slot(stage, at, to, Fixed::ONE),
+                freight_slot(stage, to, to, Fixed::ZERO)
+            );
+        }
+    }
+}
