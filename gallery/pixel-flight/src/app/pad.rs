@@ -59,6 +59,28 @@ impl Disc {
             width: (r / 16).max(Fixed::ONE),
         });
     }
+    fn progress(self, paint: &mut PaintCtx<'_>, amount: Fixed, clockwise: bool) {
+        let span = (amount * 360).clamp(Fixed::ZERO, Fixed::from_int(359));
+        if span < Fixed::ONE {
+            return;
+        }
+        let index = Fixed::from_int(270);
+        let start = if clockwise { index - span } else { index };
+        paint.draw(&DrawCommand::Arc {
+            center: self.at,
+            transform: paint.transform(),
+            radius: self.r + Fixed::from_int(2),
+            start_angle: start,
+            end_angle: start + span,
+            color: if clockwise {
+                Color::rgb(72, 236, 255)
+            } else {
+                Color::rgb(255, 145, 105)
+            },
+            width: (self.r / 10).max(Fixed::from_int(2)),
+            opa: 249,
+        });
+    }
     fn symbol(self, paint: &mut PaintCtx<'_>, path: &Path, pressed: bool) {
         let scale = (if pressed {
             self.r - Fixed::from_int(2)
@@ -154,7 +176,30 @@ impl Deck {
         let scale = length.max(Fixed::ONE);
         [x / scale, y / scale]
     }
+    pub(super) fn labelled([w, h]: [u16; 2]) -> bool {
+        w.min(h) >= 240
+    }
+    pub(super) fn camera_left([w, h]: [u16; 2]) -> i32 {
+        let d = Self::new(Rect::new(0, 0, i32::from(w), i32::from(h))).camera;
+        (d.at.x - d.r).to_int()
+    }
+    pub(super) fn caption([w, h]: [u16; 2], thrust: bool) -> Rect {
+        let deck = Self::new(Rect::new(0, 0, i32::from(w), i32::from(h)));
+        let d = if thrust { deck.boost } else { deck.roll };
+        Rect::new(d.at.x - d.r, d.at.y, d.r * 2, d.r * 5 / 6)
+    }
     pub(super) fn draw(&self, model: &FlightModel, paint: &mut PaintCtx<'_>) {
+        if model.paused() {
+            paint.draw(&DrawCommand::Fill {
+                area: paint.rect(),
+                transform: paint.transform(),
+                quad: None,
+                radius: Fixed::ZERO,
+                opa: 113,
+                color: Color::rgb(0, 17, 63),
+            });
+        }
+        super::dials::instrument(model, paint);
         if model.autoplay() || self.tiny {
             return;
         }
@@ -163,18 +208,27 @@ impl Deck {
         let steering = controls.stick_id.is_some();
         let button = |paint: &mut PaintCtx<'_>, disc: Disc, action: Pad, icon: &Path| {
             let active = pad == Some(action);
-            disc.paint(paint, 114, active);
-            disc.symbol(paint, icon, active);
+            let label = matches!(action, Pad::Roll | Pad::Boost)
+                && model.view() != View::Cockpit
+                && Self::labelled(model.deck_size());
+            disc.paint(paint, if label { 154 } else { 114 }, active);
+            let mut face = disc;
+            if label {
+                face.at.y -= disc.r / 3;
+                face.r = disc.r * 3 / 4;
+            }
+            disc.progress(
+                paint,
+                match action {
+                    Pad::Roll => model.flight.jets[0].stunt,
+                    Pad::Boost => model.flight.boost,
+                    _ => Fixed::ZERO,
+                },
+                action == Pad::Boost || model.flight.jets[0].stunt_direction.is_positive(),
+            );
+            face.symbol(paint, icon, active);
         };
         if model.paused() {
-            paint.draw(&DrawCommand::Fill {
-                area: paint.rect(),
-                transform: paint.transform(),
-                quad: None,
-                radius: Fixed::ZERO,
-                opa: 75,
-                color: Color::rgb(0, 17, 63),
-            });
             button(paint, self.pause, Pad::Pause, &PLAY);
             return;
         }
@@ -195,7 +249,7 @@ impl Deck {
         button(paint, compact(self.boost, Pad::Boost), Pad::Boost, &BOOST);
         button(paint, compact(self.roll, Pad::Roll), Pad::Roll, &ROLL);
         let disc = compact(self.stick, Pad::Stick);
-        disc.paint(paint, 62, false);
+        disc.paint(paint, if steering { 120 } else { 90 }, false);
         disc.symbol(paint, &DIRECTIONS, false);
         let travel = disc.r * 3 / 5;
         let [x, y] = controls.stick.map(|delta| delta * travel);
@@ -221,5 +275,5 @@ static PLAY: Path = mirui::path!("M -4 -7 L 7 0 L -4 7 Z");
 static BOOST: Path = mirui::path!("M -6 -6 L 0 0 L -6 6 M 2 -6 L 8 0 L 2 6");
 static ROLL: Path = mirui::path!("M 6 -1 C 4 -10 -8 -8 -7 1 C -7 6 -1 9 4 6 M 1 -2 L 6 -1 L 7 -6");
 static DIRECTIONS: Path = mirui::path!(
-    "M -1 -12 L 0 -13 L 1 -12 M -1 12 L 0 13 L 1 12 M -12 -1 L -13 0 L -12 1 M 12 -1 L 13 0 L 12 1"
+    "M -2 -11 L 0 -13 L 2 -11 M -2 11 L 0 13 L 2 11 M -11 -2 L -13 0 L -11 2 M 11 -2 L 13 0 L 11 2"
 );

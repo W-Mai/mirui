@@ -24,13 +24,14 @@ pub struct FlightModel {
     pub(crate) visible: bool,
     pub(crate) autoplay: bool,
     paused: bool,
+    deck_size: [u16; 2],
     pub(crate) view_elapsed_ms: u16,
 }
 impl FlightModel {
     pub(crate) fn new(width: u16, height: u16) -> Self {
         Self::with_profile(width, height, Profile::Desktop)
     }
-    pub(crate) fn with_profile(_width: u16, _height: u16, profile: Profile) -> Self {
+    pub(crate) fn with_profile(width: u16, height: u16, profile: Profile) -> Self {
         let terrain = match profile {
             Profile::Desktop => Terrain::new(7, Fixed::from_ratio(33, 100)),
             Profile::Compact => Terrain::with_size(7, Fixed::from_ratio(33, 100), 64, 32, 16),
@@ -51,6 +52,7 @@ impl FlightModel {
             visible: true,
             autoplay: false,
             paused: false,
+            deck_size: [width, height],
             view_elapsed_ms: 0,
         }
     }
@@ -86,6 +88,53 @@ impl FlightModel {
             self.flight.controls.release_all();
             self.paused = !self.paused;
         }
+    }
+
+    #[observe]
+    pub(crate) fn deck_size(&self) -> [u16; 2] {
+        self.deck_size
+    }
+
+    pub(crate) fn resize_deck(&mut self, width: Fixed, height: Fixed) {
+        self.deck_size = [width, height].map(|side| side.round().to_int().clamp(1, 65535) as u16);
+    }
+
+    #[observe]
+    pub(crate) fn daylight(&self) -> Daylight {
+        self.day
+    }
+    #[observe]
+    pub(crate) fn formation(&self) -> u8 {
+        self.flight.count as u8
+    }
+    #[observe]
+    pub(crate) fn exploded(&self) -> bool {
+        self.flight.settings.spread > Fixed::ONE
+    }
+
+    /// The map uses x east, y south. A clockwise turn from north is positive.
+    #[observe]
+    pub(crate) fn heading(&self) -> i32 {
+        let circle = crate::math::TAU.to_bits();
+        let yaw = self.flight.jets[0].yaw.to_bits().rem_euclid(circle);
+        ((yaw * 360 + circle / 2) / circle) % 360
+    }
+
+    pub(crate) fn cycle_light(&mut self) {
+        self.day = self.day.next();
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn cycle_formation(&mut self) {
+        self.flight.set_wingmen(self.flight.count % 3);
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn toggle_layers(&mut self) {
+        self.hint_time = Fixed::ZERO;
+        self.flight.settings.spread = if self.exploded() {
+            Fixed::ONE
+        } else {
+            Fixed::from_int(5)
+        };
     }
 
     #[observe]
@@ -192,20 +241,9 @@ impl FlightModel {
                 self.flight.intro = Fixed::ZERO;
                 self.flight.burn = Fixed::ZERO;
             }
-            PhysicalKey::KeyE => {
-                self.flight.settings.spread = if self.flight.settings.spread > Fixed::ONE {
-                    Fixed::ONE
-                } else {
-                    Fixed::from_int(5)
-                };
-            }
-            PhysicalKey::KeyF => {
-                self.flight.set_wingmen(self.flight.count % 3);
-            }
-            PhysicalKey::KeyT => {
-                self.day = self.day.next();
-                self.revision = self.revision.wrapping_add(1);
-            }
+            PhysicalKey::KeyE => self.toggle_layers(),
+            PhysicalKey::KeyF => self.cycle_formation(),
+            PhysicalKey::KeyT => self.cycle_light(),
             _ => return false,
         }
         true

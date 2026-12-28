@@ -197,8 +197,32 @@ pub(crate) type Finger = (PointerKind, u8);
 #[derive(Clone, Copy)]
 pub(crate) struct PilotContact {
     pub(crate) finger: Finger,
-    pub(crate) origin: Point,
+    tap_origin: Option<Point>,
     pub(crate) point: Point,
+}
+
+impl PilotContact {
+    pub(crate) fn new(finger: Finger, point: Point) -> Self {
+        Self {
+            finger,
+            tap_origin: Some(point),
+            point,
+        }
+    }
+
+    pub(crate) fn steer(&mut self, point: Point) {
+        // Crossing the threshold even once makes this a drag until lift.
+        if !self.can_tap(point) {
+            self.tap_origin = None;
+        }
+        self.point = point;
+    }
+
+    pub(crate) fn can_tap(&self, at: Point) -> bool {
+        let limit = Fixed::from_int(6);
+        self.tap_origin
+            .is_some_and(|start| (start.x - at.x).abs() <= limit && (start.y - at.y).abs() <= limit)
+    }
 }
 
 /// Independent physical key bits keep aliases and simultaneous presses correct.

@@ -10,7 +10,11 @@ Run the desktop version from the mirui checkout:
 cargo run -p gallery --example pixel_flight_demo --profile release-opt --no-default-features --features sdl-gpu,pixel-flight
 ```
 
-Point to steer, click to roll, hold the pointer button or Shift to boost, and press Space to switch views. Press P to pause. On a touch screen, tap the camera and pause icons in the upper right. From a short side of 185 pixels, the left stick steers and the two buttons on the right roll and boost. Smaller displays keep tap-to-roll and hold-to-boost. Both desktop and Compact support window resizing.
+Point to steer, click to roll, hold the pointer button or Shift to boost, and press Space to switch views. The compass shows your heading in degrees clockwise from north.
+
+Tap the upper-right camera icon to change views. Pause with the button beside it or press P. While paused, choose a view, time of day and formation, then tap Resume. Tap Whole jet to separate the aircraft into its sprite layers and Exploded to bring them back together. During flight, T changes the light, F cycles the formation and E toggles the exploded view.
+
+On screens with a short side of at least 185 pixels, the left stick steers and the two buttons on the right roll and boost. You can steer and boost with two fingers. On smaller screens, drag to steer, tap to roll or hold to boost. Both desktop and Compact support window resizing.
 
 Compact renders at native 128×128 with bounded scene tiles and lossless MIRX cockpit rows. mirui selects the output format within a two-byte-per-pixel budget:
 

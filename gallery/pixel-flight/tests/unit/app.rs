@@ -322,8 +322,14 @@ fn compact_keeps_all_views_and_bounds_workspaces_across_resizes() {
         app.render().unwrap();
         assert!(model.resident_bytes() < 128 * 1024);
         assert_hint_fits(&app.world);
-        for (entity, _) in app.world.query::<Text>().iter() {
-            let rect = app.world.get::<ComputedRect>(entity).unwrap().0;
+        assert!(
+            app.world
+                .find_by_id("flight_mode")
+                .and_then(|e| app.world.get::<ComputedRect>(e))
+                .is_some()
+        );
+        for (_, (_, bounds)) in app.world.query::<(Text, ComputedRect)>().iter() {
+            let rect = bounds.0;
             assert!(rect.y >= Fixed::ZERO && rect.y + rect.h <= Fixed::from_int(126));
         }
     }
@@ -364,7 +370,18 @@ fn app_delivers_flight_keys_and_resize_preserves_state() {
             state.select_view(view);
             preview.prepare_text_layout().unwrap();
             preview.render().unwrap();
-            for (entity, _) in preview.world.query::<Text>().iter() {
+            for (_, (_, bounds)) in preview.world.query::<(Text, ComputedRect)>().iter() {
+                let r = bounds.0;
+                assert!(
+                    r.x >= Fixed::ZERO
+                        && r.y >= Fixed::ZERO
+                        && r.x + r.w <= Fixed::from(width)
+                        && r.y + r.h <= Fixed::from(height),
+                    "{width}x{height}: {r:?}"
+                );
+            }
+            for id in ["flight_course", "flight_mode", "flight_tip"] {
+                let entity = preview.world.find_by_id(id).unwrap();
                 let rect = preview.world.get::<ComputedRect>(entity).unwrap().0;
                 assert!(rect.x >= Fixed::ZERO && rect.y >= Fixed::ZERO);
                 assert!(rect.x + rect.w <= Fixed::from_int(i32::from(width)));
@@ -502,6 +519,14 @@ fn touch_flight_drags_cancel_and_release_without_leaking_into_taps() {
         .send_input(drag(186, 92))
         .send_input(up(186, 92));
     assert!(game.read(|m| m.flight.jets[0].stunt < Fixed::ZERO));
+    app.send_input(down(116, 62))
+        .send_input(drag(186, 92))
+        .send_input(drag(116, 62))
+        .send_input(up(116, 62));
+    assert!(
+        game.read(|m| m.flight.jets[0].stunt < Fixed::ZERO),
+        "Returning to the start of a swipe is still steering"
+    );
     app.send_input(down(33, 207)).send_input(drag(4, 206));
     app.send_input(InputEvent::PointerDown {
         kind,
@@ -547,4 +572,231 @@ fn tiny_screen_stacks_the_camera_beside_the_instruments() {
     assert_eq!(hit(112, 16), Some(Pad::Pause));
     assert_eq!(hit(112, 44), Some(Pad::Camera));
     assert_eq!(hit(85, 23), None);
+}
+
+#[test]
+fn a_paused_flight_can_be_configured_by_touch_without_advancing() {
+    use crate::presentation::palette::Daylight;
+    use mirui::core::i18n::{I18n, Locale};
+    use mirui::input::event::input::{InputEvent, PointerButton, PointerKind};
+    for language in ["en", "zh"] {
+        for (w, h) in [
+            (480, 320),
+            (240, 240),
+            (320, 240),
+            (240, 320),
+            (128, 128),
+            (1280, 720),
+            (96, 96),
+        ] {
+            let mut app = App::headless(w, h);
+            app.advance_clock_ns(0);
+            let root = app.spawn_root().id();
+            let game = if w >= 480 {
+                setup_app(&mut app, root)
+            } else {
+                setup_compact_app(&mut app, root)
+            };
+            app.world
+                .resource::<I18n>()
+                .unwrap()
+                .set_locale(Locale::from_tag(language).unwrap());
+            app.advance_ms(50);
+            app.prepare_text_layout().unwrap();
+            app.render().unwrap();
+            assert_hint_fits(&app.world);
+            if w >= 320 {
+                let bounds = |id| {
+                    app.world
+                        .get::<ComputedRect>(app.world.find_by_id(id).unwrap())
+                        .unwrap()
+                        .0
+                };
+                let dial = bounds("flight_course");
+                let tip = bounds("flight_tip");
+                let camera_left = Fixed::from(w - 18) - Fixed::from(w.min(h)) / 5;
+                assert_eq!(dial.y, tip.y, "{w}x{h}");
+                assert!(
+                    dial.x + dial.w < tip.x && tip.x + tip.w < camera_left,
+                    "{language} {w}x{h}: {tip:?}"
+                );
+            }
+            let (kind, id, button) = (PointerKind::Touch, 0, PointerButton::Primary);
+            let pause = (h.min(w) / 20).clamp(12, 25) + if w.min(h) < 185 { 4 } else { 9 };
+            let (x, y) = (Fixed::from(w - pause), Fixed::from(pause));
+            app.send_input(InputEvent::PointerDown {
+                kind,
+                id,
+                button,
+                x,
+                y,
+            })
+            .advance_ms(20)
+            .send_input(InputEvent::PointerUp {
+                kind,
+                id,
+                button,
+                x,
+                y,
+            })
+            .advance_ms(18);
+            app.render_dirty().unwrap();
+            assert!(game.paused(), "{w}x{h}");
+            let position = game.player_position();
+            let controls = [
+                "flight_time",
+                "flight_team",
+                "flight_layers",
+                "flight_camera",
+                "flight_resume",
+            ];
+            for (i, key) in controls.iter().enumerate() {
+                let e = app.world.find_by_id(key).unwrap();
+                let bounds = app.world.get::<ComputedRect>(e).unwrap().0;
+                let (x, y) = (bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+                assert_eq!(app.hit_test(x, y), Some(e), "{key} {w}x{h} {bounds:?}");
+                assert_hint_fits(&app.world);
+                assert!(
+                    bounds.x >= Fixed::ZERO
+                        && bounds.y >= Fixed::ZERO
+                        && bounds.x + bounds.w <= Fixed::from(w)
+                        && bounds.y + bounds.h <= Fixed::from(h),
+                    "{key} {w}x{h} {bounds:?}"
+                );
+                if i == 0 {
+                    app.send_input(InputEvent::PointerDown {
+                        kind,
+                        id,
+                        button,
+                        x,
+                        y,
+                    })
+                    .advance_ms(28)
+                    .send_input(InputEvent::PointerCancel { kind, id, x, y });
+                    let outside = Fixed::ONE;
+                    app.send_input(InputEvent::PointerDown {
+                        kind,
+                        id,
+                        button,
+                        x,
+                        y,
+                    })
+                    .advance_ms(22)
+                    .send_input(InputEvent::PointerMove {
+                        kind,
+                        id,
+                        x: outside,
+                        y: outside,
+                    })
+                    .advance_ms(16)
+                    .send_input(InputEvent::PointerUp {
+                        kind,
+                        id,
+                        button,
+                        x: outside,
+                        y: outside,
+                    });
+                    assert_eq!(game.daylight(), Daylight::Day);
+                    assert!(game.paused());
+                }
+                app.send_input(InputEvent::PointerDown {
+                    kind,
+                    id,
+                    button,
+                    x,
+                    y,
+                })
+                .advance_ms(32)
+                .send_input(InputEvent::PointerUp {
+                    kind,
+                    id,
+                    button,
+                    x,
+                    y,
+                });
+                if i == 4 {
+                    assert!(!game.paused(), "{key} {w}x{h}");
+                    break;
+                }
+                app.advance_ms(40);
+                app.render_dirty().unwrap();
+                assert!(game.paused());
+                assert_eq!(game.player_position(), position);
+                match i {
+                    0 => assert_eq!(game.daylight(), Daylight::Sunset, "{w}x{h}"),
+                    1 => assert_eq!(game.formation(), 2),
+                    2 => assert!(game.exploded()),
+                    3 => assert_eq!(game.view(), CameraView::Chase),
+                    _ => unreachable!(),
+                }
+            }
+            app.advance_ms(32);
+            assert_ne!(game.player_position(), position);
+            assert!(game.read(|model| model.flight.spread > Fixed::ONE));
+            game.key(PhysicalKey::KeyE, true, false);
+            assert!(!game.exploded());
+            assert_eq!(game.formation(), 2);
+        }
+    }
+}
+#[test]
+fn bearing_wraps_clockwise_at_north_and_does_not_follow_the_chase_camera() {
+    use crate::math::TAU;
+    let mut model = FlightModel::with_profile(128, 128, Profile::Compact);
+    for (parts, expected, name) in [
+        (0, 0, "N"),
+        (1, 45, "NE"),
+        (2, 90, "E"),
+        (3, 135, "SE"),
+        (4, 180, "S"),
+        (5, 225, "SW"),
+        (-2, 270, "W"),
+        (-1, 315, "NW"),
+        (8, 0, "N"),
+        (26, 90, "E"),
+    ] {
+        model.flight.jets[0].yaw = TAU * parts / 8;
+        for view in [CameraView::Overhead, CameraView::Chase, CameraView::Cockpit] {
+            model.select_view(view);
+            assert_eq!(model.heading(), expected);
+            assert_eq!(super::dials::cardinal(model.heading()), name);
+        }
+    }
+    model.flight.jets[0].yaw = TAU - Fixed::from_bits(1);
+    assert_eq!(model.heading(), 0);
+}
+
+#[test]
+fn warmed_flight_instruments_reuse_their_storage() {
+    for (w, h) in [(128, 128), (320, 240), (480, 320)] {
+        let mut app = App::headless(w, h);
+        app.advance_clock_ns(0);
+        let root = app.spawn_root().id();
+        let game = if w >= 480 {
+            setup_app(&mut app, root)
+        } else {
+            setup_compact_app(&mut app, root)
+        };
+        app.prepare_text_layout().unwrap();
+        for _ in 0..8 {
+            app.advance_ms(16);
+            app.render_dirty().unwrap();
+        }
+        game.key(PhysicalKey::ArrowRight, true, false);
+        let mut step = || {
+            app.advance_ms(32);
+            app.render_dirty().unwrap();
+        };
+        for _ in 0..18 {
+            step();
+        }
+        let initial = game.heading();
+        let stats = crate::test_support::tracked_storage(|| {
+            for _ in 0..12 {
+                step();
+            }
+        });
+        assert_ne!(initial, game.heading());
+        assert_eq!(stats.count, 0, "{w}x{h}: {stats:?}");
+    }
 }

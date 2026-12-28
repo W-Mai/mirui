@@ -112,11 +112,7 @@ pub(super) fn press(
                 controls.contact = Some((id, pad));
             }
             None if controls.stick_id.is_none() && controls.pilot.is_none() => {
-                controls.pilot = Some(PilotContact {
-                    finger: id,
-                    origin: at,
-                    point: at,
-                });
+                controls.pilot = Some(PilotContact::new(id, at));
                 controls.press();
             }
             _ => return,
@@ -145,7 +141,7 @@ pub(super) fn steering(
         } else if let Some(hand) = &mut controls.pilot
             && hand.finger == id
         {
-            hand.point = at;
+            hand.steer(at);
         } else if controls.contact.is_none_or(|(finger, _)| finger != id) {
             return;
         }
@@ -154,7 +150,9 @@ pub(super) fn steering(
     captured
 }
 
-fn lift(model: &mut FlightModel, id: Finger, landing: Option<(Option<Pad>, Point)>) {
+// Let the tap recogniser finish a ticket button if the contact did not
+// start on the aircraft, the stick or a flight control.
+fn lift(model: &mut FlightModel, id: Finger, landing: Option<(Option<Pad>, Point)>) -> bool {
     let controls = &mut model.flight.controls;
     if controls.stick_id == Some(id) {
         controls.stick_id = None;
@@ -164,12 +162,7 @@ fn lift(model: &mut FlightModel, id: Finger, landing: Option<(Option<Pad>, Point
     {
         controls.pilot = None;
         // A quick steering swipe should never start a barrel roll.
-        let tap = landing.is_some_and(|(target, at)| {
-            let limit = Fixed::from_int(6);
-            (hand.origin.x - at.x).abs() <= limit
-                && (hand.origin.y - at.y).abs() <= limit
-                && target.is_none()
-        });
+        let tap = landing.is_some_and(|(target, at)| target.is_none() && hand.can_tap(at));
         model.release(!tap);
     } else if let Some((finger, pad)) = controls.contact
         && id == finger
@@ -183,7 +176,10 @@ fn lift(model: &mut FlightModel, id: Finger, landing: Option<(Option<Pad>, Point
                 Pad::Boost | Pad::Stick => {}
             }
         }
+    } else {
+        return false;
     }
+    true
 }
 
 #[mirui::event]
@@ -200,13 +196,15 @@ pub(super) fn release(
     };
     let point = Point::new(event.x, event.y);
     let target = (Deck::new(rect.0).hit(point), point);
+    let mut handled = false;
     stage
         .model
-        .update(|model| lift(model, (event.kind, event.id), Some(target)));
-    true
+        .update(|model| handled = lift(model, (event.kind, event.id), Some(target)));
+    handled
 }
 #[mirui::event]
 pub(super) fn cancel(event: event!(PointerCancel), model: model!(FlightModel)) -> bool {
-    model.update(|flight| lift(flight, (event.kind, event.id), None));
-    true
+    let mut handled = false;
+    model.update(|flight| handled = lift(flight, (event.kind, event.id), None));
+    handled
 }

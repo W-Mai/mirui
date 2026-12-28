@@ -11,8 +11,10 @@ use mirui::{
 };
 use mirui_sprite_stack::SpriteStackPlugin;
 
+mod dials;
 pub(crate) mod input;
 mod pad;
+mod ticket;
 mod view;
 use input::{flight_view_state, focus, key, visibility};
 use view::build_widgets;
@@ -39,16 +41,16 @@ fn setup_profile<B: Surface, F: RendererFactory<B>>(
 ) -> FlightModelHandle {
     if profile == Profile::Compact {
         app.require_text_layout_capacity(mirui::text::TextLayoutCapacity {
-            layout_slots: 3,
-            measurements: 8,
-            lines: 6,
-            runs: 6,
-            glyphs: 32,
-            carets: 40,
+            layout_slots: 10,
+            measurements: 16,
+            lines: 12,
+            runs: 12,
+            glyphs: 96,
+            carets: 116,
             workspace: mirui::text::WorkspaceCapacity {
                 runs: 4,
-                glyphs: 16,
-                scratch_glyphs: 16,
+                glyphs: 36,
+                scratch_glyphs: 36,
                 lines: 4,
             },
         })
@@ -63,7 +65,10 @@ fn setup_profile<B: Surface, F: RendererFactory<B>>(
         })
         .finish();
     app.add_plugin(SpriteStackPlugin);
-    app.with_widget(flight_view_state::view());
+    app.add_resource(ticket::Postcards::open());
+    app.with_widget(flight_view_state::view())
+        .with_widget(ticket::render::view())
+        .with_widget(ticket::badge::view());
     app.on_event(Key::EVENT, key::callback(model.clone()));
     app.on_event(HostFocusChanged::EVENT, focus::callback(model.clone()));
     app.on_event(
