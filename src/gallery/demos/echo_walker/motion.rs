@@ -1,6 +1,6 @@
 //! Sample only five moving actors: the walker, three echoes and one tape.
 //! Opening a new room or ending a rewind changes the whole route.
-use super::actor::{Actor, echo_at, replay_at, walker_at};
+use super::actor::{Actor, Cast};
 use super::render::map_box;
 use super::state::EchoSurface;
 use crate::core::model::ModelHandle;
@@ -21,12 +21,11 @@ struct Pose {
 impl Pose {
     fn sample(model: &EchoModel) -> Self {
         let map = map_box(model);
+        let cast = Cast::sample(model, map);
         let mut actors = [None; MAX_GHOSTS + 2];
-        actors[0] = Some(walker_at(model, map));
-        actors[1] = replay_at(model, map);
-        for i in 0..usize::from(model.ghost_count()) {
-            actors[2 + i] = Some(echo_at(model, map, i));
-        }
+        actors[0] = Some(cast.walker);
+        actors[1] = cast.replay;
+        actors[2..].copy_from_slice(&cast.echoes);
         Self {
             intro: model.intro(),
             rewinding: model.rewinding().is_some(),

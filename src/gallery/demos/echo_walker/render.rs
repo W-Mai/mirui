@@ -1,4 +1,4 @@
-use super::actor::{Costumes, distance, echo_at, replay_at, walker_at};
+use super::actor::{Cast, Costumes, distance};
 use super::state::{EchoModalSurface, EchoSurface};
 use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, ROSE, TEAL, WALL};
 use crate::gallery::fit_logical_canvas;
@@ -212,6 +212,7 @@ fn paint_echoes(
     costumes: &Costumes,
     model: &EchoModel,
     map: MapBox,
+    cast: &Cast,
 ) {
     let s = map.size;
     let stride = model.slide();
@@ -224,9 +225,9 @@ fn paint_echoes(
         .enumerate()
         .take(usize::from(model.ghost_count()))
     {
-        if soloed.is_some_and(|peek| peek != ghost) {
+        let Some(actor) = cast.echoes[ghost] else {
             continue;
-        }
+        };
         let len = model.ghost_route_len(ghost);
         for beat in 1..=len {
             let start = cell_center(model.route_cell(ghost + 1, beat - 1), map);
@@ -253,12 +254,12 @@ fn paint_echoes(
                 );
             }
         }
-        if let Some(actor) = replay_at(model, map) {
+        if let Some(actor) = cast.replay {
             costumes.draw(painter, actor, s, Some(ghost), 214);
         }
         costumes.draw(
             painter,
-            echo_at(model, map, ghost),
+            actor,
             s,
             Some(ghost),
             if soloed.is_some() { 137 } else { 235 },
@@ -271,6 +272,7 @@ fn paint_walker(
     costumes: &Costumes,
     model: &EchoModel,
     map: MapBox,
+    cast: &Cast,
 ) {
     let s = map.size;
     if let Some((_, len, echo)) = model.rewinding() {
@@ -284,7 +286,7 @@ fn paint_walker(
             );
         }
     }
-    costumes.draw(painter, walker_at(model, map), s, None, 255);
+    costumes.draw(painter, cast.walker, s, None, 255);
 }
 
 fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
@@ -351,8 +353,9 @@ fn paint_surface(
             tiles.draw(&mut board, BLOSSOM, Rect::new(x, y, 21, 22));
         }
     }
-    paint_echoes(&mut board, costumes, model, map);
-    paint_walker(&mut board, costumes, model, map);
+    let cast = Cast::sample(model, map);
+    paint_echoes(&mut board, costumes, model, map, &cast);
+    paint_walker(&mut board, costumes, model, map, &cast);
     if intro < Fixed::ONE {
         // The room fades in over the background as it settles.
         let veil = (Fixed::ONE - intro) * Fixed::from_int(42);

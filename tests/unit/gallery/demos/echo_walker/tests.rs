@@ -471,3 +471,70 @@ fn a_recording_walks_its_own_direction_and_stops_at_the_last_beat() {
     model.advance_ms(120);
     assert_eq!(replay_at(&model, map), Some(recorded));
 }
+
+#[test]
+fn sharing_the_start_and_following_the_same_recording_keeps_all_tapes_visible() {
+    use super::actor::{Cast, echo_at, walker_at};
+    let mut m = EchoModel::default();
+    let map = map_box(&m);
+    for _ in 0..3 {
+        m.step(Direction::Left);
+        m.advance_ms(310);
+        m.rewind();
+        m.advance_ms(345);
+    }
+    assert_eq!(m.ghost_count(), 3);
+    let at = m.position();
+    let check = |m: &EchoModel| {
+        let cast = Cast::sample(m, map);
+        for i in 0..3 {
+            let original = echo_at(m, map, i);
+            let visible = cast.echoes[i].unwrap();
+            assert_eq!(original.center, cast.walker.center);
+            assert_eq!(original.tile, visible.tile);
+            assert_ne!(visible.center, cast.walker.center);
+            assert!((visible.center.x - original.center.x).abs() <= Fixed::from_ratio(map.size, 4));
+            assert!((visible.center.y - original.center.y).abs() <= Fixed::from_ratio(map.size, 4));
+            for earlier in cast.echoes[..i].iter().flatten() {
+                assert_ne!(earlier.center, visible.center);
+            }
+        }
+    };
+    check(&m);
+    assert_eq!(m.position(), at);
+    m.step(Direction::Left);
+    m.advance_ms(149);
+    check(&m);
+    m.advance_ms(300);
+    check(&m);
+    m.toggle_peek_ghost(0);
+    m.advance_ms(350);
+    let solo = Cast::sample(&m, map);
+    assert!(solo.echoes[1].is_none() && solo.echoes[2].is_none());
+    assert_eq!(solo.walker, walker_at(&m, map));
+    assert_ne!(solo.replay.unwrap().center, solo.walker.center);
+    assert_ne!(solo.replay.unwrap().center, solo.echoes[0].unwrap().center);
+}
+
+#[test]
+fn the_shadow_returns_to_its_actual_footprint_as_soon_as_the_actors_are_apart() {
+    use super::actor::{Cast, echo_at};
+    let mut m = EchoModel::default();
+    let map = map_box(&m);
+    m.step(Direction::Left);
+    m.advance_ms(320);
+    m.rewind();
+    m.advance_ms(320);
+    let mut previous = Fixed::from_int(map.size);
+    m.step(Direction::Up);
+    for _ in 0..19 {
+        m.advance_ms(16);
+        let projected = Cast::sample(&m, map).echoes[0].unwrap();
+        let anchor = echo_at(&m, map, 0);
+        let gap = (projected.center.x - anchor.center.x).abs();
+        assert!(gap <= previous);
+        previous = gap;
+    }
+    assert_eq!(previous, Fixed::ZERO);
+    assert_eq!(Cast::sample(&m, map).echoes[0], Some(echo_at(&m, map, 0)));
+}

@@ -2,7 +2,7 @@
 //! The pose is part of the damage key: a turn can happen on the same tile.
 use super::render::{MapBox, between, cell_center};
 use crate::gallery::play::art::{Tiles, centered};
-use crate::gallery::play::echo::{BOARD_WIDTH, Direction, EchoModel};
+use crate::gallery::play::echo::{BOARD_WIDTH, Direction, EchoModel, MAX_GHOSTS};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::{Color, Fixed, Point};
 use crate::render::texture::IndexedPalette;
@@ -197,4 +197,86 @@ pub(super) fn replay_at(model: &EchoModel, map: MapBox) -> Option<Actor> {
     let beat = model.replay_beat()?;
     let from = beat.to_int() as u8;
     Some(ghost_step(model, map, ghost, from, from + 1, beat.fract()))
+}
+
+/// The walker can stand on its own recording or share a pressure plate
+/// with two other tapes. Fan just the projected silhouettes apart as they
+/// meet. The routes, contact cells and footprint endpoints never move.
+pub(super) struct Cast {
+    pub(super) walker: Actor,
+    pub(super) replay: Option<Actor>,
+    pub(super) echoes: [Option<Actor>; MAX_GHOSTS],
+}
+
+impl Cast {
+    pub(super) fn sample(model: &EchoModel, map: MapBox) -> Self {
+        let walker = walker_at(model, map);
+        let solo = model.peek_ghost().map(usize::from);
+        let replay = replay_at(model, map);
+        let mut echoes = [None; MAX_GHOSTS];
+        for (i, slot) in echoes
+            .iter_mut()
+            .enumerate()
+            .take(usize::from(model.ghost_count()))
+        {
+            if solo.is_none_or(|id| id == i) {
+                *slot = Some(echo_at(model, map, i));
+            }
+        }
+
+        // Measure before displacing any member so that draw order does
+        // not decide how much room its neighbours receive.
+        let range = Fixed::from_ratio(map.size * 3, 5);
+        let spread = |mut actor: Actor, index: usize, offsets: (i32, i32)| {
+            let mut gap = range;
+            let mut measure = |other: Actor| {
+                let x = (actor.center.x - other.center.x).abs();
+                let y = (actor.center.y - other.center.y).abs();
+                gap = gap.min(x.max(y));
+            };
+            measure(walker);
+            if let Some(other) = replay
+                && index < MAX_GHOSTS
+            {
+                measure(other);
+            }
+            for (i, other) in echoes.iter().enumerate() {
+                if let Some(a) = other
+                    && i != index
+                {
+                    measure(*a);
+                }
+            }
+            if gap < range {
+                let t = Fixed::ONE - gap / range;
+                let amount = t * t * (Fixed::from_int(3) - t * 2);
+                actor.center.x += Fixed::from_ratio(map.size * offsets.0, 24) * amount;
+                actor.center.y += Fixed::from_ratio(map.size * offsets.1, 24) * amount;
+                actor.center.y = actor
+                    .center
+                    .y
+                    .max(Fixed::from_int(map.y) + Fixed::from_ratio(map.size * 3, 8));
+            }
+            actor
+        };
+        let directions = [(-6, -3), (6, -3), (0, -6)];
+        let display = core::array::from_fn(|i| {
+            echoes[i].map(|ghost| {
+                spread(
+                    ghost,
+                    i,
+                    if solo.is_some() {
+                        (-6, -3)
+                    } else {
+                        directions[i]
+                    },
+                )
+            })
+        });
+        Self {
+            walker,
+            echoes: display,
+            replay: replay.map(|actor| spread(actor, MAX_GHOSTS, (6, -3))),
+        }
+    }
 }
