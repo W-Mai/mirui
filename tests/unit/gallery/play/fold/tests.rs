@@ -76,3 +76,30 @@ fn save_round_trip_is_atomic_and_checksummed() {
         Err(ExpeditionSaveError::InvalidChecksum)
     ));
 }
+
+#[test]
+fn hinted_footprints_match_the_landed_hull_and_clear_on_every_move() {
+    let mut game = FoldModel::default();
+    let mut workspace = ExpeditionHintWorkspace::new();
+    let mut poses = [false; 3];
+    for index in 0..EXPEDITION_LEVELS as u8 {
+        game.select_level(index);
+        for _ in 0..fold_level(index).unwrap().par() {
+            assert_eq!(game.hinted_landing(), None);
+            game.request_hint(&mut workspace);
+            let (cells, len, direction) = game.hinted_landing().unwrap();
+            poses[if len == 1 {
+                0
+            } else if cells[1] - cells[0] == 1 {
+                1
+            } else {
+                2
+            }] = true;
+            game.move_direction(direction);
+            assert_eq!(game.occupied(), (cells, len));
+            assert_eq!(game.hinted_landing(), None);
+        }
+        assert!(game.won());
+    }
+    assert!(poses.into_iter().all(|seen| seen));
+}

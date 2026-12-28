@@ -41,8 +41,8 @@ pub(crate) const CHAPTER_TIPS: [[Phrase; 2]; 6] = [
     ],
     [
         tr!(
-            en: "Stand on the violet switch to raise or lower the bridge.",
-            zh: "直立压在紫色开关上，桥会升起或收起。"
+            en: "Stand on the round switch to raise or lower the bridge.",
+            zh: "直立压在开关上，桥会升起或收起。"
         ),
         tr!(en: "Rolling over it lying down does nothing.", zh: "躺着经过开关不会触发。"),
     ],

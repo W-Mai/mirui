@@ -1,5 +1,5 @@
 use super::geometry::{PITCH, SURFACE, cell_center, cell_rect, hull_rect};
-use super::state::{FoldSurface, FoldTrack};
+use super::state::{FoldSurface, FoldTrack, MapTarget};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
 use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, Direction4, FoldCell};
@@ -324,6 +324,54 @@ fn paint_map(
         && (track.board.cells, track.board.len) == (cells, len)
     {
         corners(painter, track, motion);
+    }
+}
+
+/// The hint occupies the tap layer. It never covers the board with a second
+/// playfield or asks the full surface to redraw on a repeated request.
+#[crate::view(component=MapTarget, name="FoldLanding", priority=61)]
+pub(super) fn landing_render(game: model!(component.game, watch(hinted_landing)), paint: paint!()) {
+    let Some((cells, count, dir)) = game.hinted_landing() else {
+        return;
+    };
+    let (x, y, w, h) = super::geometry::panel_box();
+    let transform = fit_logical_canvas(paint.rect(), paint.transform(), w, h);
+    let mut p = PlayPainter::new(paint, transform);
+    let mut area = inset(hull_rect(cells, count), 2);
+    area.x -= Fixed::from_int(x);
+    area.y -= Fixed::from_int(y);
+    let ink = Color::rgb(29, 70, 133);
+    let white = Color::rgb(255, 254, 247);
+    p.fill(area, Color::rgba(22, 86, 166, 105), Fixed::from_int(2));
+    // Match the dashes across both panels of a horizontal or vertical roll.
+    for side in 0..2 {
+        let edge_x = area.x + area.w * side;
+        let edge_y = area.y + area.h * side;
+        for i in (0..area.w.to_int()).step_by(8) {
+            let x = area.x + Fixed::from_int(i);
+            p.fill(Rect::new(x, edge_y - Fixed::ONE, 4, 2), white, Fixed::ZERO);
+        }
+        for i in (0..area.h.to_int()).step_by(8) {
+            let y = area.y + Fixed::from_int(i);
+            p.fill(Rect::new(edge_x - Fixed::ONE, y, 2, 4), white, Fixed::ZERO);
+        }
+    }
+    let (dx, dy) = dir.delta();
+    let (dx, dy) = (i32::from(dx), i32::from(dy));
+    let c = center(area);
+    let point = |d: i32, n: i32| {
+        Point::new(
+            c.x + Fixed::from_int(d * dx - n * dy),
+            c.y + Fixed::from_int(d * dy + n * dx),
+        )
+    };
+    // Keep the underlying seal or switch recognisable at either end.
+    for (width, color) in [(5, ink), (2, white)] {
+        let tip = point(7, 0);
+        p.line(point(-7, 0), tip, color, Fixed::from_int(width));
+        for side in [-5, 5] {
+            p.line(point(2, side), tip, color, Fixed::from_int(width));
+        }
     }
 }
 

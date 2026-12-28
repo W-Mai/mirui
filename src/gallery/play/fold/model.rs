@@ -140,6 +140,17 @@ impl FoldModel {
         }
     }
 
+    /// Project the suggested roll with the same support and bridge rules
+    /// as the actual move. No second simulation or saved preview state.
+    #[observe]
+    pub(crate) fn hinted_landing(&self) -> Option<([u8; 2], u8, Direction4)> {
+        let FoldMessage::Hint(direction, _) = self.message else {
+            return None;
+        };
+        let (cells, count) = occupied(moved(self.level(), self.state, direction)?);
+        Some((cells, count, direction))
+    }
+
     #[model(local)]
     pub(crate) fn occupied(&self) -> ([u8; 2], u8) {
         occupied(self.state)

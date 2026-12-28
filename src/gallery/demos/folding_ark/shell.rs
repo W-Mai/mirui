@@ -6,16 +6,18 @@ use super::render::{sample_motion, surface_render};
 use super::state::{
     FoldHintService, FoldSurface, FoldTrack, MapTarget, direct_fold, next, select_map_level,
 };
-use super::style::{APRICOT, BG, FLOOR, GRID, LAVENDER, MINT, MUTED, PANEL, TEXT};
+use super::style::{BG, BLUE, MUTED, PAPER};
 use crate::core::i18n::Phrase;
 use crate::gallery::play::art::{
     Backdrop, CLEAR, Emblem, Keycap, Tiles, cap_render, emblem_render,
 };
+use crate::gallery::play::art::{PanelArt, PanelPage, panel_render};
 use crate::gallery::play::expeditions::{
-    BoardFrame, BoardMotion, ChapterLine, ChapterTitle, Direction4, ExpeditionModal,
+    BoardFrame, BoardMotion, ChapterLine, ChapterTitle, ChartTabs, Direction4, ExpeditionModal,
     ExpeditionPanel, ExpeditionUiModel, HintText, LevelNumber, LevelTile, MAP_FOOTER, MAP_TITLE,
-    MapSummary, ResultStars, START_CHAPTER, StepLine, SwipeStart, chinese, fold_level,
-    install_expedition_motion, result_next, result_title, swipe_cancel, swipe_start,
+    MapSummary, ResultStars, RouteLine, START_CHAPTER, StepLine, SwipeStart, chart_tabs_render,
+    chinese, fold_level, install_expedition_motion, result_next, result_title, route_render,
+    swipe_cancel, swipe_start,
 };
 use crate::gallery::play::fold::{
     CHAPTER_MECHANICS, CHAPTER_NAMES, CHAPTER_TIPS, FoldMessage, FoldModel,
@@ -33,8 +35,7 @@ const CLEARED: Phrase = tr!(en: "ARK DOCKED", zh: "方舟已归港");
 const NEXT: Phrase = tr!(en: "Next →", zh: "下一海域 →");
 const INK: Color = Color::rgb(12, 36, 55);
 const INK_RED: Color = Color::rgb(153, 33, 27);
-const OVERLAY: Color = Color::rgba(5, 12, 20, 244);
-const DARK: Color = Color::rgb(9, 17, 28);
+const OVERLAY: Color = Color::rgba(5, 20, 48, 151);
 
 fn level_par(level: u8) -> u8 {
     fold_level(level).map_or(0, |level| level.par())
@@ -128,14 +129,6 @@ fn pad_color(message: FoldMessage, direction: Direction4) -> Color {
     }
 }
 
-fn tab_color(active: bool) -> Color {
-    if active { LAVENDER } else { FLOOR }
-}
-
-fn tab_text_color(active: bool) -> Color {
-    if active { BG } else { TEXT }
-}
-
 #[compose]
 fn map_level_button(
     game: model!(FoldModel),
@@ -143,32 +136,27 @@ fn map_level_button(
     slot: u8,
 ) -> Entity {
     ui! {
-        View (grow: 1, height: 57) {
+        View (grow: 1, height: 60) {
             if ${ expedition.chapter() * 6 + slot > game.unlocked() } {
-                View (
+                Column (
                     grow: 1,
-                    height: 57,
-                    padding: 4,
-                    bg_color: DARK,
-                    border_radius: 7,
-                    style: StylePreset::CENTER
+                    height: 60,
+                    gap: 3,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
                     IgnoreHitTest,
                 ] {
+                    View (frame: 26, bg_color: BLUE, border_radius: 13) [
+                        Emblem(8, 3),
+                    ]
                     Text (
-                        text: ${
-                            LevelTile {
-                                level: expedition.chapter() * 6 + slot,
-                                stars: 0,
-                                current: false,
-                                locked: true,
-                            }
-                        },
-                        capacity: 16,
-                        grow: 1,
-                        height: 49,
-                        font_size: 10,
-                        text_color: Color::rgb(70, 91, 103),
+                        text: ${ format_args!("{:02}", expedition.chapter() * 6 + slot + 1) },
+                        capacity: 4,
+                        height: 19,
+                        font: TITLE_FACE,
+                        font_size: 12,
+                        text_color: MUTED,
                         paragraph: ParagraphStyle::label()
                     )
                 }
@@ -184,14 +172,16 @@ fn map_level_button(
                     },
                     capacity: 16,
                     grow: 1,
-                    height: 57,
+                    height: 60,
                     size: ButtonSize::Compact,
-                    font_size: 10,
-                    normal_color: ${ tab_color(expedition.chapter() * 6 + slot == game.level_index()) },
-                    pressed_color: LAVENDER,
-                    text_color: ${ tab_text_color(expedition.chapter() * 6 + slot == game.level_index()) },
-                    border_radius: 7
-                ) on Tap { select_map_level(&game, &expedition, slot); }
+                    font_size: 12,
+                    normal_color: CLEAR,
+                    pressed_color: CLEAR,
+                    text_color: ${ if expedition.chapter() * 6 + slot == game.level_index() { INK_RED } else { INK } },
+                    pressed_text_color: INK_RED
+                ) [
+                    Keycap(10),
+                ] on Tap { select_map_level(&game, &expedition, slot); }
             }
         }
     }
@@ -205,12 +195,13 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             capacity: 4,
             size: ButtonSize::Compact,
             grow: 1,
-            height: 25,
-            font_size: 10,
-            normal_color: ${ tab_color(expedition.chapter() == chapter) },
-            pressed_color: LAVENDER,
-            text_color: ${ tab_text_color(expedition.chapter() == chapter) },
-            border_radius: 6
+            height: 30,
+            font: TITLE_FACE,
+            font_size: 14,
+            normal_color: CLEAR,
+            pressed_color: Color::rgba(248, 254, 248, 58),
+            text_color: ${ if expedition.chapter() == chapter { PAPER } else { INK } },
+            pressed_text_color: BLUE
         ) on Tap { expedition.select_chapter(chapter); }
     }
 }
@@ -468,36 +459,35 @@ fn compose_result_overlay(
             left: 0,
             top: 0,
             frame: (480, 320),
-            bg_color: Color::rgba(5, 12, 20, 210)
+            bg_color: OVERLAY
         ) [
             TouchAction::None,
         ] {
             Column (
-                left: 86,
-                top: 62,
-                frame: (308, 196),
-                padding: 13,
-                gap: 10,
-                align: AlignItems::Center,
-                bg_color: PANEL,
-                border: (LAVENDER, 1),
-                border_radius: 10
-            ) {
+                left: 74,
+                top: 43,
+                frame: (332, 224),
+                padding: 19,
+                gap: 8,
+                align: AlignItems::Center
+            ) [
+                PanelPage,
+            ] {
                 Text (
                     text: ${ result_title(game.modal(), game.level_index(), CLEARED) },
                     capacity: 24,
                     id: "fold_result_title",
                     frame: (280, 26),
                     font_size: 20,
-                    text_color: LAVENDER,
+                    text_color: INK_RED,
                     paragraph: ParagraphStyle::label()
                 )
                 Row (frame: (242, 40), gap: 27, align: AlignItems::Center) {
                     View (frame: 40) [
-                        Emblem(8, 1),
+                        Emblem(9, 1),
                     ]
                     View (id: "fold_result_stars", frame: (108, 34)) [
-                        ResultStars::new(APRICOT, FLOOR),
+                        ResultStars::new(INK_RED, Color::rgb(187, 180, 163)),
                     ]
                     View (frame: 40) [
                         Emblem(7, 1),
@@ -512,9 +502,9 @@ fn compose_result_overlay(
                     },
                     capacity: 32,
                     id: "fold_result_stats",
-                    frame: (280, 14),
-                    font_size: 10,
-                    text_color: TEXT,
+                    frame: (280, 17),
+                    font_size: 12,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
@@ -527,44 +517,48 @@ fn compose_result_overlay(
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (280, 32), gap: 8) {
+                Row (frame: (274, 34), gap: 8) {
                     Button (
                         text: tr!(en : "↻ Retry", zh : "↻ 重来"),
                         size: ButtonSize::Compact,
                         grow: 1,
-                        height: 32,
-                        font_size: 10,
-                        normal_color: FLOOR,
-                        pressed_color: APRICOT,
-                        pressed_text_color: BG,
-                        text_color: TEXT,
-                        border_radius: 7
-                    ) on Tap { game.restart(); }
+                        height: 34,
+                        font_size: 11,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: INK,
+                        pressed_text_color: INK_RED
+                    ) [
+                        Keycap(2),
+                    ] on Tap { game.restart(); }
                     Button (
                         text: tr!(en : "☰ Map", zh : "☰ 航图"),
                         size: ButtonSize::Compact,
                         grow: 1,
-                        height: 32,
+                        height: 34,
                         font_size: 10,
-                        normal_color: FLOOR,
-                        pressed_color: LAVENDER,
-                        pressed_text_color: BG,
-                        text_color: TEXT,
-                        border_radius: 7
-                    ) on Tap { expedition.open(game.level_index()); }
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: INK,
+                        pressed_text_color: INK_RED
+                    ) [
+                        Keycap(2),
+                    ] on Tap { expedition.open(game.level_index()); }
                     Button (
                         text: ${ result_next(game.modal(), NEXT) },
                         capacity: 24,
                         id: "fold_next",
                         size: ButtonSize::Compact,
                         grow: 1.3,
-                        height: 32,
+                        height: 34,
                         font_size: 10,
-                        normal_color: LAVENDER,
-                        pressed_color: MINT,
-                        text_color: BG,
-                        border_radius: 7
-                    ) on Tap { next(&game, &expedition); }
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: PAPER,
+                        pressed_text_color: PAPER
+                    ) [
+                        Keycap(6),
+                    ] on Tap { next(&game, &expedition); }
                 }
             }
         } on Tap { }
@@ -585,35 +579,36 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
             TouchAction::None,
         ] {
             Column (
-                left: 5,
-                top: 36,
-                frame: (470, 248),
-                padding: 12,
-                gap: 6,
-                bg_color: PANEL,
-                border: (GRID, 1),
-                border_radius: 8
-            ) {
-                Row (height: 26, align: AlignItems::Center) {
+                left: 15,
+                top: 24,
+                frame: (450, 272),
+                padding: 16,
+                gap: 7
+            ) [
+                PanelPage,
+            ] {
+                Row (height: 32, align: AlignItems::Center) {
+                    View (width: 32)
                     Text (
                         text: MAP_TITLE,
                         grow: 1,
-                        height: 22,
-                        font_size: 10,
-                        text_color: TEXT,
-                        paragraph: ParagraphStyle::label_start()
+                        height: 30,
+                        font_size: 20,
+                        text_color: INK_RED,
+                        paragraph: ParagraphStyle::label()
                     )
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        frame: (28, 25),
-                        font_size: 10,
-                        normal_color: FLOOR,
-                        pressed_color: APRICOT,
-                        pressed_text_color: BG,
-                        text_color: TEXT,
-                        border_radius: 6
-                    ) on Tap { expedition.close(); }
+                        frame: (32, 32),
+                        font_size: 20,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: INK,
+                        pressed_text_color: INK_RED
+                    ) [
+                        Keycap(2),
+                    ] on Tap { expedition.close(); }
                 }
                 Text (
                     text: ${
@@ -624,28 +619,35 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     },
                     capacity: 48,
                     id: "fold_map_summary",
+                    width: 418,
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
+                    paragraph: ParagraphStyle::label()
                 )
-                Row (height: 26, gap: 7) {
-                    View (id: "fold_map_chapter_0", grow: 1, height: 25) {
+                Row (height: 32, gap: 6) [
+                    ChartTabs {
+                        expedition: expedition.clone(),
+                        selected: 6,
+                        other: 2,
+                    },
+                ] {
+                    View (id: "fold_map_chapter_0", grow: 1, height: 30) {
                         chapter_tab (expedition, 0)
                     }
-                    View (id: "fold_map_chapter_1", grow: 1, height: 25) {
+                    View (id: "fold_map_chapter_1", grow: 1, height: 30) {
                         chapter_tab (expedition, 1)
                     }
-                    View (id: "fold_map_chapter_2", grow: 1, height: 25) {
+                    View (id: "fold_map_chapter_2", grow: 1, height: 30) {
                         chapter_tab (expedition, 2)
                     }
-                    View (id: "fold_map_chapter_3", grow: 1, height: 25) {
+                    View (id: "fold_map_chapter_3", grow: 1, height: 30) {
                         chapter_tab (expedition, 3)
                     }
-                    View (id: "fold_map_chapter_4", grow: 1, height: 25) {
+                    View (id: "fold_map_chapter_4", grow: 1, height: 30) {
                         chapter_tab (expedition, 4)
                     }
-                    View (id: "fold_map_chapter_5", grow: 1, height: 25) {
+                    View (id: "fold_map_chapter_5", grow: 1, height: 30) {
                         chapter_tab (expedition, 5)
                     }
                 }
@@ -653,46 +655,51 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     text: ${ CHAPTER_NAMES[usize::from(expedition.chapter())] },
                     capacity: 24,
                     id: "fold_map_chapter_name",
-                    height: 16,
-                    font_size: 10,
-                    text_color: LAVENDER,
-                    paragraph: ParagraphStyle::label_start()
+                    width: 418,
+                    height: 22,
+                    font_size: 14,
+                    text_color: INK_RED,
+                    paragraph: ParagraphStyle::label()
                 )
                 Text (
                     text: ${ CHAPTER_MECHANICS[usize::from(expedition.chapter())] },
                     capacity: 64,
                     id: "fold_map_chapter_mechanic",
-                    height: 14,
-                    font_size: 10,
-                    text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
+                    width: 418,
+                    height: 16,
+                    font_size: 11,
+                    text_color: INK,
+                    paragraph: ParagraphStyle::label()
                 )
-                Row (height: 58, gap: 7) {
-                    View (id: "fold_map_level_0", grow: 1, height: 57) {
+                Row (height: 60, gap: 7) [
+                    RouteLine(BLUE),
+                ] {
+                    View (id: "fold_map_level_0", grow: 1, height: 60) {
                         map_level_button (game, expedition, 0)
                     }
-                    View (id: "fold_map_level_1", grow: 1, height: 57) {
+                    View (id: "fold_map_level_1", grow: 1, height: 60) {
                         map_level_button (game, expedition, 1)
                     }
-                    View (id: "fold_map_level_2", grow: 1, height: 57) {
+                    View (id: "fold_map_level_2", grow: 1, height: 60) {
                         map_level_button (game, expedition, 2)
                     }
-                    View (id: "fold_map_level_3", grow: 1, height: 57) {
+                    View (id: "fold_map_level_3", grow: 1, height: 60) {
                         map_level_button (game, expedition, 3)
                     }
-                    View (id: "fold_map_level_4", grow: 1, height: 57) {
+                    View (id: "fold_map_level_4", grow: 1, height: 60) {
                         map_level_button (game, expedition, 4)
                     }
-                    View (id: "fold_map_level_5", grow: 1, height: 57) {
+                    View (id: "fold_map_level_5", grow: 1, height: 60) {
                         map_level_button (game, expedition, 5)
                     }
                 }
                 Text (
                     text: MAP_FOOTER,
+                    width: 418,
                     height: 16,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label_start()
+                    paragraph: ParagraphStyle::label()
                 )
             }
         } on Tap { }
@@ -700,18 +707,23 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
 }
 
 #[compose]
-fn rule_line(line: Phrase, color: Color) -> Entity {
+fn rule_line(icon: u8, line: Phrase) -> Entity {
     ui! {
-        Text (
-            text: line,
-            height: 17,
-            font_size: 10,
-            text_color: color,
-            paragraph: ParagraphStyle::label_start()
-        )
+        Row (height: 26, gap: 11, align: AlignItems::Center) {
+            View (frame: 26) [
+                Emblem(icon, 0),
+            ]
+            Text (
+                text: line,
+                grow: 1,
+                height: 22,
+                font_size: 11,
+                text_color: INK,
+                paragraph: ParagraphStyle::label_start()
+            )
+        }
     }
 }
-
 #[compose]
 fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
@@ -726,83 +738,81 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                left: 12,
-                top: 44,
-                frame: (456, 232),
-                padding: 14,
-                gap: 7,
-                bg_color: PANEL,
-                border: (LAVENDER, 1),
-                border_radius: 9
-            ) {
-                Row (height: 26, align: AlignItems::Center) {
+                left: 14,
+                top: 33,
+                frame: (452, 254),
+                padding: 18,
+                gap: 6
+            ) [
+                PanelPage,
+            ] {
+                Row (height: 32, align: AlignItems::Center) {
+                    View (width: 32)
                     Text (
                         text: tr!(en : "FOLDING ARK · RULES", zh : "折叠方舟 · 规则"),
                         grow: 1,
-                        height: 22,
-                        font_size: 10,
-                        text_color: LAVENDER,
-                        paragraph: ParagraphStyle::label_start()
+                        height: 30,
+                        font_size: 20,
+                        text_color: INK_RED,
+                        paragraph: ParagraphStyle::label()
                     )
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        frame: (28, 25),
-                        font_size: 10,
-                        normal_color: FLOOR,
-                        pressed_color: APRICOT,
-                        pressed_text_color: BG,
-                        text_color: TEXT,
-                        border_radius: 6
-                    ) on Tap { expedition.close(); }
+                        frame: (32, 32),
+                        font_size: 20,
+                        normal_color: CLEAR,
+                        pressed_color: CLEAR,
+                        text_color: INK,
+                        pressed_text_color: INK_RED
+                    ) [
+                        Keycap(2),
+                    ] on Tap { expedition.close(); }
                 }
                 rule_line (
+                    7,
                     tr!(
-                        en :
-                        "01  Arrows, a swipe or a tap roll the hull; upright it takes one cell, lying two.",
-                        zh :
-                        "01  方向键、滑动或点格子都能翻滚：直立占一格，平躺占两格。"
-                    ),
-                    TEXT
+                        en : "Swipe, tap or use the arrows. Stand on one tile or lie across two.", zh :
+                        "滑动、点格子或按方向键翻滚。直立占一格，平躺占两格。"
+                    )
                 )
                 rule_line (
+                    3,
                     tr!(
-                        en :
-                        "02  Every cell under the hull needs ground; thin ice cannot hold it upright.",
-                        zh :
-                        "02  船体压到的每一格都要有地面；薄冰不能承受直立船体。"
-                    ),
-                    TEXT
+                        en : "Only cross thin ice lying down. A blocked roll costs no move.", zh :
+                        "薄冰上只能平躺。会落水的一步不执行，也不计步数。"
+                    )
                 )
                 rule_line (
+                    9,
                     tr!(
-                        en :
-                        "03  Roll over gold seals to collect them; dock upright once you have them all.",
-                        zh : "03  经过金色徽记即可收集，收齐后才能直立归港。"
-                    ),
-                    TEXT
+                        en : "Roll over every gold seal to collect it.", zh :
+                        "经过金色徽记即可收集，归港前记得收齐。"
+                    )
                 )
                 rule_line (
+                    5,
                     tr!(
-                        en : "04  Standing on the violet switch moves the bridge; lying on it does not.",
-                        zh : "04  直立压在紫色开关上会升降桥；平躺经过不会触发。"
-                    ),
-                    TEXT
+                        en : "Stand on the round switch to raise or lower the bridge.", zh :
+                        "直立压在开关上可以升降桥。平躺经过不会触发。"
+                    )
                 )
                 rule_line (
+                    4,
                     tr!(
-                        en : "05  A roll that would sink the hull is refused and costs no move.", zh :
-                        "05  会落水的一步不会执行，也不计步数。"
-                    ),
-                    TEXT
+                        en : "Dock upright on the blue ring with all the seals.", zh :
+                        "收齐徽记后，直立停在光圈上即可归港。"
+                    )
                 )
-                rule_line (
-                    tr!(
-                        en : "Keys  arrows/WASD roll · Z undo · R restart · H hint · Enter next", zh
-                        :
-                        "键盘  方向键/WASD 翻滚 · Z 撤销 · R 重来 · H 提示 · Enter 继续"
+                Text (
+                    text: tr!(
+                        en : "WASD roll · Z undo · R restart · H hint · Enter next", zh :
+                        "WASD 翻滚 · Z 撤销 · R 重来 · H 提示 · Enter 继续"
                     ),
-                    MUTED
+                    height: 16,
+                    font_size: 10,
+                    text_color: BLUE,
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
         } on Tap { }
@@ -831,11 +841,10 @@ fn compose_briefing_overlay(
                 frame: (416, 204),
                 padding: 15,
                 gap: 10,
-                align: AlignItems::Center,
-                bg_color: PANEL,
-                border: (LAVENDER, 1),
-                border_radius: 9
-            ) {
+                align: AlignItems::Center
+            ) [
+                PanelPage,
+            ] {
                 Text (
                     text: ${
                         ChapterTitle {
@@ -845,9 +854,9 @@ fn compose_briefing_overlay(
                     },
                     capacity: 40,
                     id: "fold_briefing_title",
-                    frame: (384, 24),
-                    font_size: 10,
-                    text_color: LAVENDER,
+                    frame: (384, 26),
+                    font_size: 14,
+                    text_color: INK_RED,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
@@ -856,15 +865,15 @@ fn compose_briefing_overlay(
                     id: "fold_briefing_mechanic",
                     frame: (384, 20),
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
                     text: ${ CHAPTER_TIPS[chapter_of(game.level_index())][0] },
                     capacity: 72,
                     id: "fold_briefing_tip_0",
-                    frame: (384, 17),
-                    font_size: 10,
+                    frame: (384, 19),
+                    font_size: 11,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
@@ -872,21 +881,23 @@ fn compose_briefing_overlay(
                     text: ${ CHAPTER_TIPS[chapter_of(game.level_index())][1] },
                     capacity: 72,
                     id: "fold_briefing_tip_1",
-                    frame: (384, 17),
-                    font_size: 10,
+                    frame: (384, 19),
+                    font_size: 11,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
                 Button (
                     text: START_CHAPTER,
                     size: ButtonSize::Compact,
-                    frame: (190, 31),
-                    font_size: 10,
-                    normal_color: LAVENDER,
-                    pressed_color: MINT,
-                    text_color: BG,
-                    border_radius: 7
-                ) on Tap { expedition.close(); }
+                    frame: (190, 35),
+                    font_size: 12,
+                    normal_color: CLEAR,
+                    pressed_color: CLEAR,
+                    text_color: PAPER,
+                    pressed_text_color: PAPER
+                ) [
+                    Keycap(6),
+                ] on Tap { expedition.close(); }
             }
         } on Tap { }
     }
@@ -900,14 +911,15 @@ fn summary_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             capacity: 4,
             size: ButtonSize::Compact,
             grow: 1,
-            height: 26,
-            font_size: 10,
-            normal_color: FLOOR,
-            pressed_color: LAVENDER,
-            pressed_text_color: BG,
-            text_color: TEXT,
-            border_radius: 6
-        ) on Tap { expedition.open(chapter * 6); }
+            height: 30,
+            font_size: 13,
+            normal_color: CLEAR,
+            pressed_color: CLEAR,
+            text_color: INK,
+            pressed_text_color: INK_RED
+        ) [
+            Keycap(2),
+        ] on Tap { expedition.open(chapter * 6); }
     }
 }
 
@@ -923,25 +935,25 @@ fn compose_summary_overlay(
             left: 0,
             top: 0,
             frame: (480, 320),
-            bg_color: Color::rgba(5, 12, 20, 248)
+            bg_color: OVERLAY
         ) [
             TouchAction::None,
         ] {
             Column (
-                left: 36,
-                top: 38,
-                frame: (408, 244),
+                left: 28,
+                top: 25,
+                frame: (424, 270),
                 padding: 15,
-                gap: 5,
-                bg_color: PANEL,
-                border: (LAVENDER, 1),
-                border_radius: 9
-            ) {
+                gap: 5
+            ) [
+                PanelPage,
+            ] {
                 Text (
                     text: tr!(en : "EXPEDITION LOG · FOLDING ARK", zh : "远征档案 · 折叠方舟"),
                     height: 25,
-                    font_size: 10,
-                    text_color: LAVENDER,
+                    width: 378,
+                    font_size: 17,
+                    text_color: INK_RED,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
@@ -966,7 +978,7 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_0",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
@@ -981,7 +993,7 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_1",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
@@ -996,7 +1008,7 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_2",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
@@ -1011,7 +1023,7 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_3",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
@@ -1026,7 +1038,7 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_4",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
@@ -1041,10 +1053,10 @@ fn compose_summary_overlay(
                     id: "fold_summary_line_5",
                     height: 17,
                     font_size: 10,
-                    text_color: TEXT,
+                    text_color: INK,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 27, gap: 5) {
+                Row (height: 30, width: 338, gap: 5) {
                     summary_tab (expedition, 0)
                     summary_tab (expedition, 1)
                     summary_tab (expedition, 2)
@@ -1111,6 +1123,12 @@ where
     ),
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(PanelArt::open(include_bytes!("../assets/play/letter.mirx")));
+    app.with_widgets([
+        panel_render::view(),
+        chart_tabs_render::view(),
+        route_render::view(),
+    ]);
     app.add_resource(BoardFrame::<FoldTrack>::default());
     app.add_system(sample_motion::system());
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/waves.mirx")));
@@ -1120,6 +1138,7 @@ where
     ))));
     app.with_widgets([
         surface_render::view(),
+        super::render::landing_render::view(),
         cap_render::view(),
         emblem_render::view(),
     ]);
