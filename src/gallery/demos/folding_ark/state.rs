@@ -82,7 +82,11 @@ pub(super) fn direct_fold(
         }
         if cues.travel {
             from = (track.board.cells, track.board.len);
-            BoardMotion::travel(&mut commands, entity);
+            BoardMotion::travel(
+                &mut commands,
+                entity,
+                crate::anim::TweenConfig::new(224, &crate::anim::ease::IN_OUT_QUAD),
+            );
         } else if cues.settle {
             from = (now.cells, now.len);
             BoardMotion::settle(&mut commands, entity);

@@ -12,8 +12,6 @@ use crate::prelude::*;
 use crate::render::path::Path;
 use crate::types::Transform;
 
-/// A move lands on its new cells in this time.
-const TRAVEL: TweenConfig = TweenConfig::new(150, &ease::OUT_CUBIC);
 /// How fast, in board pixels per second, a refused move pushes off.
 const BUMP_SPEED: i32 = 260;
 /// How long the banner naming a new level stays up.
@@ -105,7 +103,7 @@ impl BoardMotion {
     }
 
     /// Starts the pieces on their way from the old cells.
-    pub(crate) fn travel(commands: &mut DeferredCommands<'_>, board: Entity) {
+    pub(crate) fn travel(commands: &mut DeferredCommands<'_>, board: Entity, timing: TweenConfig) {
         commands.insert(
             board,
             Self {
@@ -116,7 +114,7 @@ impl BoardMotion {
         commands.remove::<Bump>(board);
         commands.insert(
             board,
-            Travel(Tween::preset(Fixed::ZERO, Fixed::ONE, TRAVEL).into()),
+            Travel(Tween::preset(Fixed::ZERO, Fixed::ONE, timing).into()),
         );
     }
 

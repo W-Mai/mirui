@@ -6,7 +6,7 @@ use crate::prelude::{Fixed, Point, Rect};
 /// The logical size the surface is drawn at.
 pub(super) const SURFACE: (i32, i32) = (480, 320);
 /// Distance between neighbouring cells, and the drawn cell inside it.
-const PITCH: i32 = 34;
+pub(super) const PITCH: i32 = 34;
 const CELL: i32 = 31;
 const COLUMNS: i32 = 10;
 const ROWS: i32 = 7;

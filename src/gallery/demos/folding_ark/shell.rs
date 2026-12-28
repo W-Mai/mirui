@@ -1105,6 +1105,9 @@ where
     app.add_system(sample_motion::system());
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/waves.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/ark.mirx"), 34));
+    app.add_resource(super::render::PaperHull(Backdrop::open(include_bytes!(
+        "../assets/play/ark_roll.mirx"
+    ))));
     app.with_widgets([surface_render::view(), cap_render::view()]);
     #[cfg(feature = "persistence")]
     install_persistence(app);

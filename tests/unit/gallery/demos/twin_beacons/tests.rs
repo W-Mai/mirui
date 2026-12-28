@@ -627,3 +627,25 @@ fn moving_a_piece_and_undoing_mid_step_leave_no_trails() {
         assert!(partial == app.backend.pixels(), "frame {frame}");
     }
 }
+
+#[test]
+fn lanterns_settle_in_sequence_and_blocked_lanterns_stay_grounded() {
+    use super::render::flight;
+    let p = Point::new(42, 120);
+    let q = Point::new(72, 120);
+    let at = |i, step| flight(p, q, Fixed::from_ratio(step, 8), i);
+    assert!(at(0, 1).foot.x > p.x);
+    assert_eq!(at(1, 1).foot, p);
+    assert!(at(0, 2).height > Fixed::from_int(5));
+    assert!(at(0, 5).flash > Fixed::ZERO);
+    assert_eq!(at(1, 5).flash, Fixed::ZERO);
+    assert_eq!(at(0, 7).flash, Fixed::ZERO);
+    assert!(at(1, 7).flash > Fixed::ZERO);
+    for i in 0..2 {
+        let settled = at(i, 8);
+        assert_eq!(settled.foot, q);
+        assert_eq!(settled.height, Fixed::ZERO);
+        assert_eq!(settled.flash, Fixed::ZERO);
+        assert_eq!(flight(p, p, Fixed::from_ratio(5, 8), i).flash, Fixed::ZERO);
+    }
+}

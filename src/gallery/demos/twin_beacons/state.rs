@@ -84,7 +84,11 @@ pub(super) fn direct_twin(
         }
         if cues.travel {
             from = track.board.cells;
-            BoardMotion::travel(&mut commands, entity);
+            BoardMotion::travel(
+                &mut commands,
+                entity,
+                crate::anim::TweenConfig::new(240, &crate::anim::ease::LINEAR),
+            );
         } else if cues.settle {
             from = now.cells;
             BoardMotion::settle(&mut commands, entity);

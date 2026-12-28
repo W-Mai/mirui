@@ -628,3 +628,41 @@ fn moving_a_piece_and_undoing_mid_step_leave_no_trails() {
         assert!(partial == app.backend.pixels(), "frame {frame}");
     }
 }
+
+#[test]
+fn tipping_and_side_rolls_retrace_the_same_physical_hinge_on_undo() {
+    use super::render::rolling;
+    let up = hull_rect([34, 34], 1);
+    let east = hull_rect([35, 36], 2);
+    let west = hull_rect([32, 33], 2);
+    let south = hull_rect([44, 54], 2);
+    let north = hull_rect([14, 24], 2);
+    let across = hull_rect([45, 46], 2);
+    let close = |a: Fixed, b: Fixed| (a - b).abs() <= Fixed::ONE;
+    for (a, b) in [
+        (up, east),
+        (up, west),
+        (up, north),
+        (up, south),
+        (east, across),
+        (south, hull_rect([45, 55], 2)),
+    ] {
+        let mut positions = [Point::new(0, 0); 13];
+        for n in 0..=12 {
+            let t = Fixed::from_ratio(n, 12);
+            let outbound = rolling(a, b, t);
+            let returning = rolling(b, a, Fixed::ONE - t);
+            assert!(close(outbound.center.x, returning.center.x));
+            assert!(close(outbound.center.y, returning.center.y));
+            assert_eq!(outbound.source, returning.source);
+            assert!(outbound.source.x >= Fixed::ZERO && outbound.source.y >= Fixed::ZERO);
+            assert!(outbound.source.x + outbound.source.w <= Fixed::from_int(800));
+            assert!(outbound.source.y + outbound.source.h <= Fixed::from_int(240));
+            positions[n as usize] = outbound.center;
+        }
+        assert!(positions.windows(2).all(|pair| pair[0] != pair[1]));
+    }
+    let mid = rolling(up, east, Fixed::HALF);
+    assert!(mid.center.y < up.y + up.h / 2 - Fixed::from_int(5));
+    assert!(mid.center.x > up.x + up.w / 2 + Fixed::from_int(26));
+}

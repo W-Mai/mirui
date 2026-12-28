@@ -8,34 +8,64 @@ use crate::gallery::play::twin::{TwinModel, mapped};
 use crate::prelude::*;
 use crate::ui::ComputedRect;
 
-/// Where `station`'s beacon is drawn this frame: on its way from the cell
-/// the track recorded, pushed toward a refused move.
-fn beacon_point(
-    model: &TwinModel,
-    station: usize,
-    shown: Option<(TwinTrack, BoardMotion)>,
-) -> Point {
-    let cell = model.position(station);
-    let rest = cell_center(station, cell);
-    let Some((track, motion)) = shown else {
-        return rest;
-    };
-    // The director has not seen this move yet: draw it landed.
-    if track.board.cells[station] != cell {
-        return rest;
-    }
-    travel(track, motion, station, model.level().mode())
+#[derive(Clone, Copy)]
+pub(super) struct Beacon {
+    pub(super) foot: Point,
+    pub(super) height: Fixed,
+    pub(super) arrival: Fixed,
+    pub(super) flash: Fixed,
 }
 
-fn travel(track: TwinTrack, motion: BoardMotion, station: usize, mode: u8) -> Point {
-    let rest = cell_center(station, track.board.cells[station]);
-    let point = motion.along(cell_center(station, track.from[station]), rest);
+impl Beacon {
+    fn settled(foot: Point) -> Self {
+        Self {
+            foot,
+            height: Fixed::ZERO,
+            arrival: Fixed::ONE,
+            flash: Fixed::ZERO,
+        }
+    }
+}
+
+/// The reply from the far bank trails the first lantern by 30 ms.
+/// A light held back by a wall never plays a landing flash.
+pub(super) fn flight(from: Point, to: Point, t: Fixed, station: usize) -> Beacon {
+    if from == to || t == Fixed::ONE {
+        return Beacon::settled(to);
+    }
+    let lag = if station == 0 {
+        Fixed::ZERO
+    } else {
+        Fixed::from_ratio(1, 8)
+    };
+    let phase = (t - lag).max(Fixed::ZERO);
+    let glide = (phase * 2).min(Fixed::ONE);
+    let settle = ((phase - Fixed::HALF) * 8 / 3).clamp(Fixed::ZERO, Fixed::ONE);
+    let hop = glide * (Fixed::ONE - glide) * 4;
+    let travel = glide * glide * (Fixed::from_int(3) - glide * 2);
+    let movement = BoardMotion {
+        travel,
+        bump: Fixed::ZERO,
+    };
+    Beacon {
+        foot: movement.along(from, to),
+        height: hop * 6,
+        arrival: settle,
+        flash: settle * (Fixed::ONE - settle) * 4,
+    }
+}
+
+fn travel(track: TwinTrack, motion: BoardMotion, station: usize, mode: u8) -> Beacon {
+    let from = cell_center(station, track.from[station]);
+    let to = cell_center(station, track.board.cells[station]);
+    let mut pose = flight(from, to, motion.travel, station);
     let bump = if station == 0 {
         track.board.bump
     } else {
         mapped(track.board.bump, mode)
     };
-    motion.bumped(point, bump)
+    pose.foot = motion.bumped(pose.foot, bump);
+    pose
 }
 
 fn moving_bounds(track: TwinTrack, motion: BoardMotion) -> [Rect; 2] {
@@ -43,7 +73,7 @@ fn moving_bounds(track: TwinTrack, motion: BoardMotion) -> [Rect; 2] {
         .map_or(0, |level| level.mode());
     core::array::from_fn(|station| {
         let point = travel(track, motion, station, mode);
-        centered(point, 28, 42)
+        centered(point.foot, 46, 58)
     })
 }
 
@@ -52,7 +82,7 @@ fn paint_board(
     tiles: &Tiles,
     model: &TwinModel,
     station: usize,
-    beacon: Point,
+    beacon: Beacon,
 ) {
     let level = model.level();
     let area = panel(station);
@@ -91,10 +121,45 @@ fn paint_board(
         }
     }
 
-    let docked = model.position(station) == goal && beacon == cell_center(station, goal);
-    let (width, height) = if docked { (13, 20) } else { (22, 33) };
-    let mut lamp = centered(beacon, width, height);
-    lamp.y -= Fixed::from_int(2);
+    let foot = beacon.foot;
+    let docked = foot == cell_center(station, goal);
+    let scale = if docked { beacon.arrival } else { Fixed::ZERO };
+    let size = 22 - (scale * 9).round().to_int();
+    let lamp_height = 33 - (scale * 13 + beacon.flash * 3).round().to_int();
+    let mut lamp = centered(foot, size, lamp_height);
+    lamp.y -= Fixed::from_int(2) + beacon.height;
+    let mut shade = centered(foot, 16 - beacon.height.to_int(), 4);
+    shade.y += if docked {
+        Fixed::from_int(6)
+    } else {
+        Fixed::from_int(10)
+    };
+    painter.fill(shade, Color::rgba(9, 25, 38, 80), Fixed::from_int(2));
+    if beacon.flash.is_positive() {
+        let spread = 10 + (beacon.arrival * 9).to_int();
+        let intensity = (beacon.flash * 230).to_int().clamp(0, 255) as u8;
+        let spark = if station == 0 {
+            Color::rgba(186, 251, 255, intensity)
+        } else {
+            Color::rgba(255, 238, 158, intensity)
+        };
+        painter.circle(
+            foot,
+            Fixed::from_int(spread - 1),
+            Color {
+                a: intensity / 3,
+                ..spark
+            },
+        );
+        for (dx, dy) in [(-4, 1), (-3, -3), (2, -3), (4, 1), (2, 3)] {
+            let pos = Point::new(
+                foot.x + Fixed::from_ratio(dx * spread, 4),
+                foot.y + Fixed::from_ratio(dy * spread, 4),
+            );
+            painter.fill(centered(pos, 2, 4), spark, Fixed::ONE);
+            painter.fill(centered(pos, 4, 2), spark, Fixed::ONE);
+        }
+    }
     tiles.draw(painter, station as u8, lamp);
 }
 
@@ -130,7 +195,13 @@ pub(super) fn surface_render(
     let mut painter = PlayPainter::new(paint, transform);
     backdrop.draw(&mut painter, Rect::new(0, 0, width, height));
     for station in 0..2 {
-        let beacon = beacon_point(game, station, shown);
+        let cell = game.position(station);
+        let beacon = match shown {
+            Some((track, motion)) if track.board.cells[station] == cell => {
+                travel(track, motion, station, game.level().mode())
+            }
+            _ => Beacon::settled(cell_center(station, cell)),
+        };
         paint_board(&mut painter, &tiles, game, station, beacon);
     }
 }

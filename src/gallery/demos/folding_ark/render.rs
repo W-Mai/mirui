@@ -1,4 +1,4 @@
-use super::geometry::{SURFACE, cell_center, cell_rect, hull_rect};
+use super::geometry::{PITCH, SURFACE, cell_center, cell_rect, hull_rect};
 use super::state::{FoldSurface, FoldTrack};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
@@ -8,80 +8,181 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::ui::ComputedRect;
 
-/// Where the hull is drawn this frame: rolling over from the cells the
-/// track recorded, pushed toward a refused roll. Also whether it is at
-/// rest, which is when its upright or lying mark shows.
-fn hull_area(model: &FoldModel, shown: Option<(FoldTrack, BoardMotion)>) -> (Rect, bool) {
-    let (cells, len) = model.occupied();
-    let rest = hull_rect(cells, len);
-    let Some((track, motion)) = shown else {
-        return (rest, true);
-    };
-    // The director has not seen this roll yet: draw it landed.
-    if (track.board.cells, track.board.len) != (cells, len) {
-        return (rest, true);
-    }
-    (
-        travel(track, motion, rest),
-        motion.travel == Fixed::ONE && motion.bump == Fixed::ZERO,
-    )
+/// Six quarter turns from a 97-layer paper hull. The narrow and broad
+/// strips are packed separately, excluding their transparent margins.
+pub(super) struct PaperHull(pub(super) Backdrop);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Hull {
+    pub(super) center: Point,
+    shadow: Rect,
+    pub(super) source: Rect,
 }
 
-fn travel(track: FoldTrack, motion: BoardMotion, rest: Rect) -> Rect {
+fn center(area: Rect) -> Point {
+    Point::new(area.x + area.w / 2, area.y + area.h / 2)
+}
+
+fn broad(row: i32, angle: i32) -> Rect {
+    Rect::new(60 * angle, 40 * row, 60, 40)
+}
+fn narrow(row: i32, angle: i32) -> Rect {
+    let index = row * 13 + angle;
+    Rect::new((index % 20) * 40, 120 + (index / 20) * 60, 40, 60)
+}
+
+fn face(from: Rect, to: Rect, t: Fixed) -> Rect {
+    let slot = (t * 12).round().to_int().clamp(0, 12);
+    let a = center(from);
+    let b = center(to);
+    if from.w == to.w && from.h == to.h {
+        return if from.w > from.h {
+            broad(2, if a.y < b.y { slot } else { 12 - slot })
+        } else {
+            narrow(2, if a.x < b.x { slot } else { 12 - slot })
+        };
+    }
+    // Returning upright retraces the very same arc and artwork.
+    let (first, last, slot) = if from.w == from.h {
+        (a, b, slot)
+    } else {
+        (b, a, 12 - slot)
+    };
+    if first.x != last.x {
+        broad(i32::from(last.x < first.x), slot)
+    } else {
+        narrow(i32::from(last.y > first.y), slot)
+    }
+}
+
+fn resting(area: Rect, pose: HullPose) -> Hull {
+    let mut at = center(area);
+    at.y -= Fixed::from_ratio(
+        if pose == HullPose::Upright {
+            PITCH
+        } else {
+            PITCH / 2
+        } * 3,
+        20,
+    );
+    Hull {
+        center: at,
+        shadow: area,
+        source: match pose {
+            HullPose::Upright => broad(0, 0),
+            HullPose::Horizontal => broad(0, 12),
+            HullPose::Vertical => narrow(0, 12),
+        },
+    }
+}
+
+/// Follow the bottom hinge. The two lever arms are half the starting
+/// footprint and half the starting height, in board coordinates.
+pub(super) fn rolling(from: Rect, to: Rect, t: Fixed) -> Hull {
+    let theta = t * 90;
+    let sin = Fixed::sin_deg(theta);
+    let cos = Fixed::cos_deg(theta);
+    let first = center(from);
+    let last = center(to);
+    let dx = last.x - first.x;
+    let dy = last.y - first.y;
+    let wide = if !dx.is_zero() {
+        from.w > from.h
+    } else {
+        from.h > from.w
+    };
+    let radius = Fixed::from_int(if wide { PITCH } else { PITCH / 2 });
+    let height = Fixed::from_int(if from.w == from.h { PITCH } else { PITCH / 2 });
+    let distance = radius * (Fixed::ONE - cos) + height * sin;
+    let rise = radius * sin + height * cos;
+    let axis = |d: Fixed| {
+        if d.is_zero() {
+            Fixed::ZERO
+        } else if d.is_positive() {
+            distance
+        } else {
+            -distance
+        }
+    };
+    let at = Point::new(first.x + axis(dx), first.y + axis(dy));
+    let span = (radius * cos + height * sin) * 2 - Fixed::from_int(3);
+    let (w, h) = if dx.is_zero() {
+        (from.w, span)
+    } else {
+        (span, from.h)
+    };
+    Hull {
+        center: Point::new(at.x, at.y - rise * 3 / 20),
+        shadow: Rect::new(at.x - w / 2, at.y - h / 2, w, h),
+        source: face(from, to, t),
+    }
+}
+
+fn pose(area: Rect) -> HullPose {
+    if area.w == area.h {
+        HullPose::Upright
+    } else if area.w > area.h {
+        HullPose::Horizontal
+    } else {
+        HullPose::Vertical
+    }
+}
+
+fn tracked(track: FoldTrack, motion: BoardMotion) -> Hull {
+    let area = hull_rect(track.board.cells, track.board.len);
     let from = hull_rect(track.from.0, track.from.1);
-    let corner = motion.along(Point::new(from.x, from.y), Point::new(rest.x, rest.y));
-    let size = motion.along(Point::new(from.w, from.h), Point::new(rest.w, rest.h));
-    let corner = motion.bumped(corner, track.board.bump);
-    Rect::new(corner.x, corner.y, size.x, size.y)
+    let mut hull = if motion.travel == Fixed::ONE || from == area {
+        resting(area, pose(area))
+    } else {
+        rolling(from, area, motion.travel)
+    };
+    hull.center = motion.bumped(hull.center, track.board.bump);
+    let start = motion.bumped(Point::new(hull.shadow.x, hull.shadow.y), track.board.bump);
+    hull.shadow.x = start.x;
+    hull.shadow.y = start.y;
+    hull
+}
+
+impl Hull {
+    fn artwork(self) -> Rect {
+        let (w, h) = if self.source.w > self.source.h {
+            (78, 52)
+        } else {
+            (52, 78)
+        };
+        centered(self.center, w, h)
+    }
+
+    fn shade(self) -> Rect {
+        let mut rect = inset(self.shadow, -1);
+        rect.y += Fixed::from_int(3);
+        rect
+    }
 }
 
 fn moving_bounds(track: FoldTrack, motion: BoardMotion) -> [Rect; 1] {
-    let rest = hull_rect(track.board.cells, track.board.len);
-    [inset(travel(track, motion, rest), -7)]
+    let hull = tracked(track, motion);
+    // The raised corner can reach above the shadow while tipping.
+    [inset(hull.artwork().union(&hull.shade()), -1)]
 }
 
-fn paint_hull(
-    painter: &mut PlayPainter<'_, '_>,
-    tiles: &Tiles,
-    model: &FoldModel,
-    area: Rect,
-    at_rest: bool,
-) {
-    let mut shadow = inset(area, -1);
-    shadow.y += Fixed::from_int(3);
-    painter.fill(shadow, Color::rgba(5, 13, 38, 96), Fixed::from_int(5));
-    let mut hull = inset(area, -1);
-    hull.y -= Fixed::from_int(2);
-    if at_rest && model.pose() == HullPose::Upright {
-        hull.y -= Fixed::from_int(3);
-        hull.h += Fixed::from_int(3);
-        tiles.draw(painter, 7, hull);
-        return;
-    }
-    if at_rest {
-        let mut half = hull;
-        if hull.w > hull.h {
-            half.w = hull.w / 2;
-            tiles.draw(painter, 6, half);
-            half.x += half.w;
-        } else {
-            half.h = hull.h / 2;
-            tiles.draw(painter, 6, half);
-            half.y += half.h;
-        }
-        tiles.draw(painter, 6, half);
-    } else {
-        tiles.draw(painter, 6, hull);
-    }
-    let anchor = Point::new(hull.x + hull.w / 2, hull.y + hull.h / 2 - Fixed::ONE);
-    tiles.draw(painter, 8, centered(anchor, 20, 22));
+fn paint_hull(painter: &mut PlayPainter<'_, '_>, art: &PaperHull, hull: Hull) {
+    let shade = hull.shade();
+    painter.fill(shade, Color::rgba(37, 12, 31, 85), Fixed::from_int(4));
+    painter.fill(
+        inset(shade, 2),
+        Color::rgba(64, 16, 20, 70),
+        Fixed::from_int(3),
+    );
+    art.0.region(painter, hull.source, hull.artwork());
 }
 
 fn paint_map(
     painter: &mut PlayPainter<'_, '_>,
     tiles: &Tiles,
     model: &FoldModel,
-    hull: (Rect, bool),
+    hull: &PaperHull,
+    shown: Option<(FoldTrack, BoardMotion)>,
 ) {
     let level = model.level();
     for cell in 0..70_u8 {
@@ -124,7 +225,14 @@ fn paint_map(
             }
         }
     }
-    paint_hull(painter, tiles, model, hull.0, hull.1);
+    let (cells, len) = model.occupied();
+    let piece = match shown {
+        Some((track, motion)) if (track.board.cells, track.board.len) == (cells, len) => {
+            tracked(track, motion)
+        }
+        _ => resting(hull_rect(cells, len), model.pose()),
+    };
+    paint_hull(painter, hull, piece);
 }
 
 #[system(order = PreRender)]
@@ -150,6 +258,7 @@ pub(super) fn surface_render(
     frame: res!(BoardFrame<FoldTrack>),
     backdrop: res!(Backdrop),
     tiles: res!(Tiles),
+    hull: res!(PaperHull),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -158,5 +267,5 @@ pub(super) fn surface_render(
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), width, height);
     let mut painter = PlayPainter::new(paint, transform);
     backdrop.draw(&mut painter, Rect::new(0, 0, width, height));
-    paint_map(&mut painter, &tiles, game, hull_area(game, shown));
+    paint_map(&mut painter, &tiles, game, &hull, shown);
 }
