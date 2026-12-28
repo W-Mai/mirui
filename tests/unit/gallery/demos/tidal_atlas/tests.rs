@@ -490,3 +490,68 @@ fn banking_gull_faces_the_course_on_every_wingbeat() {
         }
     }
 }
+
+#[test]
+fn coast_handles_all_inlets_channels_and_outside_borders() {
+    use super::render::Coast;
+    for mask in 0..16 {
+        let chart = Coast::survey(|i| match i {
+            14 => mask & 1 != 0,
+            15 => mask & 2 != 0,
+            20 => mask & 4 != 0,
+            21 => mask & 8 != 0,
+            _ => false,
+        });
+        assert_eq!(chart.shore(3, 3), mask);
+        assert_eq!(chart.shore(2, 2), if mask & 1 != 0 { 8 } else { 0 });
+        assert_eq!(chart.shore(4, 4), if mask & 8 != 0 { 1 } else { 0 });
+    }
+    let chart = Coast::survey(|_| true);
+    for (y, row) in [
+        [8, 12, 12, 12, 12, 12, 4],
+        [10, 15, 15, 15, 15, 15, 5],
+        [2, 3, 3, 3, 3, 3, 1],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (x, expect) in row.into_iter().enumerate() {
+            assert_eq!(chart.shore(x, y * 3), expect);
+        }
+    }
+    let ends = Coast::survey(|i| i == 5 || i == 6);
+    assert_eq!(ends.shore(0, 1), 8);
+    assert_eq!(ends.shore(6, 1), 1);
+}
+
+#[test]
+fn coastline_is_previewed_committed_and_restored_in_both_directions() {
+    let mut world = fixture();
+    let coast = |world: &World| {
+        with_model(world, |model| {
+            let chart = super::render::Coast::chart(model);
+            core::array::from_fn::<_, 49, _>(|i| chart.shore(i % 7, i / 7))
+        })
+    };
+    let before = coast(&world);
+    let index = first_valid(&world);
+    let model = model_handle(&world);
+    tap_cell(&mut world, index);
+    let forecast = coast(&world);
+    assert_eq!(
+        before
+            .iter()
+            .zip(forecast)
+            .filter(|(a, b)| **a != *b)
+            .count(),
+        4
+    );
+    model.cancel_preview();
+    assert_eq!(before, coast(&world));
+    tap_cell(&mut world, index);
+    tap_cell(&mut world, index);
+    assert_eq!(forecast, coast(&world));
+    assert!(model.can_undo());
+    model.undo();
+    assert_eq!(before, coast(&world));
+}

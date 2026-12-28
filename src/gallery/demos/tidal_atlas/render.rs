@@ -1,12 +1,12 @@
 use super::state::{TideModalSurface, TideSurface};
 use super::style::{
-    ACCENT, BOARD_X, BOARD_Y, CELL, GAIN_TOP, LINE, PANEL, PANEL_W, PANEL_X, PITCH, RACK_PITCH,
-    RACK_Y, cell_origin,
+    ACCENT, BOARD_X, BOARD_Y, CELL, GAIN_TOP, LINE, PANEL_W, PANEL_X, PITCH, RACK_PITCH, RACK_Y,
+    cell_origin,
 };
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::art::{Backdrop, Tiles, centered};
+use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered};
 use crate::gallery::play::paint::PlayPainter;
-use crate::gallery::play::tidal::{BOARD_SIZE, TideModal, TideModel, Tile};
+use crate::gallery::play::tidal::{BOARD_SIZE, Perk, TideModal, TideModel, Tile};
 use crate::prelude::{Color, Fixed, Point, Rect};
 
 pub(super) const DROP_HEIGHT: i32 = 18;
@@ -25,12 +25,85 @@ fn faded(color: Color, alpha: i32) -> Color {
     }
 }
 
-/// Sea is an empty space on the chart. The remaining eight values follow
-/// the order of the paintings on the sheet.
-fn island(p: &mut PlayPainter<'_, '_>, tiles: &Tiles, tile: Tile, area: Rect, opacity: u8) {
-    if tile != Tile::Sea {
-        tiles.overlay(p, tile as u8 - 1, area, opacity);
+/// Each bit is a cell, with a margin of sea on all four sides. The
+/// tentative placement participates without changing the saved island.
+pub(super) struct Coast([u8; 8]);
+
+impl Coast {
+    pub(super) fn survey(mut occupied: impl FnMut(usize) -> bool) -> Self {
+        let mut rows = [0u8; 8];
+        for i in 0..BOARD_SIZE {
+            rows[1 + i / 6] |= u8::from(occupied(i)) << (1 + i % 6);
+        }
+        Self(rows)
     }
+
+    pub(super) fn chart(model: &TideModel) -> Self {
+        let pending = model.pending().map(usize::from);
+        Self::survey(|i| model.tile(i) != Tile::Sea || pending == Some(i))
+    }
+
+    /// NW, NE, SW, SE from low bit to high bit. A tile spans four
+    /// quarter-cells around a grid intersection. Diagonal pairs retain
+    /// a water channel. Three occupied quarters produce a single inlet.
+    pub(super) fn shore(&self, col: usize, row: usize) -> u8 {
+        ((self.0[row] >> col) & 3) | (((self.0[row + 1] >> col) & 3) << 2)
+    }
+}
+
+pub(super) struct Shore(pub(super) Tiles);
+
+impl Shore {
+    fn draw(&self, painter: &mut PlayPainter<'_, '_>, coast: &Coast) {
+        for row in 0..=6 {
+            for col in 0..=6 {
+                let slot = coast.shore(col, row);
+                if slot == 0 {
+                    continue;
+                }
+                let x = BOARD_X - 1 + col as i32 * PITCH - PITCH / 2;
+                let y = BOARD_Y - 1 + row as i32 * PITCH - PITCH / 2;
+                self.0.draw(painter, slot, Rect::new(x, y, PITCH, PITCH));
+            }
+        }
+    }
+}
+
+/// Keep the bases at the same height. Masts, treetops and the lighthouse
+/// can reach above the top edge of the land they stand on.
+fn landmark(
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    tile: Tile,
+    (x, y): (i32, i32),
+    lift: i32,
+    squash: i32,
+    opacity: u8,
+) {
+    let (w, h) = match tile {
+        Tile::Sea => return,
+        Tile::Beacon => (31, 41),
+        Tile::Grove => (40, 41),
+        Tile::Hamlet => (37, 34),
+        Tile::Field => (36, 30),
+        Tile::Harbor => (39, 36),
+        Tile::Lens => (34, 33),
+        Tile::Lagoon => (35, 32),
+        Tile::Dike => (38, 32),
+    };
+    let width = w + squash;
+    let height = h - squash;
+    p.fill(
+        Rect::new(x - w / 3, y - 4, w * 2 / 3, 6),
+        Color::rgba(35, 60, 28, opacity / 4),
+        Fixed::from_int(3),
+    );
+    tiles.overlay(
+        p,
+        tile as u8 - 1,
+        Rect::new(x - width / 2, y - height - lift, width, height),
+        opacity,
+    );
 }
 
 fn cursor(p: &mut PlayPainter<'_, '_>, x: i32, y: i32) {
@@ -124,24 +197,13 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
         .map(|(_, fallen)| (fallen * 3 / 2).min(Fixed::ONE));
     if tile != Tile::Sea {
         let (lift, squash, _) = drop.map_or((0, 0, 0), landing);
-        if lift > 0 {
-            painter.fill(
-                Rect::new(x + 7, y + 28, CELL - 14, 13),
-                Color::rgba(9, 58, 116, 102),
-                Fixed::from_int(6),
-            );
-        }
-        let over = lift.min(y - 1);
-        island(
+        landmark(
             painter,
             tiles,
             tile,
-            Rect::new(
-                x - squash / 2,
-                y - over + squash,
-                CELL + squash,
-                CELL - squash,
-            ),
+            (x + CELL / 2, y + 36),
+            lift.min(y - 7),
+            squash,
             255,
         );
         if matches!(tile, Tile::Field | Tile::Hamlet)
@@ -152,37 +214,41 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
             painter.fill(Rect::new(x + 6, y + 40, 36, 4), CORAL, radius);
         }
     } else if marked {
-        painter.fill(cell, Color::rgba(255, 202, 199, 125), Fixed::ONE);
-        island(
+        painter.fill(cell, Color::rgba(255, 139, 95, 114), Fixed::ONE);
+        landmark(
             painter,
             tiles,
             model.offer(usize::from(model.choice())),
-            cell,
-            188,
+            (x + CELL / 2, y + 36),
+            0,
+            0,
+            182,
         );
     } else {
         if legal {
-            painter.fill(cell, Color::rgba(190, 246, 255, 50), Fixed::ZERO);
-            painter.border(
-                cell,
-                Color::rgba(228, 255, 255, 207),
-                Fixed::ONE,
-                Fixed::ZERO,
-            );
+            painter.fill(cell, Color::rgba(194, 252, 255, 47), Fixed::ZERO);
+            painter.border(cell, faded(FOAM, 85), Fixed::ONE, Fixed::ZERO);
         }
         if terrain == 2 {
             tiles.overlay(painter, ROCK, centered(center, 16, 16), 137);
         }
     }
-    // Elevation survives the placement, including on light island art.
+    // Small tide gauge on open water and a shaded one on light ground.
     let marks = i32::from(terrain) + 1;
-    painter.fill(
-        Rect::new(x + 2, y + 2, marks * 4 + 2, 6),
-        Color::rgba(4, 56, 98, 149),
-        Fixed::from_int(2),
-    );
+    let land = tile != Tile::Sea || marked;
+    if land {
+        painter.fill(
+            Rect::new(x + 2, y + 2, marks * 3 + 2, 7),
+            Color::rgba(6, 53, 86, 166),
+            Fixed::from_int(2),
+        );
+    }
     for mark in 0..marks {
-        painter.fill(Rect::new(x + 4 + mark * 4, y + 4, 2, 2), FOAM, Fixed::ZERO);
+        painter.fill(
+            Rect::new(x + 3 + mark * 3, y + 6 - mark, 2, 2 + mark),
+            faded(FOAM, if land || legal { 227 } else { 149 }),
+            Fixed::ZERO,
+        );
     }
     if marked {
         cursor(painter, x, y);
@@ -202,9 +268,30 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
 }
 
 fn paint_rack(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel) {
-    let open = !model.settled() && !model.complete();
+    if model.settled() {
+        let harvests = model.harvests();
+        let best = i32::from(harvests.into_iter().max().unwrap_or(1)).max(1);
+        let base = RACK_Y + 47;
+        painter.fill(Rect::new(PANEL_X, base, PANEL_W, 1), LINE, Fixed::ZERO);
+        for (i, value) in harvests.into_iter().enumerate() {
+            let h = i32::from(value) * 30 / best;
+            if h > 0 {
+                let x = PANEL_X + i as i32 * 40 + 7;
+                painter.fill(
+                    Rect::new(x, base - h, 26, h),
+                    if i32::from(value) == best {
+                        ACCENT
+                    } else {
+                        LINE
+                    },
+                    Fixed::ONE,
+                );
+            }
+        }
+        return;
+    }
     for slot in 0..3 {
-        let chosen = open && usize::from(model.choice()) == slot;
+        let chosen = usize::from(model.choice()) == slot;
         let lift = if chosen { 4 } else { 0 };
         let x = PANEL_X + slot as i32 * RACK_PITCH;
         let rect = Rect::new(x, RACK_Y - lift, CELL, CELL);
@@ -224,16 +311,12 @@ fn paint_rack(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
             Fixed::from_int(if chosen { 3 } else { 1 }),
             radius,
         );
-        if open {
-            let center = Point::new(x + CELL / 2, RACK_Y - lift + CELL / 2);
-            island(
-                painter,
-                tiles,
-                model.offer(slot),
-                centered(center, 40, 40),
-                255,
-            );
-        }
+        let center = Point::new(x + CELL / 2, RACK_Y - lift + CELL / 2);
+        tiles.draw(
+            painter,
+            model.offer(slot) as u8 - 1,
+            centered(center, 37, 37),
+        );
     }
 }
 
@@ -335,16 +418,18 @@ fn paint_surface(
     painter: &mut PlayPainter<'_, '_>,
     tiles: &Tiles,
     gulls: &Gulls,
+    shore: &Shore,
     model: &TideModel,
 ) {
     let span = 6 * PITCH;
     for i in 0..=6 {
-        let ink = faded(FOAM, if i == 0 || i == 6 { 215 } else { 138 });
+        let ink = faded(FOAM, if i == 0 || i == 6 { 175 } else { 79 });
         let x = BOARD_X - 1;
         let y = BOARD_Y - 1;
         painter.fill(Rect::new(x + i * PITCH, y, 1, span + 1), ink, Fixed::ZERO);
         painter.fill(Rect::new(x, y + i * PITCH, span + 1, 1), ink, Fixed::ZERO);
     }
+    shore.draw(painter, &Coast::chart(model));
     for index in 0..BOARD_SIZE {
         paint_cell(painter, tiles, model, index);
     }
@@ -383,6 +468,7 @@ pub(super) fn surface_render(
     model: model!(component.model, watch(board_revision)),
     water: res!(Backdrop),
     gulls: res!(Gulls),
+    shore: res!(Shore),
     tiles: res!(Tiles),
     paint: paint!(),
 ) {
@@ -390,7 +476,58 @@ pub(super) fn surface_render(
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
     water.draw(&mut painter, Rect::new(0, 0, 480, 320));
-    paint_surface(&mut painter, &tiles, &gulls, model);
+    paint_surface(&mut painter, &tiles, &gulls, &shore, model);
+}
+
+/// Sail the four stops in the same order as the chapter labels.
+fn itinerary(p: &mut PlayPainter<'_, '_>, tiles: &Tiles, chapter: u8, finished: bool, y: i32) {
+    for i in 0..3 {
+        for x in 0..8 {
+            p.fill(
+                Rect::new(111 + i * 104 + x * 6, y, 3, 1),
+                if finished || i < i32::from(chapter) {
+                    ACCENT
+                } else {
+                    LINE
+                },
+                Fixed::ZERO,
+            );
+        }
+    }
+    for (i, slot) in [5, 3, 6, 4].into_iter().enumerate() {
+        let current = i == usize::from(chapter) && !finished;
+        let reached = finished || i <= usize::from(chapter);
+        let at = Point::new(84 + 104 * i as i32, y);
+        let span = if current { 42 } else { 33 };
+        p.circle(
+            at,
+            Fixed::from_int(span / 2 + 3),
+            if current {
+                Color::rgb(198, 231, 251)
+            } else {
+                FOAM
+            },
+        );
+        tiles.overlay(
+            p,
+            slot,
+            centered(at, span, span),
+            if reached { 255 } else { 167 },
+        );
+    }
+}
+
+fn lore_icon(perk: Perk) -> u8 {
+    match perk {
+        Perk::Forest => 0,
+        Perk::Water => 3,
+        Perk::Town => 2,
+        Perk::Star => 4,
+        Perk::Levee => 7,
+        Perk::Lagoon => 5,
+        Perk::Beacon => 6,
+        Perk::Survey => ROCK,
+    }
 }
 
 #[crate::view(
@@ -398,7 +535,12 @@ pub(super) fn surface_render(
     name = "TideModalSurface",
     priority = 70
 )]
-pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: paint!()) {
+pub(super) fn modal_render(
+    model: model!(component.model, watch(modal)),
+    page: res!(PanelArt),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
     if model.modal() == TideModal::None {
         return;
     }
@@ -410,12 +552,21 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: 
         Color::rgba(11, 41, 88, 177),
         Fixed::ZERO,
     );
-    painter.fill(Rect::new(20, 43, 440, 247), PANEL, Fixed::from_int(7));
-    painter.border(
-        Rect::new(20, 43, 440, 247),
-        LINE,
-        Fixed::ONE,
-        Fixed::from_int(7),
-    );
-    painter.line(Point::new(35, 96), Point::new(445, 96), LINE, Fixed::ONE);
+    page.draw_at(paint, Rect::new(20, 36, 440, 252), transform);
+    let mut painter = PlayPainter::new(paint, transform);
+    painter.fill(Rect::new(38, 96, 403, 1), LINE, Fixed::ZERO);
+    if model.modal() == TideModal::Voyage {
+        itinerary(&mut painter, &tiles, model.chapter(), model.complete(), 128);
+        painter.fill(Rect::new(38, 198, 403, 1), LINE, Fixed::ZERO);
+    } else if model.chapter() == 3 || model.complete() {
+        itinerary(&mut painter, &tiles, model.chapter(), true, 183);
+    } else {
+        for (i, perk) in model.perk_offers().into_iter().enumerate() {
+            tiles.draw(
+                &mut painter,
+                lore_icon(perk),
+                Rect::new(85 + 139 * i as i32, 150, 32, 32),
+            );
+        }
+    }
 }

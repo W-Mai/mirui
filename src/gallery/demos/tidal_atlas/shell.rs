@@ -4,11 +4,11 @@ use super::persistence::install_persistence;
 use super::render::{modal_render, surface_render};
 use super::state::{TideModalSurface, TideSurface};
 use super::style::{
-    ACCENT, BACKGROUND, CELL, CLEAR, CONTROL, DARK, GAIN_TOP, MUTED, PANEL_W, PANEL_X, PAPER,
-    RACK_PITCH, RACK_Y, TEXT, cell_origin, eighths,
+    ACCENT, BACKGROUND, CELL, CLEAR, DARK, GAIN_TOP, MUTED, PANEL_W, PANEL_X, PAPER, RACK_PITCH,
+    RACK_Y, TEXT, cell_origin, eighths,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{Backdrop, Keycap, PanelArt, Tiles, cap_render};
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::tidal::{
     Goal, IslandResult, Perk, TideMessage, TideModal, TideModel, TidePreview, TideRecord, Tile,
@@ -35,14 +35,6 @@ const TERRAIN: [Phrase; 3] = [
 
 fn chinese() -> bool {
     locale() == Locale::ZhCn
-}
-
-fn control_color(enabled: bool) -> Color {
-    if enabled {
-        CONTROL
-    } else {
-        Color::rgb(225, 233, 242)
-    }
 }
 
 fn control_text_color(enabled: bool) -> Color {
@@ -276,12 +268,16 @@ impl fmt::Display for PerkText {
 struct VoyageRowText {
     index: usize,
     chapter: u8,
+    complete: bool,
     results: [IslandResult; 4],
 }
 
 impl fmt::Display for VoyageRowText {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "0{}  {}  ", self.index + 1, ISLANDS[self.index])?;
+        writeln!(out, "0{}  {}", self.index + 1, ISLANDS[self.index])?;
+        if self.complete {
+            return write!(out, "{}", self.results[self.index].score);
+        }
         match self.index.cmp(&usize::from(self.chapter)) {
             core::cmp::Ordering::Less => write!(out, "{}", self.results[self.index].score),
             core::cmp::Ordering::Equal => write!(out, "{}", tr!(en: "sailing", zh: "航行中")),
@@ -353,7 +349,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             tr!(en : "TIDAL ATLAS", zh : "潮汐群岛"),
             left: PANEL_X + 3,
             top: 13,
-            frame: (96, 19),
+            frame: (96, 20),
             font: TITLE_FACE,
             font_size: 14,
             text_color: TEXT,
@@ -369,12 +365,14 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (28, 25),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.can_undo()) },
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: DARK,
             text_color: ${ control_text_color(model.can_undo()) },
             border_radius: 4
-        ) on Tap { model.undo(); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.undo(); }
     };
     ui! {
         Button (
@@ -385,12 +383,14 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (28, 25),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: DARK,
             text_color: TEXT,
             border_radius: 4
-        ) on Tap { model.set_modal(TideModal::Voyage); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.set_modal(TideModal::Voyage); }
     };
     ui! {
         Text (
@@ -418,8 +418,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             left: PANEL_X + 25,
             top: 49,
             frame: (60, 24),
-            font: TITLE_FACE,
-            font_size: 16,
+            font_size: 17,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
         )
@@ -456,7 +455,14 @@ fn compose_header(model: model!(TideModel)) -> Entity {
 fn compose_forecast(model: model!(TideModel)) -> Entity {
     ui! {
         Text (
-            tr!(en : "NEXT HARVEST", zh : "下季结算"),
+            text: ${
+                if model.settled() {
+                    tr!(en : "HARVESTS", zh : "四季收成")
+                } else {
+                    tr!(en : "NEXT HARVEST", zh : "下季结算")
+                }
+            },
+            capacity: 24,
             left: PANEL_X + 6,
             top: 81,
             frame: (84, 14),
@@ -541,6 +547,23 @@ fn rack_slot(model: model!(TideModel), slot: u8) -> Entity {
 }
 
 #[compose]
+fn season_yield(model: model!(TideModel), index: usize) -> Entity {
+    ui! {
+        Text (
+            text: ${ format_args!("{}", model.harvests() [index]) },
+            capacity: 5,
+            visible: ${ model.settled() },
+            left: PANEL_X + 40 * index as i32,
+            top: RACK_Y,
+            frame: (40, 14),
+            font_size: 10,
+            text_color: TEXT,
+            paragraph: ParagraphStyle::label()
+        )
+    }
+}
+
+#[compose]
 fn compose_rack(model: model!(TideModel)) -> Entity {
     ui! {
         View (
@@ -552,6 +575,10 @@ fn compose_rack(model: model!(TideModel)) -> Entity {
             rack_slot (model, 0)
             rack_slot (model, 1)
             rack_slot (model, 2)
+            season_yield (model, 0)
+            season_yield (model, 1)
+            season_yield (model, 2)
+            season_yield (model, 3)
         }
     }
 }
@@ -694,7 +721,11 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
     };
     ui! {
         Text (
-            text: ${ format_args!("{}/{}", model.goal_progress(), model.goal().count) },
+            text: ${
+                format_args!(
+                    "{}/{}", model.goal_progress().min(model.goal().count), model.goal().count
+                )
+            },
             capacity: 8,
             id: "tide_goal_progress",
             left: PANEL_X + 124,
@@ -782,12 +813,12 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             text: ${ modal_title(model.modal(), model.complete()) },
             capacity: 32,
             id: "tide_modal_title",
-            left: 35,
+            left: 72,
             top: 52,
-            frame: (370, 24),
-            font_size: 20,
+            frame: (335, 25),
+            font_size: 17,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
+            paragraph: ParagraphStyle::label()
         )
     };
     ui! {
@@ -795,7 +826,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             text: ${ modal_subtitle(model.modal(), model.complete(), model.chapter()) },
             capacity: 128,
             id: "tide_modal_subtitle",
-            left: 35,
+            left: 39,
             top: 77,
             frame: (385, 14),
             font_size: 10,
@@ -807,17 +838,19 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
         Button (
             "×",
             id: "tide_modal_close",
-            left: 421,
-            top: 50,
-            frame: (26, 24),
+            left: 410,
+            top: 47,
+            frame: (32, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BACKGROUND,
-            text_color: TEXT,
+            text_color: DARK,
             border_radius: 5
-        ) on Tap { model.set_modal(TideModal::None); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.set_modal(TideModal::None); }
     }
 }
 
@@ -829,16 +862,18 @@ fn perk_card(model: model!(TideModel), slot: usize, left: i32) -> Entity {
             capacity: 80,
             visible: ${ picking(model.modal(), model.settled(), model.chapter(), model.complete()) },
             left: left,
-            top: 181,
-            frame: (132, 86),
+            top: 188,
+            frame: (132, 72),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: BACKGROUND,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BACKGROUND,
             text_color: TEXT,
             border_radius: 5
-        ) on Tap { model.continue_voyage(Some(model.perk_offers()[slot])); }
+        ) [
+            Keycap(11),
+        ] on Tap { model.continue_voyage(Some(model.perk_offers()[slot])); }
     }
 }
 
@@ -934,11 +969,13 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             frame: (410, 42),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ACCENT,
+            normal_color: CLEAR,
             pressed_color: PAPER,
             text_color: DARK,
             border_radius: 6
-        ) on Tap {
+        ) [
+            Keycap(10),
+        ] on Tap {
             model.continue_voyage(None);
             record.note(model.cumulative_score());
         }
@@ -953,11 +990,13 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             frame: (410, 42),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ACCENT,
+            normal_color: CLEAR,
             pressed_color: PAPER,
             text_color: DARK,
             border_radius: 6
-        ) on Tap {
+        ) [
+            Keycap(10),
+        ] on Tap {
             model.new_voyage();
             record.clear_fresh();
         }
@@ -972,16 +1011,23 @@ fn voyage_row(model: model!(TideModel), index: usize) -> Entity {
                 VoyageRowText {
                     index,
                     chapter: model.chapter(),
+                    complete: model.complete(),
                     results: model.results(),
                 }
             },
             capacity: 40,
-            left: 45,
-            top: 106 + 24 * index as i32,
-            frame: (390, 20),
+            left: 34 + 104 * index as i32,
+            top: 154,
+            frame: (100, 36),
             font_size: 10,
-            text_color: ${ if index == usize::from(model.chapter()) { ACCENT } else { TEXT } },
-            paragraph: ParagraphStyle::label_start()
+            text_color: ${
+                if !model.complete() && index == usize::from(model.chapter()) {
+                    ACCENT
+                } else {
+                    TEXT
+                }
+            },
+            paragraph: ParagraphStyle::label()
         )
     }
 }
@@ -1010,7 +1056,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 capacity: 40,
                 id: "tide_chart_best",
                 left: 45,
-                top: 212,
+                top: 207,
                 frame: (390, 14),
                 font_size: 10,
                 text_color: ACCENT,
@@ -1022,7 +1068,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                     "点岛边的海看得分，再点一次落子。"
                 ),
                 left: 45,
-                top: 236,
+                top: 227,
                 frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
@@ -1034,7 +1080,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                     "按键：1-3 选块  方向键移动  回车落子  Z 撤销  R 换牌"
                 ),
                 left: 45,
-                top: 252,
+                top: 245,
                 frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
@@ -1088,8 +1134,8 @@ pub(super) fn build_widgets(model: model!(TideModel), record: model!(TideRecord)
                 compose_rack (model)
                 compose_info (model)
                 compose_actions (model)
-                compose_gains (model)
             }
+            compose_gains (model)
             compose_modal (model, record)
         } on Tap(|event: event!(Tap), rows: query!(TideSurface, ComputedRect)| {
             let Some((surface, rect)) = rows.get(event.target) else {
@@ -1109,6 +1155,13 @@ where
     app.add_plugin(GameFontPlugin);
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/harbor.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/isles.mirx"), 48));
+    app.add_resource(PanelArt::open(include_bytes!(
+        "../assets/play/almanac.mirx"
+    )));
+    app.add_resource(super::render::Shore(Tiles::open(
+        include_bytes!("../assets/play/shore.mirx"),
+        80,
+    )));
     app.add_resource(super::render::Gulls(Tiles::open(
         include_bytes!("../assets/play/gulls.mirx"),
         24,

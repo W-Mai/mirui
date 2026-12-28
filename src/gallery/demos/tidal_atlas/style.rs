@@ -1,14 +1,12 @@
 use crate::prelude::Color;
 
 pub(super) const BACKGROUND: Color = Color::rgb(239, 246, 253);
-pub(super) const PANEL: Color = Color::rgb(255, 253, 249);
 pub(super) const LINE: Color = Color::rgb(149, 183, 206);
 pub(super) const TEXT: Color = Color::rgb(22, 50, 83);
 pub(super) const MUTED: Color = Color::rgb(68, 94, 123);
 pub(super) const ACCENT: Color = Color::rgb(0, 99, 174);
 pub(super) const PAPER: Color = Color::rgb(18, 75, 144);
 pub(super) const DARK: Color = Color::rgb(255, 255, 255);
-pub(super) const CONTROL: Color = Color::rgb(220, 235, 251);
 pub(super) const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
 /// The 6x6 board: its top-left corner, the cell size and the step between

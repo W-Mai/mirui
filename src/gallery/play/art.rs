@@ -50,6 +50,20 @@ impl PanelArt {
         Self(Texture::from_mirx(file).expect("bundled play panel"))
     }
 
+    pub(crate) fn draw_at(
+        &self,
+        paint: &mut PaintCtx<'_>,
+        area: Rect,
+        transform: crate::types::Transform,
+    ) {
+        paint.blit_nine_slice_with(
+            &self.0,
+            area,
+            NineSlice::hv_px(56, 44),
+            crate::ui::view::BlitOptions::new().with_transform(transform),
+        );
+    }
+
     pub(crate) fn draw(&self, paint: &mut PaintCtx<'_>, area: Rect) {
         paint.blit_nine_slice(&self.0, None, area, NineSlice::hv_px(56, 44), 255);
     }
