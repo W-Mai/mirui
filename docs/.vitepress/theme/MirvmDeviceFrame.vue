@@ -4,14 +4,6 @@ import { DEVICE_FRAMES, fitDevice } from './device-frames.js';
 import { SHELL_FITTINGS } from './live/wire.js';
 import { mountPreviewFrame } from './preview-frame.js';
 
-// Exact bit-for-bit RGB565 quantization LUTs matching `rgb565_pack` + `rgb565_unpack`:
-// for every 8-bit channel value v in 0..=255, floor(32 * v / 255) == v >> 3 and
-// floor(64 * v / 255) == v >> 2, so SVG discrete feComponentTransfer in sRGB runs on
-// the browser GPU with zero CPU readback cost.
-const RGB5_TABLE = Array.from({ length: 32 }, (_, k) => (((k << 3) | (k >> 2)) / 255).toFixed(5)).join(' ');
-const RGB6_TABLE = Array.from({ length: 64 }, (_, k) => (((k << 2) | (k >> 4)) / 255).toFixed(5)).join(' ');
-let nextFilterSeq = 0;
-
 const props = defineProps({
   device: { type: String, required: true },
   deviceName: { type: String, default: '' },
@@ -20,7 +12,6 @@ const props = defineProps({
   zh: Boolean,
 });
 const emit = defineEmits(['resize']);
-const rgb565FilterId = `mirui-sim-rgb565-${++nextFilterSeq}`;
 const space = ref(null);
 const screen = ref(null);
 const bounds = ref({ width: 0, height: 0 });
@@ -40,7 +31,6 @@ const visualDevice = computed(() => {
 });
 
 const hasScreenClip = computed(() => visualDevice.value === 'watch' || (activeFrame.value.screen || 0) > 0);
-const simulateRgb565 = computed(() => props.device === 'live' && Boolean(activeFrame.value.simulateRgb565));
 const fittings = computed(() => Number(activeFrame.value.fittings) || 0);
 const hasSafeInsets = computed(() => {
   const s = activeFrame.value.safeInsets;
@@ -64,7 +54,6 @@ const geometry = computed(() => {
   };
   if (frame.housingCss) style['--live-housing'] = frame.housingCss;
   if (frame.accentCss) style['--live-accent'] = frame.accentCss;
-  if (simulateRgb565.value) style['--canvas-color-filter'] = `url(#${rgb565FilterId})`;
   return style;
 });
 
@@ -86,17 +75,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="mv-device-wrap" :data-device="visualDevice" :class="{ 'has-screen-clip': hasScreenClip }">
-    <svg class="mv-color-filters" width="0" height="0" aria-hidden="true" focusable="false">
-      <defs>
-        <filter :id="rgb565FilterId" color-interpolation-filters="sRGB">
-          <feComponentTransfer>
-            <feFuncR type="discrete" :tableValues="RGB5_TABLE" />
-            <feFuncG type="discrete" :tableValues="RGB6_TABLE" />
-            <feFuncB type="discrete" :tableValues="RGB5_TABLE" />
-          </feComponentTransfer>
-        </filter>
-      </defs>
-    </svg>
     <div ref="space" class="device-space">
       <div ref="screen" class="preview-frame mv-canvas-shell" :style="geometry">
         <!-- One chassis changes shape around the live screen. Only the fittings fade. -->
@@ -132,7 +110,7 @@ onBeforeUnmount(() => {
             <i v-if="fittings & SHELL_FITTINGS.TOP_BUTTON" class="p-btn-top"></i>
           </div>
         </div>
-        <div class="mv-canvas-clip" :class="{ 'sim-rgb565': simulateRgb565 }">
+        <div class="mv-canvas-clip">
           <slot />
           <div
             v-if="showSafeArea && hasSafeInsets"
@@ -254,12 +232,6 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.16);
   z-index: 4;
 }
-.mv-color-filters {
-  position: absolute;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
 .mv-canvas-clip :slotted(canvas) {
   display: block;
   width: 100%;
@@ -267,9 +239,6 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   background: transparent;
   box-shadow: none;
-}
-.mv-canvas-clip.sim-rgb565 :slotted(canvas) {
-  filter: var(--canvas-color-filter, none);
 }
 .parts {
   position: absolute;

@@ -51,16 +51,38 @@ function rgbaToCss(rgba) {
   return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
 }
 
+export const RENDER_MODE_OPTIONS = [
+  { id: 'web', label: 'Canvas 2D', en: 'Canvas 2D (Browser)', zh: 'Canvas 2D（浏览器）' },
+  { id: 'sw:rgba8888', label: 'SW RGBA8888', en: 'SwRenderer RGBA8888 (32-bit)', zh: 'SwRenderer RGBA8888（32 位）' },
+  { id: 'sw:rgb888', label: 'SW RGB888', en: 'SwRenderer RGB888 (24-bit)', zh: 'SwRenderer RGB888（24 位）' },
+  { id: 'sw:rgb565', label: 'SW RGB565', en: 'SwRenderer RGB565 (16-bit)', zh: 'SwRenderer RGB565（16 位）' },
+];
+
+const RENDER_MODE_BY_COLOR_FORMAT = {
+  [COLOR_FORMAT.RGBA8888]: 'sw:rgba8888',
+  [COLOR_FORMAT.BGRA8888]: 'sw:bgra8888',
+  [COLOR_FORMAT.RGB888]: 'sw:rgb888',
+  [COLOR_FORMAT.RGB565]: 'sw:rgb565',
+  [COLOR_FORMAT.RGB565_SWAPPED]: 'sw:rgb565_swapped',
+};
+
+export function renderModeForColorFormat(code) {
+  return RENDER_MODE_BY_COLOR_FORMAT[code] || 'sw:rgba8888';
+}
+
 // Build a dynamic device frame descriptor from a connected `mirui-live` device's
 // `Welcome` display + shell telemetry.
 export function buildLiveDeviceFrame(display, shell, deviceName = '') {
   if (!display || !display.w || !display.h) return null;
   const label = (deviceName || '').trim();
   const scale = Number(display.scale) || 1;
+  const scaleQ8 = Number.isInteger(display.scaleQ8) && display.scaleQ8 > 0
+    ? display.scaleQ8
+    : Math.max(256, Math.round(scale * 256));
   const scaleTag = Number.isInteger(scale) ? `${scale}x` : `${Number(scale.toFixed(2))}x`;
   const colorFormat = Number.isInteger(display.colorFormat) ? display.colorFormat : COLOR_FORMAT.RGBA8888;
   const formatLabel = display.colorFormatLabel || colorFormatLabel(colorFormat);
-  const simulateRgb565 = colorFormat === COLOR_FORMAT.RGB565 || colorFormat === COLOR_FORMAT.RGB565_SWAPPED;
+  const renderMode = renderModeForColorFormat(colorFormat);
   const safeInsets = Array.isArray(display.safeInsets) && display.safeInsets.length === 4
     ? display.safeInsets
     : [0, 0, 0, 0];
@@ -77,12 +99,13 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       w: display.w,
       h: display.h,
       scale,
+      scaleQ8,
       scaleTag,
       physicalW: display.physicalW || Math.round(display.w * scale),
       physicalH: display.physicalH || Math.round(display.h * scale),
       colorFormat,
       colorFormatLabel: formatLabel,
-      simulateRgb565,
+      renderMode,
       safeInsets,
       screen: screenRadius || base.screen,
       inset: hasCustomInset ? shell.bezel_insets : base.inset,
@@ -107,12 +130,13 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       w: display.w,
       h: display.h,
       scale,
+      scaleQ8,
       scaleTag,
       physicalW: display.physicalW || Math.round(display.w * scale),
       physicalH: display.physicalH || Math.round(display.h * scale),
       colorFormat,
       colorFormatLabel: formatLabel,
-      simulateRgb565,
+      renderMode,
       safeInsets,
       inset,
       radius: Number(shell.housing_radius) || Math.max(screenRadius + Math.min(...inset), 16),
@@ -132,12 +156,13 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
     w: display.w,
     h: display.h,
     scale,
+    scaleQ8,
     scaleTag,
     physicalW: display.physicalW || Math.round(display.w * scale),
     physicalH: display.physicalH || Math.round(display.h * scale),
     colorFormat,
     colorFormatLabel: formatLabel,
-    simulateRgb565,
+    renderMode,
     safeInsets,
     inset: [0, 0, 0, 0],
     radius: screenRadius,

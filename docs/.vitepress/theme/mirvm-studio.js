@@ -418,6 +418,14 @@ const VALID_DOCKS = new Set(['right', 'bottom']);
 const VALID_DRAWER_TABS = new Set(['state', 'theme', 'entity', 'inspect']);
 const VALID_DEVICE_FRAMES = new Set(Object.keys(DEVICE_FRAMES));
 const VALID_PREVIEW_THEMES = new Set(['dark', 'light']);
+const VALID_RENDER_MODES = new Set([
+  'web',
+  'sw:rgba8888',
+  'sw:bgra8888',
+  'sw:rgb888',
+  'sw:rgb565',
+  'sw:rgb565_swapped',
+]);
 
 function clampInt(value, min, max) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -439,6 +447,7 @@ export function loadStudioPrefs(customStorage) {
   if (drawerHeight !== undefined) prefs.drawerHeight = drawerHeight;
   if (typeof raw.autoReload === 'boolean') prefs.autoReload = raw.autoReload;
   if (VALID_DEVICE_FRAMES.has(raw.deviceFrame)) prefs.deviceFrame = raw.deviceFrame;
+  if (VALID_RENDER_MODES.has(raw.renderMode)) prefs.renderMode = raw.renderMode;
   if (VALID_PREVIEW_THEMES.has(raw.previewTheme)) prefs.previewTheme = raw.previewTheme;
   if (typeof raw.themeId === 'string' && raw.themeId.trim()) prefs.themeId = raw.themeId.trim();
   if (typeof raw.fileTreeOpen === 'boolean') prefs.fileTreeOpen = raw.fileTreeOpen;

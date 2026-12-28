@@ -43,6 +43,17 @@ test('picking uses logical canvas coordinates at any visual zoom', () => {
   expect(canvasPoint(canvas, 0, 0)).toBeNull();
 });
 
+test('renderMode preference persists valid values and rejects unknown ones', () => {
+  let raw;
+  const storage = { getItem: () => raw, setItem: (_, value) => { raw = value; } };
+  for (const renderMode of ['web', 'sw:rgba8888', 'sw:rgb888', 'sw:rgb565', 'sw:rgb565_swapped']) {
+    saveStudioPrefs({ renderMode }, storage);
+    expect(loadStudioPrefs(storage).renderMode).toBe(renderMode);
+  }
+  saveStudioPrefs({ renderMode: 'sw:bogus' }, storage);
+  expect(loadStudioPrefs(storage).renderMode).toBeUndefined();
+});
+
 test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', () => {
   expect(buildLiveDeviceFrame(null, null, '')).toBeNull();
   const display = {
@@ -68,8 +79,9 @@ test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', ()
   }, 'ESP32-S31 Mosaico');
   expect(parametric.visualKind).toBe('parametric');
   expect(parametric.scaleTag).toBe('2x');
+  expect(parametric.scaleQ8).toBe(512);
   expect(parametric.colorFormatLabel).toBe('RGB565');
-  expect(parametric.simulateRgb565).toBe(true);
+  expect(parametric.renderMode).toBe('sw:rgb565');
   expect(parametric.screen).toBe(28);
   expect(parametric.housingCss).toBe('rgb(232, 228, 216)');
   expect(parametric.accentCss).toBe('rgb(48, 52, 60)');

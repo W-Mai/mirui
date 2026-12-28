@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { canvasPoint } from './preview-frame.js';
-import { DEVICE_FRAMES, buildLiveDeviceFrame } from './device-frames.js';
+import { DEVICE_FRAMES, RENDER_MODE_OPTIONS, buildLiveDeviceFrame } from './device-frames.js';
 import MirvmDeviceFrame from './MirvmDeviceFrame.vue';
 import MirvmDevicePicker from './MirvmDevicePicker.vue';
 import TELEMETRY_HUD from '../../examples/mirvm-playground/src/presets/telemetry_hud.rs?raw';
@@ -600,6 +600,8 @@ const compactPresets = computed(() =>
 // Stage controls
 const autoReload = ref(true);
 const deviceFrame = ref('free');
+const manualRenderMode = ref('web');
+const renderModeOverride = ref(false);
 const liveDeviceFrame = computed(() =>
   buildLiveDeviceFrame(
     liveLink.value.deviceDisplay.value,
@@ -607,6 +609,59 @@ const liveDeviceFrame = computed(() =>
     liveLink.value.deviceName.value,
   ),
 );
+
+const isFollowingLiveRender = computed(() =>
+  deviceFrame.value === 'live' && Boolean(liveDeviceFrame.value) && !renderModeOverride.value,
+);
+
+const effectiveRenderMode = computed(() =>
+  isFollowingLiveRender.value ? liveDeviceFrame.value.renderMode : manualRenderMode.value,
+);
+
+const effectiveScaleQ8 = computed(() =>
+  deviceFrame.value === 'live' && liveDeviceFrame.value
+    ? (liveDeviceFrame.value.scaleQ8 || 256)
+    : 0,
+);
+
+const selectedDockRenderValue = computed(() =>
+  isFollowingLiveRender.value ? 'auto' : manualRenderMode.value,
+);
+
+const renderDockTooltip = computed(() => {
+  if (isFollowingLiveRender.value && liveDeviceFrame.value) {
+    const f = liveDeviceFrame.value;
+    return zh.value
+      ? `真实 mirui SwRenderer 渲染：物理 ${f.physicalW}×${f.physicalH} @${f.scaleTag} / ${f.colorFormatLabel}（跟随真机，可手动切换对比）`
+      : `Real mirui SwRenderer: ${f.physicalW}×${f.physicalH} px @${f.scaleTag} / ${f.colorFormatLabel} (follows connected device; switch anytime to compare)`;
+  }
+  const opt = RENDER_MODE_OPTIONS.find(o => o.id === effectiveRenderMode.value);
+  const name = opt ? (zh.value ? opt.zh : opt.en) : effectiveRenderMode.value;
+  return zh.value
+    ? `当前渲染器：${name}（点击切换 Canvas 2D 或真实 SwRenderer 色深）`
+    : `Active renderer: ${name} (switch between Canvas 2D and real SwRenderer formats)`;
+});
+
+function onDockRenderModeChange(event) {
+  const val = event?.target?.value;
+  if (!val) return;
+  if (val === 'auto') {
+    renderModeOverride.value = false;
+  } else {
+    manualRenderMode.value = val;
+    renderModeOverride.value = deviceFrame.value === 'live' && Boolean(liveDeviceFrame.value);
+  }
+}
+
+function syncRenderTargetToPlayground() {
+  if (!playground) return;
+  if (typeof playground.set_scale_override === 'function') {
+    playground.set_scale_override(effectiveScaleQ8.value);
+  }
+  if (typeof playground.set_render_mode === 'function') {
+    playground.set_render_mode(effectiveRenderMode.value);
+  }
+}
 
 function syncSafeAreaToPlayground() {
   if (!playground || typeof playground.set_safe_area_insets !== 'function') return;
@@ -1966,6 +2021,7 @@ async function boot() {
       setDeviceFrame('live');
     } else {
       syncSafeAreaToPlayground();
+      syncRenderTargetToPlayground();
     }
     status.value = 'ready';
 
@@ -2275,15 +2331,21 @@ function setDeviceFrame(id) {
   const f = id === 'live' ? liveDeviceFrame.value : DEVICE_FRAMES[id];
   if (!f) {
     deviceFrame.value = 'free';
+    renderModeOverride.value = false;
     userResized.value = false;
     applyStageViewportSize(null, null);
     syncSafeAreaToPlayground();
+    syncRenderTargetToPlayground();
     return;
   }
   deviceFrame.value = id;
+  if (id === 'live') {
+    renderModeOverride.value = false;
+  }
   userResized.value = false;
   applyStageViewportSize(f.w, f.h);
   syncSafeAreaToPlayground();
+  syncRenderTargetToPlayground();
   if (id === 'watch' && activePreset.value === 'orbit') {
     challengeDone.value.add('orbit');
   }
@@ -2294,6 +2356,13 @@ function setDeviceFrame(id) {
     if (playground && rafId === undefined) draw();
   });
 }
+
+watch([effectiveRenderMode, effectiveScaleQ8], () => {
+  syncRenderTargetToPlayground();
+  nextTick(() => {
+    if (playground && rafId === undefined) draw();
+  });
+});
 
 watch(liveDeviceFrame, (next, prev) => {
   if (!isStudio.value) return;
@@ -2308,9 +2377,11 @@ watch(liveDeviceFrame, (next, prev) => {
       || next.screen !== prev.screen
       || JSON.stringify(next.safeInsets) !== JSON.stringify(prev.safeInsets);
     if (!prev || (deviceFrame.value === 'live' && specChanged)) {
+      renderModeOverride.value = false;
       setDeviceFrame('live');
     }
   } else if (deviceFrame.value === 'live') {
+    renderModeOverride.value = false;
     setDeviceFrame('free');
   }
 });
@@ -2934,6 +3005,7 @@ function persistLayoutPrefs(debounced = false) {
     const patch = {
       autoReload: autoReload.value,
       deviceFrame: deviceFrame.value,
+      renderMode: manualRenderMode.value,
     };
     if (isStudio.value) {
       patch.studioDock = studioDock.value;
@@ -2955,7 +3027,7 @@ function persistLayoutPrefs(debounced = false) {
   }
 }
 
-watch([studioDock, drawerOpen, drawerTab, autoReload, deviceFrame], () => {
+watch([studioDock, drawerOpen, drawerTab, autoReload, deviceFrame, manualRenderMode], () => {
   persistLayoutPrefs(false);
 });
 
@@ -3147,6 +3219,7 @@ onMounted(() => {
     }
     if (typeof prefs.autoReload === 'boolean') autoReload.value = prefs.autoReload;
     if (prefs.deviceFrame) deviceFrame.value = prefs.deviceFrame;
+    if (prefs.renderMode) manualRenderMode.value = prefs.renderMode;
     if (prefs.previewTheme) savedPreviewTheme.value = prefs.previewTheme;
     if (prefs.themeId) savedThemeId.value = prefs.themeId;
   }
@@ -4207,13 +4280,22 @@ onBeforeUnmount(() => {
 
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
               <MirvmDevicePicker :device="deviceFrame" :live-frame="liveDeviceFrame" :zh="zh" @select="setDeviceFrame" />
-              <span
-                v-if="deviceFrame === 'live' && liveDeviceFrame && (liveDeviceFrame.scale !== 1 || liveDeviceFrame.simulateRgb565)"
-                class="mv-dock-density"
-                :title="zh
-                  ? `物理 ${liveDeviceFrame.physicalW}×${liveDeviceFrame.physicalH} / ${liveDeviceFrame.colorFormatLabel}${liveDeviceFrame.simulateRgb565 ? '（已启用 RGB565 色深模拟）' : ''}`
-                  : `${liveDeviceFrame.physicalW}×${liveDeviceFrame.physicalH} px / ${liveDeviceFrame.colorFormatLabel}${liveDeviceFrame.simulateRgb565 ? ' (RGB565 color simulation active)' : ''}`"
-              ><template v-if="liveDeviceFrame.scale !== 1">@{{ liveDeviceFrame.scaleTag }} </template>{{ liveDeviceFrame.colorFormatLabel }}</span>
+              <span class="mv-dock-sep" aria-hidden="true"></span>
+              <label class="mv-dock-render" :class="{ sw: effectiveRenderMode !== 'web' }" :title="renderDockTooltip">
+                <select
+                  class="mv-dock-render-select"
+                  :value="selectedDockRenderValue"
+                  :aria-label="zh ? '渲染模式' : 'Render mode'"
+                  @change="onDockRenderModeChange"
+                >
+                  <option v-if="deviceFrame === 'live' && liveDeviceFrame" value="auto">
+                    {{ zh ? `真机 @${liveDeviceFrame.scaleTag} ${liveDeviceFrame.colorFormatLabel}` : `Live @${liveDeviceFrame.scaleTag} ${liveDeviceFrame.colorFormatLabel}` }}
+                  </option>
+                  <option v-for="opt in RENDER_MODE_OPTIONS" :key="opt.id" :value="opt.id">
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </label>
               <span class="mv-dock-sep" aria-hidden="true"></span>
 
               <!-- Preview Canvas Theme Toggle (Dark / Light independently of docs site!) -->
@@ -5595,12 +5677,51 @@ html.mv-lock-scroll {
 }
 .mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: var(--dock-gap); flex: 0 0 auto; }
 .mv-dock-sep { width: 1px; height: 14px; background: var(--site-rule-strong); flex: 0 0 auto; }
-.mv-dock-density {
-  font: 600 10.5px/1 var(--font-mono, monospace);
+.mv-dock-render {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--site-rule-strong) 34%, transparent);
   color: var(--site-ink-muted);
-  padding: 0 4px;
-  white-space: nowrap;
-  user-select: none;
+  flex: 0 0 auto;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.mv-dock-render:hover {
+  color: var(--site-ink);
+  background: var(--site-hover);
+}
+.mv-dock-render.sw {
+  border-color: color-mix(in srgb, #10b981 42%, transparent);
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  color: var(--site-ink);
+}
+.mv-dock-render::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.3px solid currentColor;
+  border-bottom: 1.3px solid currentColor;
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+  opacity: 0.7;
+}
+.mv-dock-render-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: 600 10.5px/1 var(--font-mono, monospace);
+  padding: 0 18px 0 7px;
+  height: 100%;
+  cursor: pointer;
+  outline: none;
 }
 .mv-stage-dock :deep(.mv-dock-icon) {
   display: inline-flex;

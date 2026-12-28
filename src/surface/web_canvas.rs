@@ -136,6 +136,7 @@ impl WebCanvasSurfaceBuilder {
         let (resolved, _) = sync_canvas_size(
             &self.canvas,
             logical_size.get(),
+            None,
             self.presentation.scale_policy,
         );
         let raw_ctx = self
@@ -189,6 +190,7 @@ impl WebCanvasSurfaceBuilder {
             backbuffer: BackbufferInvalidation::new(geometry),
             safe_area,
             safe_area_override: Cell::new(None),
+            scale_override: Cell::new(None),
             event_queue,
             logical_size,
             presentation,
@@ -304,6 +306,7 @@ pub struct WebCanvasSurface {
     backbuffer: BackbufferInvalidation,
     safe_area: SafeAreaProbe,
     safe_area_override: Cell<Option<SafeAreaInsets>>,
+    scale_override: Cell<Option<Fixed>>,
     event_queue: EventQueue,
     logical_size: LogicalSize,
     presentation: SharedPresentation,
@@ -346,6 +349,14 @@ impl WebCanvasSurface {
     /// hardware device in Studio). Pass `None` to resume CSS `env(safe-area-inset-*)`.
     pub fn set_safe_area_override(&self, insets: Option<SafeAreaInsets>) {
         self.safe_area_override.set(insets);
+    }
+
+    /// Override the physical display scale factor instead of following browser DPR
+    /// (e.g. `Fixed::ONE` for a 1x MCU panel or `Fixed::from_int(2)` for a 2x HiDPI
+    /// panel). Pass `None` to resume following `window.devicePixelRatio`.
+    pub fn set_scale_override(&self, scale: Option<Fixed>) {
+        self.scale_override
+            .set(scale.filter(|value| *value > Fixed::ZERO));
     }
 
     /// Update the presentation scaling policy at runtime.
@@ -613,6 +624,7 @@ impl Surface for WebCanvasSurface {
         let (resolved, reset) = sync_canvas_size(
             &self.canvas,
             self.logical_size.get(),
+            self.scale_override.get(),
             state.options.scale_policy,
         );
         if state.resolved != resolved {
@@ -758,11 +770,14 @@ fn apply_canvas_presentation_css(canvas: &HtmlCanvasElement, options: Presentati
 fn sync_canvas_size(
     canvas: &HtmlCanvasElement,
     logical_size: Option<(u16, u16)>,
+    scale_override: Option<Fixed>,
     policy: ScalePolicy,
 ) -> (ResolvedPresentation, bool) {
     let window = web_sys::window().expect("no global `window`");
     let dpr = window.device_pixel_ratio().max(1.0);
-    let device_scale = Fixed::from_f32(dpr as f32).max(Fixed::ONE);
+    let device_scale = scale_override
+        .filter(|value| *value > Fixed::ZERO)
+        .unwrap_or_else(|| Fixed::from_f32(dpr as f32).max(Fixed::ONE));
     let (display_width, display_height) = canvas_layout_size(canvas);
     let resolved = if matches!(policy, ScalePolicy::Native) {
         let metrics = crate::surface::canvas_metrics(
@@ -790,8 +805,9 @@ fn sync_canvas_size(
             ],
         }
     } else {
-        let host_pw = (f64::from(display_width) * dpr).round().max(1.0) as u32;
-        let host_ph = (f64::from(display_height) * dpr).round().max(1.0) as u32;
+        let host_scale = f64::from(device_scale.to_f32());
+        let host_pw = (f64::from(display_width) * host_scale).round().max(1.0) as u32;
+        let host_ph = (f64::from(display_height) * host_scale).round().max(1.0) as u32;
         resolve_presentation([host_pw, host_ph], device_scale, policy, 4)
     };
     let phys_w = u32::from(resolved.physical_width);

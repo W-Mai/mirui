@@ -34,6 +34,8 @@ pub mod presets;
 pub mod project;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+mod web_backend;
 
 pub(crate) fn playground_compiler() -> Compiler {
     Compiler::new()

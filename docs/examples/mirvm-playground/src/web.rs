@@ -1,14 +1,10 @@
 use crate::preflight::Drawing;
-use mirui::render::ProjectiveFallback;
-use mirui::render::web_canvas::WebCanvasRendererFactory;
-use mirui::surface::web_canvas::WebCanvasSurface;
+use crate::web_backend::{PlaygroundRendererFactory, PlaygroundSurface, RenderBackendMode};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use crate::{BundleTheme, PlaygroundHost, api_catalog_json, render_preview_variant_rgba};
-
-const PROJECTIVE_FALLBACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn now_ms() -> f64 {
     web_sys::window()
@@ -18,7 +14,7 @@ fn now_ms() -> f64 {
 
 #[wasm_bindgen]
 pub struct MirvmPlayground {
-    host: PlaygroundHost<WebCanvasSurface, WebCanvasRendererFactory>,
+    host: PlaygroundHost<PlaygroundSurface, PlaygroundRendererFactory>,
     last_tick_ms: Option<f64>,
     drawing: Rc<RefCell<Drawing>>,
 }
@@ -33,12 +29,9 @@ impl MirvmPlayground {
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, dark: bool) -> Result<Self, JsError> {
         let surface =
-            WebCanvasSurface::new(canvas).map_err(|error| JsError::new(&format!("{error}")))?;
+            PlaygroundSurface::new(canvas).map_err(|error| JsError::new(&format!("{error}")))?;
         let drawing = Rc::new(RefCell::new(Drawing::new()));
-        let capture = Rc::clone(&drawing);
-        let factory = WebCanvasRendererFactory::new()
-            .draw_observer(move |draw| capture.borrow_mut().observe(draw.geometry_feature()))
-            .projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
+        let factory = PlaygroundRendererFactory::new(Rc::clone(&drawing));
         let mut host =
             PlaygroundHost::new(surface, factory, dark).map_err(|err| JsError::new(&err))?;
         host.app
@@ -202,6 +195,33 @@ impl MirvmPlayground {
         };
         self.host.app.backend.set_safe_area_override(override_val);
         self.host.app.request_redraw();
+    }
+
+    /// Switch live between native HTML5 Canvas 2D (`"web"`) and genuine `mirui`
+    /// CPU `SwRenderer` targeting a hardware `ColorFormat` (`"sw:rgba8888"`,
+    /// `"sw:bgra8888"`, `"sw:rgb888"`, `"sw:rgb565"`, `"sw:rgb565_swapped"`).
+    /// Preserves the running VM and `Model` state without restarting.
+    pub fn set_render_mode(&mut self, mode: &str) -> bool {
+        let Some(parsed) = RenderBackendMode::parse(mode) else {
+            return false;
+        };
+        self.host.app.backend.set_mode(parsed);
+        self.host.app.request_redraw();
+        let _ = self.host.app.prepare_text_layout();
+        true
+    }
+
+    /// Override physical backing scale factor using Q8.8 fixed-point (`256 = 1x`,
+    /// `512 = 2x`, `0 = follow browser DPR`).
+    pub fn set_scale_override(&mut self, scale_q8: u16) {
+        let scale = if scale_q8 == 0 {
+            None
+        } else {
+            Some(mirui::types::Fixed::from_ratio(i32::from(scale_q8), 256))
+        };
+        self.host.app.backend.set_scale_override(scale);
+        self.host.app.request_redraw();
+        let _ = self.host.app.prepare_text_layout();
     }
 
     pub fn set_time_scale(&mut self, scale: f64) {
