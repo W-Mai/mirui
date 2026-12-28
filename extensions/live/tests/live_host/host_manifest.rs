@@ -121,6 +121,10 @@ impl LiveLink for Link {
                 },
                 free_heap: 120000,
                 device_name: "device",
+                scale_q8: 256,
+                safe_insets: [0; 4],
+                screen_radius: 0,
+                shell: None,
             };
             self.emit(
                 self.hello,

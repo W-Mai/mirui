@@ -164,6 +164,46 @@ impl MirvmPlayground {
         ok
     }
 
+    /// Apply a batch of coalesced `ModelDelta` updates and re-prepare text layout once.
+    pub fn set_model_fields_batch(
+        &mut self,
+        slots: &[u32],
+        field_indices: &[u16],
+        values: Vec<String>,
+    ) -> u32 {
+        let count = slots.len().min(field_indices.len()).min(values.len());
+        let mut applied = 0u32;
+        for i in 0..count {
+            if self
+                .host
+                .set_model_field(slots[i], field_indices[i], &values[i])
+            {
+                applied += 1;
+            }
+        }
+        if applied > 0 {
+            let _ = self.host.app.prepare_text_layout();
+        }
+        applied
+    }
+
+    /// Inject simulated or connected-device logical safe-area insets into `SafeAreaSignal`.
+    /// Passing all zeros clears the override back to browser CSS defaults.
+    pub fn set_safe_area_insets(&mut self, top: u16, right: u16, bottom: u16, left: u16) {
+        let override_val = if top == 0 && right == 0 && bottom == 0 && left == 0 {
+            None
+        } else {
+            Some(mirui::surface::SafeAreaInsets {
+                top: mirui::types::Fixed::from_int(i32::from(top)),
+                right: mirui::types::Fixed::from_int(i32::from(right)),
+                bottom: mirui::types::Fixed::from_int(i32::from(bottom)),
+                left: mirui::types::Fixed::from_int(i32::from(left)),
+            })
+        };
+        self.host.app.backend.set_safe_area_override(override_val);
+        self.host.app.request_redraw();
+    }
+
     pub fn set_time_scale(&mut self, scale: f64) {
         self.host.set_time_scale(scale);
     }

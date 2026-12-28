@@ -1,11 +1,30 @@
-// Binary wire codecs for `mirui-live` protocol v2 (matching `extensions/live/src/wire/*`).
+// Binary wire codecs for `mirui-live` protocol v3 (matching `extensions/live/src/wire/*`).
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
 export const MANIFEST_HEADER = 19;
 export const MAX_MANIFEST_BYTES = 1 << 20;
+
+export const SHELL_KIND = {
+  NONE: 0,
+  DEV_BOARD: 1,
+  WATCH: 2,
+  HANDHELD: 3,
+  BAR: 4,
+  PARAMETRIC: 5,
+};
+
+export const SHELL_FITTINGS = {
+  NONE: 0,
+  USB_BOTTOM: 1 << 0,
+  SIDE_BUTTON_RIGHT: 1 << 1,
+  SIDE_BUTTON_LEFT: 1 << 2,
+  CROWN_RIGHT: 1 << 3,
+  SPEAKER_BOTTOM: 1 << 4,
+  TOP_BUTTON: 1 << 5,
+};
 
 export const MSG = {
   // Host -> Device
@@ -271,8 +290,33 @@ const DEVICE_DECODERS = {
       free_heap: r.u32(),
       device_name: r.strU8(),
     };
-    if (msg.device_name === null || r.pos !== r.bytes.length) return null;
+    if (msg.device_name === null || !r.has(13)) return null;
+    const scale_q8 = r.u16();
+    if (!scale_q8) return null;
+    const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
+    const screen_radius = r.u16();
+    const has_shell = r.u8();
+    if (has_shell !== 0 && has_shell !== 1) return null;
+    let shell = null;
+    if (has_shell === 1) {
+      if (!r.has(22)) return null;
+      const kind = r.u8();
+      if (kind === null || kind > SHELL_KIND.PARAMETRIC) return null;
+      const bezel_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
+      const housing_radius = r.u16();
+      const ring_width = r.u8();
+      const housing_rgba = [r.u8(), r.u8(), r.u8(), r.u8()];
+      const accent_rgba = [r.u8(), r.u8(), r.u8(), r.u8()];
+      const fittings = r.u16();
+      shell = { kind, bezel_insets, housing_radius, ring_width, housing_rgba, accent_rgba, fittings };
+    }
+    if (r.pos !== r.bytes.length) return null;
     msg.device_name ||= 'mirui-device';
+    msg.scale_q8 = scale_q8;
+    msg.scale = scale_q8 / 256;
+    msg.safe_insets = safe_insets;
+    msg.screen_radius = screen_radius;
+    msg.shell = shell;
     return msg;
   },
   [MSG.CAPS_MANIFEST]: (r) => {

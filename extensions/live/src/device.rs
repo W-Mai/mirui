@@ -31,9 +31,24 @@ use session::SessionService;
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, ModuleBegin, ModuleCommit,
-    PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, DeviceShell, LiveLink, ModuleBegin,
+    ModuleCommit, PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
 };
+
+/// Policy controlling unsolicited device-to-host `ModelDelta` updates.
+///
+/// Explicit `QueryModels` requests from the host are always served regardless of mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelSyncMode {
+    /// Never push unsolicited `ModelDelta` frames.
+    Disabled,
+    /// Push changed mirrorable model fields every `interval_ms` milliseconds.
+    Periodic(u32),
+    /// Push changed mirrorable model fields at `interval_ms` only while within
+    /// `window_ms` of local device input ([`LiveHost::notify_local_input`] or
+    /// [`LiveHost::notify_device_pointer`]).
+    OnInput { interval_ms: u32, window_ms: u32 },
+}
 
 /// ECS resource holding the latest X-Ray overlay state pushed by the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,7 +66,7 @@ pub struct LiveLimits {
     pub window_size: u8,
     pub transfer_timeout_ms: u32,
     pub telemetry_interval_ms: u32,
-    pub model_sync_interval_ms: u32,
+    pub model_sync: ModelSyncMode,
     pub max_frames_per_poll: u16,
     pub frame_interval_ns: u64,
 }
@@ -66,7 +81,10 @@ impl LiveLimits {
             window_size: 4,
             transfer_timeout_ms: 2500,
             telemetry_interval_ms: 500,
-            model_sync_interval_ms: 80,
+            model_sync: ModelSyncMode::OnInput {
+                interval_ms: 120,
+                window_ms: 800,
+            },
             max_frames_per_poll: 32,
             frame_interval_ns: 16_000_000,
         }
@@ -81,7 +99,10 @@ impl LiveLimits {
             window_size: 8,
             transfer_timeout_ms: 4000,
             telemetry_interval_ms: 500,
-            model_sync_interval_ms: 50,
+            model_sync: ModelSyncMode::OnInput {
+                interval_ms: 150,
+                window_ms: 800,
+            },
             max_frames_per_poll: 64,
             frame_interval_ns: 16_000_000,
         }
@@ -288,6 +309,20 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
+    /// Advertise physical screen glass corner radius in logical pixels in `Welcome`
+    /// (`0` = sharp rectangle, `logical_w / 2` = circular watch display).
+    pub fn with_screen_radius(mut self, radius: u16) -> Self {
+        self.session.set_screen_radius(radius);
+        self
+    }
+
+    /// Advertise an optional outer hardware shell descriptor in `Welcome` so
+    /// Studio can wrap the live preview in the device's real bezel/housing.
+    pub fn with_shell(mut self, shell: DeviceShell) -> Self {
+        self.session.set_shell(shell);
+        self
+    }
+
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.transfer.set_default_token(token.into());
         self
@@ -395,10 +430,18 @@ impl<L: LiveLink> LiveHost<L> {
         DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session).log(level, msg);
     }
 
-    /// Mirror a physical device pointer event back to the host.
+    /// Mirror a physical device pointer event back to the host and open the
+    /// [`ModelSyncMode::OnInput`] sync window.
     pub fn notify_device_pointer(&mut self, kind: PointerEventKind, x: i16, y: i16) {
+        self.mirror.mark_local_input_pending();
         DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session)
             .send(0, &DevicePointer { kind, x, y });
+    }
+
+    /// Notify `LiveHost` that local physical input (touch, button, encoder) occurred
+    /// at `now_ms`, opening or extending the [`ModelSyncMode::OnInput`] sync window.
+    pub fn notify_local_input(&mut self, now_ms: u64) {
+        self.mirror.notify_local_input(now_ms, &self.limits);
     }
 
     /// Poll incoming frames, enforce transfer watchdog, dispatch to domain services,

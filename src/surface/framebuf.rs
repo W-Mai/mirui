@@ -4,7 +4,7 @@ use core::fmt;
 use super::transport::{PixelTransport, TransferFrame, TransportRing};
 use super::{
     BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
-    RedrawStrategy, Surface, SurfaceMeta,
+    RedrawStrategy, SafeAreaInsets, Surface, SurfaceMeta,
 };
 use crate::render::RenderError;
 use crate::render::factory::{DefaultRenderer, SwRendererFactory};
@@ -146,6 +146,7 @@ impl<B, T: PixelTransport<B>, const N: usize> DmaSlots<B, T, N> {
 pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     storage: S,
     meta: SurfaceMeta,
+    safe_area: SafeAreaInsets,
     flush: F,
     input: I,
 }
@@ -178,11 +179,18 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
+    /// Declare logical safe-area insets (for rounded screens, notches, or bezel cutouts).
+    pub const fn safe_area_insets(mut self, insets: SafeAreaInsets) -> Self {
+        self.safe_area = insets;
+        self
+    }
+
     /// Attach an input polling callback or [`InputSource`].
     pub fn input<J: InputSource>(self, input: J) -> FramebufSurfaceBuilder<F, J, S> {
         FramebufSurfaceBuilder {
             storage: self.storage,
             meta: self.meta,
+            safe_area: self.safe_area,
             flush: self.flush,
             input,
         }
@@ -199,6 +207,7 @@ impl<F: FlushHandler, I, S> FramebufSurfaceBuilder<F, I, S> {
         FramebufSurfaceBuilder {
             storage: self.storage,
             meta: self.meta,
+            safe_area: self.safe_area,
             flush: FallibleFlush(flush),
             input: self.input,
         }
@@ -240,6 +249,7 @@ impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage>
         FramebufSurface {
             buf,
             meta: self.meta.normalized(),
+            safe_area: self.safe_area,
             flush_cb: self.flush,
             input: self.input,
         }
@@ -263,6 +273,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
         Ok(FramebufSurface {
             buf: self.storage,
             meta: self.meta.normalized(),
+            safe_area: self.safe_area,
             flush_cb: self.flush,
             input: self.input,
         })
@@ -288,6 +299,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
         Ok(FramebufSurface {
             buf: self.storage,
             meta: self.meta.normalized(),
+            safe_area: self.safe_area,
             flush_cb: self.flush,
             input: self.input,
         })
@@ -305,6 +317,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
 pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     buf: S,
     meta: SurfaceMeta,
+    safe_area: SafeAreaInsets,
     flush_cb: F,
     input: I,
 }
@@ -334,6 +347,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 ColorFormat::RGBA8888,
                 BackbufferPersistence::Persistent,
             ),
+            safe_area: SafeAreaInsets::default(),
             flush: flush_cb,
             input: NoInput,
         }
@@ -356,6 +370,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 format,
                 BackbufferPersistence::Persistent,
             ),
+            safe_area: SafeAreaInsets::default(),
             flush: flush_cb,
             input: NoInput,
         }
@@ -384,6 +399,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 format,
                 BackbufferPersistence::Persistent,
             ),
+            safe_area: SafeAreaInsets::default(),
             flush: TransportFlush,
             input: NoInput,
         }
@@ -414,6 +430,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 format,
                 BackbufferPersistence::DoubleBuffered,
             ),
+            safe_area: SafeAreaInsets::default(),
             flush: TransportFlush,
             input: NoInput,
         }
@@ -519,6 +536,10 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
 
     fn host_capabilities(&self) -> HostCapabilities {
         self.meta.host_capabilities()
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        self.safe_area
     }
 }
 
@@ -662,6 +683,10 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
 
     fn host_capabilities(&self) -> HostCapabilities {
         self.meta.host_capabilities()
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        self.safe_area
     }
 }
 

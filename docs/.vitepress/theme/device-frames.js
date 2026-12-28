@@ -28,10 +28,112 @@ export const DEVICE_FRAMES = {
 };
 
 export function fitDevice(frame, width, height) {
-  if (!frame.w || width <= 0 || height <= 0) return 1;
+  if (!frame?.w || width <= 0 || height <= 0) return 1;
   const [top, right, bottom, left] = frame.inset;
-  const [x, y] = frame.clearance;
-  return Math.min(frame.maxScale,
+  const [x, y] = frame.clearance || [0, 0];
+  return Math.min(frame.maxScale || 1.5,
     width / (frame.w + left + right + x * 2),
     height / (frame.h + top + bottom + y * 2));
+}
+
+const PRESET_BY_SHELL_KIND = {
+  1: 'esp32',
+  2: 'watch',
+  3: 'handheld',
+  4: 'bar',
+};
+
+function rgbaToCss(rgba) {
+  if (!Array.isArray(rgba) || rgba.length !== 4 || !rgba[3]) return null;
+  const [r, g, b, a] = rgba;
+  return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+}
+
+// Build a dynamic device frame descriptor from a connected `mirui-live` device's
+// `Welcome` display + shell telemetry.
+export function buildLiveDeviceFrame(display, shell, deviceName = '') {
+  if (!display || !display.w || !display.h) return null;
+  const label = (deviceName || '').trim();
+  const scale = Number(display.scale) || 1;
+  const scaleTag = Number.isInteger(scale) ? `${scale}x` : `${Number(scale.toFixed(2))}x`;
+  const safeInsets = Array.isArray(display.safeInsets) && display.safeInsets.length === 4
+    ? display.safeInsets
+    : [0, 0, 0, 0];
+  const screenRadius = Math.max(0, Number(display.screenRadius) || 0);
+  const kind = shell?.kind ?? 0;
+  const presetId = PRESET_BY_SHELL_KIND[kind];
+  if (presetId) {
+    const base = DEVICE_FRAMES[presetId];
+    const hasCustomInset = Array.isArray(shell?.bezel_insets) && shell.bezel_insets.some((n) => n > 0);
+    return {
+      ...base,
+      en: label || base.en,
+      zh: label || base.zh,
+      w: display.w,
+      h: display.h,
+      scale,
+      scaleTag,
+      physicalW: display.physicalW || Math.round(display.w * scale),
+      physicalH: display.physicalH || Math.round(display.h * scale),
+      safeInsets,
+      screen: screenRadius || base.screen,
+      inset: hasCustomInset ? shell.bezel_insets : base.inset,
+      radius: shell?.housing_radius || base.radius,
+      ring: shell?.ring_width ?? base.ring,
+      housingCss: rgbaToCss(shell?.housing_rgba),
+      accentCss: rgbaToCss(shell?.accent_rgba),
+      fittings: Number(shell?.fittings) || 0,
+      visualKind: presetId,
+    };
+  }
+  if (kind === 5 && shell) {
+    const fittings = Number(shell.fittings) || 0;
+    const inset = Array.isArray(shell.bezel_insets) && shell.bezel_insets.length === 4
+      ? shell.bezel_insets
+      : [14, 14, 14, 14];
+    const extraX = (fittings & ((1 << 1) | (1 << 2) | (1 << 3))) ? 10 : 0;
+    const extraY = (fittings & ((1 << 0) | (1 << 5))) ? 8 : 0;
+    return {
+      en: label || 'Connected device',
+      zh: label || '已连接设备',
+      w: display.w,
+      h: display.h,
+      scale,
+      scaleTag,
+      physicalW: display.physicalW || Math.round(display.w * scale),
+      physicalH: display.physicalH || Math.round(display.h * scale),
+      safeInsets,
+      inset,
+      radius: Number(shell.housing_radius) || Math.max(screenRadius + Math.min(...inset), 16),
+      screen: screenRadius,
+      ring: Number(shell.ring_width) || 0,
+      housingCss: rgbaToCss(shell.housing_rgba),
+      accentCss: rgbaToCss(shell.accent_rgba),
+      fittings,
+      clearance: [extraX, extraY],
+      maxScale: 1.5,
+      visualKind: 'parametric',
+    };
+  }
+  return {
+    en: label || 'Connected device',
+    zh: label || '已连接设备',
+    w: display.w,
+    h: display.h,
+    scale,
+    scaleTag,
+    physicalW: display.physicalW || Math.round(display.w * scale),
+    physicalH: display.physicalH || Math.round(display.h * scale),
+    safeInsets,
+    inset: [0, 0, 0, 0],
+    radius: screenRadius,
+    screen: screenRadius,
+    ring: 0,
+    housingCss: null,
+    accentCss: null,
+    fittings: 0,
+    clearance: [0, 0],
+    maxScale: 1.5,
+    visualKind: 'screen-only',
+  };
 }

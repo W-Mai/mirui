@@ -210,7 +210,7 @@ fn full_bidirectional_session_over_tcp_socket() {
 
         let mut limits = LiveLimits::desktop();
         limits.telemetry_interval_ms = 0;
-        limits.model_sync_interval_ms = 5;
+        limits.model_sync = mirui_live::device::ModelSyncMode::Periodic(5);
 
         let mut live = LiveHost::new(link)
             .with_device_name("Headless-TCP")
@@ -412,7 +412,11 @@ fn a_new_hello_discards_only_the_incomplete_upload() {
 
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let limits = LiveLimits {
+        model_sync: mirui_live::device::ModelSyncMode::Periodic(80),
+        ..LiveLimits::default()
+    };
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(limits);
     device.attach(&mut app);
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
 
@@ -732,7 +736,11 @@ fn upload(
 fn warmed_model_polls_and_deltas_do_not_allocate_snapshots() {
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut host = HostClient::new(Link::new(host_pipe));
-    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let limits = LiveLimits {
+        model_sync: mirui_live::device::ModelSyncMode::Periodic(80),
+        ..LiveLimits::default()
+    };
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(limits);
     let mut app = App::headless(128, 128);
     app.add_resource(MonoClock::manual(0));
     device.attach(&mut app);
@@ -813,7 +821,11 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
 
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut host = HostClient::new(Link::new(host_pipe));
-    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let limits = LiveLimits {
+        model_sync: mirui_live::device::ModelSyncMode::Periodic(80),
+        ..LiveLimits::default()
+    };
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(limits);
     let mut app = App::headless(128, 128);
     app.add_resource(MonoClock::manual(0));
     let runtime = device.attach_with_profile(&mut app, profile);
@@ -1475,7 +1487,11 @@ pub fn preview_main(state: model!(RichState)) -> Entity {
 
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
-    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let limits = LiveLimits {
+        model_sync: mirui_live::device::ModelSyncMode::Periodic(80),
+        ..LiveLimits::default()
+    };
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(limits);
     let mut app = App::headless(128, 128);
     app.add_resource(MonoClock::manual(0));
     device.attach(&mut app);

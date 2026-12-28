@@ -63,6 +63,8 @@ export function createLiveLinkStore(providers, options = {}) {
   const port = ref('');
   const deviceName = ref('');
   const viewport = ref({ w: 128, h: 128 });
+  const deviceDisplay = ref(null);
+  const deviceShell = ref(null);
   const deviceLayout = ref({ w: 128, h: 128, nodes: [] });
   const fps = ref(0);
   const heapKb = ref(0);
@@ -172,6 +174,8 @@ export function createLiveLinkStore(providers, options = {}) {
       if (!msg.connected || !wasConnected) {
         resetLogs();
         deviceName.value = '';
+        deviceDisplay.value = null;
+        deviceShell.value = null;
         renderError.value = '';
         modules.reset(connected.value);
         resetDeviceLayout();
@@ -204,6 +208,29 @@ export function createLiveLinkStore(providers, options = {}) {
       modules.welcome(msg);
       deviceName.value = msg.device_name?.trim() || '';
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
+      const scaleQ8 = Number(msg.scale_q8) > 0 ? Number(msg.scale_q8) : 256;
+      const scale = scaleQ8 / 256;
+      const safeInsets = Array.isArray(msg.safe_insets) && msg.safe_insets.length === 4
+        ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
+        : [0, 0, 0, 0];
+      const screenRadius = Math.max(0, Number(msg.screen_radius) || 0);
+      if (msg.w && msg.h) {
+        const w = Number(msg.w);
+        const h = Number(msg.h);
+        deviceDisplay.value = {
+          w,
+          h,
+          scaleQ8,
+          scale,
+          physicalW: Math.round(w * scale),
+          physicalH: Math.round(h * scale),
+          safeInsets,
+          screenRadius,
+        };
+      } else {
+        deviceDisplay.value = null;
+      }
+      deviceShell.value = msg.shell || null;
       resetDeviceLayout();
       if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
       const provider = getProvider(transportId.value);
@@ -263,6 +290,8 @@ export function createLiveLinkStore(providers, options = {}) {
     modules.reset();
     connected.value = false;
     deviceName.value = '';
+    deviceDisplay.value = null;
+    deviceShell.value = null;
     resetLogs();
     renderError.value = '';
     resetDeviceLayout();
@@ -330,6 +359,8 @@ export function createLiveLinkStore(providers, options = {}) {
 
   function reconnect() {
     deviceName.value = '';
+    deviceDisplay.value = null;
+    deviceShell.value = null;
     resetLogs();
     modules.reset(connected.value);
     resetDeviceLayout();
@@ -411,6 +442,8 @@ export function createLiveLinkStore(providers, options = {}) {
     port,
     deviceName,
     viewport,
+    deviceDisplay,
+    deviceShell,
     deviceLayout,
     fps,
     heapKb,

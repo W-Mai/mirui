@@ -1,6 +1,6 @@
 //! Core protocol constants, capability flags, status codes, pointer phases, and typed scalars.
 
-pub const PROTOCOL_VERSION: u8 = 2;
+pub const PROTOCOL_VERSION: u8 = 3;
 pub const DEFAULT_MAX_FRAME: usize = 300;
 pub const DEFAULT_MAX_ENCODED_FRAME: usize = super::cobs::max_cobs_len(DEFAULT_MAX_FRAME);
 pub const DEFAULT_MAX_CHUNK: usize = 224;

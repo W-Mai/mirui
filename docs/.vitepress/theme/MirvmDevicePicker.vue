@@ -1,12 +1,33 @@
 <script setup>
+import { computed } from 'vue';
 import { DEVICE_FRAMES } from './device-frames.js';
 
-const props = defineProps({ device: { type: String, required: true }, zh: Boolean });
+const props = defineProps({
+  device: { type: String, required: true },
+  liveFrame: { type: Object, default: null },
+  zh: Boolean,
+});
 defineEmits(['select']);
-const devices = Object.keys(DEVICE_FRAMES);
 
-function label(frame) {
+const entries = computed(() => {
+  const base = Object.entries(DEVICE_FRAMES).map(([id, frame]) => ({ id, frame }));
+  if (props.liveFrame) {
+    base.push({ id: 'live', frame: props.liveFrame });
+  }
+  return base;
+});
+
+const activeIndex = computed(() => {
+  const idx = entries.value.findIndex((e) => e.id === props.device);
+  return idx >= 0 ? idx : 0;
+});
+
+function label(id, frame) {
   const name = props.zh ? frame.zh : frame.en;
+  if (id === 'live' && frame.w) {
+    const scaleStr = frame.scale && frame.scale !== 1 ? ` @${frame.scaleTag}` : '';
+    return `${name} (${frame.w}×${frame.h}${scaleStr})`;
+  }
   return frame.w ? `${name} (${frame.w}×${frame.h})` : name;
 }
 </script>
@@ -16,18 +37,18 @@ function label(frame) {
     class="mv-seg-group device-picker"
     role="group"
     :aria-label="zh ? '视口尺寸' : 'Viewport presets'"
-    :style="{ '--index': devices.indexOf(device) }"
+    :style="{ '--index': activeIndex }"
   >
     <button
-      v-for="(frame, id) in DEVICE_FRAMES"
+      v-for="{ id, frame } in entries"
       :key="id"
       type="button"
       class="mv-dock-icon"
       :data-frame="id"
-      :class="{ active: device === id }"
+      :class="{ active: device === id, 'is-live': id === 'live' }"
       :aria-pressed="device === id"
-      :aria-label="label(frame)"
-      :title="label(frame)"
+      :aria-label="label(id, frame)"
+      :title="label(id, frame)"
       @click="$emit('select', id)"
     >
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -50,6 +71,10 @@ function label(frame) {
         </template>
         <template v-else-if="id === 'bar'">
           <rect x="1.5" y="5" width="13" height="6" rx="1.8" stroke="currentColor" stroke-width="1.4" />
+        </template>
+        <template v-else-if="id === 'live'">
+          <rect x="2.5" y="2.5" width="11" height="11" rx="3" stroke="currentColor" stroke-width="1.4" />
+          <circle cx="11.6" cy="4.4" r="2.2" fill="#22c55e" />
         </template>
       </svg>
     </button>

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { DEVICE_FRAMES, fitDevice } from '../.vitepress/theme/device-frames.js';
+import { DEVICE_FRAMES, buildLiveDeviceFrame, fitDevice } from '../.vitepress/theme/device-frames.js';
 import { loadStudioPrefs, saveStudioPrefs } from '../.vitepress/theme/mirvm-studio.js';
 import { canvasPoint } from '../.vitepress/theme/preview-frame.js';
 
@@ -41,4 +41,37 @@ test('picking uses logical canvas coordinates at any visual zoom', () => {
   }
   canvas.getBoundingClientRect = () => ({ width: 0, height: 96 });
   expect(canvasPoint(canvas, 0, 0)).toBeNull();
+});
+
+test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', () => {
+  expect(buildLiveDeviceFrame(null, null, '')).toBeNull();
+  const display = {
+    w: 240,
+    h: 240,
+    scaleQ8: 512,
+    scale: 2,
+    physicalW: 480,
+    physicalH: 480,
+    safeInsets: [10, 10, 10, 10],
+    screenRadius: 36,
+  };
+  const parametric = buildLiveDeviceFrame(display, {
+    kind: 5,
+    bezel_insets: [14, 14, 14, 14],
+    housing_radius: 48,
+    ring_width: 6,
+    housing_rgba: [232, 228, 216, 255],
+    accent_rgba: [48, 52, 60, 255],
+    fittings: 3,
+  }, 'ESP32-S31 Mosaico');
+  expect(parametric.visualKind).toBe('parametric');
+  expect(parametric.scaleTag).toBe('2x');
+  expect(parametric.screen).toBe(36);
+  expect(parametric.housingCss).toBe('rgb(232, 228, 216)');
+  expect(parametric.accentCss).toBe('rgb(48, 52, 60)');
+  expect(fitDevice(parametric, 400, 400)).toBeGreaterThan(0);
+
+  const watch = buildLiveDeviceFrame(display, { kind: 2 }, 'Watch');
+  expect(watch.visualKind).toBe('watch');
+  expect(watch.screen).toBe(36);
 });

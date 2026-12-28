@@ -3,7 +3,10 @@ import test from 'node:test';
 
 import { CobsStreamDecoder, crc16, crc32, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
 import { LiveWireClient } from './client.js';
-import { MSG, PROTOCOL_VERSION, STATUS, WireReader, WireWriter, encodeFrame } from './wire.js';
+import {
+  MSG, PROTOCOL_VERSION, SHELL_FITTINGS, SHELL_KIND, STATUS,
+  WireReader, WireWriter, decodeDeviceFrame, encodeFrame,
+} from './wire.js';
 
 test('CRC16 and CRC32 match Rust reference vectors', () => {
   const vec = new TextEncoder().encode('123456789');
@@ -82,6 +85,10 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.u32(0x1ff);
               w.u32(81920);
               w.strU8('Mock-ESP32', 48);
+              w.u16(256); // scale_q8 = 1.0x
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0); // safe_insets
+              w.u16(0); // screen_radius
+              w.u8(0); // has_shell = 0
             });
           } else if (id === MSG.MODULE_BEGIN) {
             rxTotal = r.u32();
@@ -562,4 +569,114 @@ test('WireWriter.wireVal matches lowercase and mixed-case kinds and preserves St
   assert.deepEqual(roundtrip('String', '  Ada  '), { kind: 'Str', value: '  Ada  ' });
   assert.deepEqual(roundtrip('Color', '#ff4080cc'), { kind: 'Str', value: '#ff4080cc' });
   assert.deepEqual(roundtrip('enum', '#2'), { kind: 'Str', value: '#2' });
+});
+
+test('LiveWireClient coalesces queued PointerMove frames and drops stale moves on PointerUp', async () => {
+  const sent = [];
+  let releaseFirstWrite;
+  let writeCount = 0;
+  const decoder = new CobsStreamDecoder(512);
+  const client = new LiveWireClient({
+    close: async () => {},
+    writeBytes: async (bytes) => {
+      writeCount++;
+      decoder.feed(bytes, (frame) => {
+        const r = new WireReader(frame);
+        const msgId = r.u8();
+        r.u16();
+        assert.equal(msgId, MSG.POINTER);
+        sent.push([r.u8(), r.i16(), r.i16()]);
+      });
+      if (writeCount === 1) {
+        await new Promise((resolve) => { releaseFirstWrite = resolve; });
+      }
+    },
+  }, () => {});
+
+  const pDown = client.sendPointer('down', 10, 20);
+  await Promise.resolve();
+  // Queue a burst of PointerMove frames while `down` write is still in flight.
+  client.sendPointer('move', 11, 21);
+  client.sendPointer('move', 12, 22);
+  client.sendPointer('move', 13, 23);
+  client.sendPointer('move', 14, 24);
+  releaseFirstWrite();
+  await pDown;
+  await client.writeChain;
+
+  // Only the latest coalesced move (14, 24) should be sent instead of all 4 moves.
+  assert.deepEqual(sent, [
+    [0, 10, 20],
+    [1, 14, 24],
+  ]);
+
+  // Queue moves followed immediately by PointerUp before writeChain drains: stale move is discarded.
+  sent.length = 0;
+  writeCount = 0;
+  const pDown2 = client.sendPointer('down', 30, 40);
+  await Promise.resolve();
+  client.sendPointer('move', 35, 45);
+  const pUp = client.sendPointer('up', 36, 46);
+  releaseFirstWrite();
+  await pDown2;
+  await pUp;
+  assert.deepEqual(sent, [
+    [0, 30, 40],
+    [2, 36, 46],
+  ]);
+  await client.close();
+});
+
+test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and parametric shell', () => {
+  const frame = encodeFrame(MSG.WELCOME, 11, (w) => {
+    w.u32(42);
+    w.u8(PROTOCOL_VERSION);
+    w.u16(240);
+    w.u16(240);
+    w.u16(300);
+    w.u16(224);
+    w.u32(262144);
+    w.u8(8);
+    w.u32(0x1ff);
+    w.u32(2048000);
+    w.strU8('ESP32-S31 Mosaico', 48);
+    w.u16(512); // 2.0x HiDPI
+    w.u16(10); w.u16(8); w.u16(12); w.u16(6); // safe_insets
+    w.u16(36); // screen_radius
+    w.u8(1); // has_shell
+    w.u8(SHELL_KIND.PARAMETRIC);
+    w.u16(14); w.u16(14); w.u16(14); w.u16(14); // bezel_insets
+    w.u16(48); // housing_radius
+    w.u8(6); // ring_width
+    w.bytes(new Uint8Array([232, 228, 216, 255]));
+    w.bytes(new Uint8Array([48, 52, 60, 255]));
+    w.u16(SHELL_FITTINGS.USB_BOTTOM | SHELL_FITTINGS.SIDE_BUTTON_RIGHT);
+  });
+
+  const decoded = decodeDeviceFrame(frame);
+  assert.ok(decoded);
+  assert.equal(decoded.type, 'welcome');
+  assert.equal(decoded.w, 240);
+  assert.equal(decoded.h, 240);
+  assert.equal(decoded.scale_q8, 512);
+  assert.equal(decoded.scale, 2);
+  assert.deepEqual(decoded.safe_insets, [10, 8, 12, 6]);
+  assert.equal(decoded.screen_radius, 36);
+  assert.deepEqual(decoded.shell, {
+    kind: SHELL_KIND.PARAMETRIC,
+    bezel_insets: [14, 14, 14, 14],
+    housing_radius: 48,
+    ring_width: 6,
+    housing_rgba: [232, 228, 216, 255],
+    accent_rgba: [48, 52, 60, 255],
+    fittings: SHELL_FITTINGS.USB_BOTTOM | SHELL_FITTINGS.SIDE_BUTTON_RIGHT,
+  });
+
+  // Truncated shell or zero scale_q8 must be rejected cleanly.
+  assert.equal(decodeDeviceFrame(frame.subarray(0, frame.length - 1)), null);
+  const badScale = frame.slice();
+  const scaleOff = 3 + 26 + 1 + 'ESP32-S31 Mosaico'.length;
+  badScale[scaleOff] = 0;
+  badScale[scaleOff + 1] = 0;
+  assert.equal(decodeDeviceFrame(badScale), null);
 });

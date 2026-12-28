@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { canvasPoint } from './preview-frame.js';
-import { DEVICE_FRAMES } from './device-frames.js';
+import { DEVICE_FRAMES, buildLiveDeviceFrame } from './device-frames.js';
 import MirvmDeviceFrame from './MirvmDeviceFrame.vue';
 import MirvmDevicePicker from './MirvmDevicePicker.vue';
 import TELEMETRY_HUD from '../../examples/mirvm-playground/src/presets/telemetry_hud.rs?raw';
@@ -599,6 +599,26 @@ const compactPresets = computed(() =>
 // Stage controls
 const autoReload = ref(true);
 const deviceFrame = ref('free');
+const liveDeviceFrame = computed(() =>
+  buildLiveDeviceFrame(
+    liveLink.value.deviceDisplay.value,
+    liveLink.value.deviceShell.value,
+    liveLink.value.deviceName.value,
+  ),
+);
+
+function syncSafeAreaToPlayground() {
+  if (!playground || typeof playground.set_safe_area_insets !== 'function') return;
+  const insets = deviceFrame.value === 'live' && liveDeviceFrame.value?.safeInsets
+    ? liveDeviceFrame.value.safeInsets
+    : [0, 0, 0, 0];
+  playground.set_safe_area_insets(
+    insets[0] || 0,
+    insets[1] || 0,
+    insets[2] || 0,
+    insets[3] || 0,
+  );
+}
 const userResized = ref(false);
 const shareToast = ref('');
 const activePreviewIdx = ref(0);
@@ -1939,6 +1959,11 @@ async function boot() {
     if (firstPrev?.width && firstPrev?.height) {
       applyStageViewportSize(firstPrev.width, firstPrev.height);
     }
+    if (liveDeviceFrame.value && isStudio.value) {
+      setDeviceFrame('live');
+    } else {
+      syncSafeAreaToPlayground();
+    }
     status.value = 'ready';
 
     pollTimer = setInterval(pollRuntimeTelemetry, 220);
@@ -2227,10 +2252,18 @@ function resetPresetSource() {
 }
 
 function setDeviceFrame(id) {
+  const f = id === 'live' ? liveDeviceFrame.value : DEVICE_FRAMES[id];
+  if (!f) {
+    deviceFrame.value = 'free';
+    userResized.value = false;
+    applyStageViewportSize(null, null);
+    syncSafeAreaToPlayground();
+    return;
+  }
   deviceFrame.value = id;
   userResized.value = false;
-  const f = DEVICE_FRAMES[id];
   applyStageViewportSize(f.w, f.h);
+  syncSafeAreaToPlayground();
   if (id === 'watch' && activePreset.value === 'orbit') {
     challengeDone.value.add('orbit');
   }
@@ -2241,6 +2274,25 @@ function setDeviceFrame(id) {
     if (playground && rafId === undefined) draw();
   });
 }
+
+watch(liveDeviceFrame, (next, prev) => {
+  if (!isStudio.value) return;
+  if (next) {
+    // Auto-switch Studio preview to the connected hardware's display spec and shell,
+    // while still letting the user switch back to Free or any preset anytime.
+    const specChanged = !prev
+      || next.w !== prev.w
+      || next.h !== prev.h
+      || next.scale !== prev.scale
+      || next.screen !== prev.screen
+      || JSON.stringify(next.safeInsets) !== JSON.stringify(prev.safeInsets);
+    if (!prev || (deviceFrame.value === 'live' && specChanged)) {
+      setDeviceFrame('live');
+    }
+  } else if (deviceFrame.value === 'live') {
+    setDeviceFrame('free');
+  }
+});
 
 function toggleXray() {
   xrayEnabled.value = !xrayEnabled.value;
@@ -2348,21 +2400,54 @@ watch(
 
 let livePointerDown = false;
 let livePostClickSyncTimer = 0;
+let livePointerMoveTimer = 0;
+let livePendingMove = null;
+let liveLastMoveSentMs = 0;
+const LIVE_POINTER_MOVE_INTERVAL_MS = 33;
+
+function flushPendingLivePointerMove() {
+  clearTimeout(livePointerMoveTimer);
+  livePointerMoveTimer = 0;
+  const pending = livePendingMove;
+  livePendingMove = null;
+  if (!pending || !canvas.value) return;
+  liveLastMoveSentMs = performance.now();
+  liveLink.value.sendPointer('move', pending.x, pending.y, canvas.value, xrayNodes.value);
+}
+
 function onCanvasLivePointerDown(ev) {
   if (ev.isTrusted && ev.pointerType === 'mouse') playground?.notify_host_interaction();
   canvas.value?.focus();
   if (!isStudio.value || xrayEnabled.value || !canvas.value) return;
   livePointerDown = true;
+  clearTimeout(livePointerMoveTimer);
+  livePointerMoveTimer = 0;
+  livePendingMove = null;
+  liveLastMoveSentMs = performance.now();
   liveLink.value.sendPointer('down', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
 }
 function onCanvasLivePointerMove(ev) {
   if (!livePointerDown || xrayEnabled.value || !canvas.value) return;
-  liveLink.value.sendPointer('move', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
+  const now = performance.now();
+  const elapsed = now - liveLastMoveSentMs;
+  if (elapsed >= LIVE_POINTER_MOVE_INTERVAL_MS && !livePointerMoveTimer) {
+    liveLastMoveSentMs = now;
+    liveLink.value.sendPointer('move', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
+    return;
+  }
+  livePendingMove = { x: ev.clientX, y: ev.clientY };
+  if (!livePointerMoveTimer) {
+    livePointerMoveTimer = setTimeout(
+      flushPendingLivePointerMove,
+      Math.max(8, LIVE_POINTER_MOVE_INTERVAL_MS - elapsed),
+    );
+  }
 }
 function onCanvasLivePointerUp(ev) {
   if (ev.isTrusted && ev.type === 'pointerup' && ev.pointerType !== 'mouse') playground?.notify_host_interaction();
   if (!livePointerDown || !canvas.value) return;
   livePointerDown = false;
+  flushPendingLivePointerMove();
   liveLink.value.sendPointer('up', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
   clearTimeout(livePostClickSyncTimer);
   livePostClickSyncTimer = setTimeout(() => {
@@ -2877,6 +2962,45 @@ function triggerBootOnce() {
 }
 
 let unsubLiveModelDelta = null;
+const pendingLiveDeltas = new Map();
+let liveDeltaFlushId = 0;
+let liveDeltaFlushViaTimeout = false;
+
+function cancelLiveModelDeltaFlush() {
+  pendingLiveDeltas.clear();
+  if (liveDeltaFlushId) {
+    if (liveDeltaFlushViaTimeout) clearTimeout(liveDeltaFlushId);
+    else cancelAnimationFrame(liveDeltaFlushId);
+    liveDeltaFlushId = 0;
+  }
+}
+
+function flushLiveModelDeltas() {
+  liveDeltaFlushId = 0;
+  if (!pendingLiveDeltas.size) return;
+  if (!playground || !liveLink.value.syncEnabled.value) {
+    pendingLiveDeltas.clear();
+    return;
+  }
+  const batch = Array.from(pendingLiveDeltas.values());
+  pendingLiveDeltas.clear();
+  if (typeof playground.set_model_fields_batch === 'function' && batch.length > 1) {
+    const slots = new Uint32Array(batch.length);
+    const fieldIndices = new Uint16Array(batch.length);
+    const values = new Array(batch.length);
+    for (let i = 0; i < batch.length; i++) {
+      slots[i] = batch[i].slot;
+      fieldIndices[i] = batch[i].field_idx;
+      values[i] = String(batch[i].value);
+    }
+    playground.set_model_fields_batch(slots, fieldIndices, values);
+  } else {
+    for (const delta of batch) {
+      playground.set_model_field(delta.slot, delta.field_idx, String(delta.value));
+    }
+  }
+  if (rafId === undefined && !document.hidden) draw();
+}
 
 onMounted(() => {
   mounted.value = true;
@@ -2885,8 +3009,16 @@ onMounted(() => {
     unsubLiveModelDelta = liveLink.value.onModelDelta((delta) => {
       if (!playground || !liveLink.value.syncEnabled.value) return;
       if (typeof delta?.slot !== 'number' || typeof delta?.field_idx !== 'number') return;
-      playground.set_model_field(delta.slot, delta.field_idx, String(delta.value));
-      pollRuntimeTelemetry();
+      pendingLiveDeltas.set(`${delta.slot}:${delta.field_idx}`, delta);
+      if (!liveDeltaFlushId) {
+        if (typeof requestAnimationFrame === 'function' && !document.hidden) {
+          liveDeltaFlushViaTimeout = false;
+          liveDeltaFlushId = requestAnimationFrame(flushLiveModelDeltas);
+        } else {
+          liveDeltaFlushViaTimeout = true;
+          liveDeltaFlushId = setTimeout(flushLiveModelDeltas, 100);
+        }
+      }
     });
     studioProjects.value = loadStudioProjects();
     presetDrafts.value = loadPresetDrafts();
@@ -3077,6 +3209,10 @@ onBeforeUnmount(() => {
   clearTimeout(saveBadgeTimer);
   clearTimeout(prefsSaveTimer);
   clearTimeout(livePostClickSyncTimer);
+  clearTimeout(livePointerMoveTimer);
+  livePointerMoveTimer = 0;
+  livePendingMove = null;
+  cancelLiveModelDeltaFlush();
   unsubLiveModelDelta?.();
   unsubLiveModelDelta = null;
   document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -3986,6 +4122,8 @@ onBeforeUnmount(() => {
             <MirvmDeviceFrame
               :device="deviceFrame"
               :device-name="liveLink.deviceName.value"
+              :live-frame="liveDeviceFrame"
+              :show-safe-area="xrayEnabled"
               :zh="zh"
               :class="{ 'mv-stage-hidden': matrixMode || inspect3d }"
               @resize="onPreviewResize"
@@ -4046,7 +4184,12 @@ onBeforeUnmount(() => {
             </MirvmDeviceFrame>
 
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
-              <MirvmDevicePicker :device="deviceFrame" :zh="zh" @select="setDeviceFrame" />
+              <MirvmDevicePicker :device="deviceFrame" :live-frame="liveDeviceFrame" :zh="zh" @select="setDeviceFrame" />
+              <span
+                v-if="deviceFrame === 'live' && liveDeviceFrame && liveDeviceFrame.scale !== 1"
+                class="mv-dock-density"
+                :title="zh ? '物理分辨率与 HiDPI 缩放倍率' : 'Physical resolution and HiDPI scale'"
+              >@{{ liveDeviceFrame.scaleTag }} ({{ liveDeviceFrame.physicalW }}×{{ liveDeviceFrame.physicalH }})</span>
               <span class="mv-dock-sep" aria-hidden="true"></span>
 
               <!-- Preview Canvas Theme Toggle (Dark / Light independently of docs site!) -->
@@ -5428,6 +5571,13 @@ html.mv-lock-scroll {
 }
 .mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: var(--dock-gap); flex: 0 0 auto; }
 .mv-dock-sep { width: 1px; height: 14px; background: var(--site-rule-strong); flex: 0 0 auto; }
+.mv-dock-density {
+  font: 600 10.5px/1 var(--font-mono, monospace);
+  color: var(--site-ink-muted);
+  padding: 0 4px;
+  white-space: nowrap;
+  user-select: none;
+}
 .mv-stage-dock :deep(.mv-dock-icon) {
   display: inline-flex;
   align-items: center;

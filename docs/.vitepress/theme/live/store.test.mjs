@@ -466,3 +466,44 @@ test('switching preview during activation selects the last requested entry after
   assert.deepEqual(s.selections, [2]);
   await store.disconnect();
 });
+
+test('Welcome populates deviceDisplay and deviceShell and clears them on disconnect', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  assert.equal(store.deviceDisplay.value, null);
+  assert.equal(store.deviceShell.value, null);
+  const shell = {
+    kind: 5,
+    bezel_insets: [14, 14, 14, 14],
+    housing_radius: 48,
+    ring_width: 6,
+    housing_rgba: [232, 228, 216, 255],
+    accent_rgba: [48, 52, 60, 255],
+    fittings: 3,
+  };
+  s.emit({
+    ...handshake,
+    w: 240,
+    h: 240,
+    scale_q8: 512,
+    safe_insets: [10, 8, 12, 6],
+    screen_radius: 36,
+    shell,
+    device_name: 'ESP32-S31 Mosaico',
+  });
+  assert.deepEqual(store.deviceDisplay.value, {
+    w: 240,
+    h: 240,
+    scaleQ8: 512,
+    scale: 2,
+    physicalW: 480,
+    physicalH: 480,
+    safeInsets: [10, 8, 12, 6],
+    screenRadius: 36,
+  });
+  assert.deepEqual(store.deviceShell.value, shell);
+  await store.disconnect();
+  assert.equal(store.deviceDisplay.value, null);
+  assert.equal(store.deviceShell.value, null);
+});

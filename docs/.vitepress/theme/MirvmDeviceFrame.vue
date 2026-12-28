@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEVICE_FRAMES, fitDevice } from './device-frames.js';
+import { SHELL_FITTINGS } from './live/wire.js';
 import { mountPreviewFrame } from './preview-frame.js';
 
 const props = defineProps({
   device: { type: String, required: true },
   deviceName: { type: String, default: '' },
+  liveFrame: { type: Object, default: null },
+  showSafeArea: Boolean,
   zh: Boolean,
 });
 const emit = defineEmits(['resize']);
@@ -15,10 +18,33 @@ const bounds = ref({ width: 0, height: 0 });
 let detach;
 let observer;
 
+const activeFrame = computed(() => {
+  if (props.device === 'live' && props.liveFrame) return props.liveFrame;
+  return DEVICE_FRAMES[props.device] || DEVICE_FRAMES.free;
+});
+
+const visualDevice = computed(() => {
+  if (props.device === 'live' && props.liveFrame) {
+    return props.liveFrame.visualKind || 'screen-only';
+  }
+  return props.device;
+});
+
+const hasScreenClip = computed(() => visualDevice.value === 'watch' || (activeFrame.value.screen || 0) > 0);
+const fittings = computed(() => Number(activeFrame.value.fittings) || 0);
+const hasSafeInsets = computed(() => {
+  const s = activeFrame.value.safeInsets;
+  return Array.isArray(s) && s.length === 4 && s.some((n) => n > 0);
+});
+const safeAreaStyle = computed(() => {
+  const [t = 0, r = 0, b = 0, l = 0] = activeFrame.value.safeInsets || [];
+  return { top: `${t}px`, right: `${r}px`, bottom: `${b}px`, left: `${l}px` };
+});
+
 const geometry = computed(() => {
-  const frame = DEVICE_FRAMES[props.device];
+  const frame = activeFrame.value;
   const [top, , bottom] = frame.inset;
-  return {
+  const style = {
     '--mv-fit-divisor': 1 / fitDevice(frame, bounds.value.width, bounds.value.height),
     '--mv-center-shift': (top - bottom) / 2 + 'px',
     '--surround': frame.inset.map(n => -n + 'px').join(' '),
@@ -26,6 +52,9 @@ const geometry = computed(() => {
     '--corner': frame.screen + 'px',
     '--ring': frame.ring + 'px',
   };
+  if (frame.housingCss) style['--live-housing'] = frame.housingCss;
+  if (frame.accentCss) style['--live-accent'] = frame.accentCss;
+  return style;
 });
 
 onMounted(() => {
@@ -45,7 +74,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mv-device-wrap" :data-device="device">
+  <div class="mv-device-wrap" :data-device="visualDevice" :class="{ 'has-screen-clip': hasScreenClip }">
     <div ref="space" class="device-space">
       <div ref="screen" class="preview-frame mv-canvas-shell" :style="geometry">
         <!-- One chassis changes shape around the live screen. Only the fittings fade. -->
@@ -72,8 +101,24 @@ onBeforeUnmount(() => {
             <i class="grille left"></i><i class="grille right"></i>
             <i class="status"></i>
           </div>
+          <div class="parts parametric">
+            <i v-if="fittings & SHELL_FITTINGS.USB_BOTTOM" class="p-usb-bottom"></i>
+            <i v-if="fittings & SHELL_FITTINGS.SIDE_BUTTON_RIGHT" class="p-btn-right"></i>
+            <i v-if="fittings & SHELL_FITTINGS.SIDE_BUTTON_LEFT" class="p-btn-left"></i>
+            <i v-if="fittings & SHELL_FITTINGS.CROWN_RIGHT" class="p-crown-right"></i>
+            <i v-if="fittings & SHELL_FITTINGS.SPEAKER_BOTTOM" class="p-speaker-bottom"></i>
+            <i v-if="fittings & SHELL_FITTINGS.TOP_BUTTON" class="p-btn-top"></i>
+          </div>
         </div>
-        <div class="mv-canvas-clip"><slot /></div>
+        <div class="mv-canvas-clip">
+          <slot />
+          <div
+            v-if="showSafeArea && hasSafeInsets"
+            class="mv-safe-area-guide"
+            :style="safeAreaStyle"
+            aria-hidden="true"
+          ></div>
+        </div>
       </div>
     </div>
   </div>
@@ -157,7 +202,11 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   background: linear-gradient(150deg, #ffffff12, transparent 46%, #0002);
 }
-[data-device="free"] .chassis { background: transparent; box-shadow: none; }
+[data-device="free"] .chassis,
+[data-device="screen-only"] .chassis { background: transparent; box-shadow: none; }
+[data-device="parametric"] .chassis {
+  background: var(--live-housing, var(--housing));
+}
 .mv-canvas-clip {
   position: relative;
   width: 100%;
@@ -167,13 +216,22 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 var(--ring) #06080b, 0 0 0 calc(var(--ring) + 1px) #ffffff20;
   transition: border-radius var(--morph), box-shadow var(--morph);
 }
-[data-device="free"] .mv-canvas-clip {
+[data-device="free"] .mv-canvas-clip,
+[data-device="screen-only"] .mv-canvas-clip {
   background: var(--site-panel);
   box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004;
 }
-/* Let inspection labels extend outside flat screens. Clip the entire watch face once. */
-[data-device="watch"] .mv-canvas-clip { overflow: hidden; }
-[data-device="watch"] .mv-canvas-clip :slotted(canvas) { border-radius: 0; }
+/* Clip curved glass screens (round watch, rounded-square AMOLED) to the physical radius. */
+.has-screen-clip:not([data-device="free"]) .mv-canvas-clip { overflow: hidden; }
+.has-screen-clip:not([data-device="free"]) .mv-canvas-clip :slotted(canvas) { border-radius: 0; }
+.mv-safe-area-guide {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed rgba(34, 197, 94, 0.72);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.16);
+  z-index: 4;
+}
 .mv-canvas-clip :slotted(canvas) {
   display: block;
   width: 100%;
@@ -191,9 +249,48 @@ onBeforeUnmount(() => {
 }
 .parts > *, .keys i { position: absolute; display: block; font-style: normal; box-sizing: border-box; }
 [data-device="esp32"] .board, [data-device="watch"] .watch,
-[data-device="handheld"] .handheld, [data-device="bar"] .bar {
+[data-device="handheld"] .handheld, [data-device="bar"] .bar,
+[data-device="parametric"] .parametric {
   opacity: 1;
   transition: opacity 235ms ease-out 245ms;
+}
+/* Parametric connected-device exterior fittings */
+.p-usb-bottom {
+  bottom: -4px; left: 50%; width: 28px; height: 8px;
+  transform: translateX(-50%);
+  border-radius: 0 0 4px 4px;
+  background: var(--live-accent, #3b424d);
+  box-shadow: var(--metal-edge);
+}
+.p-btn-right {
+  right: -5px; top: 34%; width: 5px; height: 34px;
+  border-radius: 0 3px 3px 0;
+  background: var(--live-accent, #3b424d);
+  box-shadow: var(--metal-edge);
+}
+.p-btn-left {
+  left: -5px; top: 34%; width: 5px; height: 34px;
+  border-radius: 3px 0 0 3px;
+  background: var(--live-accent, #3b424d);
+  box-shadow: var(--metal-edge);
+}
+.p-crown-right {
+  right: -7px; top: calc(50% - 18px); width: 7px; height: 36px;
+  border-radius: 0 4px 4px 0;
+  background: repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px), var(--live-accent, #8b95a3);
+  box-shadow: var(--metal-edge);
+}
+.p-speaker-bottom {
+  bottom: 4px; left: 50%; width: 42px; height: 4px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, #0006 0 2px, transparent 2px 5px);
+}
+.p-btn-top {
+  top: -5px; right: 24%; width: 32px; height: 5px;
+  border-radius: 3px 3px 0 0;
+  background: var(--live-accent, #3b424d);
+  box-shadow: var(--metal-edge);
 }
 .mv-canvas-shell :deep(.device-grip) {
   transition: top var(--morph), left var(--morph), opacity 160ms, transform 180ms;

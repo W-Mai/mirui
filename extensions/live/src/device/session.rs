@@ -12,8 +12,8 @@ use super::LiveLimits;
 use super::channel::DeviceTx;
 use super::logs::LogRelay;
 use crate::wire::{
-    Caps, CapsManifest, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryCaps,
-    RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
+    Caps, CapsManifest, DeviceShell, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong,
+    QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
     encode_message,
 };
 
@@ -32,6 +32,8 @@ pub(crate) struct SessionService {
     render_status_pending: bool,
     pub(super) page_limit: u16,
     device_name: String,
+    screen_radius: u16,
+    shell: Option<DeviceShell>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
     time_scale_x100: u16,
@@ -55,6 +57,8 @@ impl SessionService {
             render_status_pending: false,
             page_limit: u16::MAX,
             device_name: String::from("mirui-device"),
+            screen_radius: 0,
+            shell: None,
             free_heap_fn: None,
             paused: false,
             time_scale_x100: 100,
@@ -87,6 +91,14 @@ impl SessionService {
 
     pub(crate) fn set_device_name(&mut self, name: String) {
         self.device_name = name;
+    }
+
+    pub(crate) fn set_screen_radius(&mut self, radius: u16) {
+        self.screen_radius = radius;
+    }
+
+    pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
+        self.shell = Some(shell);
     }
 
     pub(crate) fn set_free_heap_fn(&mut self, f: impl Fn() -> usize + 'static) {
@@ -196,7 +208,20 @@ impl SessionService {
                     logs.reset(false);
                 }
                 if let Some(msg) = Hello::decode_body(&mut r).filter(|_| r.remaining().is_empty()) {
-                    let (viewport_w, viewport_h) = app.viewport().logical_size();
+                    let viewport = app.viewport();
+                    let (viewport_w, viewport_h) = viewport.logical_size();
+                    let scale_q8 =
+                        u16::try_from(viewport.scale().to_bits().max(1)).unwrap_or(u16::MAX);
+                    let insets = app.backend.safe_area_insets();
+                    let clamp_inset = |v: mirui::types::Fixed| {
+                        v.round().to_int().clamp(0, i32::from(u16::MAX)) as u16
+                    };
+                    let safe_insets = [
+                        clamp_inset(insets.top),
+                        clamp_inset(insets.right),
+                        clamp_inset(insets.bottom),
+                        clamp_inset(insets.left),
+                    ];
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
                     let max_frame = link_max.min(msg.max_frame.max(64));
                     let max_chunk = limits
@@ -227,6 +252,10 @@ impl SessionService {
                             caps,
                             free_heap: self.free_heap_u32(),
                             device_name: &self.device_name,
+                            scale_q8,
+                            safe_insets,
+                            screen_radius: self.screen_radius,
+                            shell: self.shell,
                         },
                     );
                     if compatible && sent {

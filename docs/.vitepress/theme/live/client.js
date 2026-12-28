@@ -57,6 +57,8 @@ export class LiveWireClient {
     this.pendingLayout = null;
     this.uploadChain = Promise.resolve();
     this.writeChain = Promise.resolve();
+    this._pendingMove = null;
+    this._moveScheduled = false;
     this.closed = false;
   }
 
@@ -185,7 +187,25 @@ export class LiveWireClient {
     this.writeChain = this.writeChain
       .then(async () => {
         if (this.closed || (allowed && !allowed())) return false;
-        await this.link.writeBytes(bytes);
+        let payload = bytes;
+        if (payload === null) {
+          const move = this._pendingMove;
+          this._pendingMove = null;
+          if (!move) return false;
+          const seq = this.allocSeq();
+          const frame = encodeFrame(
+            MSG.POINTER,
+            seq,
+            (w) => {
+              w.u8(1);
+              w.i16(move.x);
+              w.i16(move.y);
+            },
+            16,
+          );
+          payload = encodeCobsCrc16(frame);
+        }
+        await this.link.writeBytes(payload);
         return true;
       })
       .catch((err) => {
@@ -572,7 +592,17 @@ export class LiveWireClient {
     return this.sendMessage(MSG.SET_XRAY, (w) => encodeXrayBody(w, payload), 320);
   }
   sendPointer(kind, x, y) {
-    const k = kind === 'down' ? 0 : kind === 'move' ? 1 : 2;
+    if (kind === 'move') {
+      this._pendingMove = { x, y };
+      if (this._moveScheduled) return this.writeChain;
+      this._moveScheduled = true;
+      return this._writeRaw(null, () => {
+        this._moveScheduled = false;
+        return !this.closed && this._pendingMove !== null;
+      }).catch(() => {});
+    }
+    this._pendingMove = null;
+    const k = kind === 'down' ? 0 : 2;
     return this.sendMessage(MSG.POINTER, (w) => {
       w.u8(k);
       w.i16(x);

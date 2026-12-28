@@ -5,9 +5,9 @@ use alloc::vec::Vec;
 use std::collections::VecDeque;
 
 use crate::wire::{
-    Ack, Caps, DeviceLayoutNode, DevicePointer, FrameHeader, LayoutSnapshot, Log, ModelDelta,
-    ModuleStatus, PointerEventKind, Pong, QueryLayout, RenderStatus, StatusCode, Telemetry,
-    Welcome, WireMessage, WireReader, WireVal,
+    Ack, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell, FrameHeader,
+    LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind, Pong, QueryLayout,
+    RenderStatus, StatusCode, Telemetry, Welcome, WireMessage, WireReader, WireVal,
 };
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
@@ -24,6 +24,23 @@ pub struct DeviceInfo {
     pub caps: Caps,
     pub free_heap: u32,
     pub device_name: String,
+    pub scale_q8: u16,
+    pub safe_insets: [u16; 4],
+    pub screen_radius: u16,
+    pub shell: Option<DeviceShell>,
+}
+
+impl DeviceInfo {
+    #[inline]
+    pub const fn display(&self) -> DeviceDisplay {
+        DeviceDisplay {
+            logical_w: self.viewport_w,
+            logical_h: self.viewport_h,
+            scale_q8: self.scale_q8,
+            safe_insets: self.safe_insets,
+            screen_radius: self.screen_radius,
+        }
+    }
 }
 
 /// Owned counterpart of [`WireVal`] for host event queues.
@@ -160,6 +177,10 @@ impl EventInbox {
                     caps: m.caps,
                     free_heap: m.free_heap,
                     device_name: m.device_name.to_string(),
+                    scale_q8: m.scale_q8,
+                    safe_insets: m.safe_insets,
+                    screen_radius: m.screen_radius,
+                    shell: m.shell,
                 };
                 self.events.push_back(HostEvent::Welcome(info.clone()));
                 Some(info)

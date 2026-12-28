@@ -90,6 +90,107 @@ impl WireMessage<'_> for SetPlayback {
     }
 }
 
+/// Display geometry, HiDPI density, safe area, and screen glass curvature
+/// reported by a device during `Welcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceDisplay {
+    /// Logical viewport width in mirui logical pixels.
+    pub logical_w: u16,
+    /// Logical viewport height in mirui logical pixels.
+    pub logical_h: u16,
+    /// Display scale factor in Q8.8 fixed point (`256 = 1.0x`, `512 = 2.0x`).
+    pub scale_q8: u16,
+    /// Logical safe-area insets `[top, right, bottom, left]`.
+    pub safe_insets: [u16; 4],
+    /// Physical screen glass corner radius in logical pixels (`0` = sharp rect, `w/2` = circle).
+    pub screen_radius: u16,
+}
+
+impl Default for DeviceDisplay {
+    fn default() -> Self {
+        Self {
+            logical_w: 128,
+            logical_h: 128,
+            scale_q8: 256,
+            safe_insets: [0; 4],
+            screen_radius: 0,
+        }
+    }
+}
+
+/// Optional physical hardware shell preset or parametric bezel class.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellKind {
+    /// No outer bezel; Studio applies `screen_radius` only.
+    #[default]
+    None = 0,
+    /// Built-in Studio development-board frame (`esp32`).
+    DevBoard = 1,
+    /// Built-in Studio round watch frame (`watch`).
+    Watch = 2,
+    /// Built-in Studio handheld frame (`handheld`).
+    Handheld = 3,
+    /// Built-in Studio wide bar display frame (`bar`).
+    Bar = 4,
+    /// Lightweight parametric rounded enclosure defined by [`DeviceShell`].
+    Parametric = 5,
+}
+
+impl ShellKind {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::None),
+            1 => Some(Self::DevBoard),
+            2 => Some(Self::Watch),
+            3 => Some(Self::Handheld),
+            4 => Some(Self::Bar),
+            5 => Some(Self::Parametric),
+            _ => None,
+        }
+    }
+}
+
+/// Optional exterior hardware fittings rendered around a parametric shell in Studio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShellFittings(pub u16);
+
+impl ShellFittings {
+    pub const NONE: Self = Self(0);
+    pub const USB_BOTTOM: Self = Self(1 << 0);
+    pub const SIDE_BUTTON_RIGHT: Self = Self(1 << 1);
+    pub const SIDE_BUTTON_LEFT: Self = Self(1 << 2);
+    pub const CROWN_RIGHT: Self = Self(1 << 3);
+    pub const SPEAKER_BOTTOM: Self = Self(1 << 4);
+    pub const TOP_BUTTON: Self = Self(1 << 5);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+}
+
+/// Compact parametric enclosure descriptor (~22 bytes on the wire).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceShell {
+    pub kind: ShellKind,
+    /// Outer chassis bezel thickness `[top, right, bottom, left]` in logical pixels.
+    pub bezel_insets: [u16; 4],
+    /// Outer housing corner radius in logical pixels.
+    pub housing_radius: u16,
+    /// Inner black glass lip width around active pixels in logical pixels.
+    pub ring_width: u8,
+    /// Housing body RGBA (`alpha == 0` uses Studio theme default).
+    pub housing_rgba: [u8; 4],
+    /// Accent / trim RGBA (`alpha == 0` uses Studio theme default).
+    pub accent_rgba: [u8; 4],
+    /// Exterior hardware trim bitmask.
+    pub fittings: ShellFittings,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Welcome<'a> {
     pub session: u32,
@@ -103,6 +204,23 @@ pub struct Welcome<'a> {
     pub caps: Caps,
     pub free_heap: u32,
     pub device_name: &'a str,
+    pub scale_q8: u16,
+    pub safe_insets: [u16; 4],
+    pub screen_radius: u16,
+    pub shell: Option<DeviceShell>,
+}
+
+impl Welcome<'_> {
+    #[inline]
+    pub const fn display(&self) -> DeviceDisplay {
+        DeviceDisplay {
+            logical_w: self.viewport_w,
+            logical_h: self.viewport_h,
+            scale_q8: self.scale_q8,
+            safe_insets: self.safe_insets,
+            screen_radius: self.screen_radius,
+        }
+    }
 }
 
 impl<'a> WireMessage<'a> for Welcome<'a> {
@@ -119,22 +237,85 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
         w.u8(self.window_size)?;
         w.u32(self.caps.0)?;
         w.u32(self.free_heap)?;
-        w.str_u8(self.device_name, 48)
+        w.str_u8(self.device_name, 48)?;
+        w.u16(self.scale_q8.max(1))?;
+        for inset in self.safe_insets {
+            w.u16(inset)?;
+        }
+        w.u16(self.screen_radius)?;
+        match self.shell {
+            None => w.u8(0),
+            Some(shell) => {
+                w.u8(1)?;
+                w.u8(shell.kind as u8)?;
+                for inset in shell.bezel_insets {
+                    w.u16(inset)?;
+                }
+                w.u16(shell.housing_radius)?;
+                w.u8(shell.ring_width)?;
+                w.bytes(&shell.housing_rgba)?;
+                w.bytes(&shell.accent_rgba)?;
+                w.u16(shell.fittings.0)
+            }
+        }
     }
 
     fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
+        let session = r.u32()?;
+        let proto_version = r.u8()?;
+        let viewport_w = r.u16()?;
+        let viewport_h = r.u16()?;
+        let max_frame = r.u16()?;
+        let max_chunk = r.u16()?;
+        let max_module_bytes = r.u32()?;
+        let window_size = r.u8()?;
+        let caps = Caps(r.u32()?);
+        let free_heap = r.u32()?;
+        let device_name = r.str_u8()?;
+        let scale_q8 = r.u16()?;
+        if scale_q8 == 0 {
+            return None;
+        }
+        let safe_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
+        let screen_radius = r.u16()?;
+        let shell = match r.u8()? {
+            0 => None,
+            1 => {
+                let kind = ShellKind::from_u8(r.u8()?)?;
+                let bezel_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
+                let housing_radius = r.u16()?;
+                let ring_width = r.u8()?;
+                let housing_rgba = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
+                let accent_rgba = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
+                let fittings = ShellFittings(r.u16()?);
+                Some(DeviceShell {
+                    kind,
+                    bezel_insets,
+                    housing_radius,
+                    ring_width,
+                    housing_rgba,
+                    accent_rgba,
+                    fittings,
+                })
+            }
+            _ => return None,
+        };
         Some(Self {
-            session: r.u32()?,
-            proto_version: r.u8()?,
-            viewport_w: r.u16()?,
-            viewport_h: r.u16()?,
-            max_frame: r.u16()?,
-            max_chunk: r.u16()?,
-            max_module_bytes: r.u32()?,
-            window_size: r.u8()?,
-            caps: Caps(r.u32()?),
-            free_heap: r.u32()?,
-            device_name: r.str_u8()?,
+            session,
+            proto_version,
+            viewport_w,
+            viewport_h,
+            max_frame,
+            max_chunk,
+            max_module_bytes,
+            window_size,
+            caps,
+            free_heap,
+            device_name,
+            scale_q8,
+            safe_insets,
+            screen_radius,
+            shell,
         })
     }
 }

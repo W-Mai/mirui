@@ -188,6 +188,7 @@ impl WebCanvasSurfaceBuilder {
             ctx,
             backbuffer: BackbufferInvalidation::new(geometry),
             safe_area,
+            safe_area_override: Cell::new(None),
             event_queue,
             logical_size,
             presentation,
@@ -302,6 +303,7 @@ pub struct WebCanvasSurface {
     ctx: CanvasRenderingContext2d,
     backbuffer: BackbufferInvalidation,
     safe_area: SafeAreaProbe,
+    safe_area_override: Cell<Option<SafeAreaInsets>>,
     event_queue: EventQueue,
     logical_size: LogicalSize,
     presentation: SharedPresentation,
@@ -338,6 +340,12 @@ impl WebCanvasSurface {
 
     pub fn set_logical_size(&self, size: Option<(u16, u16)>) {
         self.logical_size.set(size);
+    }
+
+    /// Override reported safe-area insets (e.g. when simulating a connected
+    /// hardware device in Studio). Pass `None` to resume CSS `env(safe-area-inset-*)`.
+    pub fn set_safe_area_override(&self, insets: Option<SafeAreaInsets>) {
+        self.safe_area_override.set(insets);
     }
 
     /// Update the presentation scaling policy at runtime.
@@ -632,7 +640,9 @@ impl Surface for WebCanvasSurface {
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.safe_area.cached.get()
+        self.safe_area_override
+            .get()
+            .unwrap_or_else(|| self.safe_area.cached.get())
     }
 
     fn host_capabilities(&self) -> HostCapabilities {

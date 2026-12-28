@@ -20,28 +20,41 @@ export const webSerialTransport = {
     let client = null;
     let closing = false;
 
+    const withTimeout = (promise, ms = 400) =>
+      Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(resolve, ms)),
+      ]);
+
     const cleanup = async (notify = true, errMsg = '') => {
       if (closing) return;
       closing = true;
-      try {
-        if (reader) await reader.cancel();
-      } catch {}
-      try {
-        reader?.releaseLock();
-      } catch {}
-      try {
-        writer?.releaseLock();
-      } catch {}
-      try {
-        if (client) await client.close();
-      } catch {}
-      try {
-        if (port) await port.close();
-      } catch {}
+      const curReader = reader;
+      const curWriter = writer;
+      const curClient = client;
+      const curPort = port;
       reader = null;
       writer = null;
       client = null;
       port = null;
+      try {
+        if (curReader) await withTimeout(curReader.cancel());
+      } catch {}
+      try {
+        curReader?.releaseLock();
+      } catch {}
+      try {
+        if (curWriter) await withTimeout(curWriter.abort());
+      } catch {}
+      try {
+        curWriter?.releaseLock();
+      } catch {}
+      try {
+        if (curClient) await withTimeout(curClient.close());
+      } catch {}
+      try {
+        if (curPort) await withTimeout(curPort.close());
+      } catch {}
       if (notify) {
         onEvent({ type: 'serial_status', connected: false, port: '', error: errMsg });
       }

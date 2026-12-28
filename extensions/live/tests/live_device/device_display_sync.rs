@@ -1,0 +1,251 @@
+use std::collections::VecDeque;
+
+use mirui::app::App;
+use mirui::surface::SafeAreaInsets;
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::Fixed;
+use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode};
+use mirui_live::wire::{
+    DeviceShell, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION, PointerEventKind,
+    ShellFittings, ShellKind, Welcome, decode_message, encode_message,
+};
+use mirvm::{ModelSlotId, Val, VmRuntime};
+
+struct MemoryLink {
+    rx: VecDeque<Vec<u8>>,
+    tx: VecDeque<Vec<u8>>,
+}
+
+impl MemoryLink {
+    fn new() -> Self {
+        Self {
+            rx: VecDeque::new(),
+            tx: VecDeque::new(),
+        }
+    }
+
+    fn push_hello(&mut self, seq: u16) {
+        let mut buf = [0u8; 64];
+        let n = encode_message(
+            seq,
+            &Hello {
+                proto_version: PROTOCOL_VERSION,
+                max_frame: 300,
+                window_size: 4,
+            },
+            &mut buf,
+        )
+        .unwrap();
+        self.rx.push_back(buf[..n].to_vec());
+    }
+}
+
+impl LiveLink for MemoryLink {
+    type Error = ();
+
+    fn poll_frame<'a>(&mut self, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, LinkError<()>> {
+        let Some(frame) = self.rx.pop_front() else {
+            return Ok(None);
+        };
+        buf[..frame.len()].copy_from_slice(&frame);
+        Ok(Some(&buf[..frame.len()]))
+    }
+
+    fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<()>> {
+        self.tx.push_back(frame.to_vec());
+        Ok(())
+    }
+
+    fn max_frame_bytes(&self) -> usize {
+        300
+    }
+}
+
+#[test]
+fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
+    let surface = FramebufSurface::builder(480, 480, |_, _| {})
+        .scale(Fixed::from_int(2))
+        .safe_area_insets(SafeAreaInsets {
+            top: Fixed::from_int(10),
+            right: Fixed::from_int(8),
+            bottom: Fixed::from_int(12),
+            left: Fixed::from_int(6),
+        })
+        .headless(true)
+        .build();
+    let mut app = App::new(surface);
+
+    let shell = DeviceShell {
+        kind: ShellKind::Parametric,
+        bezel_insets: [14, 14, 14, 14],
+        housing_radius: 48,
+        ring_width: 6,
+        housing_rgba: [232, 228, 216, 255],
+        accent_rgba: [48, 52, 60, 255],
+        fittings: ShellFittings::USB_BOTTOM.union(ShellFittings::SIDE_BUTTON_RIGHT),
+    };
+
+    let mut link = MemoryLink::new();
+    link.push_hello(11);
+    let mut live = LiveHost::new(link)
+        .with_device_name("ESP32-S31 Mosaico")
+        .with_screen_radius(36)
+        .with_shell(shell);
+    live.attach(&mut app);
+
+    live.poll(&mut app, 0);
+    let raw = live.link_mut().tx.pop_front().expect("Welcome frame");
+    let (seq, welcome) = decode_message::<Welcome>(&raw).expect("valid Welcome");
+    assert_eq!(seq, 11);
+    assert_eq!(welcome.viewport_w, 240);
+    assert_eq!(welcome.viewport_h, 240);
+    assert_eq!(welcome.scale_q8, 512);
+    assert_eq!(welcome.safe_insets, [10, 8, 12, 6]);
+    assert_eq!(welcome.screen_radius, 36);
+    assert_eq!(welcome.shell, Some(shell));
+    assert_eq!(welcome.device_name, "ESP32-S31 Mosaico");
+}
+
+#[test]
+fn on_input_model_sync_mode_suppresses_idle_deltas_and_opens_window_on_input() {
+    let mut app = App::headless(128, 128);
+    let mut limits = LiveLimits::desktop();
+    limits.telemetry_interval_ms = 0;
+    limits.model_sync = ModelSyncMode::OnInput {
+        interval_ms: 50,
+        window_ms: 300,
+    };
+    let mut live = LiveHost::new(MemoryLink::new()).with_limits(limits);
+    live.attach(&mut app);
+
+    // Compile and load a minimal stateful model module via mircc + ModulePackage.
+    let src = r#"
+        use mirui::prelude::*;
+        use mirui::ui::widgets::Text;
+
+        #[model(export)]
+        pub struct Counter {
+            #[observe]
+            pub count: i32,
+        }
+
+        #[model]
+        impl Counter {
+            pub fn new() -> Self {
+                Self { count: 0 }
+            }
+        }
+
+        #[compose(export)]
+        pub fn root(c: model!(Counter)) -> Entity {
+            ui! { Text("{}", ${ c.count() }) }
+        }
+
+        #[preview(name = "Main", size = (128, 128))]
+        pub fn main(c: model!(Counter)) -> Entity {
+            ui! { root(c) }
+        }
+    "#;
+    let compiled = mircc::Compiler::new()
+        .with_module_name("playground")
+        .compile_str(src)
+        .expect("compile counter");
+    let mirx_bytes = mirvm::ModulePackage::new(compiled.mrvm_bytes)
+        .encode_mirx()
+        .expect("encode mirx");
+    let module_id = {
+        let _ = live;
+        // Drive module installation through a real upload so LiveHost tracks active_module_id.
+        let mut host_link = MemoryLink::new();
+        host_link.push_hello(1);
+        let mut live = LiveHost::new(host_link).with_limits(limits);
+        live.attach(&mut app);
+        live.poll(&mut app, 0);
+        live.link_mut().tx.clear();
+
+        let crc = mirui_live::wire::crc32(&mirx_bytes);
+        let transfer = mirui_live::wire::TransferId {
+            session: 1,
+            number: 1,
+        };
+        let mut frame = [0u8; 300];
+        let n = encode_message(
+            2,
+            &mirui_live::wire::ModuleBegin {
+                transfer,
+                total_len: mirx_bytes.len() as u32,
+                crc32: crc,
+                token: "test",
+            },
+            &mut frame,
+        )
+        .unwrap();
+        live.link_mut().rx.push_back(frame[..n].to_vec());
+        let mut seq = 3u16;
+        for (idx, chunk) in mirx_bytes.chunks(200).enumerate() {
+            let n = encode_message(
+                seq,
+                &mirui_live::wire::ModuleChunk {
+                    transfer,
+                    offset: (idx * 200) as u32,
+                    data: chunk,
+                },
+                &mut frame,
+            )
+            .unwrap();
+            live.link_mut().rx.push_back(frame[..n].to_vec());
+            seq += 1;
+        }
+        let n = encode_message(
+            seq,
+            &mirui_live::wire::ModuleCommit {
+                transfer,
+                preview_idx: 0,
+                dark: false,
+                theme: "studio",
+            },
+            &mut frame,
+        )
+        .unwrap();
+        live.link_mut().rx.push_back(frame[..n].to_vec());
+
+        // Drain transfer and commit.
+        for t in [10u64, 20, 30] {
+            live.poll(&mut app, t);
+        }
+        live.link_mut().tx.clear();
+        let loaded = live.active_module_id();
+        assert!(loaded.is_some(), "module should be active");
+
+        // 1. Mutate model while IDLE (no local input): zero ModelDelta frames emitted!
+        VmRuntime::set_model_field(&mut app.world, ModelSlotId(0), 0, Val::i32(10)).unwrap();
+        let report = live.poll(&mut app, 500);
+        assert_eq!(report.model_deltas_sent, 0);
+        assert!(live.link_mut().tx.is_empty());
+
+        // 2. Notify local input -> opens 300ms window [500..=800] -> delta IS emitted!
+        live.notify_local_input(500);
+        let report = live.poll(&mut app, 550);
+        assert_eq!(report.model_deltas_sent, 1);
+        let raw = live.link_mut().tx.pop_front().expect("ModelDelta");
+        let (_, delta) = decode_message::<ModelDelta>(&raw).expect("valid ModelDelta");
+        assert_eq!(delta.slot, 0);
+        assert_eq!(delta.field_idx, 0);
+
+        // 3. Mutate AFTER window expires (now_ms = 900 > 800): silent again!
+        VmRuntime::set_model_field(&mut app.world, ModelSlotId(0), 0, Val::i32(20)).unwrap();
+        let report = live.poll(&mut app, 900);
+        assert_eq!(report.model_deltas_sent, 0);
+        assert!(live.link_mut().tx.is_empty());
+
+        // 4. notify_device_pointer latches local input pending -> next poll emits delta!
+        live.notify_device_pointer(PointerEventKind::Down, 10, 10);
+        live.link_mut().tx.clear(); // clear DevicePointer frame
+        let report = live.poll(&mut app, 1000);
+        assert_eq!(report.model_deltas_sent, 1);
+        let raw = live.link_mut().tx.pop_front().expect("ModelDelta");
+        assert!(decode_message::<ModelDelta>(&raw).is_some());
+        loaded
+    };
+    assert!(module_id.is_some());
+}

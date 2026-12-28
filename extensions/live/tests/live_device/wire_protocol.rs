@@ -243,6 +243,40 @@ fn all_domain_wire_messages_roundtrip() {
                 .union(Caps::LAYOUT_MIRROR),
             free_heap: 80_000,
             device_name: "ESP32-C3",
+            scale_q8: 256,
+            safe_insets: [0, 0, 0, 0],
+            screen_radius: 0,
+            shell: None,
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        181,
+        Welcome {
+            session: 42,
+            proto_version: PROTOCOL_VERSION,
+            viewport_w: 240,
+            viewport_h: 240,
+            max_frame: 300,
+            max_chunk: 224,
+            max_module_bytes: 256 * 1024,
+            window_size: 8,
+            caps: Caps::HOT_RELOAD.union(Caps::MODEL_MIRROR),
+            free_heap: 2_000_000,
+            device_name: "ESP32-S31 Mosaico",
+            scale_q8: 512,
+            safe_insets: [10, 10, 10, 10],
+            screen_radius: 36,
+            shell: Some(mirui_live::wire::DeviceShell {
+                kind: mirui_live::wire::ShellKind::Parametric,
+                bezel_insets: [14, 14, 14, 14],
+                housing_radius: 48,
+                ring_width: 6,
+                housing_rgba: [232, 228, 216, 255],
+                accent_rgba: [48, 52, 60, 255],
+                fittings: mirui_live::wire::ShellFittings::USB_BOTTOM
+                    .union(mirui_live::wire::ShellFittings::SIDE_BUTTON_RIGHT),
+            }),
         },
         &mut buf,
     );
@@ -851,4 +885,61 @@ fn log_frames_preserve_utf8_and_reject_bad_lengths_or_padding() {
     assert!(decode_message::<Log>(&buf[..n + 1]).is_none());
     buf[4] = 1;
     assert!(decode_message::<Log>(&buf[..6]).is_none());
+}
+
+#[test]
+fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
+    use mirui_live::wire::{DeviceShell, ShellFittings, ShellKind};
+    let mut buf = [0u8; 300];
+    let msg = Welcome {
+        session: 7,
+        proto_version: PROTOCOL_VERSION,
+        viewport_w: 240,
+        viewport_h: 240,
+        max_frame: 300,
+        max_chunk: 224,
+        max_module_bytes: 65536,
+        window_size: 4,
+        caps: Caps::HOT_RELOAD,
+        free_heap: 100_000,
+        device_name: "Mosaico",
+        scale_q8: 512,
+        safe_insets: [10, 10, 10, 10],
+        screen_radius: 36,
+        shell: Some(DeviceShell {
+            kind: ShellKind::Parametric,
+            bezel_insets: [14, 14, 14, 14],
+            housing_radius: 48,
+            ring_width: 6,
+            housing_rgba: [232, 228, 216, 255],
+            accent_rgba: [48, 52, 60, 255],
+            fittings: ShellFittings::USB_BOTTOM,
+        }),
+    };
+    let n = encode_message(9, &msg, &mut buf).unwrap();
+    assert_eq!(decode_message::<Welcome>(&buf[..n]), Some((9, msg)));
+
+    // Header (3) + fixed Welcome prefix (26) + name len (1) + "Mosaico" (7) = 37.
+    let scale_off = 3 + 26 + 1 + "Mosaico".len();
+    let has_shell_off = scale_off + 2 + 8 + 2;
+    let shell_kind_off = has_shell_off + 1;
+
+    // scale_q8 == 0 rejected
+    let mut bad = buf;
+    bad[scale_off] = 0;
+    bad[scale_off + 1] = 0;
+    assert!(decode_message::<Welcome>(&bad[..n]).is_none());
+
+    // has_shell == 2 rejected
+    let mut bad = buf;
+    bad[has_shell_off] = 2;
+    assert!(decode_message::<Welcome>(&bad[..n]).is_none());
+
+    // invalid ShellKind == 99 rejected
+    let mut bad = buf;
+    bad[shell_kind_off] = 99;
+    assert!(decode_message::<Welcome>(&bad[..n]).is_none());
+
+    // truncated shell payload rejected
+    assert!(decode_message::<Welcome>(&buf[..n - 1]).is_none());
 }

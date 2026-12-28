@@ -22,7 +22,7 @@ use self::val::{
     WireScratch, field_fingerprint, fnv1a64, is_wire_mirrorable, vm_val_to_wire, wire_val_to_vm,
 };
 use super::channel::DeviceTx;
-use super::{LiveLimits, LivePollReport, LiveXray};
+use super::{LiveLimits, LivePollReport, LiveXray, ModelSyncMode};
 use crate::wire::{
     DeviceLayoutNode, FrameHeader, LiveLink, ModelDelta, Pointer, PointerEventKind, QueryLayout,
     QueryModels, SetModelField, SetXray, StatusCode, WireMessage, WireReader, WireVal, XrayState,
@@ -39,6 +39,8 @@ pub(crate) struct MirrorService {
     xray_shared: Rc<RefCell<XrayState>>,
     cached_models: Vec<CachedField>,
     last_model_sync_ms: u64,
+    input_sync_until_ms: u64,
+    local_input_pending: bool,
     layout_scratch: Vec<DeviceLayoutNode>,
 }
 
@@ -48,7 +50,21 @@ impl MirrorService {
             xray_shared: Rc::new(RefCell::new(XrayState::empty())),
             cached_models: Vec::new(),
             last_model_sync_ms: 0,
+            input_sync_until_ms: 0,
+            local_input_pending: false,
             layout_scratch: Vec::new(),
+        }
+    }
+
+    pub(crate) fn mark_local_input_pending(&mut self) {
+        self.local_input_pending = true;
+    }
+
+    pub(crate) fn notify_local_input(&mut self, now_ms: u64, limits: &LiveLimits) {
+        self.local_input_pending = false;
+        if let ModelSyncMode::OnInput { window_ms, .. } = limits.model_sync {
+            let until = now_ms.saturating_add(u64::from(window_ms));
+            self.input_sync_until_ms = self.input_sync_until_ms.max(until);
         }
     }
 
@@ -78,9 +94,32 @@ impl MirrorService {
         now_ms: u64,
         limits: &LiveLimits,
     ) -> u16 {
-        if limits.model_sync_interval_ms == 0
-            || now_ms.saturating_sub(self.last_model_sync_ms)
-                < u64::from(limits.model_sync_interval_ms)
+        let interval_ms = match limits.model_sync {
+            ModelSyncMode::Disabled => {
+                self.local_input_pending = false;
+                return 0;
+            }
+            ModelSyncMode::Periodic(interval_ms) => {
+                self.local_input_pending = false;
+                interval_ms
+            }
+            ModelSyncMode::OnInput {
+                interval_ms,
+                window_ms,
+            } => {
+                if self.local_input_pending {
+                    self.local_input_pending = false;
+                    let until = now_ms.saturating_add(u64::from(window_ms));
+                    self.input_sync_until_ms = self.input_sync_until_ms.max(until);
+                }
+                if now_ms > self.input_sync_until_ms {
+                    return 0;
+                }
+                interval_ms
+            }
+        };
+        if interval_ms == 0
+            || now_ms.saturating_sub(self.last_model_sync_ms) < u64::from(interval_ms)
         {
             return 0;
         }

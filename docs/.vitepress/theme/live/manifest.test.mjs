@@ -37,6 +37,10 @@ function device(fault = '') {
         w.u32(fault === 'old' ? 0 : NATIVE_MANIFEST);
         w.u32(123456);
         w.strU8(name);
+        w.u16(256);
+        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+        w.u16(0);
+        w.u8(0);
       });
       if (id === MSG.HELLO) {
         welcome(hello, 'stale');
