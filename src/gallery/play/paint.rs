@@ -22,23 +22,14 @@ impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
         Self { paint, transform }
     }
 
-    /// Local vertical bounds for skipping complete groups of draws on narrow strips.
-    /// For rotated or scaled views let the renderer decide coverage.
-    pub(crate) fn visible_rows(&self) -> Option<(Fixed, Fixed)> {
-        let t = self.transform;
-        if t.m10 != Fixed::ZERO || t.m11 != Fixed::ONE || self.paint.quad().is_some() {
-            return None;
-        }
-        let clip = self.paint.clip();
-        let top = clip.y - t.ty;
-        Some((top - Fixed::ONE, top + clip.h + Fixed::ONE))
-    }
-
-    pub(crate) fn blit(&mut self, texture: &Texture<'_>, dst: Rect) {
+    pub(crate) fn sprite(&mut self, texture: &Texture<'_>, src: Rect, dst: Rect, opacity: u8) {
         self.paint.blit_with(
             texture,
             dst,
-            BlitOptions::new().with_transform(self.transform),
+            BlitOptions::new()
+                .with_src_rect(src)
+                .with_opa(opacity)
+                .with_transform(self.transform),
         );
     }
 

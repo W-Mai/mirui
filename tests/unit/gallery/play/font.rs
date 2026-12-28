@@ -98,17 +98,6 @@ const PICTURE_SOURCE: &str = concat!(
 /// checked, so comments may use any character.
 const GAME_SOURCES: &[&str] = &[
     include_str!("../../../../src/gallery/play/expeditions/words.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play/inspector.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play/scenes.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play/settings.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play/shell.rs"),
-    include_str!("../../../../src/gallery/demos/marble_play/audio.rs"),
-    include_str!("../../../../src/gallery/play/marble/model.rs"),
-    include_str!("../../../../src/gallery/play/marble/physics.rs"),
-    include_str!("../../../../src/gallery/play/marble/presets.rs"),
-    include_str!("../../../../src/gallery/play/marble/transport.rs"),
-    include_str!("../../../../src/gallery/play/marble/types.rs"),
     include_str!("../../../../src/gallery/demos/lumen_lab.rs"),
     include_str!("../../../../src/gallery/demos/lumen_lab/shell.rs"),
     include_str!("../../../../src/gallery/play/lumen/types.rs"),
@@ -140,6 +129,20 @@ const GAME_SOURCES: &[&str] = &[
     include_str!("../../../../src/gallery/play/tidal/types.rs"),
     include_str!("../../../../src/gallery/demos/echo_walker/render.rs"),
     include_str!("../../../../src/gallery/demos/echo_walker/shell.rs"),
+];
+
+const MARBLE_SOURCES: &[&str] = &[
+    include_str!("../../../../src/gallery/demos/marble_play.rs"),
+    include_str!("../../../../src/gallery/demos/marble_play/inspector.rs"),
+    include_str!("../../../../src/gallery/demos/marble_play/scenes.rs"),
+    include_str!("../../../../src/gallery/demos/marble_play/settings.rs"),
+    include_str!("../../../../src/gallery/demos/marble_play/shell.rs"),
+    include_str!("../../../../src/gallery/demos/marble_play/audio.rs"),
+    include_str!("../../../../src/gallery/play/marble/model.rs"),
+    include_str!("../../../../src/gallery/play/marble/physics.rs"),
+    include_str!("../../../../src/gallery/play/marble/presets.rs"),
+    include_str!("../../../../src/gallery/play/marble/transport.rs"),
+    include_str!("../../../../src/gallery/play/marble/types.rs"),
 ];
 
 /// Yields the characters inside the string literals of `source`,
@@ -184,9 +187,16 @@ fn literal_chars(source: &str) -> impl Iterator<Item = char> + '_ {
 
 #[test]
 fn play_font_draws_every_game_string() {
-    let provider =
-        MirxFontProvider::from_mirx(PIXEL_FONT_BYTES, &mirx::reader::PayloadLimits::HOST).unwrap();
-    for (index, source) in GAME_SOURCES.iter().enumerate() {
+    check_game_strings(PIXEL_FONT_BYTES, GAME_SOURCES);
+    check_game_strings(
+        include_bytes!("../../../../src/gallery/demos/assets/marble_play/labels.mirx"),
+        MARBLE_SOURCES,
+    );
+}
+
+fn check_game_strings(bytes: &'static [u8], sources: &[&str]) {
+    let provider = MirxFontProvider::from_mirx(bytes, &mirx::reader::PayloadLimits::HOST).unwrap();
+    for (index, source) in sources.iter().enumerate() {
         for scalar in literal_chars(source).filter(|scalar| !scalar.is_whitespace()) {
             assert!(
                 provider.map_char(scalar).is_some(),

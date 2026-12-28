@@ -487,3 +487,98 @@ fn compact_touch_expands_small_pads_without_stealing_direct_hits() {
     game.tap_board(offset(17));
     assert_eq!(game.selected, 1);
 }
+
+#[test]
+fn pad_contact_compresses_then_rebounds_once_at_the_selected_elasticity() {
+    for (size, height) in [
+        ((480, 320), 264),
+        ((240, 240), 156),
+        ((240, 320), 228),
+        ((320, 240), 156),
+    ] {
+        let mut game = MarbleModel::new();
+        game.resize(size, super::Field::fit(i32::from(size.0), height));
+        game.balls = [None; MAX_BALLS];
+        game.gravity = Fixed64::ZERO;
+        let center = game.pads[2].unwrap();
+        let radius = game.field.ball_radius();
+        let distance = center.radius * game.field.unit + radius;
+        let middle = Vec2::fixed(center.pos.x + distance, center.pos.y);
+        game.spawn_at(middle, Vec2::new(-126, 0));
+        let mut closest = distance;
+        for _ in 0..12 {
+            game.physics_step();
+            let ball = game.balls[0].unwrap();
+            closest = closest.min(ball.pos.x - center.pos.x);
+            assert!(ball.pos.x >= center.pos.x + distance - radius);
+        }
+        assert!(closest < distance - Fixed64::ONE);
+        let b = game.balls[0].unwrap();
+        assert!(b.contact.is_none());
+        assert!(b.velocity.x > Fixed64::from_int(145));
+        assert_eq!(game.hits, 1);
+        let (x, y, gain) = game.impacts[2];
+        assert_eq!((x, y), (100, 0));
+        assert!(gain > 150);
+        assert_eq!(game.take_sounds().iter().flatten().count(), 1);
+    }
+}
+
+#[test]
+fn slide_to_play_and_tilt_remain_distinct_gestures() {
+    let mut game = MarbleModel::new();
+    let a = game.pads[0].unwrap().pos;
+    let b = game.pads[1].unwrap().pos;
+    let sky = Vec2::new(239, 79);
+    game.begin_board_drag(a);
+    game.move_board_drag(a);
+    game.move_board_drag(sky);
+    game.move_board_drag(b);
+    game.move_board_drag(b);
+    assert_eq!(game.target, Vec2::default());
+    assert_eq!(game.selected, 1);
+    assert_eq!(game.held_pad(), Some(1));
+    assert_eq!(game.take_sounds().iter().flatten().count(), 2);
+    game.end_board_drag(false);
+    game.begin_board_drag(sky);
+    game.move_board_drag(a);
+    assert!(game.target.x.is_negative());
+    assert_eq!(game.selected, 1);
+    assert!(game.take_sounds().iter().all(Option::is_none));
+    game.end_board_drag(true);
+    assert_eq!(game.target, Vec2::default());
+    assert_eq!(game.held_pad(), None);
+}
+
+#[test]
+fn a_fast_touch_sweep_plays_skipped_pads_in_spatial_order() {
+    for (size, height) in [
+        ((240, 240), 152),
+        ((320, 240), 152),
+        ((240, 320), 224),
+        ((480, 320), 264),
+    ] {
+        let mut game = MarbleModel::new();
+        game.resize(size, super::Field::fit(i32::from(size.0), height));
+        let start = game.pads[0].unwrap().pos;
+        let end = game.pads[4].unwrap().pos;
+        game.begin_board_drag(start);
+        game.move_board_drag(end);
+        game.move_board_drag(end);
+        game.move_board_drag(start);
+        let events = game.take_sounds();
+        let slots =
+            events
+                .into_iter()
+                .flatten()
+                .map(|MarbleSound::Pad { slot, delay_ms, .. }| {
+                    assert_eq!(delay_ms, 0);
+                    slot
+                });
+        assert!(slots.eq([0, 2, 4, 2, 0]), "{size:?}");
+        assert_eq!(game.held_pad(), Some(0));
+        assert_eq!(game.target, Vec2::default());
+        game.end_board_drag(true);
+        assert_eq!(game.held_pad(), None);
+    }
+}

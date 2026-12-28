@@ -1,6 +1,7 @@
+use super::art::Artwork;
 use super::layout::layout;
 use super::painter::BoardPainter;
-use super::style::{INK, MUTED, PANEL, TEXT, TRACK, color, mix};
+use super::style::{MUTED, TEXT, color};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::marble::{MarbleModel, PALETTE, Page, THEMES};
 use crate::input::event::scroll::TouchAction;
@@ -74,52 +75,56 @@ struct MarbleSceneBoard {
 #[crate::view(component = MarbleSceneBoard,name = "MarbleSceneBoard",priority = 60)]
 pub(super) fn scene_board_render(
     model: model!(component.model, watch(scene, viewport)),
+    art: res!(Artwork),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let l = layout(model.viewport);
     let height = l.page_height(Page::Scenes);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), l.width, height);
-    let mut p = BoardPainter::new(paint, transform);
-    p.fill(Rect::new(0, 0, l.width, height), INK, Fixed::ZERO);
     for (index, theme) in THEMES.into_iter().enumerate() {
         let c = card(model.viewport, index);
         let area = Rect::new(c.x, c.y, c.width, c.height);
-        p.fill(area, PANEL, Fixed::from_int(3));
-        p.border(
-            area,
-            if index == model.scene {
-                color(theme.accent)
-            } else {
-                TRACK
-            },
-            Fixed::ONE,
-            Fixed::from_int(3),
+        let frame = paint.rect();
+        art.panel(
+            paint,
+            Rect::new(frame.x + area.x, frame.y + area.y, area.w, area.h),
+            245,
         );
+        let mut p = BoardPainter::new(paint, transform);
+        if index == model.scene {
+            p.border(area, color(theme.accent), Fixed::ONE, Fixed::from_int(13));
+        }
         let (left, top, w, h) = if c.row {
-            (c.x + 5, c.y + 5, 73, c.height - 10)
+            (c.x + 8, c.y + 7, 73, c.height - 14)
         } else {
-            (c.x + 10, c.y + 10, c.width - 20, c.height - 88)
+            (c.x + 9, c.y + 9, c.width - 18, c.height - 87)
         };
-        p.fill(Rect::new(left, top, w, h), color(theme.bg), Fixed::ZERO);
-        let dy = if c.row { 5 } else { 17 };
+        art.sky(&mut p, index, Rect::new(left, top, w, h));
+        let dy = if c.row { 4 } else { 12 };
+        let r = if c.row { 9 } else { 17 };
         for dot in 0..3 {
             let delta = if dot == 1 { dy } else { -dy };
-            let x = left + w / 2 + (dot - 1) * if c.row { 19 } else { 33 };
+            let x = left + w / 2 + (dot - 1) * if c.row { 21 } else { 34 };
             let y = top + h / 2 + delta - if c.row { 0 } else { 5 };
-            super::art::pad(
+            let center = Point::new(x, y);
+            let r = Fixed::from_int(r);
+            art.shadow(
                 &mut p,
-                Point::new(x, y),
-                Fixed::from_int(13),
+                Point {
+                    x: center.x,
+                    y: center.y + r / 4,
+                },
+                r * 3 / 2,
+                170,
+            );
+            art.pad(
+                &mut p,
+                super::art::square(center, r),
                 PALETTE[(index + dot as usize) % 5],
             );
         }
         if !c.row {
-            p.fill(
-                Rect::new(left + 12, top + h - 13, w - 24, 2),
-                mix(theme.bg, theme.accent, Fixed::from_ratio(30, 100)),
-                Fixed::ZERO,
-            );
             p.fill(
                 Rect::new(c.x + 14, c.y + c.text_top() + 18, 24, 2),
                 color(theme.accent),
@@ -149,7 +154,7 @@ fn scene_card(
                 id: name,
                 width: Dimension::FULL,
                 height: 14,
-                font_size: 10,
+                font_size: 12,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )

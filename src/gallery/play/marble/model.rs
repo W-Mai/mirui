@@ -19,6 +19,7 @@ pub(super) const NO_TOAST: Phrase = tr!(en: "", zh: "");
 struct Drag {
     slot: Option<usize>,
     start: Vec2,
+    play_notes: bool,
     offset: Vec2,
     position: Option<DragTransaction<Vec2>>,
 }
@@ -39,6 +40,8 @@ pub(crate) struct MarbleModel {
     #[observe]
     pub(crate) paused: bool,
     #[observe]
+    pub(crate) details: bool,
+    #[observe]
     pub(crate) scene: usize,
     #[observe]
     pub(crate) gravity: Fixed64,
@@ -58,7 +61,6 @@ pub(crate) struct MarbleModel {
     pub(crate) selected: usize,
     #[observe]
     pub(crate) hits: u32,
-    pub(crate) flash: Fixed64,
     pub(crate) tilt: Vec2,
     pub(crate) target: Vec2,
     #[observe]
@@ -75,6 +77,9 @@ pub(crate) struct MarbleModel {
     pub(super) rng: u32,
     pub(super) keys: u8,
     drag: Option<Drag>,
+    // One strike per pointer sequence, including a press that turns into a drag.
+    struck: bool,
+    pub(crate) impacts: [(i8, i8, u8); MAX_PADS],
     clock: BoundedClock,
     pub(super) ring_cursor: usize,
     pub(super) particle_cursor: usize,
@@ -102,6 +107,7 @@ impl MarbleModel {
             field: Field::REFERENCE,
             page: Page::Play,
             paused: false,
+            details: false,
             scene: 0,
             gravity: THEMES[0].gravity,
             trails: true,
@@ -114,7 +120,6 @@ impl MarbleModel {
             particles: [None; MAX_PARTICLES],
             selected: 0,
             hits: 0,
-            flash: Fixed64::ZERO,
             tilt: Vec2::default(),
             target: Vec2::default(),
             recording: false,
@@ -127,6 +132,8 @@ impl MarbleModel {
             rng: 0x2a71_b893,
             keys: 0,
             drag: None,
+            struck: false,
+            impacts: [(0, 0, 0); MAX_PADS],
             clock: BoundedClock::new(120, 60, 8),
             ring_cursor: 0,
             particle_cursor: 0,
@@ -164,7 +171,6 @@ impl MarbleModel {
     pub(crate) fn needs_animation(&self) -> bool {
         self.running()
             || self.toast_left.is_positive()
-            || self.flash.is_positive()
             || self.recording
             || self.looping
             || self
@@ -176,9 +182,67 @@ impl MarbleModel {
             || self.particles.iter().any(Option::is_some)
     }
 
+    fn play_touch(&mut self, slot: usize, point: Vec2) {
+        let center = self.pads[slot].unwrap().pos;
+        self.selected = slot;
+        self.strike_at(slot, Vec2::fixed(point.x - center.x, point.y - center.y));
+        self.emit_pad_sound(slot, 190, true);
+    }
+
+    // A low-rate touch controller may report only the two ends of a
+    // stroke. Play the pads actually crossed in between, in travel order.
+    // The endpoint halo is deliberately excluded from the passing notes.
+    fn sweep_pads(&mut self, drag: Drag, end: Vec2, next: Option<usize>) -> bool {
+        let dx = end.x - drag.start.x;
+        let dy = end.y - drag.start.y;
+        let length_sq = dx * dx + dy * dy;
+        if length_sq < Fixed64::from_int(16) {
+            return false;
+        }
+        let mut hits = [(Fixed64::ZERO, 0usize); MAX_PADS];
+        let mut n = 0;
+        for (slot, pad) in self.pads.iter().enumerate() {
+            let Some(pad) = pad else { continue };
+            if Some(slot) == drag.slot || Some(slot) == next {
+                continue;
+            }
+            let x = pad.pos.x - drag.start.x;
+            let y = pad.pos.y - drag.start.y;
+            let along = x * dx + y * dy;
+            if along <= Fixed64::ZERO || along >= length_sq {
+                continue;
+            }
+            let t = along / length_sq;
+            let norm_x = x - t * dx;
+            let norm_y = y - t * dy;
+            let radius = pad.radius * self.field.unit;
+            if norm_x * norm_x + norm_y * norm_y < radius * radius {
+                hits[n] = (along, slot);
+                n += 1;
+            }
+        }
+        hits[..n].sort_unstable();
+        for &(_, slot) in &hits[..n] {
+            self.play_touch(slot, drag.start);
+        }
+        n != 0
+    }
+
+    fn release_pad(&mut self, slot: usize) {
+        if self.feedback
+            && let Some(pad) = self.pads[slot].as_mut()
+        {
+            pad.pulse = Fixed64::ONE;
+        }
+    }
+
     pub(super) fn notify(&mut self, message: Phrase) {
         self.toast = message;
         self.toast_left = Fixed64::from_ratio(17, 10);
+    }
+
+    pub(crate) fn held_pad(&self) -> Option<usize> {
+        self.drag.and_then(|d| d.slot)
     }
 
     fn pad_at(&self, point: Vec2) -> Option<usize> {
@@ -192,14 +256,18 @@ impl MarbleModel {
         for (slot, pad) in self.pads.iter().enumerate().rev() {
             let Some(pad) = pad else { continue };
             let distance = Vec2::fixed(pad.pos.x - point.x, pad.pos.y - point.y).length();
-            if distance <= pad.radius {
-                return Some(slot);
-            }
-            let gap = distance - pad.radius;
+            let radius = self.field.unit * pad.radius;
+            let gap = distance - radius;
+            // Prefer a direct hit, then the nearest centre among overlapping
+            // pads. Outside a pad compare the distance to its edge.
+            let score = (
+                gap.is_positive(),
+                if gap.is_positive() { gap } else { distance },
+            );
             if (gap < Fixed64::from_int(5) || distance <= min_radius)
-                && closest.is_none_or(|(_, best)| gap < best)
+                && closest.is_none_or(|(_, best)| score < best)
             {
-                closest = Some((slot, gap));
+                closest = Some((slot, score));
             }
         }
         closest.map(|(slot, _)| slot)
@@ -207,6 +275,7 @@ impl MarbleModel {
 
     pub(crate) fn cancel_input(&mut self) {
         let _ = self.end_board_drag(true);
+        self.struck = false;
         self.keys = 0;
         self.clock.reset();
     }
@@ -266,12 +335,14 @@ impl MarbleModel {
         let remap = |point| field.map_from(from, point, Fixed64::ZERO);
         for ball in self.balls.iter_mut().flatten() {
             ball.pos = remap(ball.pos);
+            ball.contact = None;
             for point in &mut ball.trail[..ball.trail_len] {
                 *point = remap(*point);
             }
         }
         for ring in self.rings.iter_mut().flatten() {
             ring.pos = remap(ring.pos);
+            ring.radius = ring.radius * field.unit / from.unit;
         }
         for particle in self.particles.iter_mut().flatten() {
             particle.pos = remap(particle.pos);
@@ -288,8 +359,26 @@ impl MarbleModel {
     pub(crate) fn set_page(&mut self, page: Page) -> ChangeSet {
         self.cancel_input();
         self.page = page;
+        if page == Page::Edit {
+            for ball in self.balls.iter_mut().flatten() {
+                ball.contact = None;
+            }
+        }
         self.inspector = false;
         self.add_mode = false;
+        ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::LAYOUT
+    }
+
+    #[observe]
+    pub(crate) fn beat(&self) -> usize {
+        self.transport_beat()
+    }
+
+    pub(crate) fn toggle_details(&mut self) -> ChangeSet {
+        if self.page != Page::Play || self.paused || self.toast_left.is_positive() {
+            return ChangeSet::NONE;
+        }
+        self.details = !self.details;
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::LAYOUT
     }
 
@@ -366,7 +455,7 @@ impl MarbleModel {
         pad.pos = self.field.bounded(position, pad.radius - Fixed64::ONE);
         if self.pads.iter().flatten().any(|other| {
             Vec2::fixed(other.pos.x - pad.pos.x, other.pos.y - pad.pos.y).length()
-                < other.radius + pad.radius + Fixed64::from_int(5)
+                < (other.radius + pad.radius) * self.field.unit + Fixed64::from_int(5)
         }) {
             self.notify(tr!(en: "TOO CLOSE TO ANOTHER PAD", zh: "离其他音盘过近"));
             return ChangeSet::VISUAL;
@@ -376,6 +465,7 @@ impl MarbleModel {
         self.selected = slot;
         self.add_mode = false;
         for ball in self.balls.iter_mut().flatten() {
+            ball.contact = None;
             ball.cooldown[slot] = Fixed64::from_int(-99);
         }
         self.pulse(slot, false);
@@ -391,6 +481,7 @@ impl MarbleModel {
         let slot = self.selected;
         self.pads[slot] = None;
         for ball in self.balls.iter_mut().flatten() {
+            ball.contact = None;
             ball.cooldown[slot] = Fixed64::from_int(-99);
         }
         self.selected = self
@@ -534,6 +625,18 @@ impl MarbleModel {
         ChangeSet::MODEL | ChangeSet::VISUAL | ChangeSet::PERSISTENCE
     }
 
+    // Strike on contact. Adding a pad still waits for the actual tap so
+    // cancelling an unconfirmed placement cannot modify the saved layout.
+    pub(crate) fn press_board(&mut self, point: Vec2) -> ChangeSet {
+        self.struck = false;
+        if self.add_mode || self.pad_at(point).is_none() {
+            return ChangeSet::NONE;
+        }
+        let changes = self.begin_board_drag(point);
+        self.struck = self.held_pad().is_some();
+        changes
+    }
+
     pub(crate) fn begin_board_drag(&mut self, point: Vec2) -> ChangeSet {
         if self.inspector
             || !matches!(self.page, Page::Play | Page::Edit)
@@ -550,18 +653,25 @@ impl MarbleModel {
         self.drag = Some(Drag {
             slot,
             start: point,
+            play_notes: self.page == Page::Play && slot.is_some(),
             offset: Vec2::fixed(point.x - original.x, point.y - original.y),
-            position: slot.map(|_| DragTransaction::begin(original)),
+            position: slot
+                .filter(|_| self.page == Page::Edit)
+                .map(|_| DragTransaction::begin(original)),
         });
-        if let Some(slot) = slot {
-            self.selected = slot;
-            self.pulse(slot, false);
-            self.emit_pad_sound(slot, 190, true);
+        if let Some(slot) = slot
+            && !self.struck
+        {
+            self.play_touch(slot, point);
         }
+        self.struck = false;
         ChangeSet::MODEL | ChangeSet::VISUAL
     }
 
     pub(crate) fn tap_board(&mut self, point: Vec2) -> ChangeSet {
+        if core::mem::take(&mut self.struck) {
+            return ChangeSet::NONE;
+        }
         let changes = self.begin_board_drag(point);
         if changes == ChangeSet::NONE || self.drag.is_none() {
             return changes;
@@ -584,7 +694,25 @@ impl MarbleModel {
                     drag.position = Some(transaction);
                 }
             }
-        } else if self.page == Page::Play && drag.slot.is_none() {
+        } else if drag.play_notes {
+            // A gesture starting on a pad can play a phrase. A gesture
+            // starting on the sky is always tilt, even over another pad.
+            let next = self.pad_at(point);
+            let changed = drag.slot != next;
+            if changed && let Some(slot) = drag.slot {
+                self.release_pad(slot);
+            }
+            let crossed = (changed || next.is_none()) && self.sweep_pads(drag, point, next);
+            drag.start = point;
+            drag.slot = next;
+            self.drag = Some(drag);
+            if !changed && !crossed {
+                return ChangeSet::NONE;
+            }
+            if let Some(slot) = next {
+                self.play_touch(slot, point);
+            }
+        } else if self.page == Page::Play {
             self.target = Vec2::fixed(
                 ((point.x - drag.start.x) / Fixed64::from_int(75))
                     .clamp(-Fixed64::ONE, Fixed64::ONE),
@@ -604,6 +732,9 @@ impl MarbleModel {
             self.target = Vec2::default();
             return ChangeSet::MODEL | ChangeSet::VISUAL;
         };
+        if !cancel && let Some(slot) = drag.slot {
+            self.release_pad(slot);
+        }
         let mut changes = ChangeSet::MODEL | ChangeSet::VISUAL;
         if let (Some(slot), Some(transaction)) = (drag.slot, drag.position)
             && let Some(pad) = self.pads[slot].as_mut()
@@ -634,6 +765,11 @@ impl MarbleModel {
         if elapsed_ms == 0 {
             return ChangeSet::NONE;
         }
+        // The recognizer sends a possible Tap immediately after Released.
+        // A long press or cancellation may have no companion event.
+        if self.drag.is_none() {
+            self.struck = false;
+        }
         let beat = self.transport_beat();
         self.transport_steps +=
             Fixed64::from_ratio(i64::from(elapsed_ms) * i64::from(self.bpm), 15_000);
@@ -648,13 +784,13 @@ impl MarbleModel {
         let dt = Fixed64::from_ratio(i64::from(elapsed_ms.min(60)), 1_000);
         let animated = self.needs_animation();
         for pad in self.pads.iter_mut().flatten() {
-            pad.pulse = (pad.pulse - dt * Fixed64::from_ratio(34, 10)).max(Fixed64::ZERO);
+            pad.pulse = (pad.pulse - dt * Fixed64::from_int(4)).max(Fixed64::ZERO);
         }
         for ring in &mut self.rings {
             if let Some(value) = ring {
                 value.age += dt;
-                value.radius += dt * Fixed64::from_int(23);
-                if value.age >= Fixed64::from_ratio(45, 100) {
+                value.radius += dt * self.field.unit * 51;
+                if value.age >= super::types::RIPPLE_TIME {
                     *ring = None;
                 }
             }
@@ -663,13 +799,13 @@ impl MarbleModel {
             if let Some(value) = particle {
                 value.pos.x += value.velocity.x * dt;
                 value.pos.y += value.velocity.y * dt;
+                value.velocity.y += dt * 126;
                 value.age += dt;
-                if value.age >= Fixed64::from_ratio(43, 100) {
+                if value.age >= super::types::NOTE_TIME {
                     *particle = None;
                 }
             }
         }
-        self.flash = (self.flash - dt * Fixed64::from_int(2)).max(Fixed64::ZERO);
         self.toast_left = (self.toast_left - dt).max(Fixed64::ZERO);
         if self.toast_left.is_zero() {
             self.toast = NO_TOAST;

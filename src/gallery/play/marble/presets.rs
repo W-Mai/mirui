@@ -19,11 +19,11 @@ pub(super) fn reset_scene(model: &mut MarbleModel, index: usize) -> ChangeSet {
     model.rings = [None; MAX_RINGS];
     model.particles = [None; MAX_PARTICLES];
     let poses = [
-        (143, 125, 18),
-        (334, 123, 19),
-        (240, 197, 21),
-        (107, 264, 18),
-        (368, 256, 19),
+        (92, 114, 18),
+        (388, 114, 18),
+        (240, 185, 20),
+        (86, 247, 18),
+        (394, 247, 18),
     ];
     const PITCHES: [[u8; 5]; 3] = [
         [
@@ -98,7 +98,6 @@ pub(super) fn reset_scene(model: &mut MarbleModel, index: usize) -> ChangeSet {
     model.next_id = 6;
     model.hits = 0;
     model.sim_time = Fixed64::ZERO;
-    model.flash = Fixed64::ZERO;
     model.paused = false;
     model.tilt = Vec2::default();
     model.target = Vec2::default();
@@ -111,11 +110,11 @@ pub(super) fn reset_scene(model: &mut MarbleModel, index: usize) -> ChangeSet {
     model.transport_steps = Fixed64::ZERO;
     model.last_audio_step = 0;
     for (x, y, vx, vy) in [
-        (74, 91, 82, 25),
-        (221, 135, 66, 21),
-        (406, 97, -83, 32),
-        (48, 244, 83, -60),
-        (300, 227, -60, -79),
+        (152, 78, 91, 12),
+        (317, 175, -83, -24),
+        (449, 199, -71, 45),
+        (39, 183, 72, 36),
+        (288, 286, -83, -91),
     ] {
         let _ = model.spawn_at(model.field.initial(x, y), Vec2::new(vx, vy));
     }

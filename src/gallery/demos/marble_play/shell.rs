@@ -1,7 +1,10 @@
+use super::art::{Finish, Part, Sky};
+use super::settings::CLEAR;
 #[cfg(feature = "audio")]
 use crate::audio::AudioHandle;
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::marble::{MarbleModel, Page};
+use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::widgets::{ButtonSize, ParagraphStyle};
@@ -9,7 +12,7 @@ use core::fmt;
 
 #[cfg(feature = "audio")]
 use super::audio::submit_pad_sound;
-use super::audio::{audio_label, audio_visible};
+use super::audio::{audio_visible, speaker_color};
 use super::board::marble_play_page;
 use super::inspector::marble_inspector;
 use super::layout::{self, layout};
@@ -90,7 +93,7 @@ impl fmt::Display for MarbleReadout {
 }
 
 fn nav_color(page: Page, active: Page) -> Color {
-    if page == active { ACTIVE } else { INK }
+    if page == active { CONTROL } else { CLEAR }
 }
 
 #[cfg(feature = "audio")]
@@ -115,60 +118,52 @@ fn tab(
             min_width: width,
             grow: 1,
             height: Dimension::FULL,
-            font_size: 10,
+            font_size: 14,
             normal_color: ${ nav_color(model.page(), page) },
             pressed_color: ACTIVE,
             text_color: TEXT,
-            pressed_text_color: TEXT,
-            border_radius: 3
-        ) on Tap { model.set_page(page); }
+            pressed_text_color: CONTROL,
+            border_radius: 16
+        ) [
+            Finish { part: Part::Key },
+        ] on Tap { model.set_page(page); }
     }
 }
 
 #[compose]
-fn compose_header(model: model!(MarbleModel)) -> Entity {
+fn compose_header(model: model!(MarbleModel), sound: bool) -> Entity {
     ui! {
         Row (
-            style: ${ layout(model.viewport()).header() },
-            padding: symmetric_padding(2, 4),
+            style: ${ layout(model.viewport()).header(sound) },
             align: AlignItems::Center,
-            gap: layout::GAP,
-            bg_color: INK
+            gap: layout::GAP
         ) {
-            Text (
-                tr!(en : "MARBLE PLAY", zh : "弹珠乐园"),
-                visible: ${ !layout(model.viewport()).compact },
-                frame: (layout::TITLE, 14),
-                font_size: 10,
-                text_color: TEXT,
-                paragraph: ParagraphStyle::label_start()
-            )
             tab (
                 model,
                 Page::Play,
                 "marble_nav_play",
-                tr!(en : "PLAY", zh : "运行"),
+                tr!(en : "Play", zh : "游玩"),
                 layout::PLAY
             )
             tab (
                 model,
                 Page::Edit,
                 "marble_nav_edit",
-                tr!(en : "EDIT", zh : "编辑"),
+                tr!(en : "Edit", zh : "编辑"),
                 layout::EDIT
             )
             tab (
                 model,
                 Page::Scenes,
                 "marble_nav_scenes",
-                tr!(en : "SCENES", zh : "场景"),
+                tr!(en : "Scenes", zh : "场景"),
                 layout::SCENES
             )
             tab (
                 model,
                 Page::Settings,
                 "marble_nav_settings",
-                tr!(en : "SETTINGS", zh : "设置"),
+                tr!(en : "Settings", zh : "设置"),
                 layout::SETTINGS
             )
         }
@@ -199,20 +194,19 @@ fn compose_actions(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
         ) {
             if sound {
                 Button (
+                    "",
                     id: "marble_audio",
                     size: ButtonSize::Compact,
                     min_width: layout::AUDIO,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
-                    normal_color: CONTROL,
-                    pressed_color: ACTIVE,
-                    pressed_text_color: TEXT,
-                    text_color: TEXT,
-                    text: ${ audio_label(&audio_state) },
-                    capacity: 8,
-                    border_radius: 3
-                ) on Tap {
+                    font_size: 12,
+                    normal_color: ${ speaker_color(&audio_state) },
+                    pressed_color: CONTROL,
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Speaker },
+                ] on Tap {
                     #[cfg(not(feature = "audio"))]
                     let _ = &model;
                     #[cfg(feature = "audio")]
@@ -232,73 +226,81 @@ fn compose_actions(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
             }
             if ${ model.page() == Page::Edit } {
                 Button (
-                    tr!(en : "ADJUST", zh : "调整"),
+                    tr!(en : "Adjust", zh : "调整"),
                     id: "marble_properties",
                     size: ButtonSize::Compact,
                     min_width: layout::ADJUST,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
+                    font_size: 12,
                     normal_color: CONTROL,
                     pressed_color: ACTIVE,
-                    pressed_text_color: TEXT,
+                    pressed_text_color: CONTROL,
                     text_color: TEXT,
-                    border_radius: 3
-                ) on Tap { model.set_inspector(true); }
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Key },
+                ] on Tap { model.set_inspector(true); }
                 Button (
-                    tr!(en : "+ PAD", zh : "+ 音盘"),
+                    tr!(en : "+ Pad", zh : "+ 音盘"),
                     id: "marble_add",
                     size: ButtonSize::Compact,
                     min_width: layout::ADD,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
+                    font_size: 12,
                     normal_color: ${ if model.add_mode() { ACTIVE } else { CONTROL } },
                     pressed_color: ACTIVE,
-                    pressed_text_color: TEXT,
-                    text_color: TEXT,
-                    border_radius: 3
-                ) on Tap { model.toggle_add_mode(); }
+                    pressed_text_color: CONTROL,
+                    text_color: ${ if model.add_mode() { CONTROL } else { TEXT } },
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Key },
+                ] on Tap { model.toggle_add_mode(); }
                 Button (
-                    tr!(en : "REMOVE", zh : "移除"),
+                    tr!(en : "Remove", zh : "移除"),
                     id: "marble_remove",
                     size: ButtonSize::Compact,
                     min_width: layout::REMOVE,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
+                    font_size: 12,
                     normal_color: CONTROL,
                     pressed_color: ALERT,
-                    pressed_text_color: INK,
+                    pressed_text_color: CONTROL,
                     text_color: TEXT,
-                    border_radius: 3
-                ) on Tap { model.remove_selected(); }
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Key },
+                ] on Tap { model.remove_selected(); }
             }
             if ${ model.page() != Page::Edit } {
                 Button (
-                    text: ${ if model.paused() { "▶" } else { "Ⅱ" } },
+                    text: ${ if model.paused() { "▶" } else { "" } },
                     capacity: 4,
                     id: "marble_pause",
                     size: ButtonSize::Compact,
                     min_width: layout::PAUSE,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
-                    normal_color: CONTROL,
+                    font_size: 12,
+                    normal_color: ${ if model.paused() { CONTROL } else { CLEAR } },
                     pressed_color: ACTIVE,
-                    pressed_text_color: TEXT,
+                    pressed_text_color: CONTROL,
                     text_color: TEXT,
-                    border_radius: 3
-                ) on Tap { model.toggle_pause(); }
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Pause },
+                ] on Tap { model.toggle_pause(); }
                 if sound {
                     Button (
                         text: ${
                             if model.recording() {
-                                tr!(en : "DONE", zh : "完成")
+                                tr!(en : "Done", zh : "完成")
                             } else if model.looping() {
-                                tr!(en : "STOP", zh : "停止")
+                                tr!(en : "Stop", zh : "停止")
                             } else {
-                                tr!(en : "● REC", zh : "● 录制")
+                                tr!(en : "● Rec", zh : "● 录制")
                             }
                         },
                         capacity: 12,
@@ -307,28 +309,32 @@ fn compose_actions(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                         min_width: layout::RECORD,
                         grow: 1,
                         height: Dimension::FULL,
-                        font_size: 10,
-                        normal_color: ${ if model.recording() { ALERT } else { CONTROL } },
+                        font_size: 12,
+                        normal_color: ${ if model.recording() { ALERT } else { CLEAR } },
                         pressed_color: ALERT,
-                        pressed_text_color: INK,
-                        text_color: ${ if model.recording() { INK } else { TEXT } },
-                        border_radius: 3
-                    ) on Tap { model.toggle_recording(); }
+                        pressed_text_color: CONTROL,
+                        text_color: ${ if model.recording() { CONTROL } else { TEXT } },
+                        border_radius: 16
+                    ) [
+                        Finish { part: Part::Key },
+                    ] on Tap { model.toggle_recording(); }
                 }
                 Button (
-                    tr!(en : "+ MARBLE", zh : "+ 弹珠"),
+                    tr!(en : "+ Marble", zh : "+ 弹珠"),
                     id: "marble_drop",
                     size: ButtonSize::Compact,
                     min_width: layout::DROP,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: 10,
-                    normal_color: CONTROL,
-                    pressed_color: ACTIVE,
-                    pressed_text_color: TEXT,
-                    text_color: TEXT,
-                    border_radius: 3
-                ) on Tap { model.drop_ball(); }
+                    font_size: 14,
+                    normal_color: CLEAR,
+                    pressed_color: CLEAR,
+                    pressed_text_color: CONTROL,
+                    text_color: CONTROL,
+                    border_radius: 16
+                ) [
+                    Finish { part: Part::Drop },
+                ] on Tap { model.drop_ball(); }
             }
         }
     }
@@ -347,57 +353,75 @@ fn show_readout(page: Page, paused: bool, adding: bool, toast: Phrase) -> bool {
 fn compose_status(model: model!(MarbleModel)) -> Entity {
     ui! {
         Row (
+            id: "marble_status_bar",
             width: Dimension::FULL,
             height: ${ layout(model.viewport()).status },
             padding: symmetric_padding(2, 8),
             align: AlignItems::Center,
             gap: 8
         ) {
-            Text (
-                text: ${
-                    marble_status(
-                        model.page(),
-                        model.paused(),
-                        model.add_mode(),
-                        model.toast(),
-                        layout(model.viewport()).compact,
-                    )
-                },
-                capacity: 48,
-                id: "marble_status",
-                grow: 1,
-                height: 14,
-                font_size: 10,
-                text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
-            )
-            Text (
-                text: ${
-                    MarbleReadout {
-                        page: model.page(),
-                        pad_letter: model.selected_letter(),
-                        gravity: model.gravity().to_fixed(),
-                        hits: model.hits(),
-                        radius: model.selected_radius().to_fixed(),
-                        bounce: model.selected_bounce().to_fixed(),
-                    }
-                },
-                capacity: 48,
-                id: "marble_readout",
-                visible: ${
-                    !layout(model.viewport()).compact
-                        || show_readout(model.page(), model.paused(), model.add_mode(), model.toast())
-                },
-                width: ${
-                    let l = layout(model.viewport());
-                    if l.compact { if model.page() == Page::Edit { 166 } else { 140 } } else { 196 }
-                },
-                height: 14,
-                font_size: 10,
-                text_color: TEXT,
-                paragraph: ParagraphStyle::label_end()
-            )
-        }
+            if ${
+                model.page() == Page::Play && !model.details() && !model.paused()
+                    && model.toast().en.is_empty()
+            } {
+                Text (
+                    id: "marble_tempo",
+                    text: ${ Tempo(model.bpm()) },
+                    capacity: 8,
+                    frame: Dimension::FULL,
+                    font_size: 14,
+                    paragraph: ParagraphStyle::label_end(),
+                    text_color: TEXT
+                ) [
+                    Meter { model: model.clone() },
+                ]
+            } else {
+                Text (
+                    text: ${
+                        marble_status(
+                            model.page(),
+                            model.paused(),
+                            model.add_mode(),
+                            model.toast(),
+                            layout(model.viewport()).compact,
+                        )
+                    },
+                    capacity: 48,
+                    id: "marble_status",
+                    grow: 1,
+                    height: 14,
+                    font_size: 10,
+                    text_color: MUTED,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    text: ${
+                        MarbleReadout {
+                            page: model.page(),
+                            pad_letter: model.selected_letter(),
+                            gravity: model.gravity().to_fixed(),
+                            hits: model.hits(),
+                            radius: model.selected_radius().to_fixed(),
+                            bounce: model.selected_bounce().to_fixed(),
+                        }
+                    },
+                    capacity: 48,
+                    id: "marble_readout",
+                    visible: ${
+                        !layout(model.viewport()).compact
+                            || show_readout(model.page(), model.paused(), model.add_mode(), model.toast())
+                    },
+                    width: ${
+                        let l = layout(model.viewport());
+                        if l.compact { if model.page() == Page::Edit { 166 } else { 140 } } else { 196 }
+                    },
+                    height: 14,
+                    font_size: 10,
+                    text_color: TEXT,
+                    paragraph: ParagraphStyle::label_end()
+                )
+            }
+        } on Tap { model.toggle_details(); }
     }
 }
 
@@ -409,6 +433,10 @@ pub(super) fn build_widgets(
     #[cfg(not(feature = "audio"))]
     let audio = ();
 
+    #[cfg(feature = "audio")]
+    let sound = audio.is_some();
+    #[cfg(not(feature = "audio"))]
+    let sound = false;
     // Clip from the parent so the waves cannot paint over either bar.
     ui! {
         Column (
@@ -416,8 +444,10 @@ pub(super) fn build_widgets(
             style: StylePreset::FILL,
             clip_children: true,
             bg_color: INK
-        ) {
-            compose_header (model)
+        ) [
+            Sky { model: model.clone() },
+        ] {
+            compose_header (model, sound)
             Column (
                 id: "marble_content",
                 width: Dimension::FULL,
@@ -447,4 +477,80 @@ pub(super) fn build_widgets(
             model.resize(size, layout(size).field());
         }
     };
+}
+
+struct Tempo(u16);
+impl fmt::Display for Tempo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} BPM", self.0)
+    }
+}
+
+#[crate::component]
+struct Meter {
+    model: model!(MarbleModel),
+}
+
+#[crate::view(component=Meter, name="MarbleMeter",priority=60)]
+pub(super) fn meter_render(
+    model: model!(component.model, watch(ball_count, beat, recording, looping)),
+    paint: paint!(),
+) {
+    let r = paint.rect();
+    let transform = paint.transform();
+    let mut p = PlayPainter::new(paint, transform);
+    let small = r.w < 360;
+    let mid = r.y + r.h / 2;
+    let dot = if small { 5 } else { 8 };
+    for i in 0..model.ball_count() {
+        let radius = Fixed::from_int(dot) / 2;
+        let x = r.x + Fixed::from_int(4 + i as i32 * (dot + dot / 2));
+        p.fill(
+            Rect::new(x, mid - radius + Fixed::ONE, dot, dot),
+            TEXT.scale_alpha(66),
+            radius,
+        );
+        p.fill(Rect::new(x, mid - radius, dot, dot), CONTROL, radius);
+    }
+    let beats = if model.recording || model.looping {
+        16
+    } else {
+        8
+    };
+    let step = if small { 10 } else { 16 } * 8 / beats;
+    let x = r.x + r.w / 2 - Fixed::from_int(step * (beats - 1)) / 2;
+    let w = if beats == 16 {
+        3
+    } else if small {
+        4
+    } else {
+        6
+    };
+    for i in 0..beats {
+        let active = i == model.transport_beat() as i32 % beats;
+        let h = if active {
+            16
+        } else if i % 2 == 0 {
+            13
+        } else {
+            9
+        };
+        let ink = if !active {
+            CONTROL.scale_alpha(166)
+        } else if model.looping {
+            ACTIVE
+        } else {
+            ALERT
+        };
+        p.fill(
+            Rect::new(
+                x + Fixed::from_int(i * step) - Fixed::from_int(w) / 2,
+                mid - Fixed::from_int(h) / 2,
+                w,
+                h,
+            ),
+            ink,
+            Fixed::from_int(w) / 2,
+        );
+    }
 }

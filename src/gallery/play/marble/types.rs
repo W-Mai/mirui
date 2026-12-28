@@ -7,16 +7,17 @@ pub(crate) const MAX_PADS: usize = 6;
 pub(crate) const MAX_PARTICLES: usize = 24;
 pub(crate) const MAX_RINGS: usize = 8;
 pub(crate) const TRAIL_LEN: usize = 6;
+pub(crate) const RIPPLE_TIME: Fixed64 = Fixed64::from_ratio(21, 100);
+pub(crate) const NOTE_TIME: Fixed64 = Fixed64::from_ratio(30, 100);
 
 /// The walls the marbles bounce off, in board units. The board view starts
 /// at y = 52, so the floor sits just above its bottom edge.
 pub(crate) const WORLD_LEFT: i64 = 19;
 pub(crate) const WORLD_RIGHT: i64 = 461;
-pub(crate) const WORLD_TOP: i64 = 59;
-pub(crate) const WORLD_BOTTOM: i64 = 309;
+pub(crate) const WORLD_TOP: i64 = 60;
+pub(crate) const WORLD_BOTTOM: i64 = 308;
 
-pub(crate) const MARBLE_COLORS: [u32; 3] = [0xfafbff, 0xff6d81, 0x8db7ff];
-pub(crate) const PALETTE: [u32; 6] = [0x375fff, 0x966eff, 0xff304e, 0xff609e, 0x489afe, 0xb0bedf];
+pub(crate) const PALETTE: [u32; 6] = [0x3263ee, 0xfa96c5, 0xf3425c, 0xb082ef, 0x62aff7, 0xff9776];
 pub(crate) const PAD_PITCHES: [u8; 10] = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -66,8 +67,6 @@ pub(crate) enum Page {
 pub(crate) struct Theme {
     pub(crate) name: Phrase,
     pub(crate) subtitle: Phrase,
-    pub(crate) bg: u32,
-    pub(crate) panel: u32,
     pub(crate) accent: u32,
     pub(crate) gravity: Fixed64,
 }
@@ -76,25 +75,19 @@ pub(crate) const THEMES: [Theme; 3] = [
     Theme {
         name: tr!(en: "DAYDREAM", zh: "午后"),
         subtitle: tr!(en: "NORMAL GRAVITY", zh: "标准重力"),
-        bg: 0x101114,
-        panel: 0x23252b,
-        accent: 0x93acff,
+        accent: 0x284aea,
         gravity: Fixed64::from_ratio(80, 100),
     },
     Theme {
         name: tr!(en: "AFTER HOURS", zh: "入夜"),
         subtitle: tr!(en: "LOW GRAVITY", zh: "低重力"),
-        bg: 0x151320,
-        panel: 0x252432,
-        accent: 0xb499ff,
+        accent: 0x7643c8,
         gravity: Fixed64::from_ratio(45, 100),
     },
     Theme {
         name: tr!(en: "ZERO GRAVITY", zh: "失重"),
         subtitle: tr!(en: "NEARLY WEIGHTLESS", zh: "几近失重"),
-        bg: 0x101219,
-        panel: 0x21242c,
-        accent: 0x85aaff,
+        accent: 0x1569c6,
         gravity: Fixed64::from_ratio(8, 100),
     },
 ];
@@ -142,11 +135,19 @@ impl PadTimbre {
     }
 }
 
+// Retain the intended rebound speed while the surface compresses. Only
+// one contact owns a marble. A second collider can dislodge it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Contact {
+    pub(super) slot: u8,
+    pub(super) exit_speed: Fixed64,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ball {
+    pub(super) contact: Option<Contact>,
     pub(crate) pos: Vec2,
     pub(crate) velocity: Vec2,
-    pub(crate) color: u32,
     pub(crate) trail: [Vec2; TRAIL_LEN],
     pub(crate) trail_len: usize,
     pub(super) trail_clock: Fixed64,
@@ -165,6 +166,7 @@ pub(crate) struct Ring {
 pub(crate) struct Particle {
     pub(crate) pos: Vec2,
     pub(crate) velocity: Vec2,
+    pub(crate) kind: u8,
     pub(crate) age: Fixed64,
     pub(crate) color: u32,
 }

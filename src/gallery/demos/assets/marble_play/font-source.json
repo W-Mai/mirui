@@ -1,0 +1,28 @@
+{
+  "family": "Noto Sans SC Regular",
+  "source_file": "NotoSansSC-Regular.ttf",
+  "source_sha256": "ae82f4e2a55e1316a55bcc1d05e9555ce08d8bda07e893b486896b626fd852ff",
+  "license": "SIL Open Font License 1.1",
+  "licenses": [
+    "../licenses/Marble-NotoSansSC-OFL.txt"
+  ],
+  "charset": "labels.txt",
+  "format": "MIRX FONT, A4 coverage",
+  "strikes": [
+    {
+      "px": 10,
+      "outline_expansion_px": 0.052
+    },
+    {
+      "px": 12,
+      "outline_expansion_px": 0.135
+    },
+    {
+      "px": 14,
+      "outline_expansion_px": 0.285
+    }
+  ],
+  "sampling": "Average a 3 by 3 grid of subpixel samples. Each contributes clamp(3 * (signed interior distance in pixels + outline expansion) + 0.5, 0, 1).",
+  "file": "labels.mirx",
+  "sha256": "b5e2727918d4d981dd4326de6ac5b8e5375121b599bfc3680eead49b82885408"
+}

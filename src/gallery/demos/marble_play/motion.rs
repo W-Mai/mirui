@@ -1,6 +1,6 @@
 //! Invalidate the old and new extents of moving parts. Each board keeps its
 //! own coverage so two views can show the same game at different sizes.
-use super::board::{MarbleBoard, beat_x, compass_x, floor_y, selection_width};
+use super::board::{MarbleBoard, compass_x};
 use crate::core::model::{ModelHandle, with_model_read_only};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::marble::ORIGIN_Y;
@@ -16,7 +16,8 @@ use crate::ui::dirty::{EXACT_DIRTY_REGION_CAPACITY, RegionSet};
 struct PadFace {
     area: Rect,
     color: u32,
-    mark: u8,
+    selected: Option<u32>,
+    held: bool,
 }
 
 #[derive(Default)]
@@ -24,8 +25,8 @@ struct Motion {
     marbles: [Option<Rect>; MAX_BALLS],
     pads: [Option<PadFace>; MAX_PADS],
     effects: [Option<Rect>; PALETTE.len()],
-    beat: usize,
-    flash: bool,
+    notes: [Option<Rect>; PALETTE.len()],
+    running: bool,
     tilt: Vec2,
     target: Vec2,
 }
@@ -58,25 +59,29 @@ impl Motion {
     fn capture(model: &MarbleModel) -> Self {
         let marbles = core::array::from_fn(|i| {
             let ball = model.balls[i].as_ref()?;
-            let mut area = bounds(ball.pos, 9);
+            let radius = model.field.ball_radius().to_fixed();
+            let mut area = bounds(ball.pos, radius * 7 / 4 + Fixed::ONE);
+            area.y += radius / 2;
             if model.trails {
                 for at in &ball.trail[..ball.trail_len] {
-                    area = area.union(&bounds(*at, 3));
+                    area = area.union(&bounds(*at, radius * 3 / 4 + Fixed::from_int(2)));
                 }
             }
             Some(area)
         });
+        let pad_bounds = |p: &crate::gallery::play::marble::Pad| {
+            let radius = (p.radius * model.field.unit).to_fixed();
+            let mut area = bounds(p.pos, radius * 3 / 2 + Fixed::from_int(2));
+            area.h += radius / 3;
+            area
+        };
         let pads = core::array::from_fn(|i| {
             let pad = model.pads[i].as_ref()?;
-            let margin = pad.radius.to_fixed() + Fixed::from_int(9);
             Some(PadFace {
-                area: bounds(pad.pos, margin),
+                area: pad_bounds(pad),
+                held: model.held_pad() == Some(i),
                 color: pad.color,
-                mark: if i == model.selected {
-                    selection_width(pad.id)
-                } else {
-                    0
-                },
+                selected: (model.page == Page::Edit && i == model.selected).then_some(pad.id),
             })
         });
         // A pad, its waves and its sparks retain the same colour. Grouping
@@ -94,9 +99,15 @@ impl Motion {
             .pads
             .iter()
             .flatten()
-            .filter(|p| model.feedback && p.pulse.is_positive())
+            .filter(|p| model.feedback && p.pulse > crate::types::Fixed64::from_ratio(1, 10))
         {
-            add(pad.color, bounds(pad.pos, pad.radius.to_int() as i32 + 9));
+            add(
+                pad.color,
+                bounds(
+                    pad.pos,
+                    (pad.radius * model.field.unit).to_fixed() * 11 / 10 + Fixed::from_int(2),
+                ),
+            );
         }
         for ring in model.rings.iter().flatten() {
             add(
@@ -104,15 +115,23 @@ impl Motion {
                 bounds(ring.pos, ring.radius.to_int() as i32 + 3),
             );
         }
+        // Keep airborne notes separate from the pad after the wave
+        // recedes, rather than redrawing all the space between them.
+        let mut notes = [None; PALETTE.len()];
         for particle in model.particles.iter().flatten() {
-            add(particle.color, bounds(particle.pos, 3));
+            let i = PALETTE
+                .iter()
+                .position(|&c| c == particle.color)
+                .expect("note palette");
+            let size = model.field.unit.to_fixed() * if particle.kind < 2 { 4 } else { 2 };
+            notes[i] = both(notes[i], Some(bounds(particle.pos, size + Fixed::ONE)));
         }
         Self {
             marbles,
             pads,
             effects,
-            beat: model.transport_beat(),
-            flash: model.flash.is_positive(),
+            notes,
+            running: model.running(),
             tilt: model.tilt,
             target: model.target,
         }
@@ -156,6 +175,9 @@ pub(super) fn marble_damage_system(
         } else {
             let old = &damage.previous;
             for slot in 0..MAX_BALLS {
+                if !old.running && !now.running && old.marbles[slot] == now.marbles[slot] {
+                    continue;
+                }
                 if let Some(area) = both(old.marbles[slot], now.marbles[slot]) {
                     mark(area);
                 }
@@ -167,16 +189,15 @@ pub(super) fn marble_damage_system(
                     }
                 }
             }
-            for (a, b) in old.effects.iter().zip(now.effects) {
+            for (a, b) in old
+                .effects
+                .iter()
+                .chain(&old.notes)
+                .zip(now.effects.into_iter().chain(now.notes))
+            {
                 if let Some(area) = both(*a, b) {
                     mark(area);
                 }
-            }
-            if old.flash || now.flash {
-                mark(Rect::new(28, floor_y(field) - 2, field.width - 56, 6));
-            }
-            if old.beat != now.beat {
-                mark(Rect::new(beat_x(field) - 4, 6, 114, 8));
             }
             if old.tilt != now.tilt || old.target != now.target {
                 mark(Rect::new(compass_x(field) - 17, 1, 34, 34));

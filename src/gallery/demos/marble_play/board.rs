@@ -1,25 +1,18 @@
-use super::art;
+use super::art::{self, Artwork};
 use super::painter::BoardPainter;
-use super::style::{color, mix};
+use super::style::{ACTIVE, CONTROL, TEXT, color};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::marble::{Field, MarbleModel, ORIGIN_Y, Page, Theme, Vec2};
+use crate::gallery::play::marble::{
+    Field, MarbleModel, NOTE_TIME, ORIGIN_Y, Page, RIPPLE_TIME, Vec2,
+};
+use crate::input::event::press::{PressCancelled, Pressed, Released};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::types::{Fixed64, Transform};
 use crate::ui::ComputedRect;
 
-pub(super) fn floor_y(field: Field) -> i32 {
-    field.bottom() as i32 + 2 - ORIGIN_Y
-}
-pub(super) fn beat_x(field: Field) -> i32 {
-    field.width / 2 - 70
-}
 pub(super) fn compass_x(field: Field) -> i32 {
-    field.width - 45
-}
-
-pub(super) fn selection_width(id: u32) -> u8 {
-    (4 + id.min(12)) as u8
+    field.width / 2
 }
 
 #[crate::component]
@@ -76,183 +69,167 @@ fn stroke(p: &mut BoardPainter<'_, '_>, a: Point, b: Point, ink: Color, width: F
     }
 }
 
+// Contact and release use a damped response sampled in time, independent of
+// the frame rate. Positive values compress along the impact normal.
+fn compression(pulse: Fixed, held: bool) -> Fixed {
+    if held {
+        return Fixed::ONE;
+    }
+    const RESPONSE: [i32; 11] = [0, 0, -6, 0, 15, 10, -36, -14, 60, 100, 86];
+    let position = pulse * 10;
+    let i = position.to_int().clamp(0, 9) as usize;
+    let t = position - Fixed::from_int(i as i32);
+    let ease = t * t * (Fixed::from_int(3) - t * 2);
+    (Fixed::from_int(RESPONSE[i]) + ease * (RESPONSE[i + 1] - RESPONSE[i])) / 100
+}
+
 pub(super) fn paint_play_board(
     painter: &mut BoardPainter<'_, '_>,
     model: &MarbleModel,
-    theme: Theme,
+    art: &Artwork,
 ) {
     let field = model.field;
     let rows = Rows(painter.visible_rows());
-    painter.fill(
-        Rect::new(0, 0, field.width, field.height),
-        color(theme.bg),
-        Fixed::ZERO,
-    );
-    art::grid(painter, rows, field, model.page == Page::Edit);
-    if rows.contains(7, 13) {
-        for slot in 0..model.ball_count() {
-            painter.circle(
-                Point::new(18 + slot as i32 * 7, 10),
-                Fixed::from_int(2),
-                super::style::TEXT,
-            );
-        }
-        paint_transport(painter, model, theme);
+    if model.page == Page::Edit {
+        art::grid(painter, rows, field);
     }
-    if rows.contains(2, 34) {
-        paint_gravity_direction(painter, model, theme);
-    }
-    art::rails(painter, rows, field);
-    let floor = floor_y(field);
-    if rows.contains(floor, floor + 2) {
-        painter.fill(
-            Rect::new(30, floor, field.width - 60, 2),
-            mix(
-                theme.bg,
-                theme.accent,
-                Fixed::from_ratio(35, 100) + model.flash.to_fixed() * Fixed::from_ratio(5, 10),
-            ),
-            Fixed::ONE,
-        );
-    }
+    art.rails(painter, rows, field);
     for ring in model.rings.iter().flatten() {
         let center = point(ring.pos, ORIGIN_Y);
         let radius = ring.radius.to_fixed();
         if rows.overlaps(center.y - radius, center.y + radius) {
-            let intensity = (Fixed64::from_int(234) - ring.age * Fixed64::from_int(420))
-                .to_int()
-                .clamp(0, 255) as u8;
-            rim(
-                painter,
-                center,
-                radius,
-                color(ring.color).scale_alpha(intensity),
+            let t = (ring.age / RIPPLE_TIME).to_fixed();
+            let fade = (Fixed::ONE - t * t).max(Fixed::ZERO);
+            painter.overlay(
+                &art.controls,
+                Rect::new(0, 92, 72, 72),
+                art::square(center, radius),
+                (fade * 255).to_int() as u8,
             );
         }
     }
     for (slot, pad) in model.pads.iter().enumerate() {
         let Some(pad) = pad else { continue };
-        let pulse = if model.feedback {
-            Fixed64::ONE + pad.pulse * Fixed64::from_ratio(75, 1_000)
-        } else {
-            Fixed64::ONE
-        };
-        let radius = (pad.radius * pulse).to_fixed();
-        let center = point(pad.pos, ORIGIN_Y);
-        let reach = radius + Fixed::from_int(6);
-        if !rows.overlaps(center.y - reach, center.y + reach) {
+        let r = (pad.radius * field.unit).to_fixed();
+        let c = point(pad.pos, ORIGIN_Y);
+        if !rows.overlaps(c.y - r * 2, c.y + r * 2) {
             continue;
         }
-        let face = color(pad.color);
-        art::pad(painter, center, radius, pad.color);
-        if slot == model.selected {
-            let light = face.blend_with(Color::rgb(255, 255, 255), Fixed::from_ratio(65, 100));
-            let id_width = i32::from(selection_width(pad.id));
-            painter.fill(
-                Rect::new(
-                    center.x - Fixed::from_int(id_width / 2),
-                    center.y - Fixed::ONE,
-                    id_width,
-                    2,
-                ),
-                Color::rgb(255, 255, 255),
-                Fixed::ONE,
+        let held = model.held_pad() == Some(slot);
+        let press = if model.feedback || held {
+            compression(pad.pulse.to_fixed(), held)
+        } else {
+            Fixed::ZERO
+        };
+        let (nx, ny, gain) = model.impacts[slot];
+        let x = Fixed::from_ratio(i32::from(nx), 100);
+        let y = Fixed::from_ratio(i32::from(ny), 100);
+        let intensity = if held {
+            Fixed::ONE
+        } else {
+            Fixed::from_ratio(i32::from(gain), 255)
+        };
+        let depth = r * press * intensity / if held { 6 } else { 12 };
+        let rx = r + depth * (Fixed::ONE - x.abs() * 3) / 2;
+        let ry = r + depth * (Fixed::ONE - y.abs() * 3) / 2;
+        let mid = Point {
+            x: c.x - depth * x / 2,
+            y: c.y - depth * y / 2,
+        };
+        let shadow = Point {
+            x: c.x,
+            y: c.y + r / 4,
+        };
+        art.shadow(painter, shadow, r * 3 / 2, 212);
+        let area = Rect::new(mid.x - rx, mid.y - ry, rx * 2, ry * 2);
+        art.pad(painter, area, pad.color);
+        // A shaded indentation just inside the contact point. Keeping it
+        // inside the compressed silhouette avoids needing a per-frame mask.
+        if press > Fixed::ZERO {
+            let at = Point {
+                x: mid.x + rx * x * 7 / 10,
+                y: mid.y + ry * y * 7 / 10,
+            };
+            let dent = art::square(at, rx.min(ry) * 3 / 10);
+            painter.overlay(
+                &art.controls,
+                Rect::new(160, 116, 32, 32),
+                dent,
+                (press * intensity * 255).to_int() as u8,
             );
-            let offset = radius + Fixed::from_int(4);
-            for side in [-1, 1] {
-                let x = center.x + offset * side;
-                painter.fill(
-                    Rect::new(x - Fixed::ONE, center.y - Fixed::from_int(4), 2, 8),
-                    light,
-                    Fixed::ONE,
-                );
-                let tip = x - Fixed::ONE * side;
-                for y in [center.y - Fixed::from_int(7), center.y + Fixed::from_int(4)] {
-                    painter.fill(Rect::new(tip - Fixed::ONE, y, 2, 3), light, Fixed::ONE);
-                }
+        }
+        if model.page == Page::Edit {
+            let selected = slot == model.selected;
+            if selected {
+                rim(painter, c, r + Fixed::from_int(4), ACTIVE);
+                rim(painter, c, r + Fixed::from_int(3), CONTROL);
             }
+            let label = Point { x: c.x, y: c.y + r };
+            painter.circle(
+                label,
+                Fixed::from_int(9),
+                if selected { ACTIVE } else { TEXT },
+            );
+            art::letter(painter, label, pad.letter);
         }
     }
+    let br = field.ball_radius().to_fixed();
     for ball in model.balls.iter().flatten() {
         if model.trails {
-            for (index, from) in ball.trail[..ball.trail_len].iter().enumerate() {
-                let next = ball.trail[..ball.trail_len]
-                    .get(index + 1)
-                    .copied()
-                    .unwrap_or(ball.pos);
+            let trail = &ball.trail[..ball.trail_len];
+            for (i, from) in trail.iter().enumerate() {
                 let a = point(*from, ORIGIN_Y);
-                let b = point(next, ORIGIN_Y);
-                let extent = Fixed::from_int(2);
-                if rows.overlaps(a.y.min(b.y) - extent, a.y.max(b.y) + extent) {
+                let b = point(trail.get(i + 1).copied().unwrap_or(ball.pos), ORIGIN_Y);
+                if rows.overlaps(a.y.min(b.y) - br, a.y.max(b.y) + br) {
+                    let size = br * Fixed::from_ratio(3 + i as i32 * 2, 9);
                     stroke(
                         painter,
                         a,
                         b,
-                        color(ball.color).scale_alpha((26 + index * 20) as u8),
-                        Fixed::from_ratio(6 + index as i32, 4),
+                        Color::rgba(255, 255, 255, 8 + i as u8 * 6),
+                        size,
                     );
                 }
             }
         }
-        let center = point(ball.pos, ORIGIN_Y);
-        let radius = Fixed::from_int(8);
-        if !rows.overlaps(center.y - radius, center.y + radius) {
-            continue;
+        let c = point(ball.pos, ORIGIN_Y);
+        if rows.overlaps(c.y - br * 2, c.y + br * 3) {
+            art.marble(painter, c, br);
         }
-        art::marble(painter, center, ball.color);
     }
     for particle in model.particles.iter().flatten() {
-        let center = point(particle.pos, ORIGIN_Y);
-        if rows.overlaps(center.y - Fixed::ONE, center.y + Fixed::ONE) {
-            painter.circle(center, Fixed::ONE, color(particle.color).scale_alpha(220));
+        let c = point(particle.pos, ORIGIN_Y);
+        if !rows.overlaps(c.y - Fixed::from_int(10), c.y + Fixed::from_int(10)) {
+            continue;
         }
-    }
-}
-
-fn paint_transport(painter: &mut BoardPainter<'_, '_>, model: &MarbleModel, theme: Theme) {
-    let active = model.transport_beat();
-    for beat in 0..16 {
-        let emphasized = beat % 4 == 0;
-        let color = if beat == active {
-            if model.recording {
-                super::style::ALERT
-            } else {
-                color(theme.accent)
-            }
-        } else if model.looping {
-            color(theme.accent).scale_alpha(if emphasized { 90 } else { 55 })
-        } else {
-            mix(
-                theme.bg,
-                theme.accent,
-                Fixed::from_ratio(if emphasized { 30 } else { 16 }, 100),
-            )
+        let age = particle.age.to_fixed();
+        let t = (age * 10)
+            .min(Fixed::ONE)
+            .min(((NOTE_TIME.to_fixed() - age) * 8).max(Fixed::ZERO));
+        let src = match particle.kind {
+            0 => Rect::new(72, 92, 24, 24),
+            1 => Rect::new(96, 92, 24, 24),
+            2 => Rect::new(120, 92, 12, 12),
+            _ => Rect::new(132, 92, 12, 12),
         };
-        painter.circle(
-            Point::new(beat_x(model.field) + beat as i32 * 7, 10),
-            if beat == active {
-                Fixed::from_ratio(3, 2)
-            } else {
-                Fixed::from_ratio(3, 4)
-            },
-            color,
+        let r =
+            field.unit.to_fixed() * (if particle.kind < 2 { 4 } else { 2 }) * (Fixed::HALF + t / 2);
+        painter.overlay(
+            &art.controls,
+            src,
+            art::square(c, r),
+            (t * 255).to_int() as u8,
         );
     }
+    if rows.contains(0, 40) && (model.tilt != Vec2::default() || model.target != Vec2::default()) {
+        paint_gravity_direction(painter, model);
+    }
 }
 
-fn paint_gravity_direction(painter: &mut BoardPainter<'_, '_>, model: &MarbleModel, theme: Theme) {
+fn paint_gravity_direction(painter: &mut BoardPainter<'_, '_>, model: &MarbleModel) {
+    let theme = model.theme();
     let center = Point::new(compass_x(model.field), 18);
-    painter.circle(
-        center,
-        Fixed::from_int(15),
-        mix(theme.bg, theme.panel, Fixed::from_ratio(55, 100)),
-    );
-    rim(
-        painter,
-        center,
-        Fixed::from_int(15),
-        mix(theme.bg, theme.accent, Fixed::from_ratio(55, 100)),
-    );
+    painter.circle(center, Fixed::from_int(15), Color::rgba(255, 255, 255, 220));
     let target = Vec2 {
         x: model.target.x * Fixed64::from_int(190),
         y: model.gravity * Fixed64::from_int(150) + model.target.y * Fixed64::from_int(200),
@@ -336,12 +313,8 @@ fn paint_gravity_arrow(
 
 #[crate::view(component = MarbleBoard, name = "MarbleBoard", priority = 60)]
 pub(super) fn board_render(
-    model: model!(
-        component.model,
-        watch(
-            viewport, page, scene, gravity, recording, looping, ball_count
-        )
-    ),
+    model: model!(component.model, watch(viewport, page, scene, gravity)),
+    art: res!(Artwork),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -352,7 +325,7 @@ pub(super) fn board_render(
         model.field.height,
     );
     let mut painter = BoardPainter::new(paint, transform);
-    paint_play_board(&mut painter, model, model.theme());
+    paint_play_board(&mut painter, model, &art);
 }
 
 pub(super) fn event_point(field: Field, rect: Rect, x: Fixed, y: Fixed) -> Option<Vec2> {
@@ -410,6 +383,28 @@ pub(super) fn marble_play_page(model: model!(MarbleModel)) -> Entity {
             super::motion::BoardDamage::default(),
             TouchAction::None,
         ]
+            on Pressed(|event: event!(Pressed), entity: entity!(), rows: query!(MarbleBoard, ComputedRect)| {
+                if let Some((board, rect)) = rows.get(entity)
+                    && let Some(point) = event_point(
+                        board.model.field(),
+                        rect.0,
+                        event.x,
+                        event.y,
+                    )
+                {
+                    board.model.press_board(point);
+                }
+            })
+            on Released(|_event: event!(Released), entity: entity!(), rows: query!(MarbleBoard)| {
+                if let Some(board) = rows.get(entity) {
+                    board.model.end_board_drag(false);
+                }
+            })
+            on PressCancelled(|_event: event!(PressCancelled), entity: entity!(), rows: query!(MarbleBoard)| {
+                if let Some(board) = rows.get(entity) {
+                    board.model.end_board_drag(true);
+                }
+            })
             on Tap(|event: event!(Tap), rows: query!(MarbleBoard, ComputedRect)| {
                 let Some((board, rect)) = rows.get(event.target) else {
                     return false;

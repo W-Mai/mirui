@@ -195,8 +195,8 @@ fn compact_marble_hits_reuse_warmed_strip_and_input_storage() {
     let mut play = |frame: usize| {
         if frame % 6 == 1 {
             // Alternate taps between the first two pads.
-            let x = Fixed::from_int(if frame % 12 == 1 { 74 } else { 162 });
-            let y = Fixed::from_int(76);
+            let x = Fixed::from_int(if frame % 12 == 1 { 48 } else { 192 });
+            let y = Fixed::from_int(69);
             let kind = PointerKind::Touch;
             let button = PointerButton::Primary;
             app.send_input(InputEvent::PointerDown {

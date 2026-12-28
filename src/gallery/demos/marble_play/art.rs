@@ -1,28 +1,315 @@
-//! The playfield is small and its shapes repeat. Keep their coverage and
-//! highlights as packed, read-only indices. Colour changes select a palette,
-//! and the software renderer can copy only the rows in the current strip.
+//! Flat MIRX atlases. Both the indexed pixels and the palettes stay in flash.
+//! Open them once at mount. All sampling below uses axis-aligned rectangles.
 use super::board::Rows;
 use super::painter::BoardPainter;
-use crate::gallery::play::marble::{Field, MARBLE_COLORS, ORIGIN_Y, PALETTE, RAILS};
+use super::settings::CLEAR;
+use super::style::{ACTIVE, CONTROL, PANEL, TEXT};
+use crate::gallery::play::marble::{Field, MarbleModel, ORIGIN_Y, PALETTE, RAILS};
+use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
+use crate::render::NineSlice;
 use crate::render::texture::{IndexedFormat, Texture};
+use crate::ui::theme::{ThemedColor, WidgetState};
+use crate::ui::view::PaintCtx;
+use crate::ui::widgets::Button;
 
-type Table = [[u8; 4]; 16];
-
-fn indexed(pixels: &'static [u8], w: usize, h: usize, palette: &'static Table) -> Texture<'static> {
-    Texture::from_indexed(
-        pixels,
-        w as u16,
-        h as u16,
-        IndexedFormat::I4,
-        palette.as_flattened(),
-    )
-    .expect("packed playfield sprite")
-    .with_transient(false)
+pub(super) struct Artwork {
+    pub(super) controls: Texture<'static>,
+    pub(super) bumpers: Texture<'static>,
+    pub(super) skies: Texture<'static>,
 }
 
-// The widest field is just under 664 board units at 479 × 240.
-const DOT_WIDTH: usize = 40 * 16 + 1;
+pub(super) fn square(c: Point, r: Fixed) -> Rect {
+    Rect::new(c.x - r, c.y - r, r * 2, r * 2)
+}
+
+fn face(slot: usize, diameter: i32) -> Rect {
+    // Pre-filtered sizes preserve eyes and mouth even on a small panel.
+    let i = slot as i32;
+    match diameter {
+        0..=23 => Rect::new(i * 20, 268, 20, 20),
+        24..=31 => Rect::new(132 + i % 3 * 28, 144 + i / 3 * 28, 28, 28),
+        32..=39 => Rect::new(i * 36, 232, 36, 36),
+        40..=55 => Rect::new(i % 3 * 44, 144 + i / 3 * 44, 44, 44),
+        _ => Rect::new(i % 3 * 72, i / 3 * 72, 72, 72),
+    }
+}
+
+impl Artwork {
+    pub(super) fn load() -> Self {
+        let open =
+            |file: &'static [u8]| Texture::from_mirx(file).expect("bundled Marble Play atlas");
+        Self {
+            controls: open(include_bytes!("../assets/marble_play/controls.mirx")),
+            bumpers: open(include_bytes!("../assets/marble_play/bumpers.mirx")),
+            skies: open(include_bytes!("../assets/marble_play/skies.mirx")),
+        }
+    }
+
+    fn sky_rect(scene: usize) -> Rect {
+        Rect::new(0, scene as i32 * 160, 240, 160)
+    }
+
+    pub(super) fn sky(&self, p: &mut BoardPainter<'_, '_>, scene: usize, dst: Rect) {
+        p.sprite(&self.skies, Self::sky_rect(scene), dst);
+    }
+
+    pub(super) fn pad(&self, p: &mut BoardPainter<'_, '_>, area: Rect, color: u32) {
+        let slot = PALETTE
+            .iter()
+            .position(|&v| v == color)
+            .expect("pad palette");
+        p.sprite(&self.bumpers, face(slot, p.pixels(area.w)), area);
+    }
+
+    pub(super) fn shadow(&self, p: &mut BoardPainter<'_, '_>, at: Point, r: Fixed, opacity: u8) {
+        p.overlay(
+            &self.controls,
+            Rect::new(128, 28, 64, 64),
+            square(at, r),
+            opacity,
+        );
+    }
+
+    pub(super) fn marble(&self, p: &mut BoardPainter<'_, '_>, center: Point, radius: Fixed) {
+        let src = match p.pixels(radius * 2) {
+            0..=9 => Rect::new(172, 92, 8, 8),
+            10..=13 => Rect::new(160, 92, 12, 12),
+            14..=17 => Rect::new(144, 92, 16, 16),
+            _ => Rect::new(156, 0, 24, 24),
+        };
+        self.shadow(
+            p,
+            Point {
+                x: center.x,
+                y: center.y + radius / 2,
+            },
+            radius * 7 / 4,
+            185,
+        );
+        p.sprite(&self.controls, src, square(center, radius));
+    }
+
+    pub(super) fn rails(&self, p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field) {
+        // The art spans 64 texels, with a 30-texel centre segment.
+        for index in 0..RAILS.len() {
+            let (ax, ay, bx, by) = field.rail(index);
+            let size = ((bx - ax) * 64 + 15) as i32 / 30;
+            let x = (ax + bx) as i32 / 2 - size / 2;
+            let y = (ay + by) as i32 / 2 - ORIGIN_Y - size / 2;
+            if rows.contains(y, y + size) {
+                p.sprite(
+                    &self.controls,
+                    Rect::new(if ay < by { 0 } else { 64 }, 28, 64, 64),
+                    Rect::new(x, y, size, size),
+                );
+            }
+        }
+    }
+
+    pub(super) fn panel(&self, paint: &mut PaintCtx<'_>, dst: Rect, opacity: u8) {
+        paint.blit_nine_slice(
+            &self.controls,
+            Some(Rect::new(0, 0, 64, 28)),
+            dst,
+            NineSlice::hv_px(31, 13),
+            opacity,
+        );
+    }
+}
+
+#[crate::component]
+pub(super) struct Sky {
+    pub(super) model: model!(MarbleModel),
+}
+
+#[crate::view(component = Sky, name = "MarbleSky", priority = 60)]
+pub(super) fn sky_render(
+    model: model!(component.model, watch(scene, viewport)),
+    art: res!(Artwork),
+    paint: paint!(),
+) {
+    // One continuous surface right through the controls. Keep the corner
+    // clouds at the edge when the screen is rotated.
+    paint.set_background_handled(true);
+    let src = Artwork::sky_rect(model.scene);
+    let area = paint.rect();
+    if area.w >= area.h {
+        paint.blit_subrect(&art.skies, src, area, 255);
+    } else {
+        paint.blit_nine_slice(
+            &art.skies,
+            Some(src),
+            area,
+            NineSlice::new_px(84, 0, 74, 0),
+            255,
+        );
+    }
+    let header = super::layout::layout(model.viewport);
+    if !header.compact {
+        paint.blit_subrect(
+            &art.controls,
+            Rect::new(72, 116, 32, 22),
+            Rect::new(
+                area.x + Fixed::from_int(12),
+                area.y + Fixed::from_int((header.bar - 22) / 2),
+                32,
+                22,
+            ),
+            255,
+        );
+    }
+}
+
+// Keep the native buttons' input, focus, semantics and labels.
+#[derive(Clone, Copy)]
+pub(super) enum Part {
+    Key,
+    Drop,
+    Swatch(usize),
+    Panel,
+    Speaker,
+    Pause,
+}
+
+#[crate::component]
+pub(super) struct Finish {
+    pub(super) part: Part,
+}
+
+#[crate::view(component = Finish, name = "MarbleFinish", priority = 61)]
+pub(super) fn finish_render(
+    component: component!(),
+    node: entity!(),
+    buttons: query!(Button),
+    art: res!(Artwork),
+    paint: paint!(),
+) {
+    let rect = paint.rect();
+    let pressed = matches!(paint.state(), WidgetState::Pressed);
+    let depth = Fixed::from_int(i32::from(pressed));
+    let mid = Point {
+        x: rect.x + rect.w / 2,
+        y: rect.y + rect.h / 2 + depth,
+    };
+    match component.part {
+        Part::Key => {
+            let Some(button) = buttons.get(node) else {
+                return;
+            };
+            let color = if pressed {
+                button.pressed_color
+            } else {
+                button.normal_color
+            };
+            if matches!(color, ThemedColor::Raw(CLEAR)) {
+                return;
+            }
+            let src = match color {
+                ThemedColor::Raw(ACTIVE) => 64,
+                ThemedColor::Raw(CONTROL) => 0,
+                _ => return,
+            };
+            let inset = Fixed::from_int(1) + depth;
+            let dst = Rect::new(
+                rect.x + depth,
+                rect.y + inset + depth,
+                rect.w - depth * 2,
+                rect.h - inset * 2,
+            );
+            paint.blit_nine_slice(
+                &art.controls,
+                Some(Rect::new(src, 0, 64, 28)),
+                dst,
+                NineSlice::hv_px(14, 10),
+                84,
+            );
+        }
+        Part::Drop => {
+            let width = rect.w.min(Fixed::from_int(96)) - depth * 4;
+            let h = rect.h.min(Fixed::from_int(28)) - depth * 2;
+            let dst = Rect::new(mid.x - width / 2, mid.y - h / 2, width, h);
+            let transform = paint.transform();
+            PlayPainter::new(paint, transform).fill(dst, ACTIVE, h / 2);
+            paint.blit_nine_slice(
+                &art.controls,
+                Some(Rect::new(64, 0, 64, 28)),
+                dst,
+                NineSlice::hv_px(14, 10),
+                if pressed { 235 } else { 74 },
+            );
+        }
+        Part::Swatch(slot) => {
+            let size = rect.w.min(rect.h) - Fixed::from_int(if pressed { 7 } else { 3 });
+            paint.blit_subrect(
+                &art.bumpers,
+                face(slot, size.to_int()),
+                square(mid, size / 2),
+                255,
+            );
+        }
+        Part::Panel => art.panel(paint, rect, 255),
+        Part::Pause | Part::Speaker => {
+            let Some(button) = buttons.get(node) else {
+                return;
+            };
+            let opacity = if pressed { 170 } else { 255 };
+            let plain = matches!(button.normal_color, ThemedColor::Raw(CLEAR));
+            let x = mid.x - Fixed::from_int(12);
+            let y = mid.y - Fixed::from_int(9);
+            if matches!(component.part, Part::Pause) {
+                if plain {
+                    paint.blit_subrect(
+                        &art.controls,
+                        Rect::new(128, 116, 16, 18),
+                        Rect::new(x + Fixed::from_int(4), y, 16, 18),
+                        opacity,
+                    );
+                }
+                return;
+            }
+            let pending = matches!(button.normal_color, ThemedColor::Raw(PANEL));
+            let width = if plain || pending { 13 } else { 24 };
+            paint.blit_subrect(
+                &art.controls,
+                Rect::new(104, 116, width, 18),
+                Rect::new(x, y, width, 18),
+                opacity,
+            );
+            let transform = paint.transform();
+            let mut painter = PlayPainter::new(paint, transform);
+            let ink = TEXT.scale_alpha(opacity);
+            if plain {
+                // A separate cross leaves the speaker silhouette legible.
+                for d in -3..=3 {
+                    for dy in [d, -d] {
+                        painter.fill(
+                            Rect::new(
+                                mid.x + Fixed::from_int(7 + d),
+                                mid.y + Fixed::from_int(dy - 1),
+                                2,
+                                2,
+                            ),
+                            ink,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            } else if pending {
+                for d in [3, 7, 11] {
+                    painter.fill(
+                        Rect::new(mid.x + Fixed::from_int(d), mid.y - Fixed::ONE, 2, 2),
+                        ink,
+                        Fixed::ONE,
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Allow a compact landscape display just below the single-row breakpoint.
+const DOT_WIDTH: usize = 41 * 16 + 1;
 static DOTS: [u8; DOT_WIDTH.div_ceil(2)] = {
     let mut data = [0; DOT_WIDTH.div_ceil(2)];
     let mut x = 0;
@@ -33,355 +320,79 @@ static DOTS: [u8; DOT_WIDTH.div_ceil(2)] = {
     data
 };
 
-pub(super) fn grid(p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field, editing: bool) {
-    static INK: [Table; 2] = {
-        let mut tables = [[[0; 4]; 16]; 2];
-        tables[0][1] = [172, 180, 204, 43];
-        tables[1][1] = [172, 180, 204, 102];
-        tables
+pub(super) fn grid(p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field) {
+    static INK: [[u8; 4]; 16] = {
+        let mut table = [[0; 4]; 16];
+        table[1] = [40, 70, 160, 120];
+        table
     };
-    let w = (field.width - 46).max(1) as usize;
-    let texture = indexed(&DOTS, w.min(DOT_WIDTH), 1, &INK[usize::from(editing)]);
+    let w = (field.width - 46).clamp(1, DOT_WIDTH as i32);
+    let texture = Texture::from_indexed(
+        &DOTS,
+        DOT_WIDTH as u16,
+        1,
+        IndexedFormat::I4,
+        INK.as_flattened(),
+    )
+    .expect("edit grid")
+    .with_transient(false);
     for y in (10..field.height - 4).step_by(16) {
         if rows.contains(y, y + 1) {
-            p.blit(&texture, Rect::new(23, y, w.min(DOT_WIDTH) as i32, 1));
+            p.sprite(&texture, Rect::new(0, 0, w, 1), Rect::new(23, y, w, 1));
         }
     }
 }
 
-static RAIL_COLOURS: Table = [
-    [0; 4],
-    [0, 4, 23, 160],
-    [69, 101, 200, 56],
-    [101, 145, 240, 135],
-    [123, 164, 242, 214],
-    [91, 134, 224, 255],
-    [164, 201, 255, 255],
-    [251, 254, 255, 255],
-    [125, 173, 255, 255],
-    [55, 90, 195, 255],
-    [0; 4],
-    [0; 4],
-    [0; 4],
-    [0; 4],
-    [0; 4],
-    [0; 4],
-];
-
-const fn put(data: &mut [u8], stride: usize, x: usize, y: usize, ink: u8) {
-    data[y * stride + x / 2] |= if x & 1 == 0 { ink << 4 } else { ink };
-}
-
-const fn rail<const N: usize>(width: usize, height: usize, descending: bool) -> [u8; N] {
-    // Distance along and across the rail in eighths of a pixel.
-    let dx = width as i32 - 8;
-    let dy = if descending {
-        height as i32 - 10
-    } else {
-        10 - height as i32
-    };
-    let len = ((dx * dx + dy * dy) * 64).isqrt();
-    let mut pixels = [0; N];
-    let mut y = 0;
-    while y < height {
-        let mut x = 0;
-        while x < width {
-            let u = x as i32 * 8 + 4 - 32;
-            let v = y as i32 * 8 + 4 - 32 + if descending { 0 } else { dy * 8 };
-            let along = (u * dx + v * dy) * 8 / len;
-            let across = (v * dx - u * dy) * 8 / len;
-            let end = if along < len - along {
-                along
-            } else {
-                len - along
-            };
-            let d = if end < 0 {
-                (end * end + across * across).isqrt()
-            } else {
-                across.abs()
-            };
-            let ink = if d > 26 {
-                if across > 0 && d < 41 && end >= -17 {
-                    1
-                } else {
-                    0
+// The six pad identifiers form a single 7 x 9 bitmap strike. An outline
+// keeps them legible on white glass as well as on coloured glass.
+pub(super) fn letter(p: &mut BoardPainter<'_, '_>, center: Point, letter: u8) {
+    static INK: [u8; 16] = [0, 0, 0, 0, 0, 1, 12, 175, 255, 255, 255, 255, 0, 0, 0, 0];
+    static GLYPHS: [[u8; 18]; 6] = {
+        let glyphs = [
+            [14, 17, 17, 31, 17, 17, 17],
+            [30, 17, 17, 30, 17, 17, 30],
+            [14, 17, 16, 16, 16, 17, 14],
+            [30, 17, 17, 17, 17, 17, 30],
+            [31, 16, 16, 30, 16, 16, 31],
+            [31, 16, 16, 30, 16, 16, 16],
+        ];
+        let mut pixels = [[0; 18]; 6];
+        let mut g = 0;
+        while g < 6 {
+            let mut y = 0;
+            while y < 7 {
+                let mut x = 0;
+                while x < 5 {
+                    if glyphs[g][y] & (16 >> x) != 0 {
+                        let mut i = 0;
+                        while i < 9 {
+                            let px = x + i % 3;
+                            let off = (y + i / 3) * 2 + px / 4;
+                            let shift = 6 - (px % 4) * 2;
+                            if i == 4 {
+                                pixels[g][off] = (pixels[g][off] & !(3 << shift)) | (2 << shift);
+                            } else if pixels[g][off] & (3 << shift) == 0 {
+                                pixels[g][off] |= 1 << shift;
+                            }
+                            i += 1;
+                        }
+                    }
+                    x += 1;
                 }
-            } else if d > 23 {
-                2
-            } else if d > 20 {
-                3
-            } else if d > 18 {
-                4
-            } else if end < 10 {
-                5
-            } else if across < -14 {
-                6
-            } else if across < -3 {
-                7
-            } else if across < 10 {
-                8
-            } else {
-                9
-            };
-            put(&mut pixels, width.div_ceil(2), x, y, ink);
-            x += 1;
-        }
-        y += 1;
-    }
-    pixels
-}
-
-pub(super) fn rails(p: &mut BoardPainter<'_, '_>, rows: Rows, field: Field) {
-    macro_rules! draw_rail {
-        ($i:literal) => {{
-            const R: (i64, i64, i64, i64) = RAILS[$i];
-            const W: usize = (R.2 - R.0) as usize + 8;
-            const H: usize = (R.3 - R.1).unsigned_abs() as usize + 10;
-            const BYTES: usize = W.div_ceil(2) * H;
-            static PIXELS: [u8; BYTES] = rail(W, H, R.3 > R.1);
-            let (ax, ay, _, by) = field.rail($i);
-            let y = ay.min(by) as i32 - ORIGIN_Y - 4;
-            if rows.contains(y, y + H as i32) {
-                let texture = indexed(&PIXELS, W, H, &RAIL_COLOURS);
-                p.blit(&texture, Rect::new(ax as i32 - 4, y, W as i32, H as i32));
+                y += 1;
             }
-        }};
-    }
-    draw_rail!(0);
-    draw_rail!(1);
-    draw_rail!(2);
-    draw_rail!(3);
-}
-
-const fn shade(value: u32, amount: i32, alpha: u8) -> [u8; 4] {
-    let mut out = [0, 0, 0, alpha];
-    let mut i = 0;
-    while i < 3 {
-        let c = ((value >> (16 - i * 8)) & 255) as i32;
-        let other = if amount > 0 { 255 } else { [3, 6, 41][i] };
-        out[i] = (c + (other - c) * amount.abs() / 100) as u8;
-        i += 1;
-    }
-    out
-}
-
-const fn cap_colours(value: u32) -> Table {
-    [
-        [0; 4],
-        [0, 3, 20, 160],
-        shade(value, 16, 72),
-        shade(value, 24, 185),
-        shade(value, -63, 255),
-        shade(value, -38, 255),
-        shade(value, -22, 255),
-        shade(value, -9, 255),
-        shade(value, 0, 255),
-        shade(value, 5, 255),
-        shade(value, 14, 255),
-        shade(value, 23, 255),
-        shade(value, 36, 255),
-        shade(value, 57, 255),
-        shade(value, 78, 255),
-        [255, 255, 255, 255],
-    ]
-}
-
-static CAP_COLOURS: [Table; PALETTE.len()] = {
-    let mut out = [[[0; 4]; 16]; PALETTE.len()];
-    let mut i = 0;
-    while i < out.len() {
-        out[i] = cap_colours(PALETTE[i]);
-        i += 1;
-    }
-    out
-};
-
-const fn cap_pixel(x: i32, y: i32, r: i32) -> u8 {
-    // A bright raised lip, shadow underneath, then the domed enamel face.
-    // x/y sample pixel centres in half pixels. Edge distance is in eighths.
-    let edge = r * 8 - ((x * x + y * y) * 16).isqrt();
-    let u = x * 50 / r;
-    let v = y * 50 / r;
-    let sun = -v - u / 2;
-    if edge < -3 {
-        return if x * x + (y - 5) * (y - 5) < r * r * 4 {
-            1
-        } else {
-            0
-        };
-    }
-    if edge < 0 {
-        return 2;
-    }
-    if edge < 3 {
-        return 3;
-    }
-    if edge < 10 {
-        return if sun > 75 {
-            14
-        } else if sun > 0 {
-            11
-        } else {
-            7
-        };
-    }
-    if edge < 20 {
-        return if sun > 70 { 7 } else { 4 };
-    }
-    if edge < 26 {
-        return if sun > 68 {
-            13
-        } else if sun > 15 {
-            11
-        } else if sun < -55 {
-            8
-        } else {
-            6
-        };
-    }
-    let d = (u + 31) * (u + 31) + (v + 43) * (v + 43);
-    if d < 90 {
-        15
-    } else if d < 175 {
-        13
-    } else if (u + 4) * (u + 4) + (v + 52) * (v + 52) < 16 {
-        14
-    } else if (u + 12) * (u + 12) + (v + 55) * (v + 55) * 4 < 1990 {
-        if v < -55 { 12 } else { 11 }
-    } else if u * u + (v + 5) * (v + 5) < 3100 && v > 37 {
-        9
-    } else if d < 1450 {
-        10
-    } else if d < 4300 {
-        9
-    } else if d < 7400 {
-        8
-    } else if d < 10400 {
-        7
-    } else if d < 13900 {
-        6
-    } else {
-        5
-    }
-}
-
-// Integer sizes from the editor plus the expanded sizes during a hit.
-const MIN: usize = 13;
-const MAX: usize = 25;
-const fn cap_offset(radius: usize) -> usize {
-    let mut size = 0;
-    let mut r = MIN;
-    while r < radius {
-        size += (r + 1) * (2 * r + 5);
-        r += 1;
-    }
-    size
-}
-static CAPS: [u8; cap_offset(MAX + 1)] = {
-    let mut packed = [0; cap_offset(MAX + 1)];
-    let mut r = MIN;
-    while r <= MAX {
-        let mut y = 0;
-        let start = cap_offset(r);
-        while y < 2 * r + 5 {
-            let mut x = 0;
-            while x < 2 * r + 2 {
-                let u = x as i32 * 2 - 2 * r as i32 - 1;
-                let v = y as i32 * 2 - 2 * r as i32 - 1;
-                let i = start + y * (r + 1) + x / 2;
-                packed[i] |= cap_pixel(u, v, r as i32) << if x & 1 == 0 { 4 } else { 0 };
-                x += 1;
-            }
-            y += 1;
+            g += 1;
         }
-        r += 1;
-    }
-    packed
-};
-
-pub(super) fn pad(p: &mut BoardPainter<'_, '_>, center: Point, radius: Fixed, face: u32) {
-    let r = (radius.round().to_int() as usize).clamp(MIN, MAX);
-    let slot = PALETTE
-        .iter()
-        .position(|&v| v == face)
-        .expect("pad palette");
-    let w = 2 * r + 2;
-    let h = 2 * r + 5;
-    let texture = indexed(
-        &CAPS[cap_offset(r)..cap_offset(r + 1)],
-        w,
-        h,
-        &CAP_COLOURS[slot],
-    );
-    let offset = radius + Fixed::ONE;
-    p.blit(
-        &texture,
-        Rect::new(
-            center.x - offset,
-            center.y - offset,
-            offset * 2,
-            offset * 2 + Fixed::from_int(3),
-        ),
-    );
-}
-
-// A tiny RGBA sprite keeps the moving highlight smooth between pixels.
-static BALLS: [[[[u8; 4]; 16]; 16]; MARBLE_COLORS.len()] = {
-    let mut out = [[[[0; 4]; 16]; 16]; MARBLE_COLORS.len()];
-    let mut i = 0;
-    while i < MARBLE_COLORS.len() {
-        let c = MARBLE_COLORS[i];
-        let mut y = 0;
-        while y < 16 {
-            let mut x = 0;
-            while x < 16 {
-                let u = x as i32 * 2 - 15;
-                let v = y as i32 * 2 - 15;
-                let d = u * u + v * v;
-                let g = (u + 3) * (u + 3) + (v + 3) * (v + 3);
-                out[i][y][x] = if d >= 256 {
-                    [0; 4]
-                } else if d > 75 {
-                    shade(c, 0, ((256 - d) / 4) as u8)
-                } else if d > 56 {
-                    shade(c, 33, ((90 - d) * 7) as u8)
-                } else if g < 7 {
-                    [255, 255, 255, 255]
-                } else if g < 22 {
-                    shade(c, 70, 255)
-                } else if g > 82 {
-                    shade(c, -25, 255)
-                } else {
-                    shade(c, 0, 255)
-                };
-                x += 1;
-            }
-            y += 1;
-        }
-        i += 1;
-    }
-    out
-};
-
-pub(super) fn marble(p: &mut BoardPainter<'_, '_>, center: Point, colour: u32) {
-    let i = MARBLE_COLORS
-        .iter()
-        .position(|&c| c == colour)
-        .expect("marble palette");
-    let texture = Texture::from_static(
-        BALLS[i].as_flattened().as_flattened(),
-        16,
-        16,
-        crate::render::texture::ColorFormat::RGBA8888,
+        pixels
+    };
+    let tex = Texture::from_indexed(
+        &GLYPHS[(letter - b'A') as usize],
+        7,
+        9,
+        IndexedFormat::I2,
+        &INK,
     )
-    .expect("marble sprite");
-    p.blit(
-        &texture,
-        Rect::new(
-            center.x - Fixed::from_int(8),
-            center.y - Fixed::from_int(8),
-            16,
-            16,
-        ),
-    );
+    .expect("pad label")
+    .with_transient(false);
+    p.label(&tex, center);
 }

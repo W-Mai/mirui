@@ -1,10 +1,12 @@
+use super::art::Artwork;
 use super::layout::layout;
-use super::style::{ACTIVE, ALERT, INK, TEXT, TRACK};
+use super::style::{ACTIVE, ALERT, TEXT, TRACK};
 use crate::core::i18n::{Locale, locale};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::marble::{MarbleModel, Page};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
+use crate::render::NineSlice;
 use crate::tr;
 use crate::types::Fixed64;
 use crate::ui::widgets::{ParagraphStyle, Slider};
@@ -78,6 +80,7 @@ pub(super) fn ruler_render(
     component: component!(),
     node: entity!(),
     sliders: query!(Slider),
+    art: res!(Artwork),
     paint: paint!(),
 ) {
     let Some(slider) = sliders.get(node) else {
@@ -85,7 +88,6 @@ pub(super) fn ruler_render(
     };
     let rect = paint.padding_rect();
     let transform = paint.transform();
-    let mut p = PlayPainter::new(paint, transform);
     let width = rect.w.round().to_int();
     let height = rect.h.round().to_int();
     if width < 20 || height < 16 {
@@ -94,22 +96,52 @@ pub(super) fn ruler_render(
     let left = rect.x.round().to_int();
     let large = height >= 26;
     let y = rect.y.round().to_int() + height / 2;
-    let r = if large { 8 } else { 6 };
+    let r = if large { 13 } else { 11 };
     let x = (slider.ratio() * width)
         .round()
         .to_int()
         .clamp(r, width - r);
-    let ink = component.ink;
-    p.fill(Rect::new(left, y - 2, width, 4), TRACK, Fixed::ZERO);
-    p.fill(Rect::new(left, y - 2, x, 4), ink, Fixed::ZERO);
-    for i in 0..=component.divisions {
-        let h = if large && i % 4 == 0 { 5 } else { 2 };
-        let tick = left + i * (width - 1) / component.divisions;
-        p.fill(Rect::new(tick, y + 7, 1, h), TRACK, Fixed::ZERO);
+    let rail = |paint: &mut crate::ui::view::PaintCtx<'_>, src: Rect, w: i32| {
+        paint.blit_nine_slice(
+            &art.controls,
+            Some(src),
+            Rect::new(left, y - 4, w, 8),
+            NineSlice::hv_px(6, 3),
+            255,
+        );
+    };
+    rail(paint, Rect::new(72, 140, 24, 10), width);
+    let mut p = PlayPainter::new(paint, transform);
+    p.fill(
+        Rect::new(left, y - 4, x, 8),
+        component.ink,
+        Fixed::from_int(4),
+    );
+    if large {
+        for i in (0..=component.divisions).step_by(4) {
+            let tick = left + i * (width - 2) / component.divisions;
+            p.fill(Rect::new(tick, y + 8, 2, 2), TRACK, Fixed::ONE);
+        }
     }
-    let center = Point::new(left + x, y);
-    p.circle(center, Fixed::from_int(r), TEXT);
-    p.circle(center, Fixed::from_int(3), ink);
+    let size = if large { 22 } else { 18 };
+    let origin = Rect::new(left + x - size / 2, y - size / 2, size, size);
+    paint.blit_subrect(
+        &art.controls,
+        Rect::new(128, 28, 64, 64),
+        Rect::new(
+            origin.x - Fixed::from_int(2),
+            origin.y - Fixed::from_int(2),
+            size + 4,
+            size + 4,
+        ),
+        162,
+    );
+    paint.blit_subrect(
+        &art.controls,
+        Rect::new(if large { 120 } else { 142 }, 140, size, size),
+        origin,
+        255,
+    );
 }
 
 #[crate::view(
@@ -119,18 +151,30 @@ pub(super) fn ruler_render(
 )]
 pub(super) fn settings_panel_render(
     model: model!(component.model, watch(viewport)),
+    art: res!(Artwork),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let metrics = settings(model.viewport);
     let width = layout(model.viewport).width;
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), width, metrics.height);
+    let area = paint.rect();
+    let margin = Fixed::from_int(metrics.left / 2);
+    art.panel(
+        paint,
+        Rect::new(
+            area.x + margin,
+            area.y + Fixed::from_int(2),
+            area.w - margin * 2,
+            area.h - Fixed::from_int(4),
+        ),
+        185,
+    );
     let mut painter = PlayPainter::new(paint, transform);
-    painter.fill(Rect::new(0, 0, width, metrics.height), INK, Fixed::ZERO);
     for y in [153, 201] {
         painter.fill(
             Rect::new(metrics.left, metrics.y(y), metrics.width, 1),
-            TRACK,
+            TRACK.scale_alpha(125),
             Fixed::ZERO,
         );
     }
@@ -243,7 +287,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 on: ${ model.trails() },
                 on_color: ACTIVE,
                 off_color: TRACK,
-                thumb_color: TEXT
+                thumb_color: Color::rgb(255, 255, 255)
             ) on Toggled {
                 if model.trails() != event.now {
                     model.toggle_trails();
@@ -259,7 +303,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 on: ${ model.feedback() },
                 on_color: ACTIVE,
                 off_color: TRACK,
-                thumb_color: TEXT
+                thumb_color: Color::rgb(255, 255, 255)
             ) on Toggled {
                 if model.feedback() != event.now {
                     model.toggle_feedback();

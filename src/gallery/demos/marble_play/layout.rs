@@ -5,18 +5,18 @@ use crate::prelude::{StylePreset, style};
 // The bars share one row at 480 px. On smaller displays the same
 // controls grow to fill two rows, one on either side of the field.
 pub(super) const GAP: i32 = 3;
-pub(super) const TITLE: i32 = 68;
+pub(super) const TITLE: i32 = 48;
 pub(super) const PLAY: i32 = 40;
 pub(super) const EDIT: i32 = 40;
 pub(super) const SCENES: i32 = 52;
 pub(super) const SETTINGS: i32 = 62;
-pub(super) const AUDIO: i32 = 42;
-pub(super) const PAUSE: i32 = 28;
+pub(super) const AUDIO: i32 = 34;
+pub(super) const PAUSE: i32 = 34;
 pub(super) const RECORD: i32 = 44;
-pub(super) const DROP: i32 = 58;
-pub(super) const ADJUST: i32 = 46;
-pub(super) const ADD: i32 = 44;
-pub(super) const REMOVE: i32 = 50;
+pub(super) const DROP: i32 = 78;
+pub(super) const ADJUST: i32 = 52;
+pub(super) const ADD: i32 = 46;
+pub(super) const REMOVE: i32 = 58;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
@@ -43,7 +43,7 @@ pub(super) fn layout((width, height): (u16, u16)) -> Layout {
         width: i32::from(width),
         height: i32::from(height),
         bar,
-        status: if compact { 20 } else { 28 },
+        status: if compact { 24 } else { 28 },
         compact,
     }
 }
@@ -66,10 +66,20 @@ impl Layout {
         Field::fit(self.width, self.page_height(Page::Play))
     }
 
-    pub fn header(self) -> StylePreset {
+    pub fn header(self, sound: bool) -> StylePreset {
         let tabs = TITLE + PLAY + EDIT + SCENES + SETTINGS + GAP * 4 + 8;
-        let width = if self.compact { self.width } else { tabs };
-        style!(width: width, height: self.bar)
+        let width = if self.compact {
+            self.width
+        } else if sound {
+            tabs + 6
+        } else {
+            tabs + 48
+        };
+        let mut padding = super::style::symmetric_padding(2, 4);
+        if !self.compact {
+            padding.left = crate::prelude::Dimension::px(TITLE + GAP + 4);
+        }
+        style!(width: width, height: self.bar,padding: padding)
     }
 
     pub fn dock(self, page: Page, audio: bool) -> StylePreset {

@@ -15,12 +15,31 @@ mod shell;
 mod style;
 
 use crate::ecs::DeltaTimeMs;
-use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::marble::MarbleModel;
 #[cfg(feature = "audio")]
 use crate::gallery::play::marble::MarbleSound;
 use crate::prelude::*;
+use crate::render::font::{Font, FontManager, FontToken};
 use crate::text::{TextLayoutCapacity, WorkspaceCapacity};
+
+// Noto Sans SC (OFL, assets/licenses/Marble-NotoSansSC-OFL.txt).
+// The three coverage strikes share a glyph map. No font rasterization or
+// outline data is needed on the device.
+#[compose]
+fn register_labels() {
+    res!(FontManager).with(|fonts| {
+        let labels = Font::from_mirx_with(
+            "Marble Play",
+            12,
+            include_bytes!("assets/marble_play/labels.mirx"),
+            &mirx::reader::PayloadLimits::HOST,
+        )
+        .expect("Marble Play labels");
+        fonts.add_static(FontToken::Default, labels.clone());
+        fonts.add_static(FontToken::Heading, labels.clone());
+        fonts.add_static(FontToken::Mono, labels);
+    });
+}
 
 pub const VIEWPORT: (u16, u16) = (480, 320);
 
@@ -93,8 +112,11 @@ where
     #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
     app.prefer_text_raster_scratch(256, 8)
         .expect("register Marble text raster extent");
-    // Status lines use "·", which the builtin ASCII face lacks.
-    app.add_plugin(GameFontPlugin);
+    app.compose(parent, register_labels());
+    app.add_resource(art::Artwork::load());
+    app.with_widget(art::finish_render::view());
+    app.with_widget(art::sky_render::view());
+    app.with_widget(shell::meter_render::view());
     app.with_widget(board::board_render::view());
     app.with_widget(scenes::scene_board_render::view());
     app.with_widget(settings::settings_panel_render::view());

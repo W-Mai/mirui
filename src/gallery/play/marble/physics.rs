@@ -1,8 +1,8 @@
 use super::field::Field;
 use super::model::MarbleModel;
 use super::types::{
-    Ball, MARBLE_COLORS, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, Particle, Ring, TRAIL_LEN,
-    Vec2, WORLD_LEFT, WORLD_TOP,
+    Ball, Contact, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, Particle, Ring, TRAIL_LEN, Vec2,
+    WORLD_LEFT, WORLD_TOP,
 };
 use crate::tr;
 use crate::types::Fixed64;
@@ -10,11 +10,11 @@ use crate::types::Fixed64;
 pub(super) const STEP: Fixed64 = Fixed64::from_ratio(1, 120);
 
 /// The four fixed rails, as end points `(ax, ay, bx, by)`.
-pub(crate) const RAILS: [(i64, i64, i64, i64); 4] = [
-    (36, 175, 78, 202),
-    (215, 87, 264, 74),
-    (269, 267, 308, 295),
-    (404, 174, 437, 144),
+pub(crate) const RAILS: [(i16, i16, i16, i16); 4] = [
+    (127, 169, 157, 139),
+    (323, 139, 353, 169),
+    (141, 225, 171, 255),
+    (309, 255, 339, 225),
 ];
 
 impl MarbleModel {
@@ -33,9 +33,9 @@ impl MarbleModel {
             return false;
         };
         self.balls[slot] = Some(Ball {
+            contact: None,
             pos,
             velocity,
-            color: MARBLE_COLORS[slot % MARBLE_COLORS.len()],
             trail: [Vec2::default(); TRAIL_LEN],
             trail_len: 0,
             trail_clock: Fixed64::ZERO,
@@ -45,10 +45,23 @@ impl MarbleModel {
     }
 
     pub(crate) fn pulse(&mut self, slot: usize, count: bool) {
-        self.pulse_with_gain(slot, count, 165);
+        self.pulse_with_gain(slot, count, 165, (0, -100));
     }
 
-    fn pulse_with_gain(&mut self, slot: usize, count: bool, gain: u8) {
+    pub(super) fn strike_at(&mut self, slot: usize, offset: Vec2) {
+        let distance = offset.length();
+        let contact = if distance > Fixed64::from_int(4) {
+            (
+                ((offset.x / distance) * 100).to_int() as i8,
+                ((offset.y / distance) * 100).to_int() as i8,
+            )
+        } else {
+            (0, -100)
+        };
+        self.pulse_with_gain(slot, false, 190, contact);
+    }
+
+    fn pulse_with_gain(&mut self, slot: usize, count: bool, gain: u8, contact: (i8, i8)) {
         let Some(mut pad) = self.pads[slot] else {
             return;
         };
@@ -58,6 +71,7 @@ impl MarbleModel {
             }
             pad.last_hit = self.sim_time;
         }
+        self.impacts[slot] = (contact.0, contact.1, gain);
         pad.pulse = Fixed64::ONE;
         self.pads[slot] = Some(pad);
         if count {
@@ -67,45 +81,38 @@ impl MarbleModel {
         if !self.feedback {
             return;
         }
+        let radius = pad.radius * self.field.unit;
         self.rings[self.ring_cursor] = Some(Ring {
             pos: pad.pos,
-            radius: pad.radius,
+            radius,
             age: Fixed64::ZERO,
             color: pad.color,
         });
         self.ring_cursor = (self.ring_cursor + 1) % MAX_RINGS;
-        const VECTORS: [Vec2; 8] = [
-            Vec2::fixed(Fixed64::ONE, Fixed64::ZERO),
-            Vec2::fixed(
-                Fixed64::from_ratio(707, 1000),
-                Fixed64::from_ratio(707, 1000),
-            ),
-            Vec2::fixed(Fixed64::ZERO, Fixed64::ONE),
-            Vec2::fixed(
-                Fixed64::from_ratio(-707, 1000),
-                Fixed64::from_ratio(707, 1000),
-            ),
-            Vec2::fixed(Fixed64::from_int(-1), Fixed64::ZERO),
-            Vec2::fixed(
-                Fixed64::from_ratio(-707, 1000),
-                Fixed64::from_ratio(-707, 1000),
-            ),
-            Vec2::fixed(Fixed64::ZERO, Fixed64::from_int(-1)),
-            Vec2::fixed(
-                Fixed64::from_ratio(707, 1000),
-                Fixed64::from_ratio(-707, 1000),
-            ),
-        ];
-        for _ in 0..4 {
-            let vector = VECTORS[(self.random() as usize) % VECTORS.len()];
-            let speed = Fixed64::from_int(13 + i64::from(self.random() % 23));
+        // A short spray of two notes and two sprinkles. Aim toward free
+        // space so the whole arc stays visible near either side wall.
+        let side = if pad.pos.x.to_int() > i64::from(self.field.width) / 2 {
+            -1
+        } else {
+            1
+        };
+        let up = if pad.pos.y.to_int() - WORLD_TOP < radius.to_int() + 28 {
+            1
+        } else {
+            -1
+        };
+        for (kind, (x, y)) in [(32, 84), (78, 50), (0, 98), (96, 20)]
+            .into_iter()
+            .enumerate()
+        {
+            let dx = Fixed64::from_ratio(x * side, 100);
+            let dy = Fixed64::from_ratio(y * up, 100);
+            let speed = Fixed64::from_int(52 + i64::from(gain / 6) + i64::from(self.random() % 24));
             self.particles[self.particle_cursor] = Some(Particle {
-                pos: Vec2::fixed(
-                    pad.pos.x + vector.x * pad.radius,
-                    pad.pos.y + vector.y * pad.radius,
-                ),
-                velocity: Vec2::fixed(vector.x * speed, vector.y * speed),
+                pos: Vec2::fixed(pad.pos.x + dx * radius, pad.pos.y + dy * radius),
+                velocity: Vec2::fixed(dx * speed, dy * speed - Fixed64::from_int(32)),
                 age: Fixed64::ZERO,
+                kind: kind as u8,
                 color: pad.color,
             });
             self.particle_cursor = (self.particle_cursor + 1) % MAX_PARTICLES;
@@ -133,7 +140,8 @@ impl MarbleModel {
         let gx = self.tilt.x * Fixed64::from_int(190);
         let gy = self.gravity * Fixed64::from_int(150) + self.tilt.y * Fixed64::from_int(200);
         let drag = Fixed64::ONE - Fixed64::from_ratio(18, 1_000) * STEP;
-        let mut collisions = [0_u8; MAX_PADS];
+        let mut contacts = [(0_i8, 0_i8); MAX_PADS];
+        let radius = self.field.ball_radius();
         let mut collision_gain = [0_u8; MAX_PADS];
         for ball in self.balls.iter_mut().flatten() {
             ball.velocity.x = (ball.velocity.x + gx * STEP) * drag;
@@ -146,15 +154,20 @@ impl MarbleModel {
             }
             ball.pos.x += ball.velocity.x * STEP;
             ball.pos.y += ball.velocity.y * STEP;
-            Self::collide_walls(ball, self.gravity, &mut self.flash, self.field);
+            Self::collide_walls(ball, self.gravity, self.field);
             for i in 0..RAILS.len() {
-                Self::collide_rail(ball, self.field.rail(i));
+                Self::collide_rail(
+                    ball,
+                    self.field.rail(i),
+                    radius + self.field.unit * Fixed64::from_ratio(7, 2),
+                );
             }
+            let previous = ball.contact.take();
             for (slot, pad) in self.pads.iter().enumerate() {
                 let Some(pad) = pad else { continue };
                 let mut dx = ball.pos.x - pad.pos.x;
                 let mut dy = ball.pos.y - pad.pos.y;
-                let minimum = pad.radius + Fixed64::from_int(4);
+                let minimum = pad.radius * self.field.unit + radius;
                 let Some(mut distance) = Vec2::fixed(dx, dy).length_below(minimum) else {
                     continue;
                 };
@@ -165,29 +178,58 @@ impl MarbleModel {
                 }
                 let nx = dx / distance;
                 let ny = dy / distance;
-                ball.pos = Vec2::fixed(
-                    pad.pos.x + nx * (minimum + Fixed64::from_ratio(8, 100)),
-                    pad.pos.y + ny * (minimum + Fixed64::from_ratio(8, 100)),
-                );
                 let normal_speed = ball.velocity.x * nx + ball.velocity.y * ny;
-                if normal_speed.is_negative() {
-                    let impulse = (Fixed64::ONE + pad.bounce) * normal_speed;
-                    ball.velocity.x -= impulse * nx;
-                    ball.velocity.y -= impulse * ny;
-                    ball.velocity.x += nx * Fixed64::from_int(21);
-                    ball.velocity.y += ny * Fixed64::from_int(21);
-                    if self.sim_time - ball.cooldown[slot] > Fixed64::from_ratio(13, 100) {
-                        ball.cooldown[slot] = self.sim_time;
-                        collisions[slot] = collisions[slot].saturating_add(1);
-                        let impact = normal_speed.abs().to_int();
-                        collision_gain[slot] =
-                            collision_gain[slot].max((110 + impact * 3 / 5).clamp(120, 255) as u8);
+                let returning = previous.filter(|hit| usize::from(hit.slot) == slot);
+                if returning.is_none()
+                    && normal_speed.is_negative()
+                    && self.sim_time - ball.cooldown[slot] > Fixed64::from_ratio(13, 100)
+                {
+                    ball.cooldown[slot] = self.sim_time;
+                    let impact = normal_speed.abs().to_int();
+                    let gain = (110 + impact * 3 / 5).clamp(120, 255) as u8;
+                    if gain > collision_gain[slot] {
+                        collision_gain[slot] = gain;
+                        contacts[slot] = ((nx * 100).to_int() as i8, (ny * 100).to_int() as i8);
                     }
                 }
+                // Integrate a short normal spring at the simulation rate. It
+                // only changes the normal component, so a glancing strike
+                // can slide away. Resolve deep overlaps immediately (e.g.
+                // when the player moves a pad onto a stationary marble).
+                let depth = minimum - distance;
+                let rebound = returning.map_or_else(
+                    || {
+                        if normal_speed.is_negative() {
+                            -pad.bounce * normal_speed + Fixed64::from_int(21)
+                        } else {
+                            normal_speed
+                        }
+                    },
+                    |hit| hit.exit_speed,
+                );
+                let accelerated = normal_speed + depth * 18;
+                let compress = (returning.is_some() || normal_speed.is_negative())
+                    && depth < radius * Fixed64::from_ratio(4, 5)
+                    && accelerated * STEP < depth;
+                let impulse = if compress {
+                    ball.contact = Some(Contact {
+                        slot: slot as u8,
+                        exit_speed: rebound,
+                    });
+                    accelerated - normal_speed
+                } else {
+                    ball.pos = Vec2::fixed(
+                        pad.pos.x + nx * (minimum + Fixed64::from_ratio(8, 100)),
+                        pad.pos.y + ny * (minimum + Fixed64::from_ratio(8, 100)),
+                    );
+                    rebound - normal_speed
+                };
+                ball.velocity.x += impulse * nx;
+                ball.velocity.y += impulse * ny;
             }
             ball.trail_clock += STEP;
-            if ball.trail_clock >= Fixed64::from_ratio(1, 30) {
-                ball.trail_clock -= Fixed64::from_ratio(1, 30);
+            if ball.trail_clock >= Fixed64::from_ratio(1, 20) {
+                ball.trail_clock -= Fixed64::from_ratio(1, 20);
                 if self.trails {
                     if ball.trail_len == TRAIL_LEN {
                         ball.trail.copy_within(1..TRAIL_LEN, 0);
@@ -204,14 +246,14 @@ impl MarbleModel {
         for ball in self.balls.iter_mut().flatten() {
             ball.pos = self.field.bounded(ball.pos, Fixed64::ZERO);
         }
-        for (slot, count) in collisions.into_iter().enumerate() {
-            for _ in 0..count {
-                self.pulse_with_gain(slot, true, collision_gain[slot]);
+        for (slot, gain) in collision_gain.into_iter().enumerate() {
+            if gain != 0 {
+                self.pulse_with_gain(slot, true, gain, contacts[slot]);
             }
         }
     }
 
-    fn collide_walls(ball: &mut Ball, gravity: Fixed64, flash: &mut Fixed64, field: Field) {
+    fn collide_walls(ball: &mut Ball, gravity: Fixed64, field: Field) {
         let restitution = Fixed64::from_ratio(96, 100);
         if ball.pos.x < Fixed64::from_int(WORLD_LEFT) {
             ball.pos.x = Fixed64::from_int(WORLD_LEFT);
@@ -231,11 +273,10 @@ impl MarbleModel {
             ball.velocity.y = -(ball.velocity.y.abs() * restitution).max(boost);
             ball.velocity.x += (Fixed64::from_int(i64::from(field.width)) / 2 - ball.pos.x)
                 * Fixed64::from_ratio(17, 100);
-            *flash = Fixed64::from_ratio(6, 10);
         }
     }
 
-    fn collide_rail(ball: &mut Ball, rail: (i64, i64, i64, i64)) {
+    fn collide_rail(ball: &mut Ball, rail: (i64, i64, i64, i64), minimum: Fixed64) {
         let (ax, ay, bx, by) = rail;
         let a = Vec2::new(ax, ay);
         let delta = Vec2::new(bx - ax, by - ay);
@@ -244,7 +285,7 @@ impl MarbleModel {
         let t = t.clamp(Fixed64::ZERO, Fixed64::ONE);
         let closest = Vec2::fixed(a.x + delta.x * t, a.y + delta.y * t);
         let mut normal = Vec2::fixed(ball.pos.x - closest.x, ball.pos.y - closest.y);
-        let Some(mut distance) = normal.length_below(Fixed64::from_ratio(63, 10)) else {
+        let Some(mut distance) = normal.length_below(minimum) else {
             return;
         };
         if distance < Fixed64::from_ratio(1, 10_000) {
@@ -254,8 +295,8 @@ impl MarbleModel {
         normal.x = normal.x / distance;
         normal.y = normal.y / distance;
         ball.pos = Vec2::fixed(
-            closest.x + normal.x * Fixed64::from_ratio(635, 100),
-            closest.y + normal.y * Fixed64::from_ratio(635, 100),
+            closest.x + normal.x * (minimum + Fixed64::from_ratio(5, 100)),
+            closest.y + normal.y * (minimum + Fixed64::from_ratio(5, 100)),
         );
         let speed = ball.velocity.x * normal.x + ball.velocity.y * normal.y;
         if speed.is_negative() {
@@ -266,6 +307,7 @@ impl MarbleModel {
     }
 
     fn collide_balls(&mut self) {
+        let diameter = self.field.ball_radius() * 2;
         for left_slot in 0..MAX_BALLS {
             for right_slot in (left_slot + 1)..MAX_BALLS {
                 let (left, right) = self.balls.split_at_mut(right_slot);
@@ -273,7 +315,7 @@ impl MarbleModel {
                     continue;
                 };
                 let mut delta = Vec2::fixed(b.pos.x - a.pos.x, b.pos.y - a.pos.y);
-                let Some(mut distance) = delta.length_below(Fixed64::from_int(8)) else {
+                let Some(mut distance) = delta.length_below(diameter) else {
                     continue;
                 };
                 if distance < Fixed64::from_ratio(1, 10_000) {
@@ -281,7 +323,7 @@ impl MarbleModel {
                     distance = Fixed64::ONE;
                 }
                 let normal = Vec2::fixed(delta.x / distance, delta.y / distance);
-                let overlap = (Fixed64::from_int(8) - distance) / Fixed64::from_int(2);
+                let overlap = (diameter - distance) / Fixed64::from_int(2);
                 a.pos.x -= normal.x * overlap;
                 a.pos.y -= normal.y * overlap;
                 b.pos.x += normal.x * overlap;

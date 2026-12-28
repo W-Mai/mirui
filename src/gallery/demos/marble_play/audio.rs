@@ -1,30 +1,26 @@
+use super::settings::CLEAR;
+#[cfg(feature = "audio")]
+use super::style::{CONTROL, PANEL};
 #[cfg(feature = "audio")]
 use crate::audio::{AudioHandle, AudioOutputState, AudioStateSignal, AudioTone, Waveform};
-use crate::core::i18n::Phrase;
 #[cfg(feature = "audio")]
 use crate::gallery::play::audio::MARBLE_AUDIO_BANK;
 #[cfg(feature = "audio")]
 use crate::gallery::play::marble::{MarbleSound, PadTimbre};
-
-const SOUND_OFF: Phrase = crate::tr!(en: "♪ OFF", zh: "♪ 关");
+use crate::prelude::Color;
 
 #[cfg(feature = "audio")]
-pub(super) fn audio_label(state: &Option<AudioStateSignal>) -> Phrase {
-    if let Some(state) = state.as_ref().map(AudioStateSignal::get) {
-        return if state.muted {
-            SOUND_OFF
-        } else if state.output == AudioOutputState::Ready {
-            crate::tr!(en: "♪ ON", zh: "♪ 开")
-        } else {
-            crate::tr!(en: "♪ …", zh: "♪ …")
-        };
+pub(super) fn speaker_color(state: &Option<AudioStateSignal>) -> Color {
+    match state.as_ref().map(AudioStateSignal::get) {
+        Some(state) if !state.muted && state.output == AudioOutputState::Ready => CONTROL,
+        Some(state) if !state.muted => PANEL,
+        _ => CLEAR,
     }
-    SOUND_OFF
 }
 
 #[cfg(not(feature = "audio"))]
-pub(super) fn audio_label(_: &bool) -> Phrase {
-    SOUND_OFF
+pub(super) fn speaker_color(_: &bool) -> Color {
+    CLEAR
 }
 
 #[cfg(feature = "audio")]
