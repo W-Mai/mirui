@@ -1444,8 +1444,10 @@ impl FnCx<'_, '_> {
                     && match ty {
                         Ty::Ref(_, inner) => match inner.as_ref() {
                             Ty::Adt(id) => !self.cx.is_dynamic_model(*id),
+                            Ty::Model(m) => m.desc.is_host_singleton(),
                             _ => false,
                         },
+                        Ty::Model(m) => m.desc.is_host_singleton(),
                         _ => false,
                     };
                 if is_singleton_model {

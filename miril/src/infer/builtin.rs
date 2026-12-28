@@ -2179,26 +2179,47 @@ impl FnCx<'_, '_> {
                     );
                     return err_expr(span);
                 }
-                args.iter()
-                    .zip(&params)
-                    .map(|(a, t)| match self.peeled_model(t) {
-                        // A model handle: any reference to the model.
-                        Some(model) => {
-                            let v = self.expr(a, None);
-                            let found = self.shallow(&v.ty);
-                            if self.peeled_model(&found) != Some(model) {
-                                let (want, got) = (self.show(t), self.show(&found));
-                                self.error(
-                                    codes::TYPE_MISMATCH,
-                                    v.span,
-                                    format!("mismatched types: expected `{want}`, found `{got}`"),
-                                );
-                            }
-                            self.setup_model(model, v.span)
+                let mut lowered = Vec::with_capacity(args.len());
+                for (a, t) in args.iter().zip(&params) {
+                    if let Some(model) = self.peeled_model(t) {
+                        // A module-local model handle: any reference to the model.
+                        let v = self.expr(a, None);
+                        let found = self.shallow(&v.ty);
+                        if self.peeled_model(&found) != Some(model) {
+                            let (want, got) = (self.show(t), self.show(&found));
+                            self.error(
+                                codes::TYPE_MISMATCH,
+                                v.span,
+                                format!("mismatched types: expected `{want}`, found `{got}`"),
+                            );
                         }
-                        None => self.expr_coerce(a, t),
-                    })
-                    .collect()
+                        lowered.push(self.setup_model(model, v.span));
+                    } else if let Ty::Model(expected_m) = t.peel_refs()
+                        && expected_m.desc.is_host_singleton()
+                    {
+                        // A host singleton model is injected automatically via
+                        // `CallableRef::ModelSingleton` and takes zero runtime setup slots.
+                        let v = self.expr(a, None);
+                        let found = self.shallow(&v.ty);
+                        let matches_singleton = matches!(
+                            found.peel_refs(),
+                            Ty::Model(got_m)
+                                if got_m.namespace == expected_m.namespace
+                                    && got_m.desc.name == expected_m.desc.name
+                        );
+                        if !matches_singleton && !matches!(found, Ty::Error) {
+                            let (want, got) = (self.show(t), self.show(&found));
+                            self.error(
+                                codes::TYPE_MISMATCH,
+                                v.span,
+                                format!("mismatched types: expected `{want}`, found `{got}`"),
+                            );
+                        }
+                    } else {
+                        lowered.push(self.expr_coerce(a, t));
+                    }
+                }
+                lowered
             }
             None => args
                 .iter()

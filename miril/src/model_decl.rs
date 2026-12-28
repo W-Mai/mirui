@@ -20,6 +20,7 @@ pub struct ModelOptions {
     pub persistence: Option<PersistenceOptions>,
     pub export: bool,
     pub singleton: bool,
+    pub namespace: Option<String>,
 }
 
 pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
@@ -29,6 +30,7 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
         persistence: None,
         export: false,
         singleton: false,
+        namespace: None,
     };
     let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
@@ -50,6 +52,25 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
                     meta,
                     "`#[model(singleton)]` does not take arguments",
                 ));
+            }
+            syn::Meta::NameValue(value) if value.path.is_ident("namespace") => {
+                if options.namespace.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        value,
+                        "duplicate namespace declaration",
+                    ));
+                }
+                let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(ns),
+                    ..
+                }) = value.value
+                else {
+                    return Err(syn::Error::new_spanned(
+                        value.value,
+                        "namespace expects a string literal",
+                    ));
+                };
+                options.namespace = Some(ns.value());
             }
             meta if meta.path().is_ident("persistence") => {
                 if options.persistence.is_some() {

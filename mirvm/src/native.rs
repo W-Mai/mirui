@@ -1488,6 +1488,22 @@ impl NativeRegistry {
         Ok(())
     }
 
+    /// Remove all dynamically registered API tables while preserving static
+    /// compile-time tables (`Mirui`, `Mirx`, `SpriteStackApi`, etc.).
+    pub fn clear_dynamic_apis(&mut self) {
+        self.tables
+            .retain(|table| matches!(table.dispatch, NativeDispatch::Static(_)));
+        #[cfg(feature = "native-catalog")]
+        {
+            let tables = &self.tables;
+            self.descriptions.retain(|desc| {
+                tables
+                    .iter()
+                    .any(|t| t.dependency.namespace == desc.namespace)
+            });
+        }
+    }
+
     fn validate(
         &self,
         namespace: &str,

@@ -182,6 +182,11 @@ impl ModuleRegistry {
         self.natives.register_dynamic_api(desc, handler)
     }
 
+    /// Remove all dynamically registered `.mrapi` handlers while keeping static APIs.
+    pub fn clear_dynamic_natives(&mut self) {
+        self.natives.clear_dynamic_apis();
+    }
+
     /// Registered dependencies and thunks. With `native-catalog`, this also
     /// implements [`mirui::api::ApiCatalog`] for reflection.
     pub fn natives(&self) -> &crate::native::NativeRegistry {

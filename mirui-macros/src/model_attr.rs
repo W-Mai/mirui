@@ -392,8 +392,15 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         .as_ref()
         .map(|options| persistence::expand(&item, &model_generics, &persisted, options));
 
-    let native = (export_flag && generics.params.is_empty())
-        .then(|| crate::native_attr::model_export(name, &handle, singleton_flag, &native_fields));
+    let native = (export_flag && generics.params.is_empty()).then(|| {
+        crate::native_attr::model_export(
+            name,
+            &handle,
+            singleton_flag,
+            options.namespace.as_deref(),
+            &native_fields,
+        )
+    });
     let allow_dead_code = export_flag.then(|| quote!(#[allow(dead_code)]));
     if export_flag {
         item.attrs.push(syn::parse_quote!(#[allow(dead_code)]));

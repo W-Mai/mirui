@@ -22,7 +22,11 @@ use crate::compose::{ComposeParamKind, parse_role_type};
 
 /// The function typed code compiles for the `#[install]` function `f`, when
 /// it is one typed code compiles.
-pub fn desugar(f: &ItemFn, locals: &super::system::Locals) -> Option<ItemFn> {
+pub fn desugar(
+    f: &ItemFn,
+    locals: &super::system::Locals,
+    described: &super::system::Described,
+) -> Option<ItemFn> {
     if !super::has_attr(&f.attrs, "install")
         || super::ROLE_ATTRS
             .iter()
@@ -55,10 +59,15 @@ pub fn desugar(f: &ItemFn, locals: &super::system::Locals) -> Option<ItemFn> {
             return None;
         };
         let typed = match parse_role_type(&pt.ty) {
-            Ok(ComposeParamKind::ModelRead(syn::Type::Path(p))) => p
-                .path
-                .get_ident()
-                .is_some_and(|i| locals.is_model(&i.to_string())),
+            Ok(ComposeParamKind::ModelRead(syn::Type::Path(p))) => {
+                p.path
+                    .get_ident()
+                    .is_some_and(|i| locals.is_model(&i.to_string()))
+                    || p.path
+                        .segments
+                        .last()
+                        .is_some_and(|s| described.models.contains(&s.ident.to_string()))
+            }
             Ok(ComposeParamKind::Plain(ty)) => {
                 scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
             }

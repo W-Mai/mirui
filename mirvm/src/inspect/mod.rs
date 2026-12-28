@@ -3,10 +3,12 @@
 //! `mircc preview`.
 
 mod edit;
+mod host;
 mod read;
 mod types;
 
 pub(crate) use edit::edit_model;
+pub use host::{ActiveNativeImports, HOST_MODEL_SLOT_BIT, HostModelReflector};
 pub use read::decode_raw_val;
 pub(crate) use read::inspect_models;
 pub use types::{

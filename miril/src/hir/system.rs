@@ -231,6 +231,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => {
                     named(&ty, &locals.models)
+                        || last(&ty, &described.models)
                         || crate::model::parse_model_list_item_type(&ty)
                             .is_some_and(|item| named(&item, &locals.models))
                 }

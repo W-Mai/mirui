@@ -1022,6 +1022,7 @@ pub struct ModuleResourcesPlugin {
     seeds: Vec<SeedEntry>,
     loaders: Vec<ModuleLoaderConfig>,
     registry_configs: Vec<RegistryConfig>,
+    host_reflectors: Vec<Rc<dyn crate::inspect::HostModelReflector>>,
     sources: Vec<SourceBinding>,
     on_sync: Vec<SyncOutcomeCallback>,
     watched_files: file_watcher::WatchList,
@@ -1056,6 +1057,7 @@ impl ModuleResourcesPlugin {
             seeds: Vec::new(),
             loaders: Vec::new(),
             registry_configs: Vec::new(),
+            host_reflectors: Vec::new(),
             sources: Vec::new(),
             on_sync: Vec::new(),
             watched_files: file_watcher::WatchList::new(),
@@ -1199,6 +1201,15 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Register an opt-in [`crate::inspect::HostModelReflector`] on `VmRuntime`.
+    pub fn with_host_reflector(
+        mut self,
+        reflector: Rc<dyn crate::inspect::HostModelReflector>,
+    ) -> Self {
+        self.host_reflectors.push(reflector);
+        self
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder in `VmRuntime`'s
     /// [`ModuleRegistry`] (matching [`VmRuntime::with_asset`]).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {
@@ -1311,6 +1322,9 @@ impl Plugin for ModuleResourcesPlugin {
             rt.limits = limits;
             for configure in self.registry_configs.drain(..) {
                 configure(&mut rt.registry);
+            }
+            for reflector in self.host_reflectors.drain(..) {
+                rt.register_host_reflector(reflector);
             }
         }
 

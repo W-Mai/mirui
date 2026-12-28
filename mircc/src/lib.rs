@@ -42,6 +42,7 @@ pub mod lower;
 pub mod pack;
 #[cfg(feature = "preview")]
 pub mod preview;
+pub mod stub;
 pub mod subset;
 
 use std::collections::BTreeMap;

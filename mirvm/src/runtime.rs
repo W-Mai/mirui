@@ -1013,6 +1013,7 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
+    host_reflectors: Vec<Rc<dyn crate::inspect::HostModelReflector>>,
     pub(crate) vm_limits: VmLimits,
     /// Frames of every running call, as windows `[locals][operands]`.
     pub(crate) vstack: Vec<Val>,
@@ -1598,6 +1599,7 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
+            host_reflectors: Vec::new(),
         }
     }
 
@@ -2637,6 +2639,46 @@ impl VmRuntime {
         Ok(self)
     }
 
+    /// Register a runtime-loaded [`mirui::api::ApiDescription`] on an existing runtime.
+    pub fn register_dynamic_native_api(
+        &mut self,
+        desc: &'static mirui::api::ApiDescription,
+        handler: alloc::boxed::Box<dyn crate::native::DynamicNativeHandler>,
+    ) -> Result<(), crate::native::NativeLinkError> {
+        self.registry.register_dynamic_native(desc, handler)
+    }
+
+    /// Remove all dynamically registered `.mrapi` handlers while keeping static APIs.
+    ///
+    /// Callers must unload active modules referencing removed namespaces beforehand.
+    pub fn clear_dynamic_native_apis(&mut self) {
+        self.registry.clear_dynamic_natives();
+    }
+
+    /// Register an opt-in host model reflector consulted by `inspect_models` and `edit_model`.
+    pub fn register_host_reflector(
+        &mut self,
+        reflector: Rc<dyn crate::inspect::HostModelReflector>,
+    ) {
+        self.host_reflectors.push(reflector);
+    }
+
+    /// Remove all registered host model reflectors.
+    pub fn clear_host_reflectors(&mut self) {
+        self.host_reflectors.clear();
+    }
+
+    /// Verified native imports declared by `module_id`.
+    pub fn active_native_imports(
+        &self,
+        module_id: ModuleId,
+    ) -> crate::inspect::ActiveNativeImports {
+        self.get_module(module_id)
+            .and_then(|loaded| loaded.module.view())
+            .map(crate::inspect::ActiveNativeImports::from_view)
+            .unwrap_or_default()
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder for self-contained
     /// `.mirx` extension assets (`BundleAssetKind::Ext`).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {
@@ -3672,6 +3714,23 @@ impl VmRuntime {
         crate::inspect::inspect_models(self, module_id)
     }
 
+    /// Snapshot module-local VM models together with any opt-in host extension
+    /// models referenced by `module_id`'s verified native import table.
+    pub fn inspect_models_with_world(
+        &self,
+        world: &World,
+        module_id: ModuleId,
+    ) -> Vec<crate::inspect::ModelNodeSnapshot> {
+        let mut roots = crate::inspect::inspect_models(self, module_id);
+        if !self.host_reflectors.is_empty() {
+            let active = self.active_native_imports(module_id);
+            for reflector in &self.host_reflectors {
+                roots.extend(reflector.snapshot_host_models(world, &active));
+            }
+        }
+        roots
+    }
+
     /// Decode a single boxed `Val` belonging to `module_id` into `(type_name, InspectedValue, editable)`.
     pub fn decode_val(
         &self,
@@ -3684,13 +3743,26 @@ impl VmRuntime {
     }
 
     /// Apply a type-checked, path-addressed edit or collection mutation to a
-    /// live model owned by `module_id` and notify reactive / persistence observers.
+    /// live model owned by `module_id` (or an opt-in host model) and notify
+    /// reactive / persistence observers.
     pub fn edit_model(
         world: &mut World,
         module_id: ModuleId,
         target: &crate::inspect::ModelEditTarget,
         op: crate::inspect::ModelEditOp,
     ) -> Result<bool, VmError> {
+        if target.slot.0 & crate::inspect::HOST_MODEL_SLOT_BIT != 0 {
+            let reflectors: Vec<Rc<dyn crate::inspect::HostModelReflector>> = world
+                .resource::<VmRuntime>()
+                .map(|rt| rt.host_reflectors.clone())
+                .unwrap_or_default();
+            for reflector in reflectors {
+                if reflector.edit_host_model(world, target, &op) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
         crate::inspect::edit_model(world, module_id, target, op)
     }
 
@@ -6713,7 +6785,7 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
         let id = module.into();
         self.world
             .resource::<VmRuntime>()
-            .map(|rt| rt.inspect_models(id))
+            .map(|rt| rt.inspect_models_with_world(&self.world, id))
             .unwrap_or_default()
     }
 

@@ -2604,3 +2604,246 @@ fn restart_project_isolates_theme_catalog_and_active_theme_across_projects() {
     assert!(r_glass.ok, "glass failed: {:?}", r_glass.error);
     assert_eq!(host.app.theme().id().as_str(), "dark");
 }
+
+mod test_ext_board {
+    use mirui::prelude::*;
+
+    #[model(export, namespace = "board_hub")]
+    pub struct PanelState {
+        #[observe]
+        pub brightness: u8,
+        #[observe]
+        pub title: String,
+    }
+
+    #[model]
+    impl PanelState {
+        pub fn set_brightness(&mut self, value: u8) {
+            self.brightness = value;
+        }
+        pub fn set_title(&mut self, value: String) {
+            self.title = value;
+        }
+    }
+
+    #[model(export, singleton, namespace = "board_hub")]
+    pub struct BoardHub {
+        #[observe]
+        pub muted: bool,
+        pub panel: model!(owned PanelState),
+    }
+
+    #[model]
+    impl BoardHub {
+        pub fn toggle_muted(&mut self) {
+            self.muted = !self.muted;
+        }
+    }
+
+    mirui::native_manifest! {
+        pub BoardHubApi;
+        namespace = "board_hub";
+        version = 1;
+        models: [PanelState, BoardHub];
+    }
+}
+
+#[test]
+fn stateful_mrapi_stub_opt_in_state_panel_cache_and_clean_removal() {
+    use mirui::api::{NativeApi, wire};
+    use mirui::surface::InputEvent;
+    use mirui::ui::ComputedRect;
+
+    let mrapi_bytes = wire::encode(test_ext_board::BoardHubApi::description());
+
+    // 1. Deduplicated cache returns identical `'static` pointer and rejects tampered bytes.
+    let d1 = decode_extension_cached(&mrapi_bytes).expect("decode 1");
+    let d2 = decode_extension_cached(&mrapi_bytes).expect("decode 2");
+    assert!(core::ptr::eq(d1, d2));
+    let mut tampered = mrapi_bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xFF;
+    assert!(decode_extension_cached(&tampered).is_err());
+
+    // 2. VirtualManifest parses single-line and multi-line `[module].extensions`.
+    let parsed = project::VirtualManifest::parse(
+        r#"
+        [module]
+        entry = "lib.rs"
+        extensions = [
+            "extensions/board_hub.mrapi",
+        ]
+        "#,
+    )
+    .expect("parse manifest");
+    assert_eq!(parsed.extensions, vec!["extensions/board_hub.mrapi"]);
+
+    let mut host = headless_host(320, 240, true).expect("boot host");
+    let summary = host
+        .put_extension_api("extensions/board_hub.mrapi", mrapi_bytes.clone())
+        .expect("register mrapi");
+    assert!(summary.contains("\"namespace\":\"board_hub\""), "{summary}");
+    assert!(summary.contains("\"singleton\":true"), "{summary}");
+
+    // Dynamic completion catalog includes loaded extension models/methods.
+    let catalog = host.active_api_catalog_json();
+    assert!(catalog.contains("\"namespace\":\"board_hub\""), "{catalog}");
+    assert!(catalog.contains("\"BoardHub\""), "{catalog}");
+    assert!(catalog.contains("\"set_brightness\""), "{catalog}");
+
+    // 3. Opt-in invariant: loading a module that does NOT bind `BoardHub` must NOT
+    //    expose `BoardHub` in `model_tree_json()` even though `board_hub.mrapi` is present!
+    let unrelated = BTreeMap::from([
+        (
+            String::from("mirvm.toml"),
+            String::from(
+                "[module]\nentry = \"lib.rs\"\nextensions = [\"extensions/board_hub.mrapi\"]\n",
+            ),
+        ),
+        (
+            String::from("lib.rs"),
+            String::from(
+                r#"
+                use mirui::prelude::*;
+                #[preview(name = "Plain", size = (200, 120))]
+                pub fn plain() -> Entity {
+                    ui! { Text("No ext bound") }
+                }
+                "#,
+            ),
+        ),
+    ]);
+    let r_plain = host.restart_project(&unrelated, BundleTheme::Minimal, 0.0);
+    assert!(r_plain.ok, "plain failed: {:?}", r_plain.error);
+    let plain_tree = host.model_tree_json();
+    assert!(
+        !plain_tree.contains("BoardHub") && !plain_tree.contains("PanelState"),
+        "unreferenced host model must stay hidden: {plain_tree}"
+    );
+
+    // 4. Module binding `model!(BoardHub)` sees reactive stateful stubs & opt-in State panel!
+    let bound = BTreeMap::from([
+        (
+            String::from("mirvm.toml"),
+            String::from(
+                "[module]\nentry = \"lib.rs\"\nextensions = [\"extensions/board_hub.mrapi\"]\n",
+            ),
+        ),
+        (
+            String::from("lib.rs"),
+            String::from(
+                r#"
+                use mirui::prelude::*;
+                use board_hub::BoardHub;
+
+                #[preview(name = "Hub", size = (240, 160))]
+                pub fn hub_view(dev: model!(BoardHub)) -> Entity {
+                    ui! {
+                        Column (width: Dimension::FULL, height: Dimension::FULL) {
+                            Text (text: $ format!("br={} muted={} title={}", dev.panel().brightness(), dev.muted(), dev.panel().title()))
+                            Button (id: "boost", "Boost") on Tap {
+                                dev.toggle_muted();
+                                dev.panel().set_brightness(180);
+                            }
+                        }
+                    }
+                }
+                "#,
+            ),
+        ),
+    ]);
+    let r_bound = host.restart_project(&bound, BundleTheme::Minimal, 0.0);
+    assert!(r_bound.ok, "bound failed: {:?}", r_bound.error);
+    let texts_init = collect_texts(&host.app.world, host.root);
+    assert!(
+        texts_init.iter().any(|t| t == "br=0 muted=false title="),
+        "{texts_init:?}"
+    );
+
+    // Trigger inline button click -> stateful stub mutates Signals & repaints reactively!
+    let btn = host.app.world.find_by_id("boost").unwrap();
+    let rect = host.app.world.get::<ComputedRect>(btn).unwrap().0;
+    let cx = rect.x + rect.w / Fixed::from_int(2);
+    let cy = rect.y + rect.h / Fixed::from_int(2);
+    host.app.send_input(InputEvent::PointerDown {
+        button: mirui::surface::PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    host.app.step();
+    host.app.send_input(InputEvent::PointerUp {
+        button: mirui::surface::PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    host.app.step();
+    let texts_clicked = collect_texts(&host.app.world, host.root);
+    assert!(
+        texts_clicked
+            .iter()
+            .any(|t| t == "br=180 muted=true title="),
+        "{texts_clicked:?}"
+    );
+
+    // Opt-in State panel exposes BoardHub + nested PanelState and edits update UI live!
+    let bound_tree = host.model_tree_json();
+    assert!(bound_tree.contains("\"name\":\"BoardHub\""), "{bound_tree}");
+    assert!(
+        bound_tree.contains("\"name\":\"PanelState\""),
+        "{bound_tree}"
+    );
+
+    let roots = host.app.inspect_models(host.active_module_id.unwrap());
+    let board_node = roots.iter().find(|n| n.name == "BoardHub").unwrap();
+    let panel_node = board_node
+        .children
+        .iter()
+        .find_map(|c| match c {
+            mirvm::inspect::InspectedChild::Model {
+                field_name, node, ..
+            } if field_name == "panel" => Some(node.as_ref()),
+            _ => None,
+        })
+        .expect("nested owned child PanelState");
+
+    assert!(host.edit_model(panel_node.slot.0, 1, "f:0", "unsigned", "245"));
+    assert!(host.edit_model(panel_node.slot.0, 1, "f:1", "string", "OLED"));
+    let texts_edited = collect_texts(&host.app.world, host.root);
+    assert!(
+        texts_edited
+            .iter()
+            .any(|t| t == "br=245 muted=true title=OLED"),
+        "{texts_edited:?}"
+    );
+
+    // 5. Removing extension & switching project cleanly evicts dynamic API from VmRuntime & catalog.
+    assert!(host.remove_extension_api("extensions/board_hub.mrapi"));
+    assert!(!host.active_api_catalog_json().contains("BoardHub"));
+    let plain_no_ext = BTreeMap::from([(
+        String::from("lib.rs"),
+        String::from(
+            r#"
+            use mirui::prelude::*;
+            #[preview(name = "Clean", size = (200, 120))]
+            pub fn clean() -> Entity { ui! { Text("Clean") } }
+            "#,
+        ),
+    )]);
+    let r_clean = host.restart_project(&plain_no_ext, BundleTheme::Minimal, 0.0);
+    assert!(r_clean.ok, "clean switch failed: {:?}", r_clean.error);
+    assert!(
+        host.app
+            .world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .registry
+            .natives()
+            .dependency("board_hub")
+            .is_none(),
+        "removed extension namespace must not linger in NativeRegistry"
+    );
+}

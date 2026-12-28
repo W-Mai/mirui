@@ -54,3 +54,180 @@ fn handles_held_as_values_reach_the_model_like_native() {
         }
     }
 }
+
+mod host_singleton_ext {
+    use mirui::prelude::*;
+
+    #[model(export, namespace = "device_hub")]
+    pub struct PanelCtrl {
+        #[observe]
+        pub brightness: u8,
+        #[observe]
+        pub label: String,
+    }
+
+    #[model]
+    impl PanelCtrl {
+        pub fn set_brightness(&mut self, value: u8) {
+            self.brightness = value;
+        }
+        pub fn set_label(&mut self, value: String) {
+            self.label = value;
+        }
+    }
+
+    #[model(export, singleton, namespace = "device_hub")]
+    pub struct DeviceHub {
+        #[observe]
+        pub muted: bool,
+        #[observe]
+        pub ticks: u32,
+        pub panel: model!(owned PanelCtrl),
+    }
+
+    #[model]
+    impl DeviceHub {
+        pub fn toggle_muted(&mut self) {
+            self.muted = !self.muted;
+        }
+        pub fn bump_ticks(&mut self) {
+            self.ticks = self.ticks.saturating_add(1);
+        }
+    }
+
+    mirui::native_manifest! {
+        pub DeviceHubApi;
+        namespace = "device_hub";
+        version = 1;
+        models: [PanelCtrl, DeviceHub];
+    }
+}
+
+#[test]
+fn host_singleton_model_binds_across_compose_event_system_and_timer() {
+    use mirui::api::NativeApi;
+    use mirui::prelude::{Fixed, MonoClock};
+    use mirui::surface::{InputEvent, PointerButton, PointerKind};
+    use mirui::ui::ComputedRect;
+
+    let src = r#"
+        use mirui::prelude::*;
+        use device_hub::DeviceHub;
+
+        #[event]
+        fn on_tap(dev: model!(DeviceHub)) {
+            dev.toggle_muted();
+            dev.panel().set_brightness(220);
+        }
+
+        #[system(export)]
+        fn sync_ticks(dev: model!(DeviceHub)) {
+            dev.bump_ticks();
+        }
+
+        #[timer(every = 50, export)]
+        fn poll_label(dev: model!(DeviceHub)) {
+            dev.panel().set_label(String::from("timer-fired"));
+        }
+
+        #[install(export)]
+        pub fn setup(app: &mut Setup<'_>, dev: model!(DeviceHub)) {
+            app.add_system(sync_ticks::system(dev));
+        }
+
+        #[compose]
+        fn child_readout(dev: model!(DeviceHub)) -> Entity {
+            ui! {
+                Text (text: $ format!("sub:{}", dev.panel().label()))
+            }
+        }
+
+        #[compose(export)]
+        pub fn screen(dev: model!(DeviceHub)) -> Entity {
+            ui! {
+                Column (id: "root") {
+                    Text (text: $ format!("b:{} m:{} t:{}", dev.panel().brightness(), dev.muted(), dev.ticks()))
+                    Button (id: "tap_btn", "Tap") on Tap(on_tap::callback(dev))
+                    child_readout(dev)
+                }
+            }
+        }
+    "#;
+
+    let compiler = Compiler::new().with_api(host_singleton_ext::DeviceHubApi::description());
+    let module = compile_with(&compiler, src).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut app: Headless = App::headless(160, 80);
+    app.add_resource(MonoClock::manual(0));
+    let vm_rt = VmRuntime::new()
+        .with_native_api::<host_singleton_ext::DeviceHubApi>()
+        .unwrap();
+    app.add_resource(vm_rt);
+
+    let host_dev = app
+        .add_model(host_singleton_ext::DeviceHub {
+            muted: false,
+            ticks: 0,
+            panel: host_singleton_ext::PanelCtrl {
+                brightness: 100,
+                label: String::from("boot"),
+            }
+            .into(),
+        })
+        .finish();
+
+    let id = app.load_module(&module).unwrap().id();
+    app.install_module((id, "setup")).unwrap();
+    VmRuntime::install_scheduler_exports(&mut app, id).unwrap();
+
+    let root = app.spawn_root().id();
+    VmRuntime::mount(&mut app.world, root, id, "screen", &[]).unwrap();
+    app.step();
+
+    // Host system bumped ticks once on step(); reactive binding reflects live host model!
+    let tree1 = dump_tree(&app.world, root);
+    assert!(tree1.contains("b:100 m:false t:1"), "{tree1}");
+    assert!(tree1.contains("sub:boot"), "{tree1}");
+
+    // Host-side mutation immediately updates dynamic VM reactive UI.
+    host_dev.panel().set_brightness(155);
+    app.step();
+    let tree2 = dump_tree(&app.world, root);
+    assert!(tree2.contains("b:155 m:false t:2"), "{tree2}");
+
+    // Clicking the button invokes `#[event] fn on_tap(dev: model!(DeviceHub))` and updates host Rust model.
+    let btn = app.world.find_by_id("tap_btn").unwrap();
+    let rect = app.world.get::<ComputedRect>(btn).unwrap().0;
+    let cx = rect.x + rect.w / Fixed::from_int(2);
+    let cy = rect.y + rect.h / Fixed::from_int(2);
+    app.send_input(InputEvent::PointerDown {
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    app.step();
+    app.send_input(InputEvent::PointerUp {
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    app.step();
+    assert!(host_dev.muted());
+    assert_eq!(host_dev.panel().brightness(), 220);
+    let tree3 = dump_tree(&app.world, root);
+    assert!(tree3.contains("b:220 m:true"), "{tree3}");
+
+    // Advancing MonoClock triggers `#[timer(every = 50, export)] fn poll_label(dev: model!(DeviceHub))`.
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .set_ns(60_000_000);
+    app.step();
+    assert_eq!(host_dev.panel().label(), "timer-fired");
+    let tree4 = dump_tree(&app.world, root);
+    assert!(tree4.contains("sub:timer-fired"), "{tree4}");
+}

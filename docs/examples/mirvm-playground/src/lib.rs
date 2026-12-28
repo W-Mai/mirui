@@ -39,9 +39,159 @@ mod web;
 mod web_backend;
 
 pub(crate) fn playground_compiler() -> Compiler {
-    Compiler::new()
+    playground_compiler_with_extensions(&[])
+}
+
+pub(crate) fn playground_compiler_with_extensions(
+    extensions: &[&'static mirui::api::ApiDescription],
+) -> Compiler {
+    let mut compiler = Compiler::new()
         .with_module_name("playground")
-        .with_api(SpriteStackApi::description())
+        .with_api(SpriteStackApi::description());
+    for &ext in extensions {
+        compiler = compiler.with_api(ext);
+    }
+    compiler
+}
+
+const MAX_CACHED_EXT_APIS: usize = 32;
+
+struct CachedExtApi {
+    namespace: String,
+    version: u32,
+    fingerprint: u64,
+    desc: &'static mirui::api::ApiDescription,
+}
+
+thread_local! {
+    static EXT_API_CACHE: RefCell<Vec<CachedExtApi>> = const { RefCell::new(Vec::new()) };
+}
+
+fn peek_mrapi_identity(bytes: &[u8]) -> Option<(&str, u32, u64)> {
+    if bytes.len() < 8 + 2 + 4 || &bytes[..8] != b"MIRUIAPI" {
+        return None;
+    }
+    let fmt_ver = u16::from_le_bytes([bytes[8], bytes[9]]);
+    if fmt_ver != mirui::api::API_FORMAT_VERSION {
+        return None;
+    }
+    let mut at = 10usize;
+    let take_str = |at: &mut usize| -> Option<&str> {
+        let len = u32::from_le_bytes(bytes.get(*at..*at + 4)?.try_into().ok()?) as usize;
+        *at += 4;
+        let s = core::str::from_utf8(bytes.get(*at..*at + len)?).ok()?;
+        *at += len;
+        Some(s)
+    };
+    let namespace = take_str(&mut at)?;
+    let _mount = take_str(&mut at)?;
+    let version = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
+    at += 4;
+    let fingerprint = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+    Some((namespace, version, fingerprint))
+}
+
+/// Decode a `.mrapi` byte buffer with strict limits and `(namespace, version, fingerprint)`
+/// deduplication so repeated reloads, project switches, and drags never grow WASM heap.
+pub fn decode_extension_cached(
+    bytes: &[u8],
+) -> Result<&'static mirui::api::ApiDescription, String> {
+    let identity = peek_mrapi_identity(bytes);
+    if let Some((ns, ver, fp)) = identity {
+        let hit = EXT_API_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|entry| {
+                    entry.namespace == ns && entry.version == ver && entry.fingerprint == fp
+                })
+                .map(|entry| entry.desc)
+        });
+        if let Some(desc) = hit {
+            // Confirm exact byte equivalence so a forged header can never bypass validation.
+            if mirui::api::wire::encode(desc) == bytes {
+                return Ok(desc);
+            }
+        }
+    }
+    let count = EXT_API_CACHE.with(|cache| cache.borrow().len());
+    if count >= MAX_CACHED_EXT_APIS {
+        return Err(format!(
+            "extension cache limit reached ({MAX_CACHED_EXT_APIS} distinct `.mrapi` descriptions)"
+        ));
+    }
+    let desc = mirui::api::wire::decode_checked(bytes, mirui::api::wire::DecodeLimits::EXTENSION)
+        .map_err(|err| format!("invalid `.mrapi` extension: {err:?}"))?;
+    EXT_API_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if !cache.iter().any(|e| {
+            e.namespace == desc.namespace
+                && e.version == desc.version
+                && e.fingerprint == desc.fingerprint
+        }) {
+            cache.push(CachedExtApi {
+                namespace: desc.namespace.to_owned(),
+                version: desc.version,
+                fingerprint: desc.fingerprint,
+                desc,
+            });
+        }
+    });
+    Ok(desc)
+}
+
+pub fn inspect_extension_api_json(bytes: &[u8]) -> String {
+    match decode_extension_cached(bytes) {
+        Ok(desc) => format_extension_summary_json(desc, bytes.len()),
+        Err(err) => {
+            let mut out = String::from("{\"valid\":false,\"error\":");
+            push_json_str(&mut out, &err);
+            let _ = write!(out, ",\"bytes\":{}}}", bytes.len());
+            out
+        }
+    }
+}
+
+fn format_extension_summary_json(desc: &mirui::api::ApiDescription, byte_len: usize) -> String {
+    let mut out = String::with_capacity(256);
+    out.push_str("{\"valid\":true,\"error\":null,\"namespace\":");
+    push_json_str(&mut out, desc.namespace);
+    let _ = write!(
+        out,
+        ",\"version\":{},\"fingerprint\":\"0x{:016x}\",\"bytes\":{},\"models\":[",
+        desc.version, desc.fingerprint, byte_len
+    );
+    for (i, m) in desc.models.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, m.name);
+        let _ = write!(
+            out,
+            ",\"singleton\":{},\"fields\":{},\"methods\":{}}}",
+            m.is_host_singleton(),
+            m.fields.len(),
+            m.methods.len()
+        );
+    }
+    out.push_str("],\"widgets\":[");
+    for (i, w) in desc.widgets.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, w.name);
+    }
+    out.push_str("],\"events\":[");
+    for (i, e) in desc.events.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, e.name);
+    }
+    let fn_count: usize = desc.modules.iter().map(|m| m.fns.len()).sum();
+    let _ = write!(out, "],\"functions\":{fn_count}}}");
+    out
 }
 
 const UI_FONT_MIRX: &[u8] = include_bytes!("../../../../src/gallery/demos/assets/ui_geist.mirx");
@@ -361,15 +511,25 @@ pub(crate) struct CompiledProject {
     pub output: mircc::CompileOutput,
     pub assets_rs: Option<String>,
     pub ext_assets: Vec<project::VirtualExtAsset>,
+    pub resolved_extensions: Vec<&'static mirui::api::ApiDescription>,
 }
 
 pub(crate) fn compile_project_files(
     files: &BTreeMap<String, String>,
     record_native_uses: bool,
 ) -> Result<CompiledProject, (String, Vec<StructuredDiagnostic>)> {
+    compile_project_files_with_extensions(files, &BTreeMap::new(), record_native_uses)
+}
+
+pub(crate) fn compile_project_files_with_extensions(
+    files: &BTreeMap<String, String>,
+    virtual_extensions: &BTreeMap<String, Vec<u8>>,
+    record_native_uses: bool,
+) -> Result<CompiledProject, (String, Vec<StructuredDiagnostic>)> {
     let mut entry_name = String::from("lib.rs");
     let mut assets_rs: Option<String> = None;
     let mut ext_assets: Vec<project::VirtualExtAsset> = Vec::new();
+    let mut declared_extensions: Vec<String> = Vec::new();
 
     if let Some(toml_text) = files.get("mirvm.toml") {
         let manifest = project::VirtualManifest::parse(toml_text).map_err(|(line, msg)| {
@@ -390,6 +550,56 @@ pub(crate) fn compile_project_files(
         entry_name = manifest.entry.clone();
         assets_rs = Some(manifest.generate_assets_rs());
         ext_assets = manifest.ext;
+        declared_extensions = manifest.extensions;
+    }
+
+    let mut resolved_extensions: Vec<&'static mirui::api::ApiDescription> = Vec::new();
+    for ext_path in &declared_extensions {
+        let norm = normalize_asset_path(ext_path);
+        let bytes = virtual_extensions
+            .get(&norm)
+            .or_else(|| {
+                norm.strip_prefix("extensions/")
+                    .and_then(|s| virtual_extensions.get(s))
+            })
+            .ok_or_else(|| {
+                let msg = format!(
+                    "missing `.mrapi` extension `{ext_path}` declared in `[module].extensions`"
+                );
+                let diag = StructuredDiagnostic {
+                    file: "mirvm.toml".into(),
+                    line: 1,
+                    col: 1,
+                    severity: "error",
+                    code: "EXT_MISSING".into(),
+                    message: msg.clone(),
+                    notes: Vec::new(),
+                    help: Some(
+                        "import the `.mrapi` descriptor from a connected device or drop it into the project"
+                            .into(),
+                    ),
+                };
+                (msg, vec![diag])
+            })?;
+        let desc = decode_extension_cached(bytes).map_err(|err| {
+            let diag = StructuredDiagnostic {
+                file: "mirvm.toml".into(),
+                line: 1,
+                col: 1,
+                severity: "error",
+                code: "EXT_INVALID".into(),
+                message: format!("extension `{ext_path}`: {err}"),
+                notes: Vec::new(),
+                help: None,
+            };
+            (format!("extension `{ext_path}`: {err}"), vec![diag])
+        })?;
+        if !resolved_extensions
+            .iter()
+            .any(|existing| existing.namespace == desc.namespace)
+        {
+            resolved_extensions.push(desc);
+        }
     }
 
     let (entry_name, root_source) = files
@@ -425,7 +635,7 @@ pub(crate) fn compile_project_files(
 
     // The compiler names its virtual root "lib.rs". Report the actual tab,
     // and omit generated sources that have no editable buffer.
-    let mut compiled = playground_compiler()
+    let mut compiled = playground_compiler_with_extensions(&resolved_extensions)
         .with_native_uses(record_native_uses)
         .compile_sources(root_source, &submodules)
         .map_err(|err| {
@@ -447,6 +657,7 @@ pub(crate) fn compile_project_files(
         output: compiled,
         assets_rs,
         ext_assets,
+        resolved_extensions,
     })
 }
 
@@ -927,6 +1138,8 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     token_overrides: Vec<(String, Color)>,
     default_dark: bool,
     virtual_assets: BTreeMap<String, Vec<u8>>,
+    virtual_extensions: BTreeMap<String, Vec<u8>>,
+    active_extensions: Vec<&'static mirui::api::ApiDescription>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -1074,6 +1287,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             token_overrides: Vec::new(),
             default_dark: dark,
             virtual_assets: BTreeMap::new(),
+            virtual_extensions: BTreeMap::new(),
+            active_extensions: Vec::new(),
         };
         if let Some(Ok(id)) = initial_outcome {
             host.last_report.schedule = host.sync_loaded_schedule(id)?;
@@ -1109,6 +1324,43 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     pub fn clear_virtual_assets(&mut self) {
         self.virtual_assets.clear();
+    }
+
+    /// Validate and store a binary `.mrapi` extension descriptor in the active virtual project.
+    pub fn put_extension_api(&mut self, path: &str, bytes: Vec<u8>) -> Result<String, String> {
+        let norm = normalize_asset_path(path);
+        if norm.is_empty() {
+            return Err("extension path must not be empty".into());
+        }
+        let desc = decode_extension_cached(&bytes)?;
+        let summary = format_extension_summary_json(desc, bytes.len());
+        self.virtual_extensions.insert(norm, bytes);
+        Ok(summary)
+    }
+
+    /// Remove a previously loaded `.mrapi` extension from the active virtual project.
+    pub fn remove_extension_api(&mut self, path: &str) -> bool {
+        let norm = normalize_asset_path(path);
+        self.virtual_extensions.remove(&norm).is_some()
+    }
+
+    /// Clear all uploaded `.mrapi` extensions (called on project switch).
+    pub fn clear_extension_apis(&mut self) {
+        self.virtual_extensions.clear();
+    }
+
+    /// Build the live editor completion catalog merging built-in APIs with all
+    /// `.mrapi` extensions currently loaded in the virtual project.
+    pub fn active_api_catalog_json(&self) -> String {
+        let mut extra: Vec<&'static mirui::api::ApiDescription> = Vec::new();
+        for bytes in self.virtual_extensions.values() {
+            if let Ok(desc) = decode_extension_cached(bytes)
+                && !extra.iter().any(|e| e.namespace == desc.namespace)
+            {
+                extra.push(desc);
+            }
+        }
+        api_catalog_json_with_extensions(&extra)
     }
 
     pub fn inspect_project_asset_json(&self, path: &str) -> String {
@@ -1207,10 +1459,23 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             output: compiled,
             assets_rs,
             ext_assets,
-        } = match compile_project_files(files, true) {
+            resolved_extensions,
+        } = match compile_project_files_with_extensions(files, &self.virtual_extensions, true) {
             Ok(out) => out,
             Err((msg, diags)) => return self.failed_report(msg, diags, elapsed_ms),
         };
+
+        let extensions_changed = self.active_extensions.len() != resolved_extensions.len()
+            || self
+                .active_extensions
+                .iter()
+                .zip(&resolved_extensions)
+                .any(|(a, b)| {
+                    a.namespace != b.namespace
+                        || a.version != b.version
+                        || a.fingerprint != b.fingerprint
+                });
+        let force_restart = restart || extensions_changed;
 
         let (next_target, next_preview_idx) = if !compiled.summary.previews.is_empty() {
             let idx = self
@@ -1257,7 +1522,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let mirx_bytes: Rc<[u8]> = Rc::from(mirx_vec.as_slice());
 
         let prev_target = self.active_target.clone();
-        let target_changed = restart || self.showing_fault || next_target != prev_target;
+        let target_changed = force_restart || self.showing_fault || next_target != prev_target;
         if target_changed {
             // Detach the previous mount target before reloading so VmRuntime::reload
             // migrates live ModelSlots without trying to remount an entry name that
@@ -1285,11 +1550,25 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         // Only retire a live instance after the replacement has compiled,
         // packaged and reached the loader. A syntax error keeps the stage alive.
         self.stop_audio();
-        if restart {
+        if force_restart {
             if let Some(id) = self.active_module_id.take() {
                 self.app.unload_module(id);
             }
-            self.reset_studio_themes(self.default_dark);
+            if restart {
+                self.reset_studio_themes(self.default_dark);
+            }
+            if let Some(vm) = self.app.world.resource_mut::<VmRuntime>() {
+                vm.clear_dynamic_native_apis();
+                vm.clear_host_reflectors();
+                let mut slot_base = 0u32;
+                for &desc in &resolved_extensions {
+                    let stub = mircc::stub::stub_extension_from_description(desc, slot_base);
+                    slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
+                    let _ = vm.register_dynamic_native_api(stub.description, stub.handler);
+                    vm.register_host_reflector(stub.store);
+                }
+            }
+            self.active_extensions = resolved_extensions;
         }
         self.app.update_tick();
         self.pending.mirx.borrow_mut().take();
@@ -1299,7 +1578,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .borrow_mut()
             .take()
             .unwrap_or_else(|| Err("Preview reload did not complete".to_owned()));
-        let is_reload = !restart && outcome.is_ok();
+        let is_reload = !force_restart && outcome.is_ok();
         let (schedule, error) = match outcome {
             Ok(id) => {
                 self.active_module_id = Some(id);
@@ -2224,17 +2503,33 @@ fn is_internal_component_path(type_path: &str) -> bool {
 
 /// Auto-generated editor completion & color swatch catalog derived from `Mirui` + `SpriteStackApi`.
 pub fn api_catalog_json() -> String {
-    let apis = [
+    api_catalog_json_with_extensions(&[])
+}
+
+/// Auto-generated editor completion & color swatch catalog derived from built-in APIs
+/// plus any runtime-loaded `.mrapi` extension descriptions.
+pub fn api_catalog_json_with_extensions(
+    extensions: &[&'static mirui::api::ApiDescription],
+) -> String {
+    let mut apis: Vec<&'static mirui::api::ApiDescription> = vec![
         mirui::api::Mirui::description(),
         SpriteStackApi::description(),
     ];
+    for &ext in extensions {
+        if !apis
+            .iter()
+            .any(|existing| existing.namespace == ext.namespace)
+        {
+            apis.push(ext);
+        }
+    }
     let dark = palette::studio(true);
     let light = palette::studio(false);
 
     let mut out = String::with_capacity(4096);
     out.push_str("{\"widgets\":[");
     let mut first_widget = true;
-    for api in &apis {
+    for &api in &apis {
         for w in api.widgets {
             if !first_widget {
                 out.push(',');
@@ -2258,8 +2553,8 @@ pub fn api_catalog_json() -> String {
             } else {
                 w.name
             };
-            let events=api.events.iter().filter(|event| {
-                matches!(event.source,mirui::schema::api::EventSourceDesc::Widget(owner) if owner==source)
+            let events = api.events.iter().filter(|event| {
+                matches!(event.source, mirui::schema::api::EventSourceDesc::Widget(owner) if owner == source)
             });
             for (ei, e) in events.enumerate() {
                 if ei > 0 {
@@ -2287,24 +2582,88 @@ pub fn api_catalog_json() -> String {
     }
     out.push_str("],\"enums\":{");
     let mut first_enum = true;
-    for ty in api.types {
-        if let mirui::schema::api::TypeKind::Enum { variants } = ty.kind {
-            if !first_enum {
-                out.push(',');
-            }
-            first_enum = false;
-            push_json_str(&mut out, ty.name);
-            out.push_str(":[");
-            for (vi, v) in variants.iter().enumerate() {
-                if vi > 0 {
+    for &ext_api in &apis {
+        for ty in ext_api.types {
+            if let mirui::schema::api::TypeKind::Enum { variants } = ty.kind {
+                if !first_enum {
                     out.push(',');
                 }
-                push_json_str(&mut out, v.name);
+                first_enum = false;
+                push_json_str(&mut out, ty.name);
+                out.push_str(":[");
+                for (vi, v) in variants.iter().enumerate() {
+                    if vi > 0 {
+                        out.push(',');
+                    }
+                    push_json_str(&mut out, v.name);
+                }
+                out.push(']');
             }
-            out.push(']');
         }
     }
-    out.push_str("},\"color_tokens\":[");
+    out.push_str("},\"extensions\":[");
+    for (ei, &ext_api) in extensions.iter().enumerate() {
+        if ei > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"namespace\":");
+        push_json_str(&mut out, ext_api.namespace);
+        out.push_str(",\"models\":[");
+        for (mi, m) in ext_api.models.iter().enumerate() {
+            if mi > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, m.name);
+            let _ = write!(out, ",\"singleton\":{},\"fields\":[", m.is_host_singleton());
+            for (fi, f) in m.fields.iter().enumerate() {
+                if fi > 0 {
+                    out.push(',');
+                }
+                push_json_str(&mut out, f.name);
+            }
+            out.push_str("],\"methods\":[");
+            for (fni, fn_desc) in m.methods.iter().enumerate() {
+                if fni > 0 {
+                    out.push(',');
+                }
+                push_json_str(&mut out, fn_desc.name);
+            }
+            out.push_str("]}");
+        }
+        out.push_str("],\"events\":[");
+        for (evi, ev) in ext_api.events.iter().enumerate() {
+            if evi > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, ev.name);
+        }
+        out.push_str("],\"components\":[");
+        for (ci, c) in ext_api.components.iter().enumerate() {
+            if ci > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, c.name);
+        }
+        out.push_str("],\"functions\":[");
+        let mut first_fn = true;
+        for m in ext_api.modules {
+            for f in m.fns {
+                if !first_fn {
+                    out.push(',');
+                }
+                first_fn = false;
+                if m.path.is_empty() {
+                    push_json_str(&mut out, f.name);
+                } else {
+                    let full = format!("{}::{}", m.path, f.name);
+                    push_json_str(&mut out, &full);
+                }
+            }
+        }
+        out.push_str("]}");
+    }
+    out.push_str("],\"color_tokens\":[");
     let tokens: &[(&str, ColorToken)] = &[
         ("Primary", ColorToken::Primary),
         ("OnPrimary", ColorToken::OnPrimary),

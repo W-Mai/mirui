@@ -173,6 +173,24 @@ impl super::Lowerer {
         Ok(())
     }
 
+    fn find_host_singleton_model(
+        &self,
+        ty: &Type,
+    ) -> Option<(&'static mirui_schema::api::ApiDescription, u16)> {
+        let short = type_short_name(ty);
+        for &api in &self.typed.1 {
+            if let Some((local_id, _)) = api.callables().find(|(_, c)| {
+                matches!(
+                    c,
+                    mirui_schema::api::CallableRef::ModelSingleton(m) if m.name == short
+                )
+            }) {
+                return Some((api, local_id));
+            }
+        }
+        None
+    }
+
     fn record_scheduled_export(&mut self, name: &str, desc: SystemDesc, params: &[ComposeParamIr]) {
         use mirvm::format::ExportKind;
 
@@ -192,7 +210,8 @@ impl super::Lowerer {
                 let ty = match &param.kind {
                     ComposeParamKind::Plain(ty) => type_short_name(ty),
                     ComposeParamKind::ModelRead(ty)
-                        if !self.models.contains_key(&type_short_name(ty)) =>
+                        if !self.models.contains_key(&type_short_name(ty))
+                            && self.find_host_singleton_model(ty).is_none() =>
                     {
                         String::from("Val")
                     }
@@ -231,10 +250,11 @@ impl super::Lowerer {
     ) -> Result<(SystemDesc, u64), CompileError> {
         let mut enum_signature = String::new();
         let mut model_locals: Vec<u8> = Vec::new();
+        let mut host_singletons: Vec<(usize, u16)> = Vec::new();
         let mut queries: BTreeMap<String, Vec<u16>> = BTreeMap::new();
         let mut next_local = 0u8;
 
-        for param in params {
+        for (param_idx, param) in params.iter().enumerate() {
             let pname = param.name.to_string();
             match &param.kind {
                 ComposeParamKind::Commands
@@ -293,6 +313,19 @@ impl super::Lowerer {
                     continue;
                 }
                 _ => {}
+            }
+
+            if let ComposeParamKind::ModelRead(ty) = &param.kind
+                && !self.models.contains_key(&type_short_name(ty))
+                && let Some((api, local_id)) = self.find_host_singleton_model(ty)
+            {
+                let dep =
+                    self.builder
+                        .add_native_dependency(api.namespace, api.version, api.fingerprint);
+                let import_idx = self.builder.add_native_import(dep, local_id, 0, 1);
+                self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+                host_singletons.push((param_idx, import_idx));
+                continue;
             }
 
             let i = usize::from(desc.init_param_count);
@@ -360,39 +393,56 @@ impl super::Lowerer {
             desc.init_param_count += 1;
         }
 
-        if desc.timer
+        let has_timer_entity = desc.timer
             && params
                 .iter()
-                .any(|p| matches!(p.kind, ComposeParamKind::Entity))
-        {
-            // A typed timer takes its `model!` parameters and its entity in
-            // declaration order; emit a small entry wrapper that supplies `ReadSelfEntity`.
+                .any(|p| matches!(p.kind, ComposeParamKind::Entity));
+        if has_timer_entity || !host_singletons.is_empty() {
+            // Emit a thin entry wrapper that resolves any host singleton handles
+            // via `CallableRef::ModelSingleton` and/or supplies `ReadSelfEntity`
+            // in the typed function's parameter order.
             let mut code = Vec::new();
-            let mut models = model_locals.iter();
+            let mut init_local = 0u8;
+            let mut scratch_local = next_local;
             let mut argc = 0u8;
-            for param in params {
+            for (param_idx, param) in params.iter().enumerate() {
+                if let Some(&(_, import_idx)) =
+                    host_singletons.iter().find(|&&(idx, _)| idx == param_idx)
+                {
+                    let tmp = scratch_local;
+                    scratch_local = scratch_local
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("too many locals in scheduled wrapper"))?;
+                    code.push(Inst::new(Op::NativeCall, 0, import_idx));
+                    code.push(Inst::new(Op::StoreLocal, tmp, 0));
+                    code.push(Inst::new(Op::LocalRef, 0, u16::from(tmp)));
+                    argc += 1;
+                    continue;
+                }
                 match param.kind {
-                    ComposeParamKind::ModelRead(_) => {
-                        let local = *models
-                            .next()
-                            .ok_or_else(|| invalid("timer model parameter"))?;
-                        code.push(Inst::new(Op::LoadLocal, local, 0));
+                    ComposeParamKind::ModelRead(_) | ComposeParamKind::Plain(_) => {
+                        code.push(Inst::new(Op::LoadLocal, init_local, 0));
+                        init_local += 1;
                     }
-                    ComposeParamKind::Entity => {
+                    ComposeParamKind::Entity if desc.timer => {
                         code.push(Inst::op(Op::ReadSelfEntity));
                     }
                     _ => continue,
                 }
                 argc += 1;
             }
+            let _ = &model_locals;
             code.push(Inst::new(Op::Call, argc, typed_fn));
             code.push(Inst::op(Op::Pop));
             code.push(Inst::op(Op::Return));
+            if !has_timer_entity {
+                record_idle_requirements(body, &queries, &mut desc);
+            }
             desc.fn_idx = self.add_function(
                 name,
                 FunctionFlags::NONE,
                 desc.init_param_count,
-                next_local,
+                scratch_local,
                 32,
                 code,
             );

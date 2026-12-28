@@ -1524,11 +1524,14 @@ impl Builder<'_> {
                     self.page_handlers.insert(id, Box::new(f));
                     return;
                 }
-                let (f, install) =
-                    match self.components.last().and_then(|c| install::desugar(&f, c)) {
-                        Some(g) => (g, true),
-                        None => (f, false),
-                    };
+                let (f, install) = match self
+                    .components
+                    .last()
+                    .and_then(|c| install::desugar(&f, c, self.described))
+                {
+                    Some(g) => (g, true),
+                    None => (f, false),
+                };
                 let has_catalog = !self.described.widgets.is_empty();
                 let is_compose = has_attr(&f.attrs, "compose") || has_attr(&f.attrs, "preview");
                 let is_scheduled_role = has_attr(&f.attrs, "system")

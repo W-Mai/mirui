@@ -1625,9 +1625,13 @@ fn build_guest(
     let mut stubbed_names = Vec::new();
     if !strict_extensions {
         let mut seen_ns = BTreeSet::new();
+        let mut slot_base = 0u32;
         for ext_path in extensions {
-            let stub = load_stubbed_extension(ext_path)?;
-            if seen_ns.insert(stub.namespace.clone()) {
+            let loaded = load_stubbed_extension(ext_path)?;
+            if seen_ns.insert(loaded.namespace.clone()) {
+                let stub =
+                    super::stub::stub_extension_from_description(loaded.description, slot_base);
+                slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
                 stubbed_names.push(stub.namespace.clone());
                 stubbed_exts.push(stub);
             }
@@ -1671,7 +1675,9 @@ fn build_guest(
     };
     let mut plugin = ModuleResourcesPlugin::new().with_verify_limits(limits);
     for stub in stubbed_exts {
-        plugin = plugin.with_native_parts(stub.description, stub.thunks);
+        plugin = plugin
+            .with_dynamic_native_api(stub.description, stub.handler)
+            .with_host_reflector(stub.store);
     }
     app.add_plugin(plugin);
 
@@ -1769,9 +1775,13 @@ fn build_matrix_runner(
     let mut stubbed_exts: Vec<StubbedExtension> = Vec::new();
     if !strict_extensions {
         let mut seen_ns = BTreeSet::new();
+        let mut slot_base = 0u32;
         for ext_path in extensions {
-            let stub = load_stubbed_extension(ext_path)?;
-            if seen_ns.insert(stub.namespace.clone()) {
+            let loaded = load_stubbed_extension(ext_path)?;
+            if seen_ns.insert(loaded.namespace.clone()) {
+                let stub =
+                    super::stub::stub_extension_from_description(loaded.description, slot_base);
+                slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
                 stubbed_exts.push(stub);
             }
         }
@@ -1806,7 +1816,9 @@ fn build_matrix_runner(
     };
     let mut plugin = ModuleResourcesPlugin::new().with_verify_limits(limits);
     for stub in stubbed_exts {
-        plugin = plugin.with_native_parts(stub.description, stub.thunks);
+        plugin = plugin
+            .with_dynamic_native_api(stub.description, stub.handler)
+            .with_host_reflector(stub.store);
     }
     app.add_plugin(plugin);
 

@@ -49,6 +49,12 @@ impl MirvmPlayground {
         api_catalog_json()
     }
 
+    /// Dynamic completion catalog merging built-in APIs with all `.mrapi`
+    /// extensions loaded into this playground instance.
+    pub fn active_api_catalog_json(&self) -> String {
+        self.host.active_api_catalog_json()
+    }
+
     /// Check the exact package against a connected device without compiling or loading it.
     pub fn check_device_json(mirx: Vec<u8>, manifest: &[u8], limit: u32) -> String {
         crate::check_device_json(mirx, manifest, limit)
@@ -319,6 +325,28 @@ impl MirvmPlayground {
     /// Clear all uploaded virtual assets (called when switching projects or presets).
     pub fn clear_virtual_assets(&mut self) {
         self.host.clear_virtual_assets();
+    }
+
+    /// Validate and register a binary `.mrapi` extension descriptor in the virtual project.
+    pub fn put_extension_api(&mut self, path: &str, bytes: &[u8]) -> Result<String, JsError> {
+        self.host
+            .put_extension_api(path, bytes.to_vec())
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Remove a previously uploaded `.mrapi` extension descriptor.
+    pub fn remove_extension_api(&mut self, path: &str) -> bool {
+        self.host.remove_extension_api(path)
+    }
+
+    /// Clear all uploaded `.mrapi` extension descriptors (called when switching projects).
+    pub fn clear_extension_apis(&mut self) {
+        self.host.clear_extension_apis();
+    }
+
+    /// Inspect raw `.mrapi` bytes and return structured JSON metadata (validated & cached).
+    pub fn inspect_extension_api_json(bytes: &[u8]) -> String {
+        crate::inspect_extension_api_json(bytes)
     }
 
     /// Inspect any raw `.mirx` byte slice and return structured JSON metadata (chunks, kind, summary).

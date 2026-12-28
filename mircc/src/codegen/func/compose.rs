@@ -39,13 +39,14 @@ fn body_parts(m: &ModCx<'_>, id: FnId) -> R<(Vec<Stmt>, UiTree)> {
 }
 
 /// The parameter slots a compose's entry takes after the parent: those of
-/// its parameters other than models.
+/// its parameters other than singleton models.
 fn param_slots(m: &ModCx<'_>, id: FnId) -> R<u16> {
     let def = m.program().func(id);
     let models = model_params(m, id);
+    let host_singletons = host_singleton_params(m, id);
     let mut n = 0;
     for (l, t) in def.body.params.iter().zip(&def.params) {
-        if !models.iter().any(|(m, _)| m == l) {
+        if !models.iter().any(|(m, _)| m == l) && !host_singletons.iter().any(|(h, _, _)| h == l) {
             n += m.slots(t)?;
         }
     }
@@ -68,10 +69,11 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<ForwardedLocal>> {
 fn forwarded_plan(m: &ModCx<'_>, id: FnId) -> R<(Vec<ForwardedLocal>, Vec<Stmt>)> {
     let def = m.program().func(id);
     let models = model_params(m, id);
+    let host_singletons = host_singleton_params(m, id);
     let mut param_out = Vec::new();
     let mut param_slots_total = 0u16;
     for (l, t) in def.body.params.iter().zip(&def.params) {
-        if models.iter().any(|(m, _)| m == l) {
+        if models.iter().any(|(m, _)| m == l) || host_singletons.iter().any(|(h, _, _)| h == l) {
             continue;
         }
         let n = m.slots(t)?;
@@ -368,17 +370,48 @@ pub(super) fn model_params(m: &ModCx<'_>, id: FnId) -> Vec<(LocalId, miril::hir:
         .collect()
 }
 
+/// If `ty` is a host-registered singleton model handle (or reference to one),
+/// returns `(namespace, model_desc)`.
+fn host_singleton_of(ty: &Ty) -> Option<(&'static str, &'static mirui_schema::api::ModelDesc)> {
+    let mut inner = ty;
+    while let Ty::Ref(_, next) = inner {
+        inner = next;
+    }
+    match inner {
+        Ty::Model(model) if !model.prepared && model.desc.is_host_singleton() => {
+            Some((model.namespace, model.desc))
+        }
+        _ => None,
+    }
+}
+
+/// Host singleton `model!` parameters of a compose, resolved at runtime via
+/// `CallableRef::ModelSingleton` rather than forwarded as compose arguments.
+fn host_singleton_params(
+    m: &ModCx<'_>,
+    id: FnId,
+) -> Vec<(LocalId, &'static str, &'static mirui_schema::api::ModelDesc)> {
+    let def = m.program().func(id);
+    def.body
+        .params
+        .iter()
+        .zip(&def.params)
+        .filter_map(|(l, t)| host_singleton_of(t).map(|(ns, desc)| (*l, ns, desc)))
+        .collect()
+}
+
 /// The entry of compose `id`: mount blueprint `bp` under the parent with
 /// the forwarded parameters and return the first widget it spawned. A body
-/// with `let` statements runs them first and forwards their locals after
-/// the parameters.
+/// with `let` statements or host singleton parameters runs them first and
+/// forwards any used locals after the parameters.
 pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) -> R<CodegenFn> {
     let params = param_slots(m, id)?;
     let forwarded = forwarded(m, id)?;
     let total: u16 = forwarded.iter().map(|(_, _, n)| n).sum();
     let name = m.program().func(id).name.clone();
     let (lets, tree) = body_parts(m, id)?;
-    if lets.is_empty() {
+    let host_singletons = host_singleton_params(m, id);
+    if lets.is_empty() && host_singletons.is_empty() {
         let mut cx = FnCx::bare(m, 1 + total, 1);
         cx.load_local(0, 1)?;
         cx.emit(Inst::new(Op::MountBlueprint, total as u8, bp), 1, 1)?;
@@ -396,6 +429,7 @@ pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) ->
         let (off, _) = cx.local(local)?;
         cx.store_local(off, n)?;
     }
+    cx.load_host_singletons(id, None)?;
     for stmt in &lets {
         let Stmt::Let {
             pat,
@@ -1362,9 +1396,13 @@ fn forward_fn(m: &mut ModCx<'_>, id: FnId, arg: u16) -> R<u16> {
     push(m, f)
 }
 
-/// Whether `ty` is a handle to a singleton module model (reached by its
-/// static selector, never stored in a compose argument or capture slot).
+/// Whether `ty` is a handle to a singleton module or host model (reached
+/// statically or via `CallableRef::ModelSingleton`, never stored in a compose
+/// argument or capture slot).
 fn is_model_handle(m: &ModCx<'_>, ty: &Ty) -> bool {
+    if host_singleton_of(ty).is_some() {
+        return true;
+    }
     let Ty::Ref(_, inner) = ty else {
         return false;
     };
@@ -1438,6 +1476,12 @@ fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr, kept: &[LocalId]) -> R<u1
 
 fn inline_body(m: &mut ModCx<'_>, id: FnId, body: &Expr, kept: &[LocalId]) -> R<CodegenFn> {
     let name = format!("{}#on", m.program().func(id).name);
+    let mut used = std::collections::BTreeSet::new();
+    crate::codegen::walk_expr(body, &mut |x| {
+        if let ExprKind::Local(l) = x.kind {
+            used.insert(l);
+        }
+    });
     let mut cx = FnCx::compose_frame(m, id, 0)?;
     for (k, local) in kept.iter().enumerate() {
         let index = u8::try_from(k).map_err(|_| "compose argument out of range")?;
@@ -1445,6 +1489,7 @@ fn inline_body(m: &mut ModCx<'_>, id: FnId, body: &Expr, kept: &[LocalId]) -> R<
         let (off, _) = cx.local(*local)?;
         cx.store_local(off, 1)?;
     }
+    cx.load_host_singletons(id, Some(&used))?;
     // A bubbling event's `bool` decides it.
     cx.ret_slots = cx.slots(&body.ty)?;
     cx.expr_n(body, cx.ret_slots)?;
@@ -1515,6 +1560,12 @@ fn inline_record_fn(
     let animated = std::mem::take(&mut m.compose_animated);
     let f = (|| {
         let name = format!("{}#on", m.program().func(id).name);
+        let mut used = std::collections::BTreeSet::new();
+        crate::codegen::walk_expr(body, &mut |x| {
+            if let ExprKind::Local(l) = x.kind {
+                used.insert(l);
+            }
+        });
         let mut cx = FnCx::compose_frame(m, id, total)?;
         let mut param = 0u16;
         for &(local, n) in kept {
@@ -1523,6 +1574,7 @@ fn inline_record_fn(
             cx.store_local(off, n)?;
             param += n;
         }
+        cx.load_host_singletons(id, Some(&used))?;
         cx.ret_slots = cx.slots(&body.ty)?;
         cx.expr_n(body, cx.ret_slots)?;
         cx.ret()?;
@@ -1657,6 +1709,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             let (off, _) = cx.local(local)?;
             cx.store_local(off, n)?;
         }
+        cx.load_host_singletons(id, None)?;
         for (local, arg, n) in cx.m.compose_routes.clone() {
             for k in 0..n {
                 let index = u8::try_from(arg + k).map_err(|_| "compose argument out of range")?;
@@ -1680,6 +1733,49 @@ impl<'m, 'p> FnCx<'m, 'p> {
             cx.expr_n(&bind, 0)?;
         }
         Ok(cx)
+    }
+
+    /// Populate every host-singleton `model!` parameter of `id` (optionally
+    /// restricted to `filter`) by invoking `CallableRef::ModelSingleton`.
+    fn load_host_singletons(
+        &mut self,
+        id: FnId,
+        filter: Option<&std::collections::BTreeSet<LocalId>>,
+    ) -> R<()> {
+        let singletons = host_singleton_params(self.m, id);
+        if singletons.is_empty() {
+            return Ok(());
+        }
+        let span = self.m.program().func(id).body.value.span;
+        for (local, ns, desc) in singletons {
+            if let Some(used) = filter
+                && !used.contains(&local)
+            {
+                continue;
+            }
+            let Some(entry) = self
+                .m
+                .layout
+                .catalog()
+                .and_then(|cat| cat.find_model_singleton(ns, desc.name))
+            else {
+                return Err(format!(
+                    "host singleton model `{ns}::{}` has no `ModelSingleton` callable",
+                    desc.name
+                ));
+            };
+            let local_id = entry.id.ok_or_else(|| {
+                format!(
+                    "host singleton model `{ns}::{}` is missing a callable ID",
+                    desc.name
+                )
+            })?;
+            let import = self.m.import(ns, local_id, 0, 1, span)?;
+            self.emit(Inst::new(Op::NativeCall, 0, import), 0, 1)?;
+            let (off, _) = self.local(local)?;
+            self.store_local(off, 1)?;
+        }
+        Ok(())
     }
 
     /// A function with `params` parameter slots and the locals of compose

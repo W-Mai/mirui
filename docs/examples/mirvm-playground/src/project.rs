@@ -13,6 +13,7 @@ pub struct VirtualExtAsset {
 #[derive(Clone, Debug)]
 pub struct VirtualManifest {
     pub entry: String,
+    pub extensions: Vec<String>,
     pub images: Vec<String>,
     pub vectors: Vec<String>,
     pub fonts: Vec<String>,
@@ -24,6 +25,7 @@ impl Default for VirtualManifest {
     fn default() -> Self {
         Self {
             entry: String::from("lib.rs"),
+            extensions: Vec::new(),
             images: Vec::new(),
             vectors: Vec::new(),
             fonts: Vec::new(),
@@ -48,11 +50,20 @@ impl VirtualManifest {
             Other,
         }
         let mut section = Section::None;
+        let mut pending_ext_array = false;
 
         for (idx, raw_line) in text.lines().enumerate() {
             let line_no = idx + 1;
             let line = strip_toml_comment(raw_line).trim();
             if line.is_empty() {
+                continue;
+            }
+            if pending_ext_array {
+                let closed = parse_toml_string_array_chunk(line, &mut manifest.extensions)
+                    .map_err(|msg| (line_no, msg))?;
+                if closed {
+                    pending_ext_array = false;
+                }
                 continue;
             }
             if line.starts_with('[') && line.ends_with(']') {
@@ -104,6 +115,19 @@ impl VirtualManifest {
                     }
                     manifest.entry = s;
                 }
+                Section::Module if key == "extensions" => {
+                    let Some(rest) = val.strip_prefix('[') else {
+                        return Err((
+                            line_no,
+                            "expected string array for `[module].extensions`".into(),
+                        ));
+                    };
+                    let closed = parse_toml_string_array_chunk(rest, &mut manifest.extensions)
+                        .map_err(|msg| (line_no, msg))?;
+                    if !closed {
+                        pending_ext_array = true;
+                    }
+                }
                 Section::Ext(pos) => {
                     let s = parse_toml_string(val)
                         .ok_or_else(|| (line_no, format!("expected quoted string for `{key}`")))?;
@@ -121,6 +145,13 @@ impl VirtualManifest {
                 | Section::Frames
                 | Section::Other => {}
             }
+        }
+
+        if pending_ext_array {
+            return Err((
+                text.lines().count().max(1),
+                "unterminated `[module].extensions` array".into(),
+            ));
         }
 
         for asset in &manifest.ext {
@@ -206,6 +237,63 @@ fn strip_toml_comment(line: &str) -> &str {
         }
     }
     line
+}
+
+fn parse_toml_string_array_chunk(mut chunk: &str, out: &mut Vec<String>) -> Result<bool, String> {
+    loop {
+        chunk = chunk.trim_start();
+        if chunk.is_empty() {
+            return Ok(false);
+        }
+        if let Some(rest) = chunk.strip_prefix(']') {
+            if !rest.trim().is_empty() {
+                return Err("unexpected trailing tokens after `]`".into());
+            }
+            return Ok(true);
+        }
+        if let Some(rest) = chunk.strip_prefix(',') {
+            chunk = rest;
+            continue;
+        }
+        if !chunk.starts_with('"') {
+            return Err("expected quoted string inside `[module].extensions`".into());
+        }
+        let mut end = None;
+        let mut escaped = false;
+        for (idx, ch) in chunk[1..].char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                end = Some(idx + 2);
+                break;
+            }
+        }
+        let Some(end_idx) = end else {
+            return Err("unterminated string inside `[module].extensions`".into());
+        };
+        let raw = &chunk[..end_idx];
+        let parsed = parse_toml_string(raw)
+            .ok_or_else(|| String::from("invalid string escape in `[module].extensions`"))?;
+        if parsed.trim().is_empty() {
+            return Err("empty path in `[module].extensions`".into());
+        }
+        out.push(parsed);
+        chunk = &chunk[end_idx..];
+        let trimmed = chunk.trim_start();
+        if let Some(rest) = trimmed.strip_prefix(',') {
+            chunk = rest;
+        } else if trimmed.starts_with(']') || trimmed.is_empty() {
+            chunk = trimmed;
+        } else {
+            return Err("expected `,` or `]` in `[module].extensions`".into());
+        }
+    }
 }
 
 fn parse_toml_string(raw: &str) -> Option<String> {

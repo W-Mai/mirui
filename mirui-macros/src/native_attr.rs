@@ -4589,10 +4589,13 @@ pub(crate) fn model_export(
     name: &Ident,
     handle: &Ident,
     singleton: bool,
+    explicit_ns: Option<&str>,
     fields: &[NativeModelField],
 ) -> TokenStream {
     let p = p();
-    let ns = std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "crate".into());
+    let ns = explicit_ns
+        .map(String::from)
+        .unwrap_or_else(|| std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "crate".into()));
     let model_name = name.to_string();
     let mut descs = Vec::new();
     let mut thunks = Vec::new();
