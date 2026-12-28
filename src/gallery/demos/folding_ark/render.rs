@@ -2,7 +2,7 @@ use super::geometry::{PITCH, SURFACE, cell_center, cell_rect, hull_rect};
 use super::state::{FoldSurface, FoldTrack};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
-use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, FoldCell};
+use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, Direction4, FoldCell};
 use crate::gallery::play::fold::{FoldModel, HullPose};
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
@@ -16,6 +16,7 @@ pub(super) struct PaperHull(pub(super) Backdrop);
 pub(super) struct Hull {
     pub(super) center: Point,
     shadow: Rect,
+    press: i32,
     pub(super) source: Rect,
 }
 
@@ -68,6 +69,7 @@ fn resting(area: Rect, pose: HullPose) -> Hull {
     Hull {
         center: at,
         shadow: area,
+        press: 0,
         source: match pose {
             HullPose::Upright => broad(0, 0),
             HullPose::Horizontal => broad(0, 12),
@@ -113,6 +115,7 @@ pub(super) fn rolling(from: Rect, to: Rect, t: Fixed) -> Hull {
     };
     Hull {
         center: Point::new(at.x, at.y - rise * 3 / 20),
+        press: 0,
         shadow: Rect::new(at.x - w / 2, at.y - h / 2, w, h),
         source: face(from, to, t),
     }
@@ -128,19 +131,94 @@ fn pose(area: Rect) -> HullPose {
     }
 }
 
-fn tracked(track: FoldTrack, motion: BoardMotion) -> Hull {
-    let area = hull_rect(track.board.cells, track.board.len);
-    let from = hull_rect(track.from.0, track.from.1);
-    let mut hull = if motion.travel == Fixed::ONE || from == area {
-        resting(area, pose(area))
+/// A refused move loads the same edge as a legal turn but never
+/// crosses it. Construct the next footprint without indexing off the map.
+pub(super) fn brace(area: Rect, dir: Direction4, bump: Fixed) -> Hull {
+    let (dx, dy) = dir.delta();
+    let (dx, dy) = (i32::from(dx), i32::from(dy));
+    let stride = if dx == 0 { area.h } else { area.w };
+    let upright = area.w == area.h;
+    let width = if upright || stride > Fixed::from_int(PITCH) {
+        PITCH * 3 / 2
     } else {
-        rolling(from, area, motion.travel)
+        PITCH
     };
-    hull.center = motion.bumped(hull.center, track.board.bump);
-    let start = motion.bumped(Point::new(hull.shadow.x, hull.shadow.y), track.board.bump);
-    hull.shadow.x = start.x;
-    hull.shadow.y = start.y;
-    hull
+    let offset = if upright {
+        PITCH
+    } else if width == PITCH {
+        0
+    } else {
+        -PITCH
+    };
+    let at = center(area);
+    let to = centered(
+        Point::new(
+            at.x + Fixed::from_int(width * dx),
+            at.y + Fixed::from_int(width * dy),
+        ),
+        area.w.to_int() + dx.abs() * offset,
+        area.h.to_int() + dy.abs() * offset,
+    );
+    rolling(area, to, bump.min(Fixed::from_int(4)) / 24)
+}
+
+fn tracked(track: FoldTrack, motion: BoardMotion) -> Hull {
+    let ((start, a), (finish, b), phase) = track.path.segment(motion.travel);
+    let from = hull_rect(start, a);
+    let to = hull_rect(finish, b);
+    if from != to {
+        return rolling(from, to, phase);
+    }
+    if motion.bump > Fixed::ZERO {
+        return brace(to, track.board.bump, motion.bump);
+    }
+    let mut piece = resting(to, pose(to));
+    if let Some((_, _, beat)) = track.path.contact(motion.travel) {
+        piece.press = (Fixed::sin_deg(beat * 360) * (Fixed::ONE - beat) * 4)
+            .round()
+            .to_int();
+    }
+    piece
+}
+
+fn corners(p: &mut PlayPainter<'_, '_>, track: FoldTrack, motion: BoardMotion) {
+    let Some(((a, n), (b, m), t)) = track.path.contact(motion.travel) else {
+        return;
+    };
+    let last = hull_rect(b, m);
+    let start = center(hull_rect(a, n));
+    let end = center(last);
+    let dx = (end.x - start.x).to_int().signum();
+    let dy = (end.y - start.y).to_int().signum();
+    let ripple = Fixed::sin_deg(t * 180);
+    let outward = t * 9;
+    for side in [-1, 1] {
+        let u = (last.w / 2) * (dx + side * dy);
+        let v = (last.h / 2) * (dy + side * dx);
+        let at = Point::new(
+            end.x + u + outward * dx,
+            end.y + v + outward * dy - ripple * 4,
+        );
+        let alpha = ((Fixed::ONE - t) * 240).to_int() as u8;
+        p.line(
+            at,
+            Point::new(
+                at.x + Fixed::from_int(side * dy * 4),
+                at.y + Fixed::from_int(side * dx * 4) - ripple * 3,
+            ),
+            Color::rgba(255, 255, 248, alpha),
+            Fixed::from_int(2),
+        );
+        p.fill(
+            centered(
+                Point::new(at.x + Fixed::from_int(side * 4), at.y - ripple * 5),
+                3,
+                2,
+            ),
+            Color::rgba(250, 108, 75, alpha),
+            Fixed::ONE,
+        );
+    }
 }
 
 impl Hull {
@@ -150,7 +228,11 @@ impl Hull {
         } else {
             (52, 78)
         };
-        centered(self.center, w, h)
+        let at = Point::new(
+            self.center.x,
+            self.center.y + Fixed::from_int(self.press) / 2,
+        );
+        centered(at, w + self.press, h - self.press)
     }
 
     fn shade(self) -> Rect {
@@ -163,7 +245,12 @@ impl Hull {
 fn moving_bounds(track: FoldTrack, motion: BoardMotion) -> [Rect; 1] {
     let hull = tracked(track, motion);
     // The raised corner can reach above the shadow while tipping.
-    [inset(hull.artwork().union(&hull.shade()), -1)]
+    let paper = inset(hull.artwork().union(&hull.shade()), -1);
+    if track.path.contact(motion.travel).is_some() {
+        [paper.union(&hull.shadow.inflate(Fixed::from_int(19)))]
+    } else {
+        [paper]
+    }
 }
 
 fn paint_hull(painter: &mut PlayPainter<'_, '_>, art: &PaperHull, hull: Hull) {
@@ -233,6 +320,11 @@ fn paint_map(
         _ => resting(hull_rect(cells, len), model.pose()),
     };
     paint_hull(painter, hull, piece);
+    if let Some((track, motion)) = shown
+        && (track.board.cells, track.board.len) == (cells, len)
+    {
+        corners(painter, track, motion);
+    }
 }
 
 #[system(order = PreRender)]

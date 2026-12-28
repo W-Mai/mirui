@@ -1,11 +1,12 @@
 use alloc::rc::Rc;
 use core::cell::RefCell;
 
+use super::motion::Hinges;
 use crate::core::model::Model;
 use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::expeditions::{
-    BoardMotion, ExpeditionHintWorkspace, ExpeditionModal, ExpeditionPanel, ExpeditionUiModel,
-    ResultStars, start_result_stars,
+    BoardFrame, BoardMotion, ExpeditionHintWorkspace, ExpeditionModal, ExpeditionPanel,
+    ExpeditionUiModel, ResultStars, start_result_stars,
 };
 use crate::gallery::play::fold::{FoldBoard, FoldModel};
 use crate::prelude::*;
@@ -24,19 +25,19 @@ pub(super) struct MapTarget {
 }
 
 /// What the map showed last frame: the director compares it with the
-/// model, and the view rolls the hull over from the cells in `from`.
+/// model, and the view follows the hinges still in motion.
 #[crate::component]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FoldTrack {
     pub(super) board: FoldBoard,
-    pub(super) from: ([u8; 2], u8),
+    pub(super) path: Hinges,
 }
 
 impl Default for FoldTrack {
     fn default() -> Self {
         Self {
             board: FoldBoard::UNSEEN,
-            from: ([0; 2], 1),
+            path: Hinges::at(([0; 2], 1)),
         }
     }
 }
@@ -62,6 +63,7 @@ pub(super) fn direct_fold(
     game: model!(FoldModel),
     expedition: model!(ExpeditionUiModel),
     maps: query!(Entity, FoldTrack),
+    frame: res!(BoardFrame<FoldTrack>),
     stars: query!(Entity, ResultStars),
     commands: commands!(),
 ) {
@@ -72,7 +74,7 @@ pub(super) fn direct_fold(
             continue;
         }
         let cues = track.board.shot.cues(now.shot);
-        let mut from = track.from;
+        let mut path = track.path;
         if cues.new_level && expedition.panel() == ExpeditionPanel::None {
             expedition.show_banner();
             BoardMotion::banner(&mut commands, entity);
@@ -81,21 +83,25 @@ pub(super) fn direct_fold(
             expedition.hide_banner();
         }
         if cues.travel {
-            from = (track.board.cells, track.board.len);
+            let travel = match frame.shown {
+                Some((last, motion)) if last.board == track.board => motion.travel,
+                _ => Fixed::ONE,
+            };
+            path = path.append(travel, (now.cells, now.len));
             BoardMotion::travel(
                 &mut commands,
                 entity,
-                crate::anim::TweenConfig::new(224, &crate::anim::ease::IN_OUT_QUAD),
+                crate::anim::TweenConfig::new(248, &crate::anim::ease::LINEAR),
             );
         } else if cues.settle {
-            from = (now.cells, now.len);
+            path = Hinges::at((now.cells, now.len));
             BoardMotion::settle(&mut commands, entity);
         }
         if cues.bump {
             BoardMotion::bump(&mut commands, entity);
         }
         earned = earned.or(cues.stars);
-        commands.insert(entity, FoldTrack { board: now, from });
+        commands.insert(entity, FoldTrack { board: now, path });
     }
     if let Some(earned) = earned {
         for (entity, row) in stars {

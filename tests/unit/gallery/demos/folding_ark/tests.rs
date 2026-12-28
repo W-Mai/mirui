@@ -571,7 +571,12 @@ fn rolls_travel_refusals_bump_and_a_clear_pops_its_stars() {
     app.tick();
     assert!(!expedition.banner(), "a roll clears the banner");
     assert_eq!(
-        app.world.get::<FoldTrack>(surface).unwrap().from,
+        app.world
+            .get::<FoldTrack>(surface)
+            .unwrap()
+            .path
+            .segment(Fixed::ZERO)
+            .0,
         (start.cells, start.len)
     );
     let mut travel = Vec::new();
@@ -665,4 +670,50 @@ fn tipping_and_side_rolls_retrace_the_same_physical_hinge_on_undo() {
     let mid = rolling(up, east, Fixed::HALF);
     assert!(mid.center.y < up.y + up.h / 2 - Fixed::from_int(5));
     assert!(mid.center.x > up.x + up.w / 2 + Fixed::from_int(26));
+}
+
+#[test]
+fn rapid_turns_continue_from_the_visible_edge_and_undo_retraces_it() {
+    use super::motion::Hinges;
+    let a = ([34, 34], 1);
+    let b = ([35, 36], 2);
+    let c = ([45, 46], 2);
+    let first = Hinges::at(a).append(Fixed::ONE, b);
+    let (x, y, angle) = first.segment(Fixed::HALF);
+    assert_eq!((x, y), (a, b));
+    assert!(angle > Fixed::ZERO && angle < Fixed::ONE);
+    let turn = first.append(Fixed::HALF, c);
+    assert_eq!(turn.segment(Fixed::ZERO), (a, b, angle));
+    assert_eq!(turn.segment(Fixed::ONE), (c, c, Fixed::ZERO));
+    assert_eq!(
+        turn.append(Fixed::ZERO, b).segment(Fixed::ZERO),
+        (a, b, angle)
+    );
+    let undo = first.append(Fixed::HALF, a);
+    assert_eq!(undo.segment(Fixed::ZERO), (b, a, Fixed::ONE - angle));
+    let mut repeat = turn;
+    for i in 0..32 {
+        let next = ([(i + 1) % 70; 2], 1);
+        repeat = repeat.append(Fixed::ZERO, next);
+        assert_eq!(repeat.segment(Fixed::ONE).0, next);
+    }
+}
+
+#[test]
+fn a_refused_move_tips_the_piece_towards_the_blocking_edge() {
+    let area = hull_rect([30, 30], 1);
+    let start = super::render::rolling(area, hull_rect([31, 32], 2), Fixed::ZERO);
+    for direction in [
+        Direction4::Left,
+        Direction4::Right,
+        Direction4::Up,
+        Direction4::Down,
+    ] {
+        let lean = super::render::brace(area, direction, Fixed::from_int(3));
+        let (dx, dy) = direction.delta();
+        let along = (lean.center.x - start.center.x) * i32::from(dx)
+            + (lean.center.y - start.center.y) * i32::from(dy);
+        assert!(along > Fixed::ZERO && along < Fixed::from_int(10));
+        assert_ne!(lean.source, start.source);
+    }
 }
