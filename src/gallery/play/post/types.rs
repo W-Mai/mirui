@@ -65,8 +65,14 @@ impl PostParcel {
         previous + self.distance
     }
 
-    pub(crate) fn position(self) -> Point {
-        position_on_route(self.route, self.distance)
+    /// Both contact points, ten pixels apart along the rail. The carriage
+    /// rests on the chord between them, even when only one wheel has turned.
+    pub(crate) fn contacts(self) -> [Point; 2] {
+        [
+            self.distance - Fixed::from_int(5),
+            self.distance + Fixed::from_int(5),
+        ]
+        .map(|s| position_on_route(self.route, s))
     }
 
     pub(super) fn lock_decision(&mut self, decision: u8) {

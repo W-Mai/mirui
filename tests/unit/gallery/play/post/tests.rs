@@ -410,3 +410,72 @@ fn odometer_never_resets_at_a_switch_or_on_a_speed_change() {
         }
     }
 }
+
+#[test]
+fn both_diverging_rails_are_level_at_the_switch_and_the_dock() {
+    use super::route::{MAIN_Y, STATION_X, STATION_Y, SWITCH_X, position_on_route};
+    use crate::types::Point;
+    let mut profile = None;
+    for (i, route, stop, sign) in [
+        (0, PostRoute::StationA, 0, -1),
+        (1, PostRoute::StationC, 2, 1),
+    ] {
+        let pos = |s| position_on_route(route, s);
+        let length = route.length();
+        assert_eq!(pos(Fixed::ZERO), Point::new(SWITCH_X[i], MAIN_Y));
+        assert_eq!(pos(length), Point::new(STATION_X, STATION_Y[stop]));
+        let mut prev = pos(Fixed::ZERO);
+        let mut grade = Fixed::ZERO;
+        for step in 1..=length.to_int() {
+            let at = pos(Fixed::from_int(step));
+            let dx = at.x - prev.x;
+            let dy = (at.y - prev.y) * sign;
+            assert!(dx > Fixed::ZERO && dy >= Fixed::ZERO);
+            let speed = (dx * dx + dy * dy).sqrt();
+            assert!(
+                (speed - Fixed::ONE).abs() <= Fixed::from_ratio(2, 100),
+                "travel {step} = {speed:?}"
+            );
+            let turn = Fixed::atan2(dy, dx);
+            assert!(
+                (turn - grade).abs() < Fixed::from_ratio(19, 100),
+                "step {step}"
+            );
+            grade = turn;
+            prev = at;
+        }
+        assert_eq!(grade, Fixed::ZERO);
+        let rise = core::array::from_fn::<_, 130, _>(|k| {
+            (pos(Fixed::from_int(k as i32)).y - Fixed::from_int(MAIN_Y)) * sign
+        });
+        if let Some(p) = profile {
+            assert_eq!(p, rise);
+        }
+        profile = Some(rise);
+    }
+}
+
+#[test]
+fn crossing_wheels_move_continuously_even_when_only_the_front_has_turned() {
+    use super::route::{MAIN_Y, SWITCH_X};
+    let mut parcel = PostParcel {
+        route: PostRoute::StationA,
+        ..PostParcel::new(0, 0)
+    };
+    let mut before = parcel.contacts();
+    assert_eq!(before[0].x, Fixed::from_int(SWITCH_X[0] - 5));
+    assert_eq!(before[0].y, Fixed::from_int(MAIN_Y));
+    assert!(before[1].y < before[0].y);
+    for _ in 0..300 {
+        parcel.distance += Fixed::HALF;
+        let wheels = parcel.contacts();
+        for i in 0..2 {
+            assert!(wheels[i].x > before[i].x);
+            assert!(wheels[i].y <= before[i].y);
+        }
+        let dx = wheels[1].x - wheels[0].x;
+        let dy = wheels[1].y - wheels[0].y;
+        assert!(((dx * dx + dy * dy).sqrt() - Fixed::from_int(10)).abs() < Fixed::from_ratio(1, 4));
+        before = wheels;
+    }
+}

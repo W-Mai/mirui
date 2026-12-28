@@ -6,11 +6,9 @@ use super::render::{
     surface_render,
 };
 use super::state::{PostModalSurface, PostSurface};
-use super::style::{
-    ACCENT, BACKGROUND, BOARD, CONTROL, CONTROL_DISABLED, MISS, MUTED, STATION_COLORS, TEXT,
-};
+use super::style::{ACCENT, BACKGROUND, BOARD, MISS, MUTED, STATION_COLORS, TEXT};
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
 use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::post::{
     MAIN_Y, PostModal, PostModel, SHIFT_COUNT, SHIFTS, STATION_Y, STATIONS, SWITCH_X,
@@ -82,38 +80,8 @@ fn destination_color(destination: Option<u8>) -> Color {
         .unwrap_or(TEXT)
 }
 
-fn control_color(active: bool, enabled: bool) -> Color {
-    if active {
-        ACCENT
-    } else if enabled {
-        CONTROL
-    } else {
-        CONTROL_DISABLED
-    }
-}
-
-fn control_text_color(active: bool, enabled: bool) -> Color {
-    if active {
-        BACKGROUND
-    } else if enabled {
-        TEXT
-    } else {
-        Color::rgb(117, 130, 149)
-    }
-}
-
 fn starred(mask: u8, shift: u8) -> bool {
     mask & (1 << shift) != 0
-}
-
-fn tile_text_color(current: bool, starred: bool) -> Color {
-    if current {
-        BACKGROUND
-    } else if starred {
-        STATION_COLORS[0]
-    } else {
-        TEXT
-    }
 }
 
 struct ShiftLabel(u8);
@@ -144,7 +112,7 @@ impl fmt::Display for ShiftTile {
         writeln!(output, "{}", ShiftLabel(self.shift))?;
         match locale() {
             Locale::ZhCn => writeln!(output, "{parcels} 件 · 每 {whole}.{tenth} 秒")?,
-            _ => writeln!(output, "{parcels} parcels · every {whole}.{tenth} s")?,
+            _ => writeln!(output, "{parcels} pcs · every {whole}.{tenth}s")?,
         }
         let star = if self.starred { "★" } else { "☆" };
         if self.best == 0 {
@@ -350,7 +318,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: (36, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.running() || !model.started(), true) },
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             text_color: BACKGROUND,
             border_radius: 7
@@ -367,9 +335,9 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(false, model.can_send()) },
+            normal_color: CLEAR,
             pressed_color: ACCENT,
-            text_color: ${ control_text_color(false, model.can_send()) },
+            text_color: ${ if model.can_send() { TEXT } else { MUTED } },
             border_radius: 7
         ) [
             Keycap(11),
@@ -385,7 +353,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: (38, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BOARD,
             text_color: TEXT,
@@ -403,7 +371,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BOARD,
             text_color: TEXT,
@@ -421,7 +389,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BOARD,
             text_color: TEXT,
@@ -704,7 +672,12 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
 }
 
 #[compose]
-fn shift_tile(model: model!(PostModel), shift: u8, left: i32, top: i32) -> Entity {
+fn shift_tile(model: model!(PostModel), shift: u8) -> Entity {
+    let (left, top) = super::render::stamp_position(shift);
+    let inset = Padding {
+        top: 32.into(),
+        ..Padding::ZERO
+    };
     ui! {
         Button (
             text: ${
@@ -718,12 +691,21 @@ fn shift_tile(model: model!(PostModel), shift: u8, left: i32, top: i32) -> Entit
             visible: ${ model.modal() == PostModal::Shifts },
             left: left,
             top: top,
-            frame: (134, 90),
+            frame: (130, 84),
+            padding: inset,
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.shift() == shift, true) },
-            pressed_color: ACCENT,
-            text_color: ${ tile_text_color(model.shift() == shift, starred(model.starred(), shift)) },
+            normal_color: CLEAR,
+            pressed_color: Color::rgba(31, 87, 171, 49),
+            text_color: ${
+                if model.shift() == shift {
+                    ACCENT
+                } else if starred(model.starred(), shift) {
+                    STATION_COLORS[0]
+                } else {
+                    TEXT
+                }
+            },
             border_radius: 7
         ) on Tap { model.load_shift(shift); }
     }
@@ -743,19 +725,19 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("★ {} / {SHIFT_COUNT}", model.starred().count_ones()) },
                 capacity: 12,
                 id: "post_shift_stars",
-                left: 330,
-                top: 42,
+                left: 320,
+                top: 49,
                 frame: (88, 18),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
                 paragraph: ParagraphStyle::label_end()
             )
-            shift_tile (model, 0, 29, 82)
-            shift_tile (model, 1, 172, 82)
-            shift_tile (model, 2, 315, 82)
-            shift_tile (model, 3, 29, 178)
-            shift_tile (model, 4, 172, 178)
-            shift_tile (model, 5, 315, 178)
+            shift_tile (model, 0)
+            shift_tile (model, 1)
+            shift_tile (model, 2)
+            shift_tile (model, 3)
+            shift_tile (model, 4)
+            shift_tile (model, 5)
             Text (
                 tr!(
                     en : "Keys: A S switches · Space run · Enter next · R restart · Esc shifts",
@@ -763,12 +745,12 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                     "按键：A S 拨道岔 · 空格 开始 · 回车 下一班 · R 重来 · Esc 班次"
                 ),
                 id: "post_keys",
-                left: 29,
-                top: 274,
-                frame: (420, 14),
+                left: 37,
+                top: 264,
+                frame: (402, 16),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label_start()
+                paragraph: ParagraphStyle::label()
             )
         }
     }
@@ -835,8 +817,8 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             visible: ${ model.modal() == PostModal::Summary },
             left: 262,
             top: 121,
-            frame: (134, 22),
-            font_size: 20,
+            frame: (124, 28),
+            font_size: 16,
             text_color: STATION_COLORS[0],
             paragraph: ParagraphStyle::label_start()
         )
@@ -864,17 +846,18 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
         Button (
             id: "post_summary_again",
             visible: ${ model.modal() == PostModal::Summary },
-            left: 29,
+            left: 38,
             top: 217,
-            frame: (204, 34),
+            frame: (197, 32),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 7
         ) [
+            Keycap(11),
             Text::label(tr!(en : "↻ Again", zh : "↻ 再来一次")),
         ] on Tap { model.restart(); }
     };
@@ -886,14 +869,16 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             visible: ${ model.modal() == PostModal::Summary },
             left: 245,
             top: 217,
-            frame: (204, 34),
+            frame: (197, 32),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ACCENT,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             text_color: BACKGROUND,
             border_radius: 7
-        ) on Tap { model.next_shift(); }
+        ) [
+            Keycap(10),
+        ] on Tap { model.next_shift(); }
     }
 }
 
@@ -912,9 +897,9 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             capacity: 64,
             id: "post_reset_progress",
             visible: ${ model.modal() == PostModal::Reset },
-            left: 29,
-            top: 156,
-            frame: (420, 18),
+            left: 44,
+            top: 145,
+            frame: (280, 24),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label_start()
@@ -924,17 +909,18 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
         Button (
             id: "post_reset_cancel",
             visible: ${ model.modal() == PostModal::Reset },
-            left: 29,
+            left: 38,
             top: 217,
-            frame: (204, 34),
+            frame: (197, 32),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: CONTROL,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: BOARD,
             text_color: TEXT,
             border_radius: 7
         ) [
+            Keycap(11),
             Text::label(tr!(en : "Keep going", zh : "继续这一班")),
         ] on Tap { model.close_modal(); }
     };
@@ -944,14 +930,15 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             visible: ${ model.modal() == PostModal::Reset },
             left: 245,
             top: 217,
-            frame: (204, 34),
+            frame: (197, 32),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ACCENT,
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             text_color: BACKGROUND,
             border_radius: 7
         ) [
+            Keycap(10),
             Text::label(tr!(en : "↻ Restart", zh : "↻ 重来")),
         ] on Tap { model.restart(); }
     }
@@ -982,10 +969,10 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "post_modal_title",
-                left: 29,
-                top: ${ modal_top(model.modal()) + 11 },
+                left: 40,
+                top: ${ modal_top(model.modal()) + 16 },
                 frame: (290, 22),
-                font_size: 10,
+                font_size: 15,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label_start()
             )
@@ -998,8 +985,8 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "post_modal_subtitle",
-                left: 29,
-                top: ${ modal_top(model.modal()) + 33 },
+                left: 40,
+                top: ${ modal_top(model.modal()) + 37 },
                 frame: (390, 15),
                 font_size: 10,
                 text_color: MUTED,
@@ -1008,17 +995,19 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
             Button (
                 "×",
                 id: "post_modal_close",
-                left: 428,
-                top: ${ modal_top(model.modal()) + 8 },
-                frame: 24,
+                left: 412,
+                top: ${ modal_top(model.modal()) + 15 },
+                frame: (28, 26),
                 size: ButtonSize::Compact,
                 font_size: 10,
-                normal_color: CONTROL,
+                normal_color: CLEAR,
                 pressed_color: ACCENT,
                 pressed_text_color: BOARD,
                 text_color: TEXT,
                 border_radius: 6
-            ) on Tap { model.close_modal(); }
+            ) [
+                Keycap(11),
+            ] on Tap { model.close_modal(); }
             compose_shift_list (model)
             compose_summary (model)
             compose_reset (model)
@@ -1032,6 +1021,12 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(super::render::Envelope(Backdrop::open(include_bytes!(
+        "../assets/play/mailbag.mirx"
+    ))));
+    app.add_resource(super::render::Rails(Backdrop::open(include_bytes!(
+        "../assets/play/viaduct.mirx"
+    ))));
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/cirrus.mirx")));
     app.add_resource(Tiles::open(
         include_bytes!("../assets/play/havens.mirx"),

@@ -234,7 +234,7 @@ fn observed_state_updates_bounded_text_and_visibility() {
         "Sort every parcel right to earn ★.",
     );
     assert_text(&world, "post_shift_stars", "★ 0 / 6");
-    assert!(has_text(&world, "01 Dawn\n6 parcels · every 3.0 s\n☆"));
+    assert!(has_text(&world, "01 Dawn\n6 pcs · every 3.0s\n☆"));
 
     model.load_shift(1);
     flush(&mut world);
@@ -350,26 +350,33 @@ fn trains_and_arrival_rings_clear_their_previous_positions() {
 }
 
 #[test]
-fn carts_level_out_at_both_stations_and_main_line() {
-    use crate::gallery::play::post::{MAIN_Y, STATION_Y};
-    for y in STATION_Y {
-        assert_eq!(super::render::pitch(Fixed::from_int(y)), 6);
-    }
-    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y - 24)), 0);
-    assert_eq!(super::render::pitch(Fixed::from_int(MAIN_Y + 24)), 12);
-}
-
-#[test]
-fn cart_hangs_above_each_rail_and_turns_into_the_grade() {
-    use crate::gallery::play::post::MAIN_Y;
-    let at = |dy| Point::new(200, MAIN_Y + dy);
-    let (level, mid) = super::render::axle(at(0));
-    assert_eq!(level, 6);
-    assert_eq!(mid, Point::new(200, MAIN_Y - 10));
-    for (dy, sign) in [(-44, -1), (44, 1)] {
-        let rail = at(dy);
-        let (_, cart) = super::render::axle(rail);
-        assert_eq!((cart.x - rail.x).to_int(), sign * 9);
-        assert!(cart.y < rail.y && cart.y > rail.y - Fixed::from_int(6));
+fn wheel_contacts_guide_the_winged_carriage_through_both_bends() {
+    use super::render::Cart;
+    let hub = Point::new(100, 130);
+    let pose = |x: i32, y: i32| {
+        Cart::on_rails(
+            [Point::new(100 - x, 130 - y), Point::new(100 + x, 130 + y)],
+            0,
+            Fixed::ZERO,
+        )
+    };
+    assert_eq!(pose(5, 0).grade, 6);
+    assert_eq!(pose(5, 0).center, Point::new(100, 120));
+    for sign in [-1, 1] {
+        let mut last = 6;
+        for (x, y) in [(5, 1), (5, 2), (4, 3), (3, 4), (2, 4)] {
+            let cart = pose(x, sign * y);
+            let dx = (cart.center.x - hub.x).to_int();
+            let dy = (cart.center.y - hub.y).to_int();
+            assert!(
+                (x * dx + sign * y * dy).abs() <= 5,
+                "normal to rail at {x} {y}"
+            );
+            assert!((88..=114).contains(&(dx * dx + dy * dy)));
+            assert!(dy < 0 && dx.signum() == sign);
+            assert!((i32::from(cart.grade) - last) * sign >= 0);
+            last = i32::from(cart.grade);
+        }
+        assert_eq!(last, 6 + sign * 6);
     }
 }
