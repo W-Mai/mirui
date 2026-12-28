@@ -1,13 +1,14 @@
 use std::collections::VecDeque;
 
 use mirui::app::App;
+use mirui::render::texture::ColorFormat;
 use mirui::surface::SafeAreaInsets;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Fixed;
 use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode};
 use mirui_live::wire::{
     DeviceShell, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION, PointerEventKind,
-    ShellFittings, ShellKind, Welcome, decode_message, encode_message,
+    ShellFittings, ShellKind, Welcome, WireColorFormat, decode_message, encode_message,
 };
 use mirvm::{ModelSlotId, Val, VmRuntime};
 
@@ -64,6 +65,7 @@ impl LiveLink for MemoryLink {
 #[test]
 fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     let surface = FramebufSurface::builder(480, 480, |_, _| {})
+        .format(ColorFormat::RGB565)
         .scale(Fixed::from_int(2))
         .safe_area_insets(SafeAreaInsets {
             top: Fixed::from_int(10),
@@ -100,6 +102,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     assert_eq!(welcome.viewport_w, 240);
     assert_eq!(welcome.viewport_h, 240);
     assert_eq!(welcome.scale_q8, 512);
+    assert_eq!(welcome.color_format, WireColorFormat::Rgb565);
     assert_eq!(welcome.safe_insets, [10, 8, 12, 6]);
     assert_eq!(welcome.screen_radius, 36);
     assert_eq!(welcome.shell, Some(shell));

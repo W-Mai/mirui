@@ -1,16 +1,15 @@
 // Direct browser Web Serial API transport (Chrome / Edge, zero native bridge required).
-// Protocol-only: connects to any USB-CDC / UART device speaking `mirui-live` v3 (COBS + CRC16).
+// Protocol-only: connects to any USB-CDC / UART device speaking `mirui-live` (COBS + CRC16).
 
 import { LiveWireClient } from '../client.js';
-import { PROTOCOL_VERSION } from '../wire.js';
 
 export const webSerialTransport = {
   id: 'webserial',
   label: 'Web Serial (USB)',
   labelZh: 'Web Serial (串口直连)',
   shortLabel: 'Serial',
-  description: `Any USB-CDC / UART device speaking mirui-live v${PROTOCOL_VERSION}`,
-  descriptionZh: `直连任意支持 mirui-live v${PROTOCOL_VERSION} 协议的串口设备`,
+  description: 'Any USB-CDC / UART device speaking mirui-live',
+  descriptionZh: '直连任意支持 mirui-live 协议的串口设备',
   needsUserGesture: true,
   isSupported: () => typeof navigator !== 'undefined' && 'serial' in navigator,
 

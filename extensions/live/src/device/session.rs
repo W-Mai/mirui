@@ -13,8 +13,8 @@ use super::channel::DeviceTx;
 use super::logs::LogRelay;
 use crate::wire::{
     Caps, CapsManifest, DeviceShell, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong,
-    QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
-    encode_message,
+    QueryCaps, RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireColorFormat,
+    WireMessage, WireReader, encode_message,
 };
 
 // Gate every access. An empty Option alone can keep the relay and its
@@ -212,6 +212,7 @@ impl SessionService {
                     let (viewport_w, viewport_h) = viewport.logical_size();
                     let scale_q8 =
                         u16::try_from(viewport.scale().to_bits().max(1)).unwrap_or(u16::MAX);
+                    let color_format = WireColorFormat::from(app.backend.display_info().format);
                     let insets = app.backend.safe_area_insets();
                     let clamp_inset = |v: mirui::types::Fixed| {
                         v.round().to_int().clamp(0, i32::from(u16::MAX)) as u16
@@ -253,6 +254,7 @@ impl SessionService {
                             free_heap: self.free_heap_u32(),
                             device_name: &self.device_name,
                             scale_q8,
+                            color_format,
                             safe_insets,
                             screen_radius: self.screen_radius,
                             shell: self.shell,

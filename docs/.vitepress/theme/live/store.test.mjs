@@ -488,6 +488,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     w: 240,
     h: 240,
     scale_q8: 512,
+    color_format: 3,
     safe_insets: [10, 8, 12, 6],
     screen_radius: 36,
     shell,
@@ -501,6 +502,8 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     scale: 2,
     physicalW: 480,
     physicalH: 480,
+    colorFormat: 3,
+    colorFormatLabel: 'RGB565',
     safeInsets: [10, 8, 12, 6],
     screenRadius: 36,
   });

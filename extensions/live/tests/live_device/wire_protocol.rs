@@ -244,6 +244,7 @@ fn all_domain_wire_messages_roundtrip() {
             free_heap: 80_000,
             device_name: "ESP32-C3",
             scale_q8: 256,
+            color_format: mirui_live::wire::WireColorFormat::Rgb565Swapped,
             safe_insets: [0, 0, 0, 0],
             screen_radius: 0,
             shell: None,
@@ -265,6 +266,7 @@ fn all_domain_wire_messages_roundtrip() {
             free_heap: 2_000_000,
             device_name: "ESP32-S31 Mosaico",
             scale_q8: 512,
+            color_format: mirui_live::wire::WireColorFormat::Rgb565,
             safe_insets: [10, 10, 10, 10],
             screen_radius: 36,
             shell: Some(mirui_live::wire::DeviceShell {
@@ -889,7 +891,7 @@ fn log_frames_preserve_utf8_and_reject_bad_lengths_or_padding() {
 
 #[test]
 fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
-    use mirui_live::wire::{DeviceShell, ShellFittings, ShellKind};
+    use mirui_live::wire::{DeviceShell, ShellFittings, ShellKind, WireColorFormat};
     let mut buf = [0u8; 300];
     let msg = Welcome {
         session: 7,
@@ -904,6 +906,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         free_heap: 100_000,
         device_name: "Mosaico",
         scale_q8: 512,
+        color_format: WireColorFormat::Rgb565,
         safe_insets: [10, 10, 10, 10],
         screen_radius: 36,
         shell: Some(DeviceShell {
@@ -921,13 +924,19 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
 
     // Header (3) + fixed Welcome prefix (26) + name len (1) + "Mosaico" (7) = 37.
     let scale_off = 3 + 26 + 1 + "Mosaico".len();
-    let has_shell_off = scale_off + 2 + 8 + 2;
+    let fmt_off = scale_off + 2;
+    let has_shell_off = fmt_off + 1 + 8 + 2;
     let shell_kind_off = has_shell_off + 1;
 
     // scale_q8 == 0 rejected
     let mut bad = buf;
     bad[scale_off] = 0;
     bad[scale_off + 1] = 0;
+    assert!(decode_message::<Welcome>(&bad[..n]).is_none());
+
+    // invalid color_format == 99 rejected
+    let mut bad = buf;
+    bad[fmt_off] = 99;
     assert!(decode_message::<Welcome>(&bad[..n]).is_none());
 
     // has_shell == 2 rejected

@@ -7,6 +7,26 @@ export const NATIVE_MANIFEST = 1 << 9;
 export const MANIFEST_HEADER = 19;
 export const MAX_MANIFEST_BYTES = 1 << 20;
 
+export const COLOR_FORMAT = {
+  RGBA8888: 0,
+  BGRA8888: 1,
+  RGB888: 2,
+  RGB565: 3,
+  RGB565_SWAPPED: 4,
+};
+
+export const COLOR_FORMAT_LABELS = [
+  'RGBA8888',
+  'BGRA8888',
+  'RGB888',
+  'RGB565',
+  'RGB565 (BE)',
+];
+
+export function colorFormatLabel(code) {
+  return COLOR_FORMAT_LABELS[code] || 'RGBA8888';
+}
+
 export const SHELL_KIND = {
   NONE: 0,
   DEV_BOARD: 1,
@@ -290,9 +310,11 @@ const DEVICE_DECODERS = {
       free_heap: r.u32(),
       device_name: r.strU8(),
     };
-    if (msg.device_name === null || !r.has(13)) return null;
+    if (msg.device_name === null || !r.has(14)) return null;
     const scale_q8 = r.u16();
     if (!scale_q8) return null;
+    const color_format = r.u8();
+    if (color_format === null || color_format > COLOR_FORMAT.RGB565_SWAPPED) return null;
     const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     const screen_radius = r.u16();
     const has_shell = r.u8();
@@ -314,6 +336,8 @@ const DEVICE_DECODERS = {
     msg.device_name ||= 'mirui-device';
     msg.scale_q8 = scale_q8;
     msg.scale = scale_q8 / 256;
+    msg.color_format = color_format;
+    msg.color_format_label = colorFormatLabel(color_format);
     msg.safe_insets = safe_insets;
     msg.screen_radius = screen_radius;
     msg.shell = shell;

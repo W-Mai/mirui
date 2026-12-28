@@ -7,7 +7,8 @@ use std::collections::VecDeque;
 use crate::wire::{
     Ack, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell, FrameHeader,
     LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind, Pong, QueryLayout,
-    RenderStatus, StatusCode, Telemetry, Welcome, WireMessage, WireReader, WireVal,
+    RenderStatus, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage, WireReader,
+    WireVal,
 };
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
@@ -25,6 +26,7 @@ pub struct DeviceInfo {
     pub free_heap: u32,
     pub device_name: String,
     pub scale_q8: u16,
+    pub color_format: WireColorFormat,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
     pub shell: Option<DeviceShell>,
@@ -37,6 +39,7 @@ impl DeviceInfo {
             logical_w: self.viewport_w,
             logical_h: self.viewport_h,
             scale_q8: self.scale_q8,
+            color_format: self.color_format,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
         }
@@ -178,6 +181,7 @@ impl EventInbox {
                     free_heap: m.free_heap,
                     device_name: m.device_name.to_string(),
                     scale_q8: m.scale_q8,
+                    color_format: m.color_format,
                     safe_insets: m.safe_insets,
                     screen_radius: m.screen_radius,
                     shell: m.shell,

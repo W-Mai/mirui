@@ -4,7 +4,7 @@
 
 import { ref, shallowRef } from 'vue';
 import { canvasPoint } from '../preview-frame.js';
-import { PROTOCOL_VERSION } from './wire.js';
+import { COLOR_FORMAT, PROTOCOL_VERSION, colorFormatLabel } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
 const LOG_LIMIT = 200;
@@ -213,6 +213,10 @@ export function createLiveLinkStore(providers, options = {}) {
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
       const scaleQ8 = Number(msg.scale_q8) > 0 ? Number(msg.scale_q8) : 256;
       const scale = scaleQ8 / 256;
+      const rawFmt = Number(msg.color_format);
+      const colorFormat = Number.isInteger(rawFmt) && rawFmt >= 0 && rawFmt <= COLOR_FORMAT.RGB565_SWAPPED
+        ? rawFmt
+        : COLOR_FORMAT.RGBA8888;
       const safeInsets = Array.isArray(msg.safe_insets) && msg.safe_insets.length === 4
         ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
         : [0, 0, 0, 0];
@@ -227,6 +231,8 @@ export function createLiveLinkStore(providers, options = {}) {
           scale,
           physicalW: Math.round(w * scale),
           physicalH: Math.round(h * scale),
+          colorFormat,
+          colorFormatLabel: colorFormatLabel(colorFormat),
           safeInsets,
           screenRadius,
         };

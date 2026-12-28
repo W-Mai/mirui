@@ -4,7 +4,7 @@ import test from 'node:test';
 import { CobsStreamDecoder, crc16, crc32, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
 import { LiveWireClient } from './client.js';
 import {
-  MSG, PROTOCOL_VERSION, SHELL_FITTINGS, SHELL_KIND, STATUS,
+  COLOR_FORMAT, MSG, PROTOCOL_VERSION, SHELL_FITTINGS, SHELL_KIND, STATUS,
   WireReader, WireWriter, decodeDeviceFrame, encodeFrame,
 } from './wire.js';
 
@@ -86,6 +86,7 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.u32(81920);
               w.strU8('Mock-ESP32', 48);
               w.u16(256); // scale_q8 = 1.0x
+              w.u8(COLOR_FORMAT.RGB565_SWAPPED); // color_format
               w.u16(0); w.u16(0); w.u16(0); w.u16(0); // safe_insets
               w.u16(0); // screen_radius
               w.u8(0); // has_shell = 0
@@ -641,6 +642,7 @@ test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and param
     w.u32(2048000);
     w.strU8('ESP32-S31 Mosaico', 48);
     w.u16(512); // 2.0x HiDPI
+    w.u8(COLOR_FORMAT.RGB565); // color_format
     w.u16(10); w.u16(8); w.u16(12); w.u16(6); // safe_insets
     w.u16(36); // screen_radius
     w.u8(1); // has_shell
@@ -660,6 +662,8 @@ test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and param
   assert.equal(decoded.h, 240);
   assert.equal(decoded.scale_q8, 512);
   assert.equal(decoded.scale, 2);
+  assert.equal(decoded.color_format, COLOR_FORMAT.RGB565);
+  assert.equal(decoded.color_format_label, 'RGB565');
   assert.deepEqual(decoded.safe_insets, [10, 8, 12, 6]);
   assert.equal(decoded.screen_radius, 36);
   assert.deepEqual(decoded.shell, {
@@ -672,11 +676,14 @@ test('Welcome v3 decodes HiDPI scale, safe-area insets, screen radius, and param
     fittings: SHELL_FITTINGS.USB_BOTTOM | SHELL_FITTINGS.SIDE_BUTTON_RIGHT,
   });
 
-  // Truncated shell or zero scale_q8 must be rejected cleanly.
+  // Truncated shell, zero scale_q8, or invalid color_format must be rejected cleanly.
   assert.equal(decodeDeviceFrame(frame.subarray(0, frame.length - 1)), null);
-  const badScale = frame.slice();
   const scaleOff = 3 + 26 + 1 + 'ESP32-S31 Mosaico'.length;
+  const badScale = frame.slice();
   badScale[scaleOff] = 0;
   badScale[scaleOff + 1] = 0;
   assert.equal(decodeDeviceFrame(badScale), null);
+  const badFmt = frame.slice();
+  badFmt[scaleOff + 2] = 99;
+  assert.equal(decodeDeviceFrame(badFmt), null);
 });

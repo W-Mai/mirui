@@ -2304,6 +2304,7 @@ watch(liveDeviceFrame, (next, prev) => {
       || next.w !== prev.w
       || next.h !== prev.h
       || next.scale !== prev.scale
+      || next.colorFormat !== prev.colorFormat
       || next.screen !== prev.screen
       || JSON.stringify(next.safeInsets) !== JSON.stringify(prev.safeInsets);
     if (!prev || (deviceFrame.value === 'live' && specChanged)) {
@@ -4207,10 +4208,12 @@ onBeforeUnmount(() => {
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
               <MirvmDevicePicker :device="deviceFrame" :live-frame="liveDeviceFrame" :zh="zh" @select="setDeviceFrame" />
               <span
-                v-if="deviceFrame === 'live' && liveDeviceFrame && liveDeviceFrame.scale !== 1"
+                v-if="deviceFrame === 'live' && liveDeviceFrame && (liveDeviceFrame.scale !== 1 || liveDeviceFrame.simulateRgb565)"
                 class="mv-dock-density"
-                :title="zh ? '物理分辨率与 HiDPI 缩放倍率' : 'Physical resolution and HiDPI scale'"
-              >@{{ liveDeviceFrame.scaleTag }} ({{ liveDeviceFrame.physicalW }}×{{ liveDeviceFrame.physicalH }})</span>
+                :title="zh
+                  ? `物理 ${liveDeviceFrame.physicalW}×${liveDeviceFrame.physicalH} / ${liveDeviceFrame.colorFormatLabel}${liveDeviceFrame.simulateRgb565 ? '（已启用 RGB565 色深模拟）' : ''}`
+                  : `${liveDeviceFrame.physicalW}×${liveDeviceFrame.physicalH} px / ${liveDeviceFrame.colorFormatLabel}${liveDeviceFrame.simulateRgb565 ? ' (RGB565 color simulation active)' : ''}`"
+              ><template v-if="liveDeviceFrame.scale !== 1">@{{ liveDeviceFrame.scaleTag }} </template>{{ liveDeviceFrame.colorFormatLabel }}</span>
               <span class="mv-dock-sep" aria-hidden="true"></span>
 
               <!-- Preview Canvas Theme Toggle (Dark / Light independently of docs site!) -->

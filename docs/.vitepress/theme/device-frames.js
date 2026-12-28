@@ -1,3 +1,5 @@
+import { COLOR_FORMAT, colorFormatLabel } from './live/wire.js';
+
 // Dimensions are logical screen pixels. The casing and its overhang never enter VM layout.
 // Insets are ordered like CSS padding, clearance includes hardware outside the body.
 export const DEVICE_FRAMES = {
@@ -56,6 +58,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
   const label = (deviceName || '').trim();
   const scale = Number(display.scale) || 1;
   const scaleTag = Number.isInteger(scale) ? `${scale}x` : `${Number(scale.toFixed(2))}x`;
+  const colorFormat = Number.isInteger(display.colorFormat) ? display.colorFormat : COLOR_FORMAT.RGBA8888;
+  const formatLabel = display.colorFormatLabel || colorFormatLabel(colorFormat);
+  const simulateRgb565 = colorFormat === COLOR_FORMAT.RGB565 || colorFormat === COLOR_FORMAT.RGB565_SWAPPED;
   const safeInsets = Array.isArray(display.safeInsets) && display.safeInsets.length === 4
     ? display.safeInsets
     : [0, 0, 0, 0];
@@ -75,6 +80,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       scaleTag,
       physicalW: display.physicalW || Math.round(display.w * scale),
       physicalH: display.physicalH || Math.round(display.h * scale),
+      colorFormat,
+      colorFormatLabel: formatLabel,
+      simulateRgb565,
       safeInsets,
       screen: screenRadius || base.screen,
       inset: hasCustomInset ? shell.bezel_insets : base.inset,
@@ -102,6 +110,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       scaleTag,
       physicalW: display.physicalW || Math.round(display.w * scale),
       physicalH: display.physicalH || Math.round(display.h * scale),
+      colorFormat,
+      colorFormatLabel: formatLabel,
+      simulateRgb565,
       safeInsets,
       inset,
       radius: Number(shell.housing_radius) || Math.max(screenRadius + Math.min(...inset), 16),
@@ -124,6 +135,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
     scaleTag,
     physicalW: display.physicalW || Math.round(display.w * scale),
     physicalH: display.physicalH || Math.round(display.h * scale),
+    colorFormat,
+    colorFormatLabel: formatLabel,
+    simulateRgb565,
     safeInsets,
     inset: [0, 0, 0, 0],
     radius: screenRadius,

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { deviceSummary, nativeIssueText } from './live/diagnostics.js';
-import { PROTOCOL_VERSION, SHELL_KIND } from './live/wire.js';
+import { SHELL_KIND } from './live/wire.js';
 import { miruiLiveLink } from './mirvm-live-link.js';
 
 const props = defineProps({
@@ -40,11 +40,6 @@ const transportNames = computed(() =>
   store.value.transports.map((t) => (props.zh ? t.labelZh : t.label)).join(' / '),
 );
 
-const protoTag = computed(() => {
-  const v = store.value.protocolVersion?.value || PROTOCOL_VERSION;
-  return `v${v}`;
-});
-
 const displayScaleTag = computed(() => {
   const scale = store.value.deviceDisplay?.value?.scale;
   if (!scale || scale === 1) return '';
@@ -59,6 +54,9 @@ const displayMetaLine = computed(() => {
     parts.push(props.zh
       ? `物理 ${d.physicalW}×${d.physicalH} (${displayScaleTag.value})`
       : `${d.physicalW}×${d.physicalH} px (${displayScaleTag.value})`);
+  }
+  if (d.colorFormatLabel) {
+    parts.push(d.colorFormatLabel);
   }
   if (d.screenRadius > 0) {
     parts.push(props.zh ? `圆角 R${d.screenRadius}` : `R${d.screenRadius}`);
@@ -84,13 +82,14 @@ const pillTitle = computed(() => {
     const ms = s.lastMs.value ? ` (${s.lastMs.value}ms)` : '';
     const vp = s.viewport.value;
     const scaleSuffix = displayScaleTag.value ? ` ${displayScaleTag.value}` : '';
-    const dim = vp?.w && vp?.h ? ` | ${vp.w}×${vp.h}${scaleSuffix}` : '';
-    return `${checkLabel.value} | mirui-live ${protoTag.value} | ${s.statusText.value}${dim} | ${s.fps.value.toFixed(1)} fps | ${s.heapKb.value} KB free | ${s.reloads.value} reloads${ms}`;
+    const fmt = s.deviceDisplay?.value?.colorFormatLabel ? ` ${s.deviceDisplay.value.colorFormatLabel}` : '';
+    const dim = vp?.w && vp?.h ? ` | ${vp.w}×${vp.h}${scaleSuffix}${fmt}` : '';
+    return `${checkLabel.value} | ${s.statusText.value}${dim} | ${s.fps.value.toFixed(1)} fps | ${s.heapKb.value} KB free | ${s.reloads.value} reloads${ms}`;
   }
   const p = activeProvider.value;
   return props.zh
-    ? `${p.labelZh} — 点击连接支持 mirui-live v${PROTOCOL_VERSION} 协议的设备`
-    : `${p.label} — click to connect any mirui-live v${PROTOCOL_VERSION} device`;
+    ? `${p.labelZh} — 点击连接支持 mirui-live 协议的设备`
+    : `${p.label} — click to connect any mirui-live device`;
 });
 
 function onPillClick() {
@@ -184,7 +183,7 @@ onBeforeUnmount(() => {
 
     <div v-if="menuOpen" class="mv-live-pop" role="menu">
       <div class="mv-live-pop-head">
-        <span>{{ zh ? `mirui-live ${protoTag} 协议连接` : `mirui-live ${protoTag} Transport` }}</span>
+        <span>{{ zh ? 'mirui-live 协议连接' : 'mirui-live Transport' }}</span>
         <span v-if="store.connected.value" class="mv-live-pop-state online">
           {{ store.viewport.value.w }}×{{ store.viewport.value.h }}<template v-if="displayScaleTag"> {{ displayScaleTag }}</template> · {{ store.heapKb.value }}K
         </span>

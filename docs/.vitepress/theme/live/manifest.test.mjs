@@ -38,6 +38,7 @@ function device(fault = '') {
         w.u32(123456);
         w.strU8(name);
         w.u16(256);
+        w.u8(3); // RGB565
         w.u16(0); w.u16(0); w.u16(0); w.u16(0);
         w.u16(0);
         w.u8(0);

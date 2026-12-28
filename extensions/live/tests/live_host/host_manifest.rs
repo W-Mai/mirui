@@ -122,6 +122,7 @@ impl LiveLink for Link {
                 free_heap: 120000,
                 device_name: "device",
                 scale_q8: 256,
+                color_format: mirui_live::wire::WireColorFormat::Rgba8888,
                 safe_insets: [0; 4],
                 screen_radius: 0,
                 shell: None,

@@ -52,26 +52,30 @@ test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', ()
     scale: 2,
     physicalW: 480,
     physicalH: 480,
-    safeInsets: [10, 10, 10, 10],
-    screenRadius: 36,
+    colorFormat: 3,
+    colorFormatLabel: 'RGB565',
+    safeInsets: [0, 0, 0, 0],
+    screenRadius: 28,
   };
   const parametric = buildLiveDeviceFrame(display, {
     kind: 5,
-    bezel_insets: [14, 14, 14, 14],
-    housing_radius: 48,
-    ring_width: 6,
+    bezel_insets: [12, 12, 12, 12],
+    housing_radius: 36,
+    ring_width: 7,
     housing_rgba: [232, 228, 216, 255],
     accent_rgba: [48, 52, 60, 255],
     fittings: 3,
   }, 'ESP32-S31 Mosaico');
   expect(parametric.visualKind).toBe('parametric');
   expect(parametric.scaleTag).toBe('2x');
-  expect(parametric.screen).toBe(36);
+  expect(parametric.colorFormatLabel).toBe('RGB565');
+  expect(parametric.simulateRgb565).toBe(true);
+  expect(parametric.screen).toBe(28);
   expect(parametric.housingCss).toBe('rgb(232, 228, 216)');
   expect(parametric.accentCss).toBe('rgb(48, 52, 60)');
   expect(fitDevice(parametric, 400, 400)).toBeGreaterThan(0);
 
   const watch = buildLiveDeviceFrame(display, { kind: 2 }, 'Watch');
   expect(watch.visualKind).toBe('watch');
-  expect(watch.screen).toBe(36);
+  expect(watch.screen).toBe(28);
 });
