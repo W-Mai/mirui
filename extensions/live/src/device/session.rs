@@ -38,6 +38,7 @@ pub(crate) struct SessionService {
     screen_radius: u16,
     shell: Option<DeviceShell>,
     last_display: Option<DeviceDisplay>,
+    saved_inhibit_deep_sleep: Option<bool>,
     exported_apis: Vec<&'static ApiDescription>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -65,6 +66,7 @@ impl SessionService {
             screen_radius: 0,
             shell: None,
             last_display: None,
+            saved_inhibit_deep_sleep: None,
             exported_apis: Vec::new(),
             free_heap_fn: None,
             paused: false,
@@ -106,6 +108,29 @@ impl SessionService {
 
     pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
         self.shell = Some(shell);
+    }
+
+    pub(crate) fn apply_debug_power_policy<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+    ) {
+        if self.hello_seq.is_some()
+            && let Some(policy) = app.world.resource_mut::<mirui::app::power::PowerPolicy>()
+        {
+            self.saved_inhibit_deep_sleep
+                .get_or_insert(policy.inhibit_deep_sleep);
+            policy.inhibit_deep_sleep = true;
+        }
+    }
+
+    pub(crate) fn end_session<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        self.hello_seq = None;
+        self.last_display = None;
+        if let Some(prev) = self.saved_inhibit_deep_sleep.take()
+            && let Some(policy) = app.world.resource_mut::<mirui::app::power::PowerPolicy>()
+        {
+            policy.inhibit_deep_sleep = prev;
+        }
     }
 
     pub(crate) fn export_api_description(&mut self, desc: &'static ApiDescription) {
@@ -325,6 +350,8 @@ impl SessionService {
                         if let Some(policy) =
                             app.world.resource_mut::<mirui::app::power::PowerPolicy>()
                         {
+                            self.saved_inhibit_deep_sleep
+                                .get_or_insert(policy.inhibit_deep_sleep);
                             policy.inhibit_deep_sleep = true;
                         }
                         if LOGS_ENABLED && let Some(logs) = &mut self.logs {

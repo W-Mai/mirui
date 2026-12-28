@@ -302,10 +302,11 @@ impl DynamicNativeHandler for StubApiHandler {
                     .ok_or(Trap::InvalidHandle)?;
                 if let Some(field_name) = item.name.strip_prefix("set_")
                     && item.params.len() == 1
-                    && let Some(f) = inst
-                        .fields
-                        .iter()
-                        .find(|f| f.child_instance.is_none() && f.desc.name == field_name)
+                    && let Some(f) = inst.fields.iter().find(|f| {
+                        f.child_instance.is_none()
+                            && f.desc.name == field_name
+                            && ty_compatible_for_setter(&item.params[0].ty, &f.desc.ty)
+                    })
                 {
                     let new_val = read_stub_value(self.desc, &f.desc.ty, cx, &args[1..])?;
                     f.signal.set(new_val);
@@ -522,6 +523,20 @@ fn write_none(out: &mut [Val]) {
             *slot = Val::UNIT;
         }
     }
+}
+
+fn ty_compatible_for_setter(param: &TyRef, field: &TyRef) -> bool {
+    let p = match param {
+        TyRef::Into(inner) => inner,
+        other => other,
+    };
+    if p == field {
+        return true;
+    }
+    matches!(
+        (p, field),
+        (TyRef::Str, TyRef::String) | (TyRef::String, TyRef::Str)
+    )
 }
 
 fn ty_slots(desc: &ApiDescription, ty: &TyRef, depth: usize) -> usize {

@@ -1034,6 +1034,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if next == PowerLevel::Active {
             self.last_activity_ns = self.clock_ns();
         }
+        if next.is_suspended() {
+            self.suppressed_wake_pointer = None;
+        }
         if !old.is_suspended() && next.is_suspended() {
             crate::ui::text_input::host_input(&self.world, &InputEvent::AppSuspend);
             let now_ms = (self.clock_ns() / 1_000_000) as u32;
@@ -1150,6 +1153,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn handle_power_on_user_input(&mut self, event: &InputEvent) -> bool {
+        if matches!(
+            *event,
+            InputEvent::HostFocus { focused: false }
+                | InputEvent::HostVisibility { visible: false }
+        ) {
+            self.suppressed_wake_pointer = None;
+            return false;
+        }
         if !event.is_user_input() {
             return false;
         }
@@ -1162,6 +1173,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 {
                     self.suppressed_wake_pointer = None;
                     return true;
+                }
+                InputEvent::PointerDown { id, .. } if id == suppressed_id => {
+                    // Previous wake-tap release was dropped; clear stale suppression before handling this tap.
+                    self.suppressed_wake_pointer = None;
                 }
                 _ => {}
             }

@@ -1226,7 +1226,9 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
           let cur = findExtModel(bindHit[1]);
           for (let ci = 1; ci < chain.length && cur; ci++) {
             const step = chain[ci];
-            const childField = (cur.model.fields || []).find(f => f.name === step && f.owned_child);
+            const childField = (cur.model.fields || []).find(
+              f => typeof f === 'object' && f && f.name === step && f.owned_child,
+            );
             if (!childField) {
               cur = null;
               break;
@@ -1236,20 +1238,25 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
           }
           if (cur) {
             for (const field of cur.model.fields || []) {
-              const lbl = `${field.name}()`;
-              if (memberPrefix && !field.name.toLowerCase().startsWith(memberPrefix)) continue;
+              const fieldName = typeof field === 'string' ? field : field?.name;
+              if (!fieldName) continue;
+              const fieldTy = typeof field === 'string' ? '' : (field?.ty || '');
+              const lbl = `${fieldName}()`;
+              if (memberPrefix && !fieldName.toLowerCase().startsWith(memberPrefix)) continue;
               if (seenLabels.has(lbl.toLowerCase())) continue;
               seenLabels.add(lbl.toLowerCase());
               options.push({
                 label: lbl,
                 type: 'property',
-                detail: `${cur.ext.namespace} ${field.ty || ''}`.trim(),
+                detail: `${cur.ext.namespace} ${fieldTy}`.trim(),
                 boost: 55,
               });
             }
             for (const method of cur.model.methods || []) {
-              if (memberPrefix && !method.toLowerCase().startsWith(memberPrefix)) continue;
-              const lbl = `${method}()`;
+              const methodName = typeof method === 'string' ? method : method?.name;
+              if (!methodName) continue;
+              if (memberPrefix && !methodName.toLowerCase().startsWith(memberPrefix)) continue;
+              const lbl = `${methodName}()`;
               if (seenLabels.has(lbl.toLowerCase())) continue;
               seenLabels.add(lbl.toLowerCase());
               options.push({

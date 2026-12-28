@@ -257,15 +257,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
-    pub(super) fn prepare_render(&mut self, viewport: crate::types::Viewport) {
-        self.prepare_render_with_flush(viewport, false);
+    pub(super) fn prepare_render(
+        &mut self,
+        viewport: crate::types::Viewport,
+    ) -> crate::types::Viewport {
+        self.prepare_render_with_flush(viewport, false)
     }
 
     pub(super) fn prepare_render_with_flush(
         &mut self,
         viewport: crate::types::Viewport,
         already_flushed: bool,
-    ) {
+    ) -> crate::types::Viewport {
         let viewport = if self.apply_pending_display_rotation() {
             self.backend.viewport()
         } else {
@@ -276,13 +279,25 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             fonts.visit_resident(crate::render::font::Font::on_frame_start);
         }
         self.prepare_dirty_storage();
-        let surface_changed = self.sync_surface_geometry(viewport);
+        let mut surface_changed = self.sync_surface_geometry(viewport);
         let mut pre_render_ran = false;
         for plugin in &mut self.plugins {
             plugin.pre_render(&mut self.world);
             pre_render_ran = true;
         }
+        let final_viewport = if self.apply_pending_display_rotation() {
+            let vp = self.backend.viewport();
+            surface_changed |= self.sync_surface_geometry(vp);
+            vp
+        } else {
+            let vp = self.backend.viewport();
+            if vp != viewport {
+                surface_changed |= self.sync_surface_geometry(vp);
+            }
+            vp
+        };
         self.prepare_pending_paint(already_flushed && !surface_changed && !pre_render_ran);
+        final_viewport
     }
 
     fn prepare_pending_paint(&mut self, skip_redundant_flush: bool) {
@@ -348,9 +363,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         };
         self.prepare_text_layout()
             .map_err(|_| RenderError::TextPreparation)?;
-        let transform = self.backend.viewport();
-        self.prepare_text_raster_scratch(&transform);
-        self.prepare_render(transform);
+        self.apply_pending_display_rotation();
+        let initial_transform = self.backend.viewport();
+        self.prepare_text_raster_scratch(&initial_transform);
+        let transform = self.prepare_render(initial_transform);
+        if transform != initial_transform {
+            self.prepare_text_raster_scratch(&transform);
+        }
         if self.text_content_failure(true).is_some() {
             self.world.mark_subtree_dirty(root);
             return Err(RenderError::TextContent);
@@ -553,9 +572,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.prepare_text_layout()
             .map_err(|_| RenderError::TextPreparation)?;
-        let transform = self.backend.viewport();
-        self.prepare_text_raster_scratch(&transform);
-        self.prepare_render(transform);
+        self.apply_pending_display_rotation();
+        let initial_transform = self.backend.viewport();
+        self.prepare_text_raster_scratch(&initial_transform);
+        let transform = self.prepare_render(initial_transform);
+        if transform != initial_transform {
+            self.prepare_text_raster_scratch(&transform);
+        }
         if self.text_content_failure(true).is_some() {
             self.world.mark_subtree_dirty(root);
             return Err(RenderError::TextContent);
@@ -834,9 +857,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         };
         self.prepare_text_layout()
             .map_err(|_| RenderError::TextPreparation)?;
-        let transform = self.backend.viewport();
-        self.prepare_text_raster_scratch(&transform);
-        self.prepare_render_with_flush(transform, already_flushed);
+        self.apply_pending_display_rotation();
+        let initial_transform = self.backend.viewport();
+        self.prepare_text_raster_scratch(&initial_transform);
+        let transform = self.prepare_render_with_flush(initial_transform, already_flushed);
+        if transform != initial_transform {
+            self.prepare_text_raster_scratch(&transform);
+        }
         let revision = self.paint_revision();
         if self.resource_wait_revision == Some(revision) {
             return Err(RenderError::ResourcePending);

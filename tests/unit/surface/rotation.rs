@@ -205,3 +205,34 @@ fn app_and_framebuf_surface_rotate_in_place_on_rect_and_square_displays() {
         DisplayRotation::Deg270
     );
 }
+
+#[test]
+fn pending_display_rotation_updates_viewport_before_snapshot_render_and_dirty_plan() {
+    let surface = FramebufSurface::builder(64, 96, |_, _| {}).build();
+    let mut app = App::new(surface);
+    let _root = app.spawn_root().id();
+    app.step();
+
+    // Queue a non-square 90° rotation via PendingDisplayRotation (same resource used by
+    // `commands.set_display_rotation`) and invoke `snapshot()` directly without a prior `step()`.
+    app.world
+        .insert_resource(PendingDisplayRotation(DisplayRotation::Deg90));
+    let tex = app
+        .snapshot()
+        .expect("snapshot must succeed after pending non-square rotation")
+        .expect("non-empty snapshot");
+    assert_eq!((tex.width, tex.height), (96, 64));
+    assert_eq!(app.display_rotation(), DisplayRotation::Deg90);
+
+    // Queue 180° back to portrait and verify direct `render()` and `render_dirty()` stay aligned.
+    app.world
+        .insert_resource(PendingDisplayRotation(DisplayRotation::Deg180));
+    app.render().expect("render after pending rotation");
+    assert_eq!(app.backend.viewport().physical_size(), (64, 96));
+
+    app.world
+        .insert_resource(PendingDisplayRotation(DisplayRotation::Deg270));
+    app.render_dirty()
+        .expect("render_dirty after pending rotation");
+    assert_eq!(app.backend.viewport().physical_size(), (96, 64));
+}

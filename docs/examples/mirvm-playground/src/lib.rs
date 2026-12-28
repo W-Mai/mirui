@@ -77,17 +77,19 @@ fn peek_mrapi_identity(bytes: &[u8]) -> Option<(&str, u32, u64)> {
     }
     let mut at = 10usize;
     let take_str = |at: &mut usize| -> Option<&str> {
-        let len = u32::from_le_bytes(bytes.get(*at..*at + 4)?.try_into().ok()?) as usize;
-        *at += 4;
-        let s = core::str::from_utf8(bytes.get(*at..*at + len)?).ok()?;
-        *at += len;
+        let len_end = at.checked_add(4)?;
+        let len = u32::from_le_bytes(bytes.get(*at..len_end)?.try_into().ok()?) as usize;
+        let str_end = len_end.checked_add(len)?;
+        let s = core::str::from_utf8(bytes.get(len_end..str_end)?).ok()?;
+        *at = str_end;
         Some(s)
     };
     let namespace = take_str(&mut at)?;
     let _mount = take_str(&mut at)?;
-    let version = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
-    at += 4;
-    let fingerprint = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+    let ver_end = at.checked_add(4)?;
+    let version = u32::from_le_bytes(bytes.get(at..ver_end)?.try_into().ok()?);
+    let fp_end = ver_end.checked_add(8)?;
+    let fingerprint = u64::from_le_bytes(bytes.get(ver_end..fp_end)?.try_into().ok()?);
     Some((namespace, version, fingerprint))
 }
 
@@ -1563,9 +1565,14 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 let mut slot_base = 0u32;
                 for &desc in &resolved_extensions {
                     let stub = mircc::stub::stub_extension_from_description(desc, slot_base);
-                    slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
-                    let _ = vm.register_dynamic_native_api(stub.description, stub.handler);
-                    vm.register_host_reflector(stub.store);
+                    let slots = stub.store.slot_count().max(1);
+                    if vm
+                        .register_dynamic_native_api(stub.description, stub.handler)
+                        .is_ok()
+                    {
+                        vm.register_host_reflector(stub.store);
+                        slot_base = slot_base.saturating_add(slots);
+                    }
                 }
             }
             self.active_extensions = resolved_extensions;
@@ -2620,7 +2627,16 @@ pub fn api_catalog_json_with_extensions(
                 if fi > 0 {
                     out.push(',');
                 }
+                out.push_str("{\"name\":");
                 push_json_str(&mut out, f.name);
+                out.push_str(",\"ty\":");
+                let ty_str = format_api_ty(&f.ty);
+                push_json_str(&mut out, &ty_str);
+                let _ = write!(
+                    out,
+                    ",\"owned_child\":{}}}",
+                    f.flags.contains(mirui::api::FieldFlags::OWNED_CHILD)
+                );
             }
             out.push_str("],\"methods\":[");
             for (fni, fn_desc) in m.methods.iter().enumerate() {
@@ -2696,11 +2712,53 @@ pub fn api_catalog_json_with_extensions(
     out
 }
 
+fn format_api_ty(ty: &mirui::api::TyRef) -> String {
+    use mirui::api::TyRef;
+    match ty {
+        TyRef::Unit => String::from("()"),
+        TyRef::Bool => String::from("bool"),
+        TyRef::Char => String::from("char"),
+        TyRef::I8 => String::from("i8"),
+        TyRef::I16 => String::from("i16"),
+        TyRef::I32 => String::from("i32"),
+        TyRef::I64 => String::from("i64"),
+        TyRef::Isize => String::from("isize"),
+        TyRef::U8 => String::from("u8"),
+        TyRef::U16 => String::from("u16"),
+        TyRef::U32 => String::from("u32"),
+        TyRef::U64 => String::from("u64"),
+        TyRef::Usize => String::from("usize"),
+        TyRef::F32 => String::from("f32"),
+        TyRef::F64 => String::from("f64"),
+        TyRef::Str => String::from("&str"),
+        TyRef::String => String::from("String"),
+        TyRef::Named(path) => path.name.to_owned(),
+        TyRef::Option(inner) => format!("Option<{}>", format_api_ty(inner)),
+        TyRef::Result(ok, err) => format!("Result<{}, {}>", format_api_ty(ok), format_api_ty(err)),
+        TyRef::Tuple(items) => {
+            let parts: Vec<String> = items.iter().map(format_api_ty).collect();
+            format!("({})", parts.join(", "))
+        }
+        TyRef::Array(inner, n) => format!("[{}; {n}]", format_api_ty(inner)),
+        TyRef::Slice(inner) => format!("[{}]", format_api_ty(inner)),
+        TyRef::Ref(inner) => format!("&{}", format_api_ty(inner)),
+        TyRef::RefMut(inner) => format!("&mut {}", format_api_ty(inner)),
+        TyRef::Vec(inner) => format!("Vec<{}>", format_api_ty(inner)),
+        TyRef::BoundedVec(inner, n) => format!("BoundedVec<{}, {n}>", format_api_ty(inner)),
+        TyRef::FnPtr(_, _) | TyRef::Closure(_, _) => String::from("fn(...)"),
+        TyRef::Into(inner) => format_api_ty(inner),
+        TyRef::IntoIter(inner) => format!("IntoIterator<Item = {}>", format_api_ty(inner)),
+        TyRef::Cow(inner) => format!("Cow<{}>", format_api_ty(inner)),
+        TyRef::Generic(_) | TyRef::Param(_) => String::from("T"),
+    }
+}
+
 /// Render one stacked `#[preview]` variant in an isolated headless framebuffer for matrix tiles.
 pub fn render_preview_variant_rgba(
     mirx_bytes: &[u8],
     variant_index: usize,
     inherited: Theme,
+    extensions: &[&'static mirui::api::ApiDescription],
 ) -> Result<(u16, u16, Vec<u8>), String> {
     let module = Module::from_mirx(mirx_bytes.to_vec()).map_err(|e| format!("{e:?}"))?;
     let view = module.view().ok_or_else(|| "empty module".to_owned())?;
@@ -2736,9 +2794,21 @@ pub fn render_preview_variant_rgba(
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
     app.add_plugin(AudioPlugin::new(SilentAudioSink::default(), &TONE_BANK));
-    let vm_runtime = VmRuntime::new()
+    let mut vm_runtime = VmRuntime::new()
         .with_native_api::<SpriteStackApi>()
         .map_err(|e| format!("{e:?}"))?;
+    let mut slot_base = 0u32;
+    for &desc in extensions {
+        let stub = mircc::stub::stub_extension_from_description(desc, slot_base);
+        let slots = stub.store.slot_count().max(1);
+        if vm_runtime
+            .register_dynamic_native_api(stub.description, stub.handler)
+            .is_ok()
+        {
+            vm_runtime.register_host_reflector(stub.store);
+            slot_base = slot_base.saturating_add(slots);
+        }
+    }
     app.add_resource(vm_runtime);
     if let Some(tag) = preview.locale.as_deref() {
         app.set_locale(Locale::from_tag(tag).unwrap_or(Locale::EnUs));

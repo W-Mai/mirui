@@ -604,3 +604,59 @@ test('read-only buffers never invoke the formatter', () => {
   const state = EditorState.create({ doc: 'ui!{View()}', extensions: [EditorState.readOnly.of(true)] });
   expect(formatMirvmSource({ state }, () => { throw new Error('unexpected format'); })).toBe(false);
 });
+
+test('buildMirvmCompletionSource resolves host extension models and owned child chains without throwing', () => {
+  const catalog = {
+    widgets: [],
+    enums: {},
+    extensions: [
+      {
+        namespace: 'sensor_hub',
+        models: [
+          {
+            name: 'Device',
+            singleton: true,
+            fields: [
+              { name: 'display', ty: 'Display', owned_child: true },
+              { name: 'revision', ty: 'u8', owned_child: false },
+            ],
+            methods: ['ping'],
+          },
+          {
+            name: 'Display',
+            singleton: false,
+            fields: [
+              { name: 'brightness', ty: 'u8', owned_child: false },
+            ],
+            methods: ['set_brightness'],
+          },
+        ],
+        events: ['SideButton'],
+        components: ['HapticFeedback'],
+        functions: ['board::rev'],
+      },
+    ],
+  };
+  const source = buildMirvmCompletionSource(() => catalog);
+
+  // Top-level member completion: `dev.` and prefix `dev.r`
+  const docRoot = 'fn panel(dev: model!(Device)) {\n  let _ = dev.\n}';
+  const stateRoot = EditorState.create({ doc: docRoot });
+  const resRoot = source(new CompletionContext(stateRoot, docRoot.indexOf('dev.') + 4, true));
+  const rootLabels = (resRoot?.options || []).map(o => o.label);
+  expect(rootLabels).toContain('display()');
+  expect(rootLabels).toContain('revision()');
+  expect(rootLabels).toContain('ping()');
+  expect(rootLabels).not.toContain('undefined()');
+
+  const docPrefix = 'fn panel(dev: model!(Device)) {\n  let _ = dev.r\n}';
+  const statePrefix = EditorState.create({ doc: docPrefix });
+  const resPrefix = source(new CompletionContext(statePrefix, docPrefix.indexOf('dev.r') + 5, true));
+  expect((resPrefix?.options || []).map(o => o.label)).toContain('revision()');
+
+  // Chained owned child completion: `dev.display().b`
+  const docChain = 'fn panel(dev: model!(Device)) {\n  let _ = dev.display().b\n}';
+  const stateChain = EditorState.create({ doc: docChain });
+  const resChain = source(new CompletionContext(stateChain, docChain.indexOf('dev.display().b') + 15, true));
+  expect((resChain?.options || []).map(o => o.label)).toContain('brightness()');
+});

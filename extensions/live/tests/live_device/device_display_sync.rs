@@ -307,4 +307,8 @@ fn live_host_inhibits_deep_sleep_on_hello_and_applies_set_power_level() {
     live.link_mut().rx.push_back(frame[..n].to_vec());
     live.poll(&mut app, 20);
     assert_eq!(app.power_level(), PowerLevel::Active);
+
+    // Ending the debug session restores the application's original inhibit_deep_sleep setting.
+    live.end_session(&mut app);
+    assert!(!app.power_policy().inhibit_deep_sleep);
 }

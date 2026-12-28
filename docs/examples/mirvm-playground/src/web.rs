@@ -286,6 +286,7 @@ impl MirvmPlayground {
             self.host.last_mirx_bytes(),
             index,
             self.host.app.theme().clone(),
+            &self.host.active_extensions,
         )
         .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
@@ -307,7 +308,7 @@ impl MirvmPlayground {
             .map_err(|e| JsError::new(&e.to_string()))?;
         let mirx = crate::package_bundle(compiled.mrvm_bytes, BundleTheme::parse(bundle_theme))
             .map_err(|e| JsError::new(&e))?;
-        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark))
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark), &[])
             .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());
@@ -337,7 +338,7 @@ impl MirvmPlayground {
             &empty_assets,
         )
         .map_err(|e| JsError::new(&e))?;
-        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark))
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark), &[])
             .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());

@@ -654,11 +654,14 @@ impl Surface for WebCanvasSurface {
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        let base = self
-            .safe_area_override
+        if let Some(override_insets) = self.safe_area_override.get() {
+            // Explicit host/device overrides (e.g. live hardware Welcome / DisplayChanged)
+            // already arrive in post-rotation logical coordinates.
+            return override_insets;
+        }
+        self.rotation
             .get()
-            .unwrap_or_else(|| self.safe_area.cached.get());
-        self.rotation.get().rotate_safe_area(base)
+            .rotate_safe_area(self.safe_area.cached.get())
     }
 
     fn display_rotation(&self) -> DisplayRotation {

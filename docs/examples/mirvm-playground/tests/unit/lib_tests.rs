@@ -948,6 +948,7 @@ pub fn preview() -> Entity {
                 host.last_mirx_bytes(),
                 index,
                 host.app.theme().clone(),
+                &host.active_extensions,
             )
             .unwrap();
             let color = match p.name.as_str() {
@@ -2059,8 +2060,13 @@ fn preview_variants_live_model_xray_and_matrix_tiles_work_end_to_end() {
     assert!(host.model_state_json().contains("\"7200\""));
 
     // Multi-variant matrix tile rendering produces valid RGBA8888 frames
-    let (w, h, rgba) =
-        render_preview_variant_rgba(host.last_mirx_bytes(), 1, host.app.theme().clone()).unwrap();
+    let (w, h, rgba) = render_preview_variant_rgba(
+        host.last_mirx_bytes(),
+        1,
+        host.app.theme().clone(),
+        &host.active_extensions,
+    )
+    .unwrap();
     assert_eq!((w, h), (240, 240));
     assert_eq!(rgba.len(), 240 * 240 * 4);
 
@@ -2819,6 +2825,27 @@ fn stateful_mrapi_stub_opt_in_state_panel_cache_and_clean_removal() {
             .any(|t| t == "br=245 muted=true title=OLED"),
         "{texts_edited:?}"
     );
+
+    // Dynamic catalog emits structured {name, ty, owned_child} fields for CodeMirror chains,
+    // and matrix variant tile rendering succeeds with active .mrapi extensions!
+    let catalog_json = host.active_api_catalog_json();
+    assert!(
+        catalog_json.contains("\"name\":\"panel\",\"ty\":\"PanelState\",\"owned_child\":true"),
+        "{catalog_json}"
+    );
+    assert!(
+        catalog_json.contains("\"name\":\"brightness\",\"ty\":\"u8\",\"owned_child\":false"),
+        "{catalog_json}"
+    );
+    let (tw, th, trgba) = render_preview_variant_rgba(
+        host.last_mirx_bytes(),
+        0,
+        host.app.theme().clone(),
+        &host.active_extensions,
+    )
+    .expect("matrix tile render with active .mrapi extension");
+    assert_eq!((tw, th), (240, 160));
+    assert_eq!(trgba.len(), 240 * 160 * 4);
 
     // 5. Removing extension & switching project cleanly evicts dynamic API from VmRuntime & catalog.
     assert!(host.remove_extension_api("extensions/board_hub.mrapi"));

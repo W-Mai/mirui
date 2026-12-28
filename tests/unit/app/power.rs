@@ -192,9 +192,72 @@ fn wake_tap_absorbs_entire_pointer_gesture_without_leaking_orphan_move_or_up() {
         button: PointerButton::Primary,
     });
     assert_eq!(*seen_downs.borrow(), 1);
+
+    // Regression: if PointerUp is dropped before re-entering Standby, waking via wake()
+    // must NOT swallow the next tap's Move/Up.
+    app.set_power_level(PowerLevel::Ambient);
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(16),
+        y: Fixed::from_int(16),
+        button: PointerButton::Primary,
+    });
+    assert_eq!(*seen_downs.borrow(), 1);
+    app.set_power_level(PowerLevel::Standby);
+    app.wake();
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(20),
+        button: PointerButton::Primary,
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(24),
+        y: Fixed::from_int(24),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(24),
+        y: Fixed::from_int(24),
+        button: PointerButton::Primary,
+    });
+    assert_eq!(*seen_downs.borrow(), 2);
+    assert_eq!(*seen_moves.borrow(), 1);
+    assert_eq!(*seen_ups.borrow(), 1);
+
+    // Regression: focus loss also clears stale suppressed pointer before a fresh tap.
+    app.set_power_level(PowerLevel::Ambient);
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(16),
+        y: Fixed::from_int(16),
+        button: PointerButton::Primary,
+    });
+    app.send_input(InputEvent::HostFocus { focused: false });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 7,
+        x: Fixed::from_int(16),
+        y: Fixed::from_int(16),
+        button: PointerButton::Primary,
+    });
+    assert_eq!(*seen_ups.borrow(), 2);
+
     assert_eq!(
         *power_log.borrow(),
         alloc::vec![
+            (PowerLevel::Active, PowerLevel::Ambient),
+            (PowerLevel::Ambient, PowerLevel::Active),
+            (PowerLevel::Active, PowerLevel::Ambient),
+            (PowerLevel::Ambient, PowerLevel::Active),
+            (PowerLevel::Active, PowerLevel::Standby),
+            (PowerLevel::Standby, PowerLevel::Active),
             (PowerLevel::Active, PowerLevel::Ambient),
             (PowerLevel::Ambient, PowerLevel::Active),
         ]
@@ -223,12 +286,14 @@ fn next_wake_ns_tracks_dirty_timers_and_idle_deadlines_and_returns_none_when_idl
     app.advance_clock_ns(500_000_000);
     assert_eq!(app.next_wake_ns(), Some(1_500_000_000));
 
-    // A shorter timer (300ms) overrides the longer idle deadline!
+    // A newly added timer needs one tick to arm (`Some(0)`), then reports remaining 300ms!
     let timer = crate::core::timer::generated::static_timer(
         crate::core::timer::generated::TimerSchedule::every(300),
         |_, _| {},
     );
     let timer_ent = app.add_timer(timer);
+    assert_eq!(app.next_wake_ns(), Some(0));
+    app.step();
     assert_eq!(app.next_wake_ns(), Some(300_000_000));
     let _ = app.world.despawn(timer_ent);
 

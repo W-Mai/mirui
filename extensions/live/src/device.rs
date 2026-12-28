@@ -184,6 +184,7 @@ impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
         if let Some(locale) = locale {
             app.set_locale(locale);
         }
+        host.session.apply_debug_power_policy(&mut app);
         self.app = Some(app);
         result
     }
@@ -636,6 +637,12 @@ impl<L: LiveLink> LiveHost<L> {
         report
     }
 
+    /// End the active debug session (for example when USB/BLE disconnects),
+    /// restoring the application's prior `PowerPolicy::inhibit_deep_sleep` setting.
+    pub fn end_session<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        self.session.end_session(app);
+    }
+
     /// All-in-one bare-metal / embedded main-loop step.
     pub fn tick<B: Surface, F: RendererFactory<B>>(
         &mut self,
@@ -652,6 +659,7 @@ impl<L: LiveLink> LiveHost<L> {
         now_ns: u64,
         mut report: LivePollReport,
     ) -> LivePollReport {
+        self.session.apply_debug_power_policy(app);
         let now_ms = now_ns / 1_000_000;
         if !report.transfer_active
             && report.step.is_none()

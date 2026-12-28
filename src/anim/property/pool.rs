@@ -667,14 +667,15 @@ impl PropertyAnimationPool {
         if world.resource::<Self>().is_none_or(Self::is_idle) {
             return;
         }
-        if world
-            .resource::<crate::app::power::PowerLevelSignal>()
-            .is_some_and(|sig| sig.get_untracked().pauses_animations())
+        let reduced = world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced);
+        if !reduced
+            && world
+                .resource::<crate::app::power::PowerLevelSignal>()
+                .is_some_and(|sig| sig.get_untracked().pauses_animations())
         {
             return;
         }
         let dt = world.resource::<DeltaTimeMs>().map_or(16, |dt| dt.0);
-        let reduced = world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced);
         let mut style_driver = None;
         world.with_resource_box::<Self, _>(|pool, world| {
             if let Some(style) = pool.style {

@@ -386,7 +386,7 @@ pub(crate) fn next_deadline_ns(world: &World, now_ms: u32) -> Option<u64> {
             continue;
         }
         let rem_ms = if !timer.armed {
-            timer.period_ms
+            0
         } else {
             let diff = timer.next_at_ms.wrapping_sub(now_ms) as i32;
             if diff <= 0 { 0 } else { diff as u32 }

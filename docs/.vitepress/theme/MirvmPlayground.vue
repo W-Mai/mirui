@@ -2195,6 +2195,7 @@ function draw() {
     if (!playground.tick()) {
       rafId = requestAnimationFrame(draw);
     }
+    syncPowerLevelFromPlayground();
     if (isStudio.value) liveLink.value.updateDrawing();
   } catch (err) {
     console.error('[mirvm-playground] tick error:', err);
