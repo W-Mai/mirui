@@ -6,6 +6,7 @@ use core::ops::Range;
 
 use crate::render::RenderError;
 use crate::render::texture::ColorFormat;
+use crate::surface::DisplayRotation;
 use crate::types::PhysicalRect;
 
 /// Physical layout and buffer-origin metadata for pixel data inside a transfer
@@ -32,6 +33,12 @@ pub struct TransferFrame<'a> {
     /// - Band surfaces always pass a 1-element slice `&[strip_area]`.
     /// - Full-frame surfaces pass `1..=16` physical dirty regions.
     pub regions: &'a [PhysicalRect],
+    /// Current surface display rotation applied to `buffer_rect` and `regions`.
+    ///
+    /// Transports targeting a fixed-orientation physical panel (such as a QSPI
+    /// AMOLED without MADCTL swap) can rotate `regions` from logical buffer
+    /// coordinates back to native panel coordinates during DMA packing.
+    pub rotation: DisplayRotation,
 }
 
 impl<'a> TransferFrame<'a> {
@@ -48,7 +55,15 @@ impl<'a> TransferFrame<'a> {
             buffer_rect,
             stride_bytes,
             regions,
+            rotation: DisplayRotation::Deg0,
         }
+    }
+
+    /// Attach the surface's active [`DisplayRotation`] to this transfer frame.
+    #[inline]
+    pub const fn with_rotation(mut self, rotation: DisplayRotation) -> Self {
+        self.rotation = rotation;
+        self
     }
 
     /// Bounding rectangle enclosing all non-empty entries in `regions`, or

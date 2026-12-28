@@ -90,10 +90,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             crate::warn!(target: "mirui::app", "input layout preparation failed: {:?}", error);
         }
         self.sync_surface_geometry(self.backend.viewport());
-        if self.suspended {
-            // Fan-out plugin on_event while suspended so AutoSuspendOnFocus-style
-            // plugins can write SuspendRequest::Resume in response to lifecycle events.
-            // Widget dispatch is skipped — suspended means no UI interaction.
+        if self.is_suspended() {
+            // Fan-out plugin on_event while suspended so lifecycle plugins and
+            // wake_on_input can restore PowerLevel::Active cleanly.
+            // Widget dispatch is skipped while suspended.
             loop {
                 let event = self.poll_event();
                 self.sync_surface_geometry(self.backend.viewport());
@@ -112,7 +112,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         }
                     }
                     Some(event) => {
-                        self.notify_raw_input(&event);
+                        let absorbed = self.handle_power_on_user_input(&event);
+                        let consumed = if absorbed {
+                            false
+                        } else {
+                            self.notify_raw_input(&event)
+                        };
                         self.apply_suspend_request();
                         self.flush_event_notifications();
                         self.apply_suspend_request();
@@ -120,7 +125,25 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                             self.finish_quit();
                             return true;
                         }
-                        if !self.suspended {
+                        if !self.is_suspended() {
+                            if !absorbed && !consumed && event.is_user_input() {
+                                let info = self.backend.display_info();
+                                let (lw, lh) = (info.width, info.height);
+                                let now_ms = (self.clock_ns() / 1_000_000) as u32;
+                                self.prune_dead_layers();
+                                let render_root = self.render_root();
+                                crate::input::event::deliver_input(
+                                    &mut self.world,
+                                    render_root,
+                                    &event,
+                                    now_ms,
+                                    lw,
+                                    lh,
+                                );
+                                self.dispatch_gestures();
+                                self.flush_event_notifications();
+                                self.apply_suspend_request();
+                            }
                             break;
                         }
                     }
@@ -128,13 +151,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 }
             }
             self.apply_suspend_request();
+            self.evaluate_power_policy();
             self.flush_event_notifications();
             self.apply_suspend_request();
             if self.take_exit_request() {
                 self.finish_quit();
                 return true;
             }
-            if self.suspended {
+            if self.is_suspended() {
                 return false;
             }
         }
@@ -201,15 +225,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 if sim_running && event.is_user_input() {
                     return false;
                 }
-                let consumed = self.notify_raw_input(&event);
-                if !event.is_user_input()
-                    && self
+                let absorbed = self.handle_power_on_user_input(&event);
+                let consumed = if absorbed {
+                    false
+                } else {
+                    self.notify_raw_input(&event)
+                };
+                let has_pending_transition = self
+                    .world
+                    .resource::<crate::app::lifecycle::SuspendRequest>()
+                    .is_some()
+                    || self
                         .world
-                        .resource::<crate::app::lifecycle::SuspendRequest>()
-                        .is_some()
-                {
+                        .resource::<crate::app::power::PendingPowerLevel>()
+                        .is_some();
+                if !event.is_user_input() && has_pending_transition {
                     self.apply_suspend_request();
-                } else if (!consumed || !event.is_user_input()) && !self.suspended {
+                } else if !absorbed && (!consumed || !event.is_user_input()) && !self.is_suspended()
+                {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
@@ -253,12 +286,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             if app.update_tick_inner() {
                 return Ok(StepOutcome::Quit);
             }
-            let result = if app.suspended {
+            let result = if app.is_suspended() {
                 Ok(StepOutcome::Idle)
             } else {
                 app.draw_tick_inner(true)
             };
-            let flush_maintenance = app.suspended || !matches!(result, Ok(StepOutcome::Idle));
+            let flush_maintenance = app.is_suspended() || !matches!(result, Ok(StepOutcome::Idle));
             app.maintain_tick_inner(flush_maintenance);
             result
         });
@@ -333,15 +366,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 self.apply_suspend_request();
             }
             event => {
-                let consumed = self.notify_raw_input(&event);
-                if !event.is_user_input()
-                    && self
+                let absorbed = self.handle_power_on_user_input(&event);
+                let consumed = if absorbed {
+                    false
+                } else {
+                    self.notify_raw_input(&event)
+                };
+                let has_pending_transition = self
+                    .world
+                    .resource::<crate::app::lifecycle::SuspendRequest>()
+                    .is_some()
+                    || self
                         .world
-                        .resource::<crate::app::lifecycle::SuspendRequest>()
-                        .is_some()
-                {
+                        .resource::<crate::app::power::PendingPowerLevel>()
+                        .is_some();
+                if !event.is_user_input() && has_pending_transition {
                     self.apply_suspend_request();
-                } else if (!consumed || !event.is_user_input()) && !self.suspended {
+                } else if !absorbed && (!consumed || !event.is_user_input()) && !self.is_suspended()
+                {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
@@ -411,7 +453,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             return true;
         }
         #[cfg(feature = "std")]
-        if self.suspended {
+        if self.is_suspended() {
             std::thread::sleep(core::time::Duration::from_millis(50));
         }
         false
@@ -444,7 +486,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             return true;
         }
 
-        if self.suspended {
+        if self.is_suspended() {
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
             return false;
         }
@@ -464,12 +506,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.flush_event_notifications();
         self.apply_suspend_request();
+        self.evaluate_power_policy();
+        self.flush_event_notifications();
         if self.take_exit_request() {
             self.finish_quit();
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
             return true;
         }
-        if self.suspended {
+        if self.is_suspended() {
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
             return false;
         }

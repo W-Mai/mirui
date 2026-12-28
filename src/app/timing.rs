@@ -195,7 +195,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         if self.quitting {
             self.timing.outcome = TimingOutcome::Quit;
-        } else if self.suspended {
+        } else if self.is_suspended() {
             self.timing.outcome = TimingOutcome::Suspended;
         }
         let phases = self.timing.phases;

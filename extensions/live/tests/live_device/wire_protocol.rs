@@ -4,10 +4,10 @@ use mirui_live::wire::{
     LayoutSnapshot, LiveLink, Log, ModelDelta, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit,
     ModuleStatus, PROTOCOL_VERSION, PacketLink, PacketStream, Ping, Pointer, PointerEventKind,
     Pong, QueryLayout, QueryModels, ResetColorTokens, SelectPreview, SetColorToken, SetLocale,
-    SetModelField, SetPlayback, SetTheme, SetXray, StatusCode, Telemetry, Welcome, WireMessage,
-    WireVal, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XrayBox, XrayFrame, XrayRect, XrayState,
-    crc16, crc32, decode_cobs_crc16, decode_message, encode_cobs_crc16, encode_layout_snapshot,
-    encode_message,
+    SetModelField, SetPlayback, SetPowerLevel, SetTheme, SetXray, StatusCode, Telemetry, Welcome,
+    WireMessage, WireVal, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XrayBox, XrayFrame, XrayRect,
+    XrayState, crc16, crc32, decode_cobs_crc16, decode_message, encode_cobs_crc16,
+    encode_layout_snapshot, encode_message,
 };
 
 fn assert_roundtrip<'a, M>(seq: u16, msg: M, buf: &'a mut [u8])
@@ -226,6 +226,9 @@ fn all_domain_wire_messages_roundtrip() {
     );
     assert_roundtrip(16, QueryLayout, &mut buf);
     assert_roundtrip(17, QueryModels, &mut buf);
+    assert_roundtrip(171, SetPowerLevel { level: 0 }, &mut buf);
+    assert_roundtrip(172, SetPowerLevel { level: 2 }, &mut buf);
+    assert_roundtrip(173, SetPowerLevel { level: 4 }, &mut buf);
 
     assert_roundtrip(
         18,

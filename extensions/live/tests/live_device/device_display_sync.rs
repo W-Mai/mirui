@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use mirui::app::App;
+use mirui::app::power::{PowerLevel, PowerPolicy};
 use mirui::render::texture::ColorFormat;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::surface::{DisplayRotation, SafeAreaInsets};
@@ -8,8 +9,8 @@ use mirui::types::Fixed;
 use mirui_live::device::{LiveHost, LiveLimits, ModelSyncMode};
 use mirui_live::wire::{
     DeviceShell, DisplayChanged, Hello, LinkError, LiveLink, ModelDelta, PROTOCOL_VERSION,
-    PointerEventKind, ShellFittings, ShellKind, Welcome, WireColorFormat, decode_message,
-    encode_message,
+    PointerEventKind, SetPowerLevel, ShellFittings, ShellKind, Welcome, WireColorFormat,
+    decode_message, encode_message,
 };
 use mirvm::{ModelSlotId, Val, VmRuntime};
 
@@ -273,4 +274,37 @@ fn on_input_model_sync_mode_suppresses_idle_deltas_and_opens_window_on_input() {
         loaded
     };
     assert!(module_id.is_some());
+}
+
+#[test]
+fn live_host_inhibits_deep_sleep_on_hello_and_applies_set_power_level() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::headless(128, 128);
+    app.set_power_policy(
+        PowerPolicy::manual()
+            .standby_after_ms(Some(1_000))
+            .deep_sleep_after_ms(Some(2_000)),
+    );
+    assert!(!app.power_policy().inhibit_deep_sleep);
+
+    let mut link = MemoryLink::new();
+    link.push_hello(5);
+    let mut live = LiveHost::new(link);
+    live.attach(&mut app);
+
+    // Hello automatically engages debug deep-sleep inhibit so USB/Serial stays reachable.
+    live.poll(&mut app, 0);
+    assert!(app.power_policy().inhibit_deep_sleep);
+
+    // Host SetPowerLevel frame transitions the device App cleanly.
+    let mut frame = [0u8; 64];
+    let n = encode_message(6, &SetPowerLevel { level: 2 }, &mut frame).unwrap();
+    live.link_mut().rx.push_back(frame[..n].to_vec());
+    live.poll(&mut app, 10);
+    assert_eq!(app.power_level(), PowerLevel::Ambient);
+
+    let n = encode_message(7, &SetPowerLevel { level: 0 }, &mut frame).unwrap();
+    live.link_mut().rx.push_back(frame[..n].to_vec());
+    live.poll(&mut app, 20);
+    assert_eq!(app.power_level(), PowerLevel::Active);
 }

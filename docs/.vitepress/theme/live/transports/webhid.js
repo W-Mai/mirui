@@ -144,6 +144,7 @@ export const webHidTransport = {
       sendPointer: (kind, x, y) => client?.sendPointer(kind, x, y),
       setModelField: (slot, fieldIdx, value, kind = '') => client?.setModelField(slot, fieldIdx, value, kind),
       setPlayback: (paused, timeScale) => client?.setPlayback(paused, timeScale),
+      setPowerLevel: (level) => client?.setPowerLevel(level),
       queryLayout: () => client?.queryLayout(),
       queryModels: () => client?.queryModels(),
       queryCaps: () => client?.queryCaps(),

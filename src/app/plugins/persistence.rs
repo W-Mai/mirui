@@ -19,6 +19,17 @@ where
         flush(world);
     }
 
+    fn on_power_level(
+        &mut self,
+        world: &mut World,
+        _old: crate::app::power::PowerLevel,
+        new: crate::app::power::PowerLevel,
+    ) {
+        if new.is_suspended() {
+            flush(world);
+        }
+    }
+
     fn on_quit(&mut self, world: &mut World) {
         flush(world);
     }

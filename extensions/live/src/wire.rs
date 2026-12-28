@@ -38,7 +38,7 @@ pub use module::{
 };
 pub use session::{
     Ack, DeviceDisplay, DeviceShell, DisplayChanged, Hello, Log, Ping, Pong, RenderStatus,
-    SetPlayback, ShellFittings, ShellKind, Telemetry, Welcome, WireColorFormat,
+    SetPlayback, SetPowerLevel, ShellFittings, ShellKind, Telemetry, Welcome, WireColorFormat,
 };
 pub use types::{
     Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_ENCODED_FRAME, DEFAULT_MAX_FRAME, PROTOCOL_VERSION,

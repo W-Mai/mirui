@@ -71,6 +71,7 @@ export const MSG = {
   QUERY_MODELS: 0x11,
   QUERY_CAPS: 0x12,
   QUERY_API_DESC: 0x13,
+  SET_POWER_LEVEL: 0x14,
 
   // Device -> Host
   WELCOME: 0x81,

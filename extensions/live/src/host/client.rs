@@ -13,9 +13,9 @@ use crate::wire::{
     Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DisplayChanged, FrameHeader, Hello, LinkError,
     LiveLink, Log, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping,
     Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens,
-    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray,
-    StatusCode, TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header,
-    encode_message,
+    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetPowerLevel, SetTheme,
+    SetXray, StatusCode, TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState,
+    decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -402,6 +402,10 @@ impl<L: LiveLink> HostClient<L> {
             paused,
             time_scale_x100,
         })
+    }
+
+    pub fn set_power_level(&mut self, level: u8) -> Result<u16, HostError<L::Error>> {
+        self.send(&SetPowerLevel { level })
     }
 
     pub fn query_layout(&mut self) -> Result<u16, HostError<L::Error>> {

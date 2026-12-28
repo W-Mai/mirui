@@ -584,6 +584,10 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
         install_default_log_sink_once();
         let mut world = World::new();
         world.insert_resource(config.motion_policy);
+        world.insert_resource(super::power::PowerPolicy::default());
+        world.insert_resource(super::power::PowerLevelSignal::new(
+            super::power::PowerLevel::Active,
+        ));
         init_world_input_resources(&mut world);
         if config.drag_drop {
             crate::input::event::drag_drop::install(&mut world);
@@ -631,7 +635,9 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             needs_full_redraw: true,
             resource_wait_revision: None,
             painted_root_hidden: false,
-            suspended: false,
+            power_level: super::power::PowerLevel::Active,
+            last_activity_ns: 0,
+            suppressed_wake_pointer: None,
             started: false,
             host_focus: None,
             host_visibility: None,
@@ -645,6 +651,9 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             text_raster_scratch_preparation_error: None,
         };
         if let Some(control) = app.backend.rotation_control() {
+            app.world.insert_resource(control);
+        }
+        if let Some(control) = app.backend.power_control() {
             app.world.insert_resource(control);
         }
         #[cfg(feature = "std")]

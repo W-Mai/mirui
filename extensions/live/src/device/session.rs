@@ -16,8 +16,8 @@ use super::logs::LogRelay;
 use crate::wire::{
     ApiDescPage, Caps, CapsManifest, DeviceDisplay, DeviceShell, DisplayChanged, FrameHeader,
     Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryApiDesc, QueryCaps, RenderStatus,
-    SetPlayback, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage, WireReader,
-    encode_message,
+    SetPlayback, SetPowerLevel, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage,
+    WireReader, encode_message,
 };
 
 // Gate every access. An empty Option alone can keep the relay and its
@@ -262,7 +262,7 @@ impl SessionService {
 
     pub(crate) fn handle<B: Surface, F: RendererFactory<B>, L: LiveLink>(
         &mut self,
-        app: &App<B, F>,
+        app: &mut App<B, F>,
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
         limits: &LiveLimits,
@@ -321,6 +321,12 @@ impl SessionService {
                         self.page_limit = page_limit;
                         self.hello_seq = Some(hdr.seq);
                         self.last_display = Some(display);
+                        // Inhibit automatic DeepSleep while an active Live-Link debug session is attached.
+                        if let Some(policy) =
+                            app.world.resource_mut::<mirui::app::power::PowerPolicy>()
+                        {
+                            policy.inhibit_deep_sleep = true;
+                        }
                         if LOGS_ENABLED && let Some(logs) = &mut self.logs {
                             logs.reset(true);
                         }
@@ -417,6 +423,19 @@ impl SessionService {
                     self.time_scale_x100 = msg.time_scale_x100.min(400);
                     tx.ack(hdr.seq, SetPlayback::ID, StatusCode::Ok, 0);
                 }
+                true
+            }
+            SetPowerLevel::ID => {
+                let status = match SetPowerLevel::decode_body(&mut r)
+                    .and_then(|msg| mirui::app::power::PowerLevel::from_u8(msg.level))
+                {
+                    Some(level) => {
+                        app.set_power_level(level);
+                        StatusCode::Ok
+                    }
+                    None => StatusCode::InvalidPayload,
+                };
+                tx.ack(hdr.seq, SetPowerLevel::ID, status, 0);
                 true
             }
             _ => false,

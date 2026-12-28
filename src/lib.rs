@@ -355,6 +355,7 @@ pub mod prelude {
         ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
         KeymapState, KeymapTriggered,
     };
+    pub use crate::app::power::{KeepAwake, PowerLevel, PowerLevelSignal, PowerPolicy};
     pub use crate::app::{
         App, AppBuilder, AppConfig, AppConfigError, AppLayer, DefaultRenderer, EventCapacity,
         EventCapacityError, FpsLimit, PluginContext, ProjectiveFallbackSurface, RendererFactory,
@@ -397,7 +398,8 @@ pub mod prelude {
     pub use crate::input::event::layout::{LayoutSelectors, LayoutSize, SizeChanged};
     pub use crate::input::event::lifecycle::{
         DisplayRotationChanged, HostFocusChanged, HostInteraction, HostVisibilityChanged,
-        MemoryWarning, Quit, Resumed, SafeAreaChanged, Started, Suspended, ViewportChanged,
+        MemoryWarning, PowerLevelChanged, Quit, Resumed, SafeAreaChanged, Started, Suspended,
+        ViewportChanged,
     };
     pub use crate::input::event::press::{
         PressCancelReason, PressCancelled, PressSelectors, Pressed, Released,
@@ -423,9 +425,9 @@ pub mod prelude {
     pub use crate::surface::{
         DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
         DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState, HostCapabilities,
-        InputDeviceKind, InputDeviceSignal, PresentFilter, PresentationOptions,
-        PresentationSurfaceBuilder, SafeAreaInsets, SafeAreaSignal, ScalePolicy, Surface,
-        VirtualFit,
+        InputDeviceKind, InputDeviceSignal, PowerControl, PowerError, PowerHost, PowerRequest,
+        PowerState, PresentFilter, PresentationOptions, PresentationSurfaceBuilder, SafeAreaInsets,
+        SafeAreaSignal, ScalePolicy, Surface, VirtualFit,
     };
     #[cfg(feature = "std")]
     pub use crate::surface::{

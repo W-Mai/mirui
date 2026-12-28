@@ -377,6 +377,31 @@ pub(crate) fn install(world: &mut World, mut timer: Timer) -> Entity {
     entity
 }
 
+/// Compute the earliest remaining nanoseconds until any active unpaused [`Timer`]
+/// is due to fire, with zero heap allocations. Returns `None` when no active timers exist.
+pub(crate) fn next_deadline_ns(world: &World, now_ms: u32) -> Option<u64> {
+    let mut best_ms: Option<u32> = None;
+    for (_, timer) in world.query::<Timer>().iter() {
+        if timer.paused_at_ms.is_some() {
+            continue;
+        }
+        let rem_ms = if !timer.armed {
+            timer.period_ms
+        } else {
+            let diff = timer.next_at_ms.wrapping_sub(now_ms) as i32;
+            if diff <= 0 { 0 } else { diff as u32 }
+        };
+        best_ms = match best_ms {
+            Some(prev) if prev <= rem_ms => Some(prev),
+            _ => Some(rem_ms),
+        };
+        if best_ms == Some(0) {
+            break;
+        }
+    }
+    best_ms.map(|ms| u64::from(ms).saturating_mul(1_000_000))
+}
+
 /// Advance every installed timer. Missing [`MonoClock`] or runtime state is a no-op.
 ///
 /// A completed callback advances or ends its schedule even if command submission fails. The first failure stops the remaining timers and preserves completed updates.

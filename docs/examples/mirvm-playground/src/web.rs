@@ -250,6 +250,24 @@ impl MirvmPlayground {
         self.host.app.display_rotation() as u8
     }
 
+    /// Preview a system [`PowerLevel`] (`0 = Active`, `1 = Dimmed`, `2 = Ambient`, `3 = Standby`, `4 = DeepSleep`).
+    pub fn set_power_level(&mut self, level: u8) -> bool {
+        let Some(parsed) = mirui::app::power::PowerLevel::from_u8(level) else {
+            return false;
+        };
+        self.host.app.set_power_level(parsed);
+        if !parsed.is_suspended() {
+            self.host.app.request_redraw();
+            let _ = self.host.app.prepare_text_layout();
+        }
+        true
+    }
+
+    /// Current system [`PowerLevel`] (`0..=4`).
+    pub fn power_level(&self) -> u8 {
+        self.host.app.power_level() as u8
+    }
+
     pub fn set_time_scale(&mut self, scale: f64) {
         self.host.set_time_scale(scale);
     }

@@ -90,6 +90,32 @@ impl WireMessage<'_> for SetPlayback {
     }
 }
 
+/// Host -> Device preview request to switch the device's system [`PowerLevel`]
+/// (`0 = Active`, `1 = Dimmed`, `2 = Ambient`, `3 = Standby`, `4 = DeepSleep`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetPowerLevel {
+    pub level: u8,
+}
+
+impl WireMessage<'_> for SetPowerLevel {
+    const ID: u8 = 0x14;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        if self.level > 4 {
+            return None;
+        }
+        w.u8(self.level)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        let level = r.u8()?;
+        if level > 4 || !r.remaining().is_empty() {
+            return None;
+        }
+        Some(Self { level })
+    }
+}
+
 /// Pixel format reported by a connected device during `Welcome`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

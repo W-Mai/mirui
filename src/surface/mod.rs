@@ -143,6 +143,8 @@ pub use rotation::{
     DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
     DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
 };
+pub mod power;
+pub use power::{PowerControl, PowerError, PowerHost, PowerRequest, PowerState};
 #[cfg(feature = "std")]
 mod window_mode;
 #[cfg(feature = "std")]
@@ -420,6 +422,11 @@ pub trait Surface {
         None
     }
 
+    /// Optional runtime platform power-level controller.
+    fn power_control(&mut self) -> Option<PowerControl> {
+        None
+    }
+
     /// Directly apply a new [`DisplayRotation`] on surfaces that support
     /// synchronous orientation changes (such as [`framebuf::FramebufSurface`] or
     /// `WebCanvasSurface`). Returns `true` if applied.
@@ -550,6 +557,22 @@ pub trait Surface {
     /// Called when [`crate::app::App::resume`] transitions the application back to active.
     /// Exclusive-host surfaces re-acquire host state here; [`crate::app::App`] schedules a full redraw.
     fn on_resume(&mut self) {}
+
+    /// Called whenever [`crate::app::App`] transitions between [`crate::app::power::PowerLevel`] states.
+    ///
+    /// The default implementation delegates entering `Standby`/`DeepSleep` to [`Self::on_suspend`]
+    /// and leaving `Standby`/`DeepSleep` to [`Self::on_resume`].
+    fn on_power_level(
+        &mut self,
+        old: crate::app::power::PowerLevel,
+        new: crate::app::power::PowerLevel,
+    ) {
+        if !old.is_suspended() && new.is_suspended() {
+            self.on_suspend();
+        } else if old.is_suspended() && !new.is_suspended() {
+            self.on_resume();
+        }
+    }
 
     /// Default 1 skips dirty mirroring.
     fn buffer_count(&self) -> usize {

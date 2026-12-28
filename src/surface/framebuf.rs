@@ -694,7 +694,8 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
             buffer_rect,
             stride_bytes,
             &self.buf.pending_regions[..self.buf.pending_len],
-        );
+        )
+        .with_rotation(self.rotation);
         let res = self.buf.ring.submit(self.buf.drawing_slot, None, frame);
         self.buf.pending_len = 0;
         match res {

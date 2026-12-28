@@ -187,6 +187,23 @@ pub trait Plugin {
     /// back to false, before the next tick.
     fn on_resume(&mut self, _world: &mut World) {}
 
+    /// Runs whenever [`crate::app::App`] transitions between [`crate::app::power::PowerLevel`] states.
+    ///
+    /// Defaults to delegating entering `Standby`/`DeepSleep` to [`Self::on_suspend`]
+    /// and leaving `Standby`/`DeepSleep` to [`Self::on_resume`].
+    fn on_power_level(
+        &mut self,
+        world: &mut World,
+        old: crate::app::power::PowerLevel,
+        new: crate::app::power::PowerLevel,
+    ) {
+        if !old.is_suspended() && new.is_suspended() {
+            self.on_suspend(world);
+        } else if old.is_suspended() && !new.is_suspended() {
+            self.on_resume(world);
+        }
+    }
+
     /// Runs after reconstructible framework caches are released in response
     /// to a native memory warning.
     fn on_memory_warning(&mut self, _world: &mut World) {}

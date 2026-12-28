@@ -714,3 +714,24 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   assert.equal(dc.screen_radius, 24);
   assert.equal(decodeDeviceFrame(dcFrame.subarray(0, dcFrame.length - 1)), null);
 });
+
+test('LiveWireClient sends SetPowerLevel wire frame cleanly', async () => {
+  const sent = [];
+  const dec = new CobsStreamDecoder(512);
+  const client = new LiveWireClient({
+    maxFrameBytes: 300,
+    writeBytes: async (bytes) => {
+      dec.feed(bytes, (frame) => {
+        const r = new WireReader(frame);
+        sent.push({ id: r.u8(), seq: r.u16(), level: r.u8() });
+      });
+    },
+  });
+  await client.setPowerLevel(2);
+  await client.setPowerLevel(0);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].id, MSG.SET_POWER_LEVEL);
+  assert.equal(sent[0].level, 2);
+  assert.equal(sent[1].id, MSG.SET_POWER_LEVEL);
+  assert.equal(sent[1].level, 0);
+});

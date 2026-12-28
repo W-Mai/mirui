@@ -453,6 +453,11 @@ export function createLiveLinkStore(providers, options = {}) {
     activeSession?.setPlayback(Boolean(paused), Number(timeScale || 1));
   }
 
+  function setPowerLevel(level) {
+    if (!connected.value || !syncEnabled.value) return;
+    activeSession?.setPowerLevel?.(Number(level) || 0);
+  }
+
   function setModelField(slot, fieldIdx, rawValue, kind = '') {
     if (!connected.value || !syncEnabled.value) return;
     activeSession?.setModelField(Number(slot), Number(fieldIdx), String(rawValue), String(kind || ''));
@@ -539,6 +544,7 @@ export function createLiveLinkStore(providers, options = {}) {
     setColorToken,
     resetColorTokens,
     setPlayback,
+    setPowerLevel,
     setModelField,
     queryLayout,
     queryModels,

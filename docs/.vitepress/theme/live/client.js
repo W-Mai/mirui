@@ -703,6 +703,12 @@ export class LiveWireClient {
       w.u16(x100);
     });
   }
+  setPowerLevel(level) {
+    const clamped = Math.max(0, Math.min(4, Math.round(Number(level) || 0)));
+    return this.sendMessage(MSG.SET_POWER_LEVEL, (w) => {
+      w.u8(clamped);
+    }, 8);
+  }
   queryLayout() {
     return this._queryLayout(true);
   }

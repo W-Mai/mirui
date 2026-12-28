@@ -14,8 +14,11 @@ pub(crate) mod mobile_host;
 mod model;
 pub mod plugin;
 pub mod plugins;
+pub mod power;
 mod runner;
 mod timing;
+
+pub use power::{KeepAwake, PowerLevel, PowerLevelSignal, PowerPolicy};
 
 pub use crate::surface::RenderViewport;
 pub use crate::ui::layers::AppLayer;
@@ -239,7 +242,9 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     needs_full_redraw: bool,
     resource_wait_revision: Option<(u64, u64, u64)>,
     painted_root_hidden: bool,
-    suspended: bool,
+    power_level: PowerLevel,
+    last_activity_ns: u64,
+    suppressed_wake_pointer: Option<u8>,
     started: bool,
     host_focus: Option<bool>,
     host_visibility: Option<bool>,
@@ -372,7 +377,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub(crate) fn text_input_unavailable(&self) -> u8 {
         u8::from(self.host_focus == Some(false))
             | (u8::from(self.host_visibility == Some(false)) << 1)
-            | (u8::from(self.suspended) << 2)
+            | (u8::from(self.is_suspended()) << 2)
     }
 
     /// Replace the App's input method. Invalid registrations leave the current provider installed.
@@ -984,6 +989,214 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .cloned()
     }
 
+    /// Returns the runtime platform power controller installed by the surface, if supported.
+    pub fn power_control(&self) -> Option<crate::surface::PowerControl> {
+        self.world
+            .resource::<crate::surface::PowerControl>()
+            .cloned()
+    }
+
+    /// Current system [`PowerLevel`].
+    #[inline]
+    pub const fn power_level(&self) -> PowerLevel {
+        self.power_level
+    }
+
+    /// Active idle escalation and wake policy.
+    pub fn power_policy(&self) -> PowerPolicy {
+        self.world
+            .resource::<PowerPolicy>()
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Install or replace the active [`PowerPolicy`] and reset the idle timer.
+    pub fn set_power_policy(&mut self, policy: PowerPolicy) -> &mut Self {
+        self.world.insert_resource(policy);
+        self.last_activity_ns = self.clock_ns();
+        self
+    }
+
+    /// Transition the application to `next`, firing lifecycle notices, plugin
+    /// hooks, surface hooks, and [`PowerLevelSignal`] updates in lockstep.
+    pub fn set_power_level(&mut self, next: PowerLevel) {
+        let old = self.power_level;
+        if old == next {
+            if next == PowerLevel::Active {
+                self.last_activity_ns = self.clock_ns();
+            }
+            return;
+        }
+        self.power_level = next;
+        if let Some(signal) = self.world.resource::<PowerLevelSignal>() {
+            signal.publish(next);
+        }
+        if next == PowerLevel::Active {
+            self.last_activity_ns = self.clock_ns();
+        }
+        if !old.is_suspended() && next.is_suspended() {
+            crate::ui::text_input::host_input(&self.world, &InputEvent::AppSuspend);
+            let now_ms = (self.clock_ns() / 1_000_000) as u32;
+            crate::input::event::cancel_active_input(
+                &mut self.world,
+                now_ms,
+                crate::input::event::press::PressCancelReason::Suspended,
+            );
+            self.dispatch_gestures();
+            self.notify_app(crate::input::event::lifecycle::PowerLevelChanged { old, new: next });
+            self.notify_app(crate::input::event::lifecycle::Suspended);
+            self.flush_event_notifications();
+            for p in &mut self.plugins {
+                p.on_power_level(&mut self.world, old, next);
+            }
+            self.backend.on_power_level(old, next);
+        } else if old.is_suspended() && !next.is_suspended() {
+            self.backend.on_power_level(old, next);
+            self.needs_full_redraw = true;
+            crate::ui::text_input::host_input(&self.world, &InputEvent::AppResume);
+            // Keep MonoClock continuous when waking to Ambient (AOD); resync on full wake.
+            if next != PowerLevel::Ambient
+                && let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>()
+            {
+                clock.resync();
+            }
+            for p in &mut self.plugins {
+                p.on_power_level(&mut self.world, old, next);
+            }
+            self.notify_app(crate::input::event::lifecycle::PowerLevelChanged { old, new: next });
+            self.notify_app(crate::input::event::lifecycle::Resumed);
+        } else {
+            // Non-suspend transitions (Active <-> Dimmed <-> Ambient) or Standby <-> DeepSleep.
+            if old == PowerLevel::Ambient || next == PowerLevel::Ambient {
+                self.needs_full_redraw = true;
+            }
+            self.notify_app(crate::input::event::lifecycle::PowerLevelChanged { old, new: next });
+            if next.is_suspended() {
+                self.flush_event_notifications();
+            }
+            for p in &mut self.plugins {
+                p.on_power_level(&mut self.world, old, next);
+            }
+            self.backend.on_power_level(old, next);
+        }
+    }
+
+    /// Wake back to [`PowerLevel::Active`] and reset the idle activity timer.
+    pub fn wake(&mut self) {
+        self.last_activity_ns = self.clock_ns();
+        self.set_power_level(PowerLevel::Active);
+    }
+
+    /// Compute the earliest remaining duration in nanoseconds until this `App`
+    /// has scheduled work (dirty paint, active animation frame, `#[timer]`
+    /// deadline, or next [`PowerPolicy`] idle escalation), with zero heap
+    /// allocations. Returns `None` when completely idle until an external
+    /// hardware interrupt wakes the host.
+    pub fn next_wake_ns(&self) -> Option<u64> {
+        if self.quitting {
+            return Some(0);
+        }
+        if self.power_level == PowerLevel::DeepSleep {
+            return None;
+        }
+        let mut best: Option<u64> = None;
+        let merge = |best: &mut Option<u64>, candidate: u64| {
+            *best = match *best {
+                Some(prev) if prev <= candidate => Some(prev),
+                _ => Some(candidate),
+            };
+        };
+        if !self.is_suspended() {
+            let has_dirty = self.needs_full_redraw
+                || self.backend.needs_redraw()
+                || self
+                    .world
+                    .storage::<crate::ui::dirty::Dirty>()
+                    .is_some_and(|s| !s.is_empty())
+                || self
+                    .world
+                    .storage::<crate::ui::dirty::VisualDirty>()
+                    .is_some_and(|s| !s.is_empty());
+            if has_dirty {
+                return Some(0);
+            }
+            let has_active_anim = !self.power_level.pauses_animations()
+                && self
+                    .world
+                    .resource::<crate::anim::PropertyAnimationPool>()
+                    .is_some_and(crate::anim::PropertyAnimationPool::has_active);
+            if has_active_anim {
+                let frame_ns = self
+                    .world
+                    .resource::<FpsLimit>()
+                    .and_then(FpsLimit::frame_interval_ns)
+                    .unwrap_or(16_666_667);
+                merge(&mut best, frame_ns);
+            }
+            let now_ms = (self.clock_ns() / 1_000_000) as u32;
+            if let Some(timer_ns) = crate::core::timer::next_deadline_ns(&self.world, now_ms) {
+                merge(&mut best, timer_ns);
+            }
+        }
+        let policy = self.power_policy();
+        let max_allowed = power::effective_max_idle_level(&self.world, &self.layers);
+        let idle_ns = self.clock_ns().saturating_sub(self.last_activity_ns);
+        if let Some(transition_ns) =
+            policy.next_transition_ns(self.power_level, idle_ns, max_allowed)
+        {
+            merge(&mut best, transition_ns);
+        }
+        best
+    }
+
+    pub(super) fn handle_power_on_user_input(&mut self, event: &InputEvent) -> bool {
+        if !event.is_user_input() {
+            return false;
+        }
+        self.last_activity_ns = self.clock_ns();
+        if let Some(suppressed_id) = self.suppressed_wake_pointer {
+            match *event {
+                InputEvent::PointerMove { id, .. } if id == suppressed_id => return true,
+                InputEvent::PointerUp { id, .. } | InputEvent::PointerCancel { id, .. }
+                    if id == suppressed_id =>
+                {
+                    self.suppressed_wake_pointer = None;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let policy = self.power_policy();
+        if policy.wake_on_input && self.power_level >= PowerLevel::Dimmed {
+            let was_deep = self.power_level >= PowerLevel::Ambient;
+            self.set_power_level(PowerLevel::Active);
+            if was_deep && policy.absorb_wake_tap {
+                if let InputEvent::PointerDown { id, .. } = *event {
+                    self.suppressed_wake_pointer = Some(id);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn evaluate_power_policy(&mut self) {
+        let policy = self.power_policy();
+        if policy.dim_after_ms.is_none()
+            && policy.ambient_after_ms.is_none()
+            && policy.standby_after_ms.is_none()
+            && policy.deep_sleep_after_ms.is_none()
+        {
+            return;
+        }
+        let idle_ms = self.clock_ns().saturating_sub(self.last_activity_ns) / 1_000_000;
+        let max_allowed = power::effective_max_idle_level(&self.world, &self.layers);
+        let target = policy.target_level_for(idle_ms, max_allowed);
+        if target > self.power_level {
+            self.set_power_level(target);
+        }
+    }
+
     /// Current display rotation reported by the backing surface.
     pub fn display_rotation(&self) -> crate::surface::DisplayRotation {
         self.backend.display_rotation()
@@ -1037,38 +1250,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub fn suspend(&mut self) {
-        if !self.suspended {
-            crate::ui::text_input::host_input(&self.world, &InputEvent::AppSuspend);
-            self.suspended = true;
-            let now_ms = (self.clock_ns() / 1_000_000) as u32;
-            crate::input::event::cancel_active_input(
-                &mut self.world,
-                now_ms,
-                crate::input::event::press::PressCancelReason::Suspended,
-            );
-            self.dispatch_gestures();
-            self.notify_app(crate::input::event::lifecycle::Suspended);
-            self.flush_event_notifications();
-            for p in &mut self.plugins {
-                p.on_suspend(&mut self.world);
-            }
-            self.backend.on_suspend();
+        if !self.is_suspended() {
+            self.set_power_level(PowerLevel::Standby);
         }
     }
 
     pub fn resume(&mut self) {
-        if self.suspended {
-            self.backend.on_resume();
-            self.needs_full_redraw = true;
-            crate::ui::text_input::host_input(&self.world, &InputEvent::AppResume);
-            self.suspended = false;
-            if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
-                clock.resync();
-            }
-            for p in &mut self.plugins {
-                p.on_resume(&mut self.world);
-            }
-            self.notify_app(crate::input::event::lifecycle::Resumed);
+        if self.is_suspended() {
+            self.set_power_level(PowerLevel::Active);
         }
     }
 
@@ -1080,28 +1269,32 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn while_suspended<R>(&mut self, f: impl FnOnce() -> R) -> R {
         struct ResumeGuard<'a, B: Surface, F: RendererFactory<B>> {
             app: &'a mut App<B, F>,
-            should_resume: bool,
+            restore_to: Option<PowerLevel>,
         }
         impl<B: Surface, F: RendererFactory<B>> Drop for ResumeGuard<'_, B, F> {
             fn drop(&mut self) {
-                if self.should_resume {
-                    self.app.resume();
+                if let Some(level) = self.restore_to {
+                    self.app.set_power_level(level);
                 }
             }
         }
-        let was_suspended = self.suspended;
-        if !was_suspended {
-            self.suspend();
-        }
+        let prev = self.power_level;
+        let restore_to = if prev.is_suspended() {
+            None
+        } else {
+            self.set_power_level(PowerLevel::Standby);
+            Some(prev)
+        };
         let _guard = ResumeGuard {
             app: self,
-            should_resume: !was_suspended,
+            restore_to,
         };
         f()
     }
 
-    pub fn is_suspended(&self) -> bool {
-        self.suspended
+    #[inline]
+    pub const fn is_suspended(&self) -> bool {
+        self.power_level.is_suspended()
     }
 
     /// Releases reconstructible caches while preserving application state.
@@ -1157,6 +1350,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     fn ensure_started(&mut self) {
         if !self.started {
             self.started = true;
+            self.last_activity_ns = self.clock_ns();
             for plugin in &mut self.plugins {
                 plugin.on_start(&mut self.world);
             }
@@ -1189,6 +1383,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     fn apply_suspend_request(&mut self) {
         self.apply_pending_display_rotation();
+        if let Some(pending) = self
+            .world
+            .remove_resource::<crate::app::power::PendingPowerLevel>()
+        {
+            self.set_power_level(pending.0);
+        }
         if let Some(request) = self
             .world
             .remove_resource::<crate::app::lifecycle::SuspendRequest>()
@@ -1259,7 +1459,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// drag) is in progress and pointer events should stay routed to MirUI even
     /// if the cursor leaves widget bounds.
     pub fn wants_pointer(&self) -> bool {
-        if self.suspended {
+        if self.is_suspended() {
             return false;
         }
         if crate::input::event::has_active_raw_pointer_capture(&self.world) {
@@ -1289,12 +1489,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// either because an active capture is held or because a hit-testable widget
     /// occupies `(x, y)`.
     pub fn wants_pointer_at(&self, x: crate::types::Fixed, y: crate::types::Fixed) -> bool {
-        !self.suspended && (self.wants_pointer() || self.hit_test(x, y).is_some())
+        !self.is_suspended() && (self.wants_pointer() || self.hit_test(x, y).is_some())
     }
 
     /// Return `true` when a live, visible, enabled widget holds keyboard focus.
     pub fn wants_keyboard(&self) -> bool {
-        if self.suspended {
+        if self.is_suspended() {
             return false;
         }
         let Some(focused) = self

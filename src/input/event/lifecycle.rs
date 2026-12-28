@@ -83,6 +83,22 @@ impl Event for DisplayRotationChanged {
 
 impl AppNotice for DisplayRotationChanged {}
 
+/// A change to the application's system [`PowerLevel`][crate::app::power::PowerLevel].
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerLevelChanged {
+    pub old: crate::app::power::PowerLevel,
+    pub new: crate::app::power::PowerLevel,
+}
+
+impl Event for PowerLevelChanged {
+    type Route = AppNotification;
+    type Source = AppSource;
+    type Options = ();
+}
+
+impl AppNotice for PowerLevelChanged {}
+
 /// Host input focus, independent of the focused widget and App suspension.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

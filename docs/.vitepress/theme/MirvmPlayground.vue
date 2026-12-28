@@ -605,6 +605,7 @@ const compactPresets = computed(() =>
 const autoReload = ref(true);
 const deviceFrame = ref('free');
 const displayRotation = ref(0); // 0 = 0°, 1 = 90° CW, 2 = 180°, 3 = 270° CW
+const previewPowerLevel = ref(0); // 0 = Active, 1 = Dimmed, 2 = Ambient, 3 = Standby
 const manualRenderMode = ref('web');
 const renderModeOverride = ref(false);
 const liveDeviceFrame = computed(() =>
@@ -666,6 +667,9 @@ function syncRenderTargetToPlayground() {
   if (typeof playground.set_render_mode === 'function') {
     playground.set_render_mode(effectiveRenderMode.value);
   }
+  if (typeof playground.set_power_level === 'function') {
+    playground.set_power_level(previewPowerLevel.value);
+  }
 }
 
 function syncSafeAreaToPlayground() {
@@ -695,6 +699,27 @@ function rotateStage90() {
   }
   if (playground && typeof playground.set_display_rotation === 'function') {
     playground.set_display_rotation(next);
+  }
+  nextTick(() => {
+    if (playground && rafId === undefined) draw();
+  });
+}
+
+const POWER_LEVEL_OPTIONS = [
+  { id: 0, en: 'Active', zh: '活跃' },
+  { id: 1, en: 'Dimmed', zh: '变暗' },
+  { id: 2, en: 'Ambient (AOD)', zh: '息屏常显' },
+  { id: 3, en: 'Standby', zh: '待机' },
+];
+
+function onDockPowerLevelChange(event) {
+  const next = Math.max(0, Math.min(3, Number(event?.target?.value) || 0));
+  previewPowerLevel.value = next;
+  if (playground && typeof playground.set_power_level === 'function') {
+    playground.set_power_level(next);
+  }
+  if (isStudio.value) {
+    liveLink.value.setPowerLevel(next);
   }
   nextTick(() => {
     if (playground && rafId === undefined) draw();
@@ -2816,9 +2841,20 @@ function flushPendingLivePointerMove() {
   liveLink.value.sendPointer('move', pending.x, pending.y, canvas.value, xrayNodes.value);
 }
 
+function syncPowerLevelFromPlayground() {
+  if (!playground || typeof playground.power_level !== 'function') return;
+  const current = Math.max(0, Math.min(3, Number(playground.power_level()) || 0));
+  if (current !== previewPowerLevel.value) {
+    previewPowerLevel.value = current;
+  }
+}
+
 function onCanvasLivePointerDown(ev) {
   if (ev.isTrusted && ev.pointerType === 'mouse') playground?.notify_host_interaction();
   canvas.value?.focus();
+  if (previewPowerLevel.value !== 0) {
+    queueMicrotask(syncPowerLevelFromPlayground);
+  }
   if (!isStudio.value || xrayEnabled.value || !canvas.value) return;
   livePointerDown = true;
   clearTimeout(livePointerMoveTimer);
@@ -4605,6 +4641,11 @@ onBeforeUnmount(() => {
               <canvas
                 ref="canvas"
                 tabindex="0"
+                :class="{
+                  'mv-power-dimmed': previewPowerLevel === 1,
+                  'mv-power-ambient': previewPowerLevel === 2,
+                  'mv-power-standby': previewPowerLevel >= 3,
+                }"
                 :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
                 @pointerdown="onCanvasLivePointerDown"
                 @pointermove="onCanvasLivePointerMove"
@@ -4685,6 +4726,22 @@ onBeforeUnmount(() => {
                   </option>
                   <option v-for="opt in RENDER_MODE_OPTIONS" :key="opt.id" :value="opt.id">
                     {{ opt.label }}
+                  </option>
+                </select>
+              </label>
+              <label
+                class="mv-dock-render"
+                :class="{ sw: previewPowerLevel !== 0 }"
+                :title="zh ? '预览系统功耗状态（Active / Dimmed / Ambient / Standby）' : 'Preview system PowerLevel (Active / Dimmed / Ambient / Standby)'"
+              >
+                <select
+                  class="mv-dock-render-select"
+                  :value="previewPowerLevel"
+                  :aria-label="zh ? '功耗状态' : 'Power level'"
+                  @change="onDockPowerLevelChange"
+                >
+                  <option v-for="opt in POWER_LEVEL_OPTIONS" :key="opt.id" :value="opt.id">
+                    {{ zh ? opt.zh : opt.en }}
                   </option>
                 </select>
               </label>
@@ -6031,6 +6088,10 @@ html.mv-lock-scroll {
 
 /* Stage Body + Smooth Mode Swap + Icon-First Floating Dock */
 .mv-stage-body { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mv-stage-body canvas { transition: filter 220ms ease; }
+.mv-stage-body canvas.mv-power-dimmed { filter: brightness(0.45); }
+.mv-stage-body canvas.mv-power-ambient { filter: brightness(0.75) saturate(0.72); }
+.mv-stage-body canvas.mv-power-standby { filter: brightness(0.05) contrast(0.6); }
 .mv-stage-swap-enter-active, .mv-stage-swap-leave-active {
   transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }

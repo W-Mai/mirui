@@ -667,6 +667,12 @@ impl PropertyAnimationPool {
         if world.resource::<Self>().is_none_or(Self::is_idle) {
             return;
         }
+        if world
+            .resource::<crate::app::power::PowerLevelSignal>()
+            .is_some_and(|sig| sig.get_untracked().pauses_animations())
+        {
+            return;
+        }
         let dt = world.resource::<DeltaTimeMs>().map_or(16, |dt| dt.0);
         let reduced = world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced);
         let mut style_driver = None;
@@ -766,6 +772,10 @@ impl PropertyAnimationPool {
 
     fn is_idle(&self) -> bool {
         self.style_tracks.is_empty() && self.custom_tracks.is_empty() && self.projections.is_empty()
+    }
+
+    pub(crate) fn has_active(&self) -> bool {
+        !self.is_idle() || !self.pending_enters.is_empty() || !self.completed_exits.is_empty()
     }
 
     pub fn has_tracks_for(&self, entity: Entity) -> bool {
