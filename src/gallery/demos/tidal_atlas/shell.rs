@@ -8,7 +8,8 @@ use super::style::{
     RACK_PITCH, RACK_Y, TEXT, cell_origin, eighths,
 };
 use crate::core::i18n::{Locale, Phrase, locale};
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::art::{Backdrop, Keycap, Tiles, cap_render};
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::gallery::play::tidal::{
     Goal, IslandResult, Perk, TideMessage, TideModal, TideModel, TidePreview, TideRecord, Tile,
 };
@@ -40,7 +41,7 @@ fn control_color(enabled: bool) -> Color {
     if enabled {
         CONTROL
     } else {
-        Color::rgb(29, 57, 63)
+        Color::rgb(225, 233, 242)
     }
 }
 
@@ -350,21 +351,22 @@ fn compose_header(model: model!(TideModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "TIDAL ATLAS", zh : "潮汐群岛"),
-            left: PANEL_X,
-            top: 9,
-            frame: (96, 14),
-            font_size: 10,
+            left: PANEL_X + 3,
+            top: 13,
+            frame: (96, 19),
+            font: TITLE_FACE,
+            font_size: 14,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
+            paragraph: ParagraphStyle::label()
         )
     };
     ui! {
         Button (
             "↺",
             id: "tide_undo",
-            left: 414,
-            top: 4,
-            frame: (28, 24),
+            left: 411,
+            top: 6,
+            frame: (28, 25),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.can_undo()) },
@@ -378,9 +380,9 @@ fn compose_header(model: model!(TideModel)) -> Entity {
         Button (
             "☰",
             id: "tide_voyage",
-            left: 446,
-            top: 4,
-            frame: (28, 24),
+            left: 442,
+            top: 6,
+            frame: (28, 25),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -413,10 +415,11 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             text: ${ format_args!("{}", model.score()) },
             capacity: 8,
             id: "tide_score",
-            left: PANEL_X,
+            left: PANEL_X + 25,
             top: 49,
-            frame: (70, 24),
-            font_size: 20,
+            frame: (60, 24),
+            font: TITLE_FACE,
+            font_size: 16,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label_start()
         )
@@ -428,7 +431,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             id: "tide_target",
             left: 384,
             top: 46,
-            frame: (90, 14),
+            frame: (85, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label_end()
@@ -441,7 +444,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             id: "tide_total",
             left: 384,
             top: 60,
-            frame: (90, 14),
+            frame: (85, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label_end()
@@ -472,7 +475,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             },
             capacity: 24,
             id: "tide_until",
-            left: PANEL_X + 90,
+            left: PANEL_X + 87,
             top: 81,
             frame: (66, 14),
             font_size: 10,
@@ -508,7 +511,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             },
             capacity: 8,
             id: "tide_estimate",
-            left: PANEL_X + 122,
+            left: PANEL_X + 119,
             top: 95,
             frame: (34, 14),
             font_size: 10,
@@ -530,7 +533,7 @@ fn rack_slot(model: model!(TideModel), slot: u8) -> Entity {
             frame: (CELL, CELL + 4),
             size: ButtonSize::Compact,
             normal_color: CLEAR,
-            pressed_color: Color::rgba(223, 186, 118, 70),
+            pressed_color: Color::rgba(0, 115, 216, 55),
             text_color: CLEAR,
             border_radius: 4
         ) on Tap { model.select_offer(slot); }
@@ -627,12 +630,14 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (72, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ control_color(model.rerolls() > 0) },
+            normal_color: CLEAR,
             pressed_color: ACCENT,
             pressed_text_color: DARK,
             text_color: ${ control_text_color(model.rerolls() > 0) },
-            border_radius: 4
-        ) on Tap { model.reroll(); }
+            border_radius: 5
+        ) [
+            Keycap(11),
+        ] on Tap { model.reroll(); }
     };
     ui! {
         Button (
@@ -645,12 +650,14 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W - 76, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ${ if model.pending().is_some() { ACCENT } else { control_color(false) } },
-            pressed_color: PAPER,
+            normal_color: CLEAR,
+            pressed_color: ACCENT,
             pressed_text_color: DARK,
-            text_color: ${ if model.pending().is_some() { DARK } else { MUTED } },
-            border_radius: 4
-        ) on Tap { model.place_pending(); }
+            text_color: ${ if model.pending().is_some() { DARK } else { Color::rgb(177, 220, 244) } },
+            border_radius: 5
+        ) [
+            Keycap(10),
+        ] on Tap { model.place_pending(); }
     };
     ui! {
         Button (
@@ -663,12 +670,14 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 28),
             size: ButtonSize::Compact,
             font_size: 10,
-            normal_color: ACCENT,
-            pressed_color: PAPER,
+            normal_color: CLEAR,
+            pressed_color: ACCENT,
             pressed_text_color: DARK,
             text_color: DARK,
-            border_radius: 4
-        ) on Tap { model.set_modal(TideModal::Result); }
+            border_radius: 5
+        ) [
+            Keycap(10),
+        ] on Tap { model.set_modal(TideModal::Result); }
     };
     ui! {
         Text (
@@ -690,7 +699,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             id: "tide_goal_progress",
             left: PANEL_X + 124,
             top: 266,
-            frame: (36, 14),
+            frame: (31, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label_end()
@@ -1098,6 +1107,9 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/harbor.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/isles.mirx"), 48));
+    app.with_widget(cap_render::view());
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());
     #[cfg(feature = "persistence")]

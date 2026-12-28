@@ -1,9 +1,7 @@
 use super::state::{EchoModalSurface, EchoSurface};
-use super::style::{
-    ACCENT, BACKGROUND, BOARD, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, RUST, TEAL, TEXT, VIOLET,
-    WALL,
-};
+use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, ROSE, TEAL, WALL};
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::echo::{
     BEAT_LIMIT, BOARD_WIDTH, Direction, EchoModal, EchoModel, EchoRoom, MAX_GHOSTS,
 };
@@ -11,19 +9,19 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::{Color, Fixed, Point, Rect};
 use crate::types::Transform;
 
-/// The area the room is centred in, left of the control column.
+/// Leave the replay buttons on the right clear even in the widest room.
 const REGION: Rect = Rect {
-    x: Fixed::from_int(6),
-    y: Fixed::from_int(34),
-    w: Fixed::from_int(376),
-    h: Fixed::from_int(262),
+    x: Fixed::from_int(4),
+    y: Fixed::from_int(28),
+    w: Fixed::from_int(394),
+    h: Fixed::from_int(248),
 };
 /// Thickness of the room's outer wall around the floor cells.
-const FRAME: i32 = 6;
+const FRAME: i32 = 4;
 /// The beat strip under the room.
-const TIMELINE_LEFT: i32 = 12;
-const TIMELINE_WIDTH: i32 = 370;
-const TIMELINE_TOP: i32 = 300;
+const TIMELINE_LEFT: i32 = 52;
+const TIMELINE_WIDTH: i32 = 192;
+const TIMELINE_TOP: i32 = 297;
 
 /// Where the room's cells are drawn: the columns and rows they cover, the
 /// cell size and the top-left corner of the first cell.
@@ -74,7 +72,7 @@ pub(super) fn map_box_from_span(span: (usize, usize, usize, usize)) -> MapBox {
         min_y,
         max_y,
         size,
-        x: REGION.x.to_int() + (region_w - columns * size) / 2,
+        x: ((480 - columns * size) / 2).min(REGION.x.to_int() + region_w - FRAME - columns * size),
         y: REGION.y.to_int() + (region_h - rows * size) / 2,
     }
 }
@@ -120,124 +118,114 @@ fn ratio(size: i32, numerator: i32, denominator: i32) -> Fixed {
     Fixed::from_int(size * numerator) / Fixed::from_int(denominator)
 }
 
+const WALKER: u8 = 0;
+const FLOOR: u8 = 4;
+const STONE: u8 = 5;
+const BLOSSOM: u8 = 6;
+const PLATE: u8 = 7;
+const CLOSED: u8 = 8;
+const OPEN: u8 = 9;
+const CRYSTAL: u8 = 10;
+const LIT: u8 = 11;
+const CLOCK: u8 = 12;
+const MOON: u8 = 13;
+
+fn threshold(p: &mut PlayPainter<'_, '_>, cell: Rect, gate: usize, on: bool) {
+    let tint = ECHO_COLORS[gate];
+    let n = gate as i32 + 1;
+    if on {
+        p.border(cell, tint, Fixed::from_int(2), Fixed::from_int(3));
+    }
+    // The same number and colour mark each matching door and pad.
+    for i in 0..n {
+        let x = cell.x + cell.w / 2 + Fixed::from_int(i * 5 - n * 5 / 2);
+        p.fill(
+            Rect::new(x, cell.y + cell.h - Fixed::from_int(5), 3, 3),
+            tint,
+            Fixed::ONE,
+        );
+    }
+}
+
 fn paint_cell(
-    painter: &mut PlayPainter<'_, '_>,
+    p: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
     model: &EchoModel,
     room: &EchoRoom,
     cell: u8,
     map: MapBox,
 ) {
     let s = map.size;
-    let (left, top) = cell_origin(cell, map);
-    let area = Rect::new(left + 1, top + 1, s - 2, s - 2);
-    if room.is_wall(usize::from(cell)) {
-        painter.fill(area, WALL, Fixed::from_int(2));
-        painter.line(
-            Point::new(left + 4, top + s - 5),
-            Point::new(left + s - 4, top + s - 5),
-            LINE,
-            Fixed::ONE,
-        );
+    let (x, y) = cell_origin(cell, map);
+    let area = Rect::new(x, y, s, s);
+    if !p.visible(area) {
         return;
     }
-    painter.fill(area, BOARD, Fixed::from_int(2));
-    painter.border(area, LINE, Fixed::ONE, Fixed::from_int(2));
-    let center = Point::new(left + s / 2, top + s / 2);
+    if room.is_wall(usize::from(cell)) {
+        tiles.draw(p, if cell % 3 == 0 { BLOSSOM } else { STONE }, area);
+        return;
+    }
+    let center = cell_center(cell, map);
     let beat = model.tick();
+    tiles.draw(p, FLOOR, area);
     if let Some(door) = room.door_at(cell) {
-        let open = model.door_open(door, beat, model.position());
-        painter.fill(
-            Rect::new(left + 4, top + 4, s - 8, s - 8),
-            if open {
-                Color::rgb(43, 77, 83)
-            } else {
-                Color::rgb(112, 93, 88)
-            },
-            Fixed::from_int(2),
-        );
-        let color = if open { TEAL } else { RUST };
-        for bar in 1..4 {
-            let x = left + s * bar / 4;
-            painter.line(
-                Point::new(x, top + 7),
-                Point::new(x, top + s - 7),
-                color,
-                Fixed::from_int(2),
-            );
-        }
+        let on = model.door_open(door, beat, model.position());
+        tiles.draw(p, if on { OPEN } else { CLOSED }, area);
+        threshold(p, area, door, on);
     }
     if let Some(plate) = room.plate_at(cell) {
-        painter.circle(center, ratio(s, 1, 3), VIOLET);
-        painter.circle(center, ratio(s, 1, 5), BOARD);
-        if model.door_open(plate, beat, model.position()) {
-            painter.arc(
-                center,
-                ratio(s, 1, 2) - Fixed::from_int(3),
-                Fixed::ZERO,
-                Fixed::from_int(360),
-                TEAL,
-                Fixed::ONE,
-            );
-        }
+        let on = model.door_open(plate, beat, model.position());
+        tiles.draw(
+            p,
+            if on { LIT } else { PLATE },
+            centered(center, s - 4, s - 4),
+        );
+        threshold(p, area, plate, on);
     }
     if cell == room.start {
-        painter.circle(center, ratio(s, 1, 10), MUTED);
+        tiles.overlay(p, MOON, centered(center, s / 3, s / 3), 145);
     }
     if cell == room.end {
-        let inset = s / 5;
-        let exit = Rect::new(left + inset, top + inset, s - 2 * inset, s - 2 * inset);
-        if model.collected_count() == model.gem_count() {
-            painter.fill(exit, ACCENT.scale_alpha(70), Fixed::from_int(2));
-            painter.border(exit, ACCENT, Fixed::from_int(2), Fixed::from_int(2));
+        let ready = model.collected_count() == model.gem_count();
+        tiles.overlay(p, OPEN, area, if ready { 255 } else { 142 });
+        if ready {
+            p.border(area, ACCENT, Fixed::from_int(2), Fixed::from_int(5));
         } else {
-            painter.border(
-                exit,
-                ACCENT.scale_alpha(150),
-                Fixed::ONE,
-                Fixed::from_int(2),
-            );
+            tiles.draw(p, MOON, centered(center, s / 3, s / 3));
         }
     }
     if let Some(gem) = room.gem_at(cell)
         && !model.collected(gem)
     {
-        painter.circle(center, ratio(s, 1, 7), ACCENT);
-        painter.circle(center, ratio(s, 1, 16), BACKGROUND);
+        p.fill(
+            centered(center, s * 2 / 3, s * 2 / 3),
+            ROSE.scale_alpha(44),
+            Fixed::from_int(s / 3),
+        );
+        tiles.draw(p, CRYSTAL, centered(center, s / 3, s * 3 / 5));
     }
     if room.clock_at(cell).is_some() {
-        let color = if model.clock_open(cell, beat + 1) {
-            TEAL
-        } else {
-            Color::rgb(177, 121, 131)
-        };
-        let radius = ratio(s, 1, 5);
-        painter.circle(center, radius, BOARD);
-        painter.arc(
-            center,
-            radius,
-            Fixed::ZERO,
-            Fixed::from_int(360),
-            color,
-            Fixed::ONE,
+        let ready = model.clock_open(cell, beat + 1);
+        let dial = centered(center, s * 3 / 4, s * 3 / 4);
+        p.fill(
+            dial.inflate(Fixed::from_int(2)),
+            if ready { TEAL } else { ROSE },
+            Fixed::from_int(s / 2),
         );
-        painter.line(
-            center,
-            Point::new(center.x, center.y - radius + Fixed::from_int(2)),
-            color,
-            Fixed::ONE,
-        );
-        painter.line(
-            center,
-            Point::new(center.x + radius - Fixed::from_int(3), center.y),
-            color,
-            Fixed::ONE,
-        );
+        tiles.draw(p, CLOCK, dial);
     }
 }
 
-fn paint_echoes(painter: &mut PlayPainter<'_, '_>, model: &EchoModel, map: MapBox) {
+const COLOR_STEPS: [Color; 3] = [
+    Color::rgb(184, 255, 255),
+    Color::rgb(245, 217, 255),
+    Color::rgb(255, 223, 236),
+];
+fn paint_echoes(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel, map: MapBox) {
     let s = map.size;
     let (_, slide_tick, slide) = model.slide();
+    let now = Fixed::from_int(i32::from(slide_tick));
+    let travelled = now + (Fixed::from_int(i32::from(model.tick())) - now) * slide;
     let soloed = model.peek_ghost().map(usize::from);
     for (ghost, color) in ECHO_COLORS
         .iter()
@@ -250,49 +238,54 @@ fn paint_echoes(painter: &mut PlayPainter<'_, '_>, model: &EchoModel, map: MapBo
         }
         let len = model.ghost_route_len(ghost);
         for beat in 1..=len {
-            painter.line(
-                cell_center(model.route_cell(ghost + 1, beat - 1), map),
-                cell_center(model.route_cell(ghost + 1, beat), map),
-                color.scale_alpha(if soloed.is_some() { 230 } else { 120 }),
-                Fixed::from_int(if soloed.is_some() { 2 } else { 1 }),
-            );
+            let start = cell_center(model.route_cell(ghost + 1, beat - 1), map);
+            let end = cell_center(model.route_cell(ghost + 1, beat), map);
+            for i in 0..3 {
+                let phase = Fixed::from_ratio(i * 2 + 1, 6);
+                let walked = Fixed::from_int(i32::from(beat) - 1) + phase <= travelled;
+                let mut step = between(start, end, phase);
+                let side = Fixed::from_int(if i % 2 == 0 { 2 } else { -2 });
+                if start.x == end.x {
+                    step.x += side;
+                } else {
+                    step.y += side;
+                }
+                let tint = if walked {
+                    COLOR_STEPS[ghost]
+                } else {
+                    color.scale_alpha(if soloed.is_some() { 169 } else { 90 })
+                };
+                painter.fill(
+                    centered(step, if walked { 5 } else { 3 }, 3),
+                    tint,
+                    Fixed::ONE,
+                );
+            }
         }
-        if let Some(beat) = model.replay_beat() {
+        if let Some(point) = replay_at(model, map) {
             // A soloed tape walks its route again on the board, in a loop.
-            let point = route_point(map, beat, |beat| model.ghost_position(ghost, beat));
-            painter.arc(
-                point,
-                ratio(s, 1, 4),
-                Fixed::ZERO,
-                Fixed::from_int(360),
-                color,
-                Fixed::from_int(2),
+            tiles.overlay(
+                painter,
+                ghost as u8 + 1,
+                centered(point, s * 5 / 8, s * 3 / 4),
+                202,
             );
         }
-        let center = between(
-            cell_center(model.ghost_position(ghost, slide_tick), map),
-            cell_center(model.ghost_position(ghost, model.tick()), map),
-            slide,
+        let center = echo_at(model, map, ghost);
+        let sprite = centered(center, s * 2 / 3, s * 4 / 5);
+        tiles.overlay(
+            painter,
+            ghost as u8 + 1,
+            sprite,
+            if soloed.is_some() { 137 } else { 235 },
         );
-        painter.circle(center, ratio(s, 3, 10), color);
-        painter.circle(center, ratio(s, 2, 10), BOARD);
     }
 }
 
-fn paint_walker(painter: &mut PlayPainter<'_, '_>, model: &EchoModel, map: MapBox) {
+pub(super) fn walker_at(model: &EchoModel, map: MapBox) -> Point {
     let s = map.size;
-    let center = if let Some((progress, len, echo)) = model.rewinding() {
-        // The route runs back to the start, leaving its line behind.
-        let color = echo.map_or(MUTED, |echo| ECHO_COLORS[usize::from(echo)]);
+    if let Some((progress, len, _)) = model.rewinding() {
         let beat = Fixed::from_int(i32::from(len)) * (Fixed::ONE - progress);
-        for step in 1..=len {
-            painter.line(
-                cell_center(model.rewind_cell(step - 1), map),
-                cell_center(model.rewind_cell(step), map),
-                color.scale_alpha(200),
-                Fixed::from_int(2),
-            );
-        }
         route_point(map, beat, |beat| model.rewind_cell(beat.min(len)))
     } else {
         let (from, _, slide) = model.slide();
@@ -312,10 +305,54 @@ fn paint_walker(painter: &mut PlayPainter<'_, '_>, model: &EchoModel, map: MapBo
         let reach = lean * ratio(s, 1, 6);
         center.x += reach * Fixed::from_int(dx);
         center.y += reach * Fixed::from_int(dy);
+        // Half a stride raises the walker; a held beat stays planted.
+        if from != model.position() {
+            center.y -= slide * (Fixed::ONE - slide) * ratio(s, 1, 4);
+        }
         center
-    };
-    painter.circle(center, ratio(s, 22, 100), TEXT);
-    painter.circle(center, ratio(s, 9, 100), BACKGROUND);
+    }
+}
+
+pub(super) fn echo_at(model: &EchoModel, map: MapBox, ghost: usize) -> Point {
+    let (_, tick, slide) = model.slide();
+    between(
+        cell_center(model.ghost_position(ghost, tick), map),
+        cell_center(model.ghost_position(ghost, model.tick()), map),
+        slide,
+    )
+}
+pub(super) fn replay_at(model: &EchoModel, map: MapBox) -> Option<Point> {
+    let ghost = usize::from(model.peek_ghost()?);
+    let beat = model.replay_beat()?;
+    Some(route_point(map, beat, |beat| {
+        model.ghost_position(ghost, beat)
+    }))
+}
+
+fn paint_walker(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel, map: MapBox) {
+    let s = map.size;
+    if let Some((_, len, echo)) = model.rewinding() {
+        let color = echo.map_or(MUTED, |echo| ECHO_COLORS[usize::from(echo)]);
+        for step in 1..=len {
+            painter.line(
+                cell_center(model.rewind_cell(step - 1), map),
+                cell_center(model.rewind_cell(step), map),
+                color.scale_alpha(200),
+                Fixed::from_int(2),
+            );
+        }
+    }
+    let center = walker_at(model, map);
+    painter.fill(
+        centered(
+            Point::new(center.x, center.y + ratio(s, 3, 8)),
+            s / 2,
+            s / 7,
+        ),
+        Color::rgba(10, 15, 43, 145),
+        Fixed::from_int(4),
+    );
+    tiles.draw(painter, WALKER, centered(center, s * 3 / 4, s * 11 / 12));
 }
 
 fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
@@ -324,9 +361,9 @@ fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
         let color = if beat < i32::from(model.tick()) {
             ACCENT
         } else {
-            Color::rgb(71, 81, 105)
+            Color::rgb(70, 88, 144)
         };
-        painter.fill(Rect::new(x(beat), TIMELINE_TOP, 6, 4), color, Fixed::ONE);
+        painter.fill(Rect::new(x(beat), TIMELINE_TOP, 3, 10), color, Fixed::ONE);
     }
     // Each echo stops on the beat its route ends and holds that cell.
     for (ghost, length) in model
@@ -338,54 +375,80 @@ fn paint_timeline(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
     {
         let beat = i32::from(length.max(1)) - 1;
         painter.fill(
-            Rect::new(x(beat), TIMELINE_TOP - 3, 6, 2),
+            Rect::new(x(beat), TIMELINE_TOP - 4, 3, 3),
             ECHO_COLORS[ghost],
             Fixed::ZERO,
         );
     }
 }
 
-fn paint_surface(painter: &mut PlayPainter<'_, '_>, model: &EchoModel) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    painter.fill(Rect::new(0, 0, 480, 28), HEADER, Fixed::ZERO);
-    painter.line(Point::new(0, 28), Point::new(480, 28), LINE, Fixed::ONE);
-    painter.line(Point::new(386, 34), Point::new(386, 316), LINE, Fixed::ONE);
+fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &EchoModel) {
     let map = map_box(model);
     let intro = model.intro();
     let mut board = painter.transformed(Transform::translate(
         Fixed::ZERO,
-        (Fixed::ONE - intro) * Fixed::from_int(12),
+        (Fixed::ONE - intro) * Fixed::from_int(5),
     ));
-    board.fill(map.frame(), WALL, Fixed::from_int(6));
+    let frame = map.frame();
+    let mut shadow = frame;
+    shadow.y += Fixed::from_int(5);
+    board.fill(shadow, BACKGROUND.scale_alpha(140), Fixed::from_int(7));
+    board.fill(frame, WALL, Fixed::from_int(4));
+    board.border(frame, LINE, Fixed::ONE, Fixed::from_int(4));
     let room = model.room();
     for y in map.min_y..=map.max_y {
         for x in map.min_x..=map.max_x {
-            paint_cell(&mut board, model, room, (y * BOARD_WIDTH + x) as u8, map);
+            paint_cell(
+                &mut board,
+                tiles,
+                model,
+                room,
+                (y * BOARD_WIDTH + x) as u8,
+                map,
+            );
         }
     }
-    paint_echoes(&mut board, model, map);
-    paint_walker(&mut board, model, map);
+    // The flowers overhang the masonry, away from the walkable grid.
+    for x in [map.x - 16, map.x + map.size * map.columns() - 5] {
+        for y in [map.y - 4, map.y + map.size * map.rows() - 19] {
+            tiles.draw(&mut board, BLOSSOM, Rect::new(x, y, 21, 22));
+        }
+    }
+    paint_echoes(&mut board, tiles, model, map);
+    paint_walker(&mut board, tiles, model, map);
     if intro < Fixed::ONE {
         // The room fades in over the background as it settles.
-        let veil = (Fixed::ONE - intro) * Fixed::from_int(255);
+        let veil = (Fixed::ONE - intro) * Fixed::from_int(42);
         board.fill(
             map.frame(),
             BACKGROUND.scale_alpha(veil.to_int().clamp(0, 255) as u8),
             Fixed::from_int(6),
         );
     }
+    painter.fill(Rect::new(0, 0, 480, 28), HEADER, Fixed::ZERO);
+    painter.fill(Rect::new(0, 272, 480, 48), HEADER, Fixed::ZERO);
+    painter.fill(Rect::new(0, 27, 480, 1), LINE, Fixed::ZERO);
+    painter.fill(Rect::new(0, 272, 480, 1), LINE, Fixed::ZERO);
+    tiles.draw(painter, MOON, Rect::new(7, 5, 18, 18));
+    tiles.draw(painter, CRYSTAL, Rect::new(218, 5, 10, 18));
     paint_timeline(painter, model);
 }
 
 #[crate::view(component = EchoSurface, name = "EchoSurface", priority = 60)]
 pub(super) fn surface_render(
-    model: model!(component.model, watch(visual_revision)),
+    model: model!(
+        component.model,
+        watch(level, tick, ghost_count, peek_ghost, collected_count)
+    ),
+    sky: res!(Backdrop),
+    tiles: res!(Tiles),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_surface(&mut painter, model);
+    sky.draw(&mut painter, Rect::new(0, 0, 480, 320));
+    paint_surface(&mut painter, &tiles, model);
 }
 
 /// The panel every dialog sits on.
@@ -399,71 +462,18 @@ const PANEL_RECT: Rect = Rect {
 pub(super) const LEGEND_X: [i32; 5] = [56, 134, 212, 290, 368];
 const LEGEND_Y: i32 = 98;
 
-fn paint_legend(painter: &mut PlayPainter<'_, '_>) {
-    let center = |index: usize| Point::new(LEGEND_X[index] + 28, LEGEND_Y);
-    let square = |center: Point, half: i32| Rect {
-        x: center.x - Fixed::from_int(half),
-        y: center.y - Fixed::from_int(half),
-        w: Fixed::from_int(2 * half),
-        h: Fixed::from_int(2 * half),
-    };
-    painter.circle(center(0), Fixed::from_int(9), VIOLET);
-    painter.circle(center(0), Fixed::from_int(5), BOARD);
-    let door = center(1);
-    painter.fill(
-        square(door, 10),
-        Color::rgb(112, 93, 88),
-        Fixed::from_int(2),
-    );
-    for bar in [-5, 0, 5] {
-        painter.line(
-            Point {
-                x: door.x + Fixed::from_int(bar),
-                y: door.y - Fixed::from_int(7),
-            },
-            Point {
-                x: door.x + Fixed::from_int(bar),
-                y: door.y + Fixed::from_int(7),
-            },
-            RUST,
-            Fixed::from_int(2),
+fn paint_legend(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles) {
+    for (x, slot) in LEGEND_X
+        .into_iter()
+        .zip([PLATE, CLOSED, CLOCK, CRYSTAL, OPEN])
+    {
+        let width = if slot == CRYSTAL { 13 } else { 24 };
+        tiles.draw(
+            painter,
+            slot,
+            centered(Point::new(x + 28, LEGEND_Y), width, 24),
         );
     }
-    let clock = center(2);
-    painter.arc(
-        clock,
-        Fixed::from_int(8),
-        Fixed::ZERO,
-        Fixed::from_int(360),
-        TEAL,
-        Fixed::ONE,
-    );
-    painter.line(
-        clock,
-        Point {
-            y: clock.y - Fixed::from_int(6),
-            ..clock
-        },
-        TEAL,
-        Fixed::ONE,
-    );
-    painter.line(
-        clock,
-        Point {
-            x: clock.x + Fixed::from_int(5),
-            ..clock
-        },
-        TEAL,
-        Fixed::ONE,
-    );
-    painter.circle(center(3), Fixed::from_int(6), ACCENT);
-    painter.circle(center(3), Fixed::from_int(2), BACKGROUND);
-    painter.border(
-        square(center(4), 8),
-        ACCENT,
-        Fixed::from_int(2),
-        Fixed::from_int(2),
-    );
 }
 
 /// One pip per room, filled for the rooms already solved.
@@ -484,7 +494,11 @@ fn paint_progress(painter: &mut PlayPainter<'_, '_>, solved: u8) {
     name = "EchoModalSurface",
     priority = 70
 )]
-pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: paint!()) {
+pub(super) fn modal_render(
+    model: model!(component.model, watch(modal)),
+    tiles: res!(Tiles),
+    paint: paint!(),
+) {
     if model.modal() == EchoModal::None {
         return;
     }
@@ -500,7 +514,7 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: 
     painter.border(PANEL_RECT, LINE, Fixed::ONE, Fixed::from_int(7));
     painter.line(Point::new(52, 76), Point::new(428, 76), LINE, Fixed::ONE);
     if model.modal() == EchoModal::Menu {
-        paint_legend(&mut painter);
+        paint_legend(&mut painter, &tiles);
     } else {
         let solved = model.result_len() + u8::from(!model.complete());
         paint_progress(&mut painter, solved);

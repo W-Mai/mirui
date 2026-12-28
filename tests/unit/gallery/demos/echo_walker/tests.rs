@@ -331,3 +331,43 @@ fn the_archive_ends_on_totals_without_a_button_that_does_nothing() {
         "{stats}"
     );
 }
+
+#[test]
+fn slides_tape_loops_and_rewinds_clear_their_previous_pixels() {
+    let mut app = App::headless(480, 320);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.set_root(root);
+    app.tick();
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    let plate = with_model(&app.world, |m| m.room().plates[0]);
+    walk(&model, plate);
+    model.rewind();
+    assert_eq!(model.ghost_count(), 1);
+    for frame in 0..64 {
+        match frame {
+            13 => {
+                model.step(Direction::Up);
+            }
+            20 => {
+                model.toggle_peek_ghost(0);
+            }
+            48 => {
+                model.toggle_peek_ghost(0);
+            }
+            52 => {
+                model.undo();
+            }
+            _ => {}
+        }
+        app.advance_ms(43);
+        app.render_dirty().unwrap();
+        let partial = app.backend.pixels().to_vec();
+        app.render().unwrap();
+        assert!(
+            partial == app.backend.pixels(),
+            "stale pixels at frame {frame}"
+        );
+    }
+}

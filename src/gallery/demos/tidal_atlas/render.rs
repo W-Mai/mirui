@@ -1,20 +1,22 @@
 use super::state::{TideModalSurface, TideSurface};
 use super::style::{
-    ACCENT, BACKGROUND, BOARD, BOARD_X, BOARD_Y, CELL, GAIN_TOP, HEADER, LAND, LINE, PANEL,
-    PANEL_W, PANEL_X, PITCH, RACK_PITCH, RACK_Y, cell_origin,
+    ACCENT, BOARD_X, BOARD_Y, CELL, GAIN_TOP, LINE, PANEL, PANEL_W, PANEL_X, PITCH, RACK_PITCH,
+    RACK_Y, cell_origin,
 };
 use crate::gallery::fit_logical_canvas;
+use crate::gallery::play::art::{Backdrop, Tiles, centered};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::tidal::{BOARD_SIZE, TideModal, TideModel, Tile};
 use crate::prelude::{Color, Fixed, Point, Rect};
-use crate::types::Transform;
 
-/// Tile art is drawn for a 32 px cell; board and rack cells are 48 px.
-const ART_SCALE: Fixed = Fixed::from_ratio(3, 2);
-/// How far a placed tile falls before it lands, in pixels.
 const DROP_HEIGHT: i32 = 18;
-/// The pill behind a harvest score.
-const GAIN_SHADE: Color = Color::rgb(16, 38, 45);
+const FOAM: Color = Color::rgb(249, 254, 255);
+const CORAL: Color = Color::rgb(236, 61, 48);
+const HIGHLIGHT: Color = Color::rgb(0, 144, 241);
+const GAIN_SHADE: Color = Color::rgb(255, 254, 249);
+const ROCK: u8 = 8;
+const SAIL: u8 = 9;
+const PAPER: u8 = 11;
 
 fn faded(color: Color, alpha: i32) -> Color {
     Color {
@@ -23,176 +25,102 @@ fn faded(color: Color, alpha: i32) -> Color {
     }
 }
 
-fn tile_color(tile: Tile) -> Color {
-    match tile {
-        Tile::Sea => BOARD,
-        Tile::Grove => Color::rgb(120, 165, 140),
-        Tile::Field => Color::rgb(214, 182, 110),
-        Tile::Hamlet => Color::rgb(204, 135, 115),
-        Tile::Harbor => Color::rgb(115, 165, 181),
-        Tile::Lens => Color::rgb(169, 154, 195),
-        Tile::Lagoon => Color::rgb(95, 147, 155),
-        Tile::Beacon => Color::rgb(210, 203, 166),
-        Tile::Dike => Color::rgb(149, 157, 154),
+/// Sea is an empty space on the chart. The remaining eight values follow
+/// the order of the paintings on the sheet.
+fn island(p: &mut PlayPainter<'_, '_>, tiles: &Tiles, tile: Tile, area: Rect, opacity: u8) {
+    if tile != Tile::Sea {
+        tiles.overlay(p, tile as u8 - 1, area, opacity);
     }
 }
 
-/// Draws `tile`'s art around the painter's origin.
-fn paint_art(painter: &mut PlayPainter<'_, '_>, tile: Tile) {
-    let color = tile_color(tile);
-    let point = Point::new;
-    match tile {
-        Tile::Sea => {}
-        Tile::Grove => {
-            painter.line(point(0, 8), point(0, -2), color, Fixed::ONE);
-            painter.fill(Rect::new(-7, -6, 14, 11), color, Fixed::from_int(7));
-        }
-        Tile::Field => {
-            for offset in [-6, -1, 4] {
-                painter.line(
-                    point(-8 + offset / 2, 7),
-                    point(offset, -7),
-                    color,
-                    Fixed::ONE,
-                );
-            }
-            painter.line(point(-9, 8), point(9, 8), color, Fixed::ONE);
-        }
-        Tile::Hamlet => {
-            painter.fill(Rect::new(-7, -1, 14, 11), color, Fixed::ONE);
-            painter.line(point(-9, -1), point(0, -10), color, Fixed::from_int(2));
-            painter.line(point(0, -10), point(9, -1), color, Fixed::from_int(2));
-        }
-        Tile::Harbor => {
-            painter.line(point(-9, 5), point(9, 5), color, Fixed::from_int(2));
-            painter.line(point(0, 5), point(0, -10), color, Fixed::ONE);
-            painter.line(point(0, -9), point(8, -1), color, Fixed::ONE);
-        }
-        Tile::Lens => {
-            painter.arc(
-                point(0, 0),
-                Fixed::from_int(9),
-                Fixed::ZERO,
-                Fixed::from_int(360),
-                color,
-                Fixed::ONE,
-            );
-            painter.line(point(-7, 7), point(7, -7), color, Fixed::ONE);
-            painter.circle(point(0, 0), Fixed::from_int(2), color);
-        }
-        Tile::Lagoon => {
-            for offset in [-6, 0, 6] {
-                painter.line(point(-9, offset), point(-3, offset - 2), color, Fixed::ONE);
-                painter.line(
-                    point(-3, offset - 2),
-                    point(3, offset + 2),
-                    color,
-                    Fixed::ONE,
-                );
-                painter.line(point(3, offset + 2), point(9, offset), color, Fixed::ONE);
-            }
-        }
-        Tile::Beacon => {
-            painter.fill(Rect::new(-4, -5, 8, 14), color, Fixed::ONE);
-            painter.fill(Rect::new(-7, -10, 14, 5), color, Fixed::from_int(2));
-        }
-        Tile::Dike => {
-            for row in 0..3 {
-                painter.line(
-                    point(-9 + row * 2, -7 + row * 6),
-                    point(8, -7 + row * 6),
-                    color,
-                    Fixed::from_int(2),
-                );
+fn cursor(p: &mut PlayPainter<'_, '_>, x: i32, y: i32) {
+    for (left, outer_x) in [(x, x), (x + CELL - 11, x + CELL - 3)] {
+        for (top, outer_y) in [(y, y), (y + CELL - 11, y + CELL - 3)] {
+            for r in [
+                Rect::new(left, outer_y, 11, 3),
+                Rect::new(outer_x, top, 3, 11),
+            ] {
+                p.fill(r.inflate(Fixed::ONE), FOAM, Fixed::ONE);
+                p.fill(r, CORAL, Fixed::ONE);
             }
         }
     }
 }
 
-/// Draws `tile`'s art centred on `center`, raised by `lift` pixels.
-fn paint_art_at(painter: &mut PlayPainter<'_, '_>, tile: Tile, center: Point, lift: Fixed) {
-    let place = Transform::translate(center.x, center.y - lift);
-    let mut art = painter.transformed(place.compose(&Transform::scale(ART_SCALE, ART_SCALE)));
-    paint_art(&mut art, tile);
-}
-
-fn paint_cell(painter: &mut PlayPainter<'_, '_>, model: &TideModel, index: usize) {
+fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel, index: usize) {
     let (x, y) = cell_origin(index);
     let cell = Rect::new(x, y, CELL, CELL);
+    if !painter.visible(cell.inflate(Fixed::from_int(DROP_HEIGHT))) {
+        return;
+    }
     let center = Point::new(x + CELL / 2, y + CELL / 2);
     let radius = Fixed::from_int(4);
     let tile = model.tile(index);
     let legal = model.valid(index) && !model.settled() && !model.complete();
-    let fill = match (tile, model.terrain(index)) {
-        (Tile::Sea, 0) => Color::rgb(32, 74, 84),
-        (Tile::Sea, _) => Color::rgb(28, 64, 73),
-        _ => LAND,
-    };
-    painter.fill(cell, fill, radius);
-    painter.border(
-        cell,
-        if legal {
-            Color::rgb(82, 119, 117)
-        } else {
-            LINE
-        },
-        Fixed::ONE,
-        radius,
-    );
+    let marked = model.selected() == Some(index as u8) || model.pending() == Some(index as u8);
+    let terrain = model.terrain(index);
     let drop = model
         .dropping()
-        .filter(|(dropping, _)| *dropping == index)
+        .filter(|&(dropping, _)| dropping == index)
         .map(|(_, fallen)| fallen);
     if tile != Tile::Sea {
         let lift = drop.map_or(Fixed::ZERO, |fallen| (Fixed::ONE - fallen) * DROP_HEIGHT);
-        paint_art_at(painter, tile, center, lift);
+        island(
+            painter,
+            tiles,
+            tile,
+            centered(Point::new(center.x, center.y - lift), CELL, CELL),
+            255,
+        );
         if matches!(tile, Tile::Field | Tile::Hamlet)
             && model.tile_score(index, model.forecast()) == 0
         {
-            painter.line(
-                Point::new(x + 6, y + 42),
-                Point::new(x + 42, y + 42),
-                Color::rgb(142, 186, 202),
-                Fixed::from_int(2),
+            // Flood warning under a crop or a settlement.
+            painter.fill(Rect::new(x + 4, y + 39, 40, 6), FOAM, radius);
+            painter.fill(Rect::new(x + 6, y + 40, 36, 4), CORAL, radius);
+        }
+    } else if marked {
+        painter.fill(cell, Color::rgba(255, 202, 199, 125), Fixed::ONE);
+        island(
+            painter,
+            tiles,
+            model.offer(usize::from(model.choice())),
+            cell,
+            188,
+        );
+    } else {
+        if legal {
+            painter.fill(cell, Color::rgba(190, 246, 255, 50), Fixed::ZERO);
+            painter.border(
+                cell,
+                Color::rgba(228, 255, 255, 207),
+                Fixed::ONE,
+                Fixed::ZERO,
             );
         }
-    } else if model.terrain(index) == 2 {
-        let peak = Color::rgb(82, 115, 112);
-        painter.line(
-            Point::new(x + 16, y + 31),
-            Point::new(x + 24, y + 17),
-            peak,
-            Fixed::ONE,
-        );
-        painter.line(
-            Point::new(x + 24, y + 17),
-            Point::new(x + 32, y + 31),
-            peak,
-            Fixed::ONE,
-        );
-    }
-    for mark in 0..=i32::from(model.terrain(index)) {
-        painter.fill(
-            Rect::new(x + 4 + mark * 5, y + 4, 3, 3),
-            Color::rgb(165, 181, 160),
-            Fixed::ZERO,
-        );
-    }
-    let marked = model.selected() == Some(index as u8) || model.pending() == Some(index as u8);
-    if marked {
-        let inner = Rect::new(x + 1, y + 1, CELL - 2, CELL - 2);
-        painter.border(inner, ACCENT, Fixed::from_int(2), radius);
-        if tile == Tile::Sea {
-            let offer = model.offer(usize::from(model.choice()));
-            paint_art_at(painter, offer, center, Fixed::ZERO);
+        if terrain == 2 {
+            tiles.overlay(painter, ROCK, centered(center, 16, 16), 137);
         }
+    }
+    // Elevation survives the placement, including on light island art.
+    let marks = i32::from(terrain) + 1;
+    painter.fill(
+        Rect::new(x + 2, y + 2, marks * 4 + 2, 6),
+        Color::rgba(4, 56, 98, 149),
+        Fixed::from_int(2),
+    );
+    for mark in 0..marks {
+        painter.fill(Rect::new(x + 4 + mark * 4, y + 4, 2, 2), FOAM, Fixed::ZERO);
+    }
+    if marked {
+        cursor(painter, x, y);
     }
     if let Some(fallen) = drop {
         // The cell rings as the tile lands.
         let alpha = ((Fixed::ONE - fallen.clamp(Fixed::ZERO, Fixed::ONE)) * 255).to_int();
         painter.border(
             Rect::new(x - 2, y - 2, CELL + 4, CELL + 4),
-            faded(ACCENT, alpha),
+            faded(FOAM, alpha),
             Fixed::from_int(2),
             Fixed::from_int(5),
         );
@@ -201,62 +129,72 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, model: &TideModel, index: usize
     if model.gain(index) > 0 && glow > Fixed::ZERO {
         let alpha = (glow * 255).to_int();
         let inner = Rect::new(x + 1, y + 1, CELL - 2, CELL - 2);
-        painter.border(inner, faded(ACCENT, alpha), Fixed::from_int(2), radius);
+        painter.border(inner, faded(FOAM, alpha), Fixed::from_int(2), radius);
         let top = y + GAIN_TOP - i32::from(model.gain_lift());
         painter.fill(
             Rect::new(x + 9, top, CELL - 18, 14),
-            faded(GAIN_SHADE, alpha * 7 / 8),
+            faded(GAIN_SHADE, alpha),
             radius,
         );
     }
 }
 
-/// The three tiles in hand; the chosen one stands raised.
-fn paint_rack(painter: &mut PlayPainter<'_, '_>, model: &TideModel) {
+fn paint_rack(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel) {
     let open = !model.settled() && !model.complete();
     for slot in 0..3 {
         let chosen = open && usize::from(model.choice()) == slot;
         let lift = if chosen { 4 } else { 0 };
         let x = PANEL_X + slot as i32 * RACK_PITCH;
         let rect = Rect::new(x, RACK_Y - lift, CELL, CELL);
-        let radius = Fixed::from_int(4);
+        let radius = Fixed::from_int(6);
         painter.fill(
-            rect,
-            if open { LAND } else { Color::rgb(29, 57, 63) },
+            Rect::new(x, RACK_Y + 2, CELL, CELL),
+            Color::rgba(17, 54, 108, 29),
             radius,
         );
+        tiles.draw(painter, PAPER, rect);
         if chosen {
-            painter.border(rect, ACCENT, Fixed::from_int(2), radius);
-        } else {
-            painter.border(rect, LINE, Fixed::ONE, radius);
+            painter.fill(rect, Color::rgba(0, 135, 249, 22), radius);
         }
+        painter.border(
+            rect,
+            if chosen { HIGHLIGHT } else { LINE },
+            Fixed::from_int(if chosen { 3 } else { 1 }),
+            radius,
+        );
         if open {
             let center = Point::new(x + CELL / 2, RACK_Y - lift + CELL / 2);
-            paint_art_at(painter, model.offer(slot), center, Fixed::ZERO);
+            island(
+                painter,
+                tiles,
+                model.offer(slot),
+                centered(center, 40, 40),
+                255,
+            );
         }
     }
 }
 
-fn paint_surface(painter: &mut PlayPainter<'_, '_>, model: &TideModel) {
-    painter.fill(Rect::new(0, 0, 480, 320), BACKGROUND, Fixed::ZERO);
-    let span = 5 * PITCH + CELL;
-    painter.fill(
-        Rect::new(BOARD_X - 4, BOARD_Y - 4, span + 8, span + 8),
-        HEADER,
-        Fixed::from_int(6),
-    );
-    for index in 0..BOARD_SIZE {
-        paint_cell(painter, model, index);
+fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel) {
+    let span = 6 * PITCH;
+    for i in 0..=6 {
+        let ink = faded(FOAM, if i == 0 || i == 6 { 215 } else { 138 });
+        let x = BOARD_X - 1;
+        let y = BOARD_Y - 1;
+        painter.fill(Rect::new(x + i * PITCH, y, 1, span + 1), ink, Fixed::ZERO);
+        painter.fill(Rect::new(x, y + i * PITCH, span + 1, 1), ink, Fixed::ZERO);
     }
-    let radius = Fixed::from_int(4);
-    painter.fill(Rect::new(PANEL_X, 78, PANEL_W, 34), PANEL, radius);
-    painter.border(
-        Rect::new(PANEL_X, 78, PANEL_W, 34),
-        LINE,
-        Fixed::ONE,
-        radius,
+    for index in 0..BOARD_SIZE {
+        paint_cell(painter, tiles, model, index);
+    }
+    tiles.draw(painter, SAIL, Rect::new(PANEL_X, 47, 24, 24));
+    let forecast = Rect::new(PANEL_X, 78, PANEL_W, 34);
+    painter.fill(
+        forecast,
+        Color::rgba(218, 239, 255, 195),
+        Fixed::from_int(4),
     );
-    paint_rack(painter, model);
+    paint_rack(painter, tiles, model);
     let goal = model.goal();
     let done = i32::from(model.goal_progress().min(goal.count));
     painter.fill(Rect::new(PANEL_X, 282, PANEL_W, 3), LINE, Fixed::ZERO);
@@ -275,12 +213,15 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, model: &TideModel) {
 #[crate::view(component = TideSurface, name = "TideSurface", priority = 60)]
 pub(super) fn surface_render(
     model: model!(component.model, watch(visual_revision)),
+    water: res!(Backdrop),
+    tiles: res!(Tiles),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
-    paint_surface(&mut painter, model);
+    water.draw(&mut painter, Rect::new(0, 0, 480, 320));
+    paint_surface(&mut painter, &tiles, model);
 }
 
 #[crate::view(
@@ -297,7 +238,7 @@ pub(super) fn modal_render(model: model!(component.model, watch(modal)), paint: 
     let mut painter = PlayPainter::new(paint, transform);
     painter.fill(
         Rect::new(0, 0, 480, 320),
-        Color::rgba(16, 38, 45, 236),
+        Color::rgba(11, 41, 88, 177),
         Fixed::ZERO,
     );
     painter.fill(Rect::new(20, 43, 440, 247), PANEL, Fixed::from_int(7));

@@ -1,22 +1,20 @@
 use super::input::{echo_tick_system, keyboard, surface_drag_move, surface_tap};
+use super::motion::{EchoDamage, echo_damage};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
 use super::render::{LEGEND_X, modal_render, surface_render};
 use super::state::{EchoModalSurface, EchoSurface};
-use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, RUST, TEXT};
+use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, ROSE, TEXT};
 use crate::core::i18n::{Locale, Phrase, locale};
+use crate::gallery::play::art::{Backdrop, CLEAR, Keycap, Tiles, cap_render};
 use crate::gallery::play::echo::{Direction, EchoMessage, EchoModal, EchoModel};
-use crate::gallery::play::font::GameFontPlugin;
+use crate::gallery::play::font::{GameFontPlugin, TITLE_FACE};
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
 use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 use core::fmt;
-
-fn action_color(enabled: bool) -> Color {
-    if enabled { PANEL } else { HEADER }
-}
 
 fn action_text_color(enabled: bool) -> Color {
     if enabled { TEXT } else { MUTED }
@@ -216,256 +214,185 @@ fn tape_fill(solo: bool) -> Color {
 #[compose]
 fn compose_header(model: model!(EchoModel)) -> Entity {
     ui! {
-        Text (
-            tr!(en : "ECHO WALKER", zh : "回响行者"),
-            left: 12,
-            top: 7,
-            frame: (104, 14),
-            font_size: 10,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ RoomLabel(model.level()) },
-            capacity: 16,
-            id: "echo_room",
-            left: 124,
-            top: 7,
-            frame: (100, 14),
-            font_size: 10,
-            text_color: ACCENT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${
-                format_args!(
-                    "{} {}/{}", tr!(en : "MEMORY", zh : "片段"), model.collected_count(), model
-                    .gem_count()
-                )
-            },
-            capacity: 16,
-            id: "echo_memory",
-            left: 330,
-            top: 7,
-            frame: (142, 14),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_end()
-        )
+        Row (left: 30, top: 0, frame: (445, 28), gap: 4, align: AlignItems::Center) {
+            Text (
+                tr!(en : "ECHO WALKER", zh : "回响行者"),
+                width: 104,
+                height: 23,
+                font: TITLE_FACE,
+                font_size: 14,
+                text_color: TEXT,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                text: ${ RoomLabel(model.level()) },
+                capacity: 16,
+                id: "echo_room",
+                width: 90,
+                font_size: 10,
+                text_color: ACCENT,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                text: ${
+                    format_args!(
+                        "{} {}/{}", tr!(en : "MEMORY", zh : "片段"), model.collected_count(), model
+                        .gem_count()
+                    )
+                },
+                capacity: 16,
+                id: "echo_memory",
+                width: 69,
+                font_size: 10,
+                text_color: TEXT,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                text: ${ format_args!("{} {}/3", tr!(en : "ECHOES", zh : "回响"), model.ghost_count()) },
+                capacity: 16,
+                id: "echo_ghosts",
+                grow: 1,
+                font_size: 10,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                tr!(en : "None yet", zh : "还没有"),
+                id: "echo_tapes_empty",
+                width: 47,
+                font_size: 10,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label_start(),
+                visible: ${ model.ghost_count() == 0 }
+            )
+            Button (
+                "↻",
+                id: "echo_restart",
+                width: 32,
+                height: 26,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: ${ action_text_color(model.can_restart()) },
+                border_radius: 4
+            ) [
+                Keycap(14),
+            ] on Tap { model.restart(); }
+            Button (
+                "?",
+                id: "echo_menu",
+                width: 32,
+                height: 26,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: TEXT,
+                border_radius: 4
+            ) [
+                Keycap(14),
+            ] on Tap { model.set_modal(EchoModal::Menu); }
+        }
     }
 }
 
 #[compose]
 fn compose_controls(model: model!(EchoModel)) -> Entity {
     ui! {
-        Text (
-            tr!(en : "BEAT", zh : "时间"),
-            left: 392,
-            top: 36,
-            frame: (80, 12),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            text: ${ format_args!("{:02}", model.tick()) },
-            capacity: 2,
-            id: "echo_tick",
-            left: 392,
-            top: 50,
-            frame: (30, 24),
-            font_size: 20,
-            text_color: TEXT,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            tr!(en : "/ 48", zh : "/ 48 步"),
-            left: 424,
-            top: 60,
-            frame: (48, 12),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Button (
-            tr!(en : "● REC ECHO", zh : "● 录下回响"),
-            id: "echo_rewind",
-            left: 392,
-            top: 82,
-            frame: (80, 30),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ action_color(model.can_rewind()) },
-            pressed_color: RUST,
-            text_color: ${ if model.can_rewind() { ACCENT } else { MUTED } },
-            border_radius: 4
-        ) on Tap { model.rewind(); }
-    };
-    ui! {
-        Button (
-            tr!(en : "· WAIT", zh : "· 原地等"),
-            id: "echo_wait",
-            left: 392,
-            top: 116,
-            frame: (80, 28),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: PANEL,
-            pressed_color: LINE,
-            text_color: TEXT,
-            border_radius: 4
-        ) on Tap { model.step(Direction::Wait); }
-    };
-    ui! {
-        Button (
-            "↺",
-            id: "echo_undo",
-            left: 392,
-            top: 148,
-            frame: (25, 28),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ action_color(model.can_undo()) },
-            pressed_color: LINE,
-            text_color: ${ action_text_color(model.can_undo()) },
-            border_radius: 4
-        ) on Tap { model.undo(); }
-    };
-    ui! {
-        Button (
-            "↻",
-            id: "echo_restart",
-            left: 419,
-            top: 148,
-            frame: (26, 28),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ action_color(model.can_restart()) },
-            pressed_color: LINE,
-            text_color: ${ action_text_color(model.can_restart()) },
-            border_radius: 4
-        ) on Tap { model.restart(); }
-    };
-    ui! {
-        Button (
-            "?",
-            id: "echo_menu",
-            left: 447,
-            top: 148,
-            frame: (25, 28),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: PANEL,
-            pressed_color: LINE,
-            text_color: TEXT,
-            border_radius: 4
-        ) on Tap { model.set_modal(EchoModal::Menu); }
+        Row (left: 6, top: 287, frame: (468, 31), gap: 4, align: AlignItems::Center) {
+            Button (
+                "↺",
+                id: "echo_undo",
+                width: 36,
+                height: 29,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: ${ action_text_color(model.can_undo()) },
+                border_radius: 4
+            ) [
+                Keycap(14),
+            ] on Tap { model.undo(); }
+            View (width: 200)
+            Text (
+                text: ${ format_args!("{:02}", model.tick()) },
+                capacity: 2,
+                id: "echo_tick",
+                width: 20,
+                height: 24,
+                font: TITLE_FACE,
+                font_size: 14,
+                text_color: ACCENT,
+                paragraph: ParagraphStyle::label_end()
+            )
+            Text (
+                tr!(en : "/ 48", zh : "/ 48 步"),
+                grow: 1,
+                font_size: 10,
+                text_color: MUTED,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Button (
+                tr!(en : "● REC ECHO", zh : "● 录下回响"),
+                id: "echo_rewind",
+                width: 84,
+                height: 29,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: ROSE,
+                text_color: ${ if model.can_rewind() { ROSE } else { MUTED } },
+                border_radius: 4
+            ) [
+                Keycap(14),
+            ] on Tap { model.rewind(); }
+            Button (
+                tr!(en : "· WAIT", zh : "· 原地等"),
+                id: "echo_wait",
+                width: 67,
+                height: 29,
+                size: ButtonSize::Compact,
+                font_size: 10,
+                normal_color: CLEAR,
+                pressed_color: LINE,
+                text_color: TEXT,
+                border_radius: 4
+            ) [
+                Keycap(14),
+            ] on Tap { model.step(Direction::Wait); }
+        }
     }
 }
+
+const TAPES: [&str; 3] = ["echo_tape_0", "echo_tape_1", "echo_tape_2"];
 
 #[compose]
 fn compose_tapes(model: model!(EchoModel)) -> Entity {
     ui! {
-        Text (
-            text: ${ format_args!("{} {}/3", tr!(en : "ECHOES", zh : "回响"), model.ghost_count()) },
-            capacity: 16,
-            id: "echo_ghosts",
-            left: 392,
-            top: 188,
-            frame: (80, 12),
-            font_size: 10,
-            text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
-        )
-    };
-    ui! {
-        Text (
-            tr!(en : "None yet", zh : "还没有"),
-            id: "echo_tapes_empty",
-            left: 392,
-            top: 208,
-            frame: (80, 12),
-            font_size: 10,
-            text_color: LINE,
-            paragraph: ParagraphStyle::label_start(),
-            visible: ${ model.ghost_count() == 0 }
-        )
-    };
-    ui! {
-        Button (
-            text: ${
-                TapeLabel {
-                    beats: model.ghost_route_lengths()[0],
-                    solo: model.peek_ghost() == Some(0),
-                }
-            },
-            capacity: 16,
-            id: "echo_tape_0",
-            left: 392,
-            top: 204,
-            frame: (80, 26),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tape_fill(model.peek_ghost() == Some(0)) },
-            pressed_color: LINE,
-            text_color: ECHO_COLORS[0],
-            border_radius: 4,
-            visible: ${ model.ghost_count() > 0 }
-        ) on Tap { model.toggle_peek_ghost(0); }
-    };
-    ui! {
-        Button (
-            text: ${
-                TapeLabel {
-                    beats: model.ghost_route_lengths()[1],
-                    solo: model.peek_ghost() == Some(1),
-                }
-            },
-            capacity: 16,
-            id: "echo_tape_1",
-            left: 392,
-            top: 234,
-            frame: (80, 26),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tape_fill(model.peek_ghost() == Some(1)) },
-            pressed_color: LINE,
-            text_color: ECHO_COLORS[1],
-            border_radius: 4,
-            visible: ${ model.ghost_count() > 1 }
-        ) on Tap { model.toggle_peek_ghost(1); }
-    };
-    ui! {
-        Button (
-            text: ${
-                TapeLabel {
-                    beats: model.ghost_route_lengths()[2],
-                    solo: model.peek_ghost() == Some(2),
-                }
-            },
-            capacity: 16,
-            id: "echo_tape_2",
-            left: 392,
-            top: 264,
-            frame: (80, 26),
-            size: ButtonSize::Compact,
-            font_size: 10,
-            normal_color: ${ tape_fill(model.peek_ghost() == Some(2)) },
-            pressed_color: LINE,
-            text_color: ECHO_COLORS[2],
-            border_radius: 4,
-            visible: ${ model.ghost_count() > 2 }
-        ) on Tap { model.toggle_peek_ghost(2); }
+        Column (left: 401, top: 39, frame: (74, 128), gap: 5) {
+            walk 0u8..3 with tape {
+                Button (
+                    text: ${
+                        TapeLabel {
+                            beats: model.ghost_route_lengths()[usize::from(tape)],
+                            solo: model.peek_ghost() == Some(tape),
+                        }
+                    },
+                    capacity: 16,
+                    id: TAPES[usize::from(tape)],
+                    height: 31,
+                    size: ButtonSize::Compact,
+                    font_size: 10,
+                    normal_color: ${ tape_fill(model.peek_ghost() == Some(tape)) },
+                    pressed_color: LINE,
+                    text_color: ECHO_COLORS[usize::from(tape)],
+                    border_radius: 6,
+                    visible: ${ model.ghost_count() > tape }
+                ) on Tap { model.toggle_peek_ghost(tape); }
+            }
+        }
     }
 }
 
@@ -476,12 +403,12 @@ fn compose_status(model: model!(EchoModel)) -> Entity {
             text: ${ MessageLabel(model.message()) },
             capacity: 96,
             id: "echo_message",
-            left: 12,
-            top: 306,
-            frame: (370, 13),
+            left: 8,
+            top: 273,
+            frame: (464, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label_start()
+            paragraph: ParagraphStyle::label()
         )
     }
 }
@@ -719,7 +646,7 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: ACCENT,
-                pressed_color: RUST,
+                pressed_color: ROSE,
                 text_color: BACKGROUND,
                 border_radius: 4,
                 visible: ${ model.modal() == EchoModal::Result && !model.complete() }
@@ -733,6 +660,7 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
 fn build_widgets(model: model!(EchoModel)) {
     ui! {
         View (id: "echo_surface", frame: (480, 320), clip_children: true) [
+            EchoDamage::default(),
             EchoSurface {
                 model: model.clone(),
             },
@@ -788,13 +716,17 @@ where
     F: RendererFactory<B>,
 {
     app.add_plugin(GameFontPlugin);
+    app.add_resource(Backdrop::open(include_bytes!("../assets/play/ruins.mirx")));
+    app.add_resource(Tiles::open(include_bytes!("../assets/play/moon.mirx"), 48));
+    app.with_widget(cap_render::view());
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let model = app.add_model(EchoModel::default()).finish();
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());
     app.on_event(Key::EVENT, keyboard::callback(model.clone()));
-    app.add_system(echo_tick_system::system(model.clone()));
+    app.add_system(echo_tick_system::system(model.clone()))
+        .add_system(echo_damage::system());
     app.compose(parent, build_widgets(model));
 }
 

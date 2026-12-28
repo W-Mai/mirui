@@ -19,6 +19,16 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             384,
             192,
         ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/harbor.mirx"),
+            480,
+            320,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/ruins.mirx"),
+            480,
+            320,
+        ),
     ];
     const SHEETS: &[(&[u8], i32, u8)] = &[
         (
@@ -30,6 +40,16 @@ fn scenes_and_sprites_use_rom_palettes_and_borrow_their_index_planes() {
             include_bytes!("../../../../src/gallery/demos/assets/play/ark.mirx"),
             34,
             12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/isles.mirx"),
+            48,
+            12,
+        ),
+        (
+            include_bytes!("../../../../src/gallery/demos/assets/play/moon.mirx"),
+            48,
+            16,
         ),
     ];
     let allocations = crate::test_support::tracked_allocations(|| {

@@ -419,3 +419,20 @@ fn persistent_actions_append_inside_the_model_update() {
         assert_eq!(model.turn(), 1);
     });
 }
+
+#[test]
+fn each_offer_on_the_chart_previews_the_same_island_as_the_rack() {
+    let world = fixture();
+    let model = model_handle(&world);
+    let cell = first_valid(&world);
+    for slot in 0..3 {
+        model.select_offer(slot);
+        model.tap_cell(cell);
+        let tile = with_model(&world, |m| m.offer(usize::from(slot)));
+        assert_eq!(model.pending(), Some(cell));
+        model.place_pending();
+        model.advance_ms(300);
+        assert_eq!(with_model(&world, |m| m.tile(usize::from(cell))), tile);
+        model.undo();
+    }
+}
