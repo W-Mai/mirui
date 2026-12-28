@@ -11,7 +11,9 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
-use mirui::audio::{AudioBank, AudioCommand, AudioMixer, AudioOutputState, AudioSink};
+use mirui::audio::{
+    AudioBank, AudioClip, AudioCommand, AudioMixer, AudioOutputState, AudioSink, ClipId,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u8 = 2;
@@ -116,6 +118,24 @@ impl AudioSink for SharedAudioSink {
             let _ = mixer.apply(command);
         }
         Ok(())
+    }
+
+    fn load_clip(&mut self, id: ClipId, clip: AudioClip) -> Result<(), Self::Error> {
+        if let Ok(mut mixer) = self.mixer.lock() {
+            mixer.load_clip(id, clip);
+        }
+        Ok(())
+    }
+
+    fn unload_clip(&mut self, id: ClipId) -> Result<(), Self::Error> {
+        if let Ok(mut mixer) = self.mixer.lock() {
+            mixer.unload_clip(id);
+        }
+        Ok(())
+    }
+
+    fn spectrum_packed(&self) -> u64 {
+        self.mixer.lock().map_or(0, |mixer| mixer.spectrum_packed())
     }
 
     fn suspend(&mut self) {

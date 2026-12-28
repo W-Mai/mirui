@@ -22,6 +22,7 @@ pub struct PayloadLimits {
     max_meta_bytes: usize,
     max_frame_records: u32,
     max_palette_colors: u32,
+    max_audio_bytes: u32,
 }
 
 impl PayloadLimits {
@@ -45,6 +46,7 @@ impl PayloadLimits {
         max_meta_bytes: 64 * 1024,
         max_frame_records: 4_096,
         max_palette_colors: 256,
+        max_audio_bytes: 512 * 1024,
     };
 
     /// Larger limits intended for explicit host-side tooling.
@@ -67,6 +69,7 @@ impl PayloadLimits {
         max_meta_bytes: 64 * 1024 * 1024,
         max_frame_records: 65_535,
         max_palette_colors: 1_000_000,
+        max_audio_bytes: 32 * 1024 * 1024,
     };
 
     pub const fn new() -> Self {
@@ -233,6 +236,20 @@ impl PayloadLimits {
 
     pub const fn with_max_palette_colors(mut self, value: u32) -> Self {
         self.max_palette_colors = value;
+        self
+    }
+
+    /// Maximum raw byte size of one canonical `AUDIO` chunk payload.
+    pub const fn max_audio_bytes(self) -> usize {
+        self.max_audio_bytes as usize
+    }
+
+    pub const fn with_max_audio_bytes(mut self, value: usize) -> Self {
+        self.max_audio_bytes = if value > u32::MAX as usize {
+            u32::MAX
+        } else {
+            value as u32
+        };
         self
     }
 }

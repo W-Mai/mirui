@@ -15,6 +15,7 @@ impl ChunkType {
     pub const VECTOR: Self = Self(chunk_type::VECTOR);
     pub const FONT: Self = Self(chunk_type::FONT);
     pub const MODULE: Self = Self(chunk_type::MODULE);
+    pub const AUDIO: Self = Self(chunk_type::AUDIO);
     pub const META: Self = Self(chunk_type::META);
     pub const PALETTE: Self = Self(chunk_type::PALETTE);
 
@@ -48,7 +49,7 @@ impl ChunkType {
         self.0 >= 0x8000
     }
 
-    /// Returns whether this type is one of the seven standard MIRX v1 chunk types.
+    /// Returns whether this type is one of the known standard MIRX v1 chunk types.
     pub const fn is_known_standard(self) -> bool {
         matches!(
             self,
@@ -57,6 +58,7 @@ impl ChunkType {
                 | Self::VECTOR
                 | Self::FONT
                 | Self::MODULE
+                | Self::AUDIO
                 | Self::META
                 | Self::PALETTE
         )
@@ -71,6 +73,7 @@ impl core::fmt::Display for ChunkType {
             Self::VECTOR => f.write_str("VECTOR"),
             Self::FONT => f.write_str("FONT"),
             Self::MODULE => f.write_str("MODULE"),
+            Self::AUDIO => f.write_str("AUDIO"),
             Self::META => f.write_str("META"),
             Self::PALETTE => f.write_str("PALETTE"),
             other => {

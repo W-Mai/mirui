@@ -168,7 +168,7 @@ fn model_declarations() {
     rejects(&[
         (
             "#[model(cache)]\nstruct State { value: i32 }",
-            "expected change, watch, or persistence",
+            "expected change, watch, persistence, export, or singleton",
         ),
         (
             "#[model]\nstruct State { #[observe(always)] value: i32 }",

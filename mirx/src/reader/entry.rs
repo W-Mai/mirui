@@ -365,6 +365,18 @@ impl<'a> ChunkRef<'a> {
         crate::module::ModuleView::open(self.payload).map(Some)
     }
 
+    /// Returns a zero-copy, preflight-validated `AUDIO` view when this record has
+    /// the AUDIO type. Other chunk types return `Ok(None)`.
+    pub fn audio(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<crate::audio::AudioView<'a>>, crate::audio::AudioReadError> {
+        if self.chunk_type != ChunkType::AUDIO {
+            return Ok(None);
+        }
+        crate::audio::AudioView::open(self.payload, limits).map(Some)
+    }
+
     /// Returns a borrowed META view when this record has the META type.
     ///
     /// Other chunk types return `Ok(None)` without interpreting their payload

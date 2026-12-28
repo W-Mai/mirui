@@ -1,11 +1,16 @@
 use alloc::string::String;
+use alloc::sync::Arc;
 
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 
-use super::{AudioBank, AudioCommand, AudioMixer, AudioOutputState, AudioSink};
+use super::{
+    AudioBank, AudioClip, AudioCommand, AudioMixer, AudioOutputState, AudioSink, ClipId,
+    SpectrumBridge,
+};
 
 struct MixerCallback {
     mixer: AudioMixer<16>,
+    spectrum: Arc<SpectrumBridge>,
     channels: u8,
 }
 
@@ -14,12 +19,14 @@ impl AudioCallback for MixerCallback {
 
     fn callback(&mut self, output: &mut [i16]) {
         self.mixer.render_interleaved(output, self.channels);
+        self.spectrum.store(self.mixer.spectrum_packed());
     }
 }
 
 pub struct SdlAudioSink {
     sdl: Option<sdl2::Sdl>,
     device: Option<AudioDevice<MixerCallback>>,
+    spectrum: Arc<SpectrumBridge>,
     state: AudioOutputState,
 }
 
@@ -30,10 +37,11 @@ impl Default for SdlAudioSink {
 }
 
 impl SdlAudioSink {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             sdl: None,
             device: None,
+            spectrum: Arc::new(SpectrumBridge::new()),
             state: AudioOutputState::Starting,
         }
     }
@@ -50,9 +58,11 @@ impl AudioSink for SdlAudioSink {
             channels: Some(2),
             samples: Some(512),
         };
+        let spectrum = Arc::clone(&self.spectrum);
         let device = audio.open_playback(None, &desired, |spec| MixerCallback {
             mixer: AudioMixer::new(bank, spec.freq.max(1) as u32)
                 .expect("SDL supplies a positive sample rate"),
+            spectrum,
             channels: spec.channels.max(1),
         })?;
         device.resume();
@@ -71,6 +81,24 @@ impl AudioSink for SdlAudioSink {
             .mixer
             .apply(command)
             .map_err(|error| alloc::format!("audio mixer error: {error:?}"))
+    }
+
+    fn load_clip(&mut self, id: ClipId, clip: AudioClip) -> Result<(), Self::Error> {
+        if let Some(device) = &mut self.device {
+            device.lock().mixer.load_clip(id, clip);
+        }
+        Ok(())
+    }
+
+    fn unload_clip(&mut self, id: ClipId) -> Result<(), Self::Error> {
+        if let Some(device) = &mut self.device {
+            device.lock().mixer.unload_clip(id);
+        }
+        Ok(())
+    }
+
+    fn spectrum_packed(&self) -> u64 {
+        self.spectrum.load()
     }
 
     fn suspend(&mut self) {

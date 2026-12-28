@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, SizedSample, Stream, StreamConfig};
 
-use super::{AudioBank, AudioCommand, AudioMixer, AudioOutputState, AudioSink};
+use super::{
+    AudioBank, AudioClip, AudioCommand, AudioMixer, AudioOutputState, AudioSink, ClipId,
+    SpectrumBridge,
+};
 
 const RT_CHUNK_SAMPLES: usize = 1024;
 
@@ -20,6 +23,7 @@ fn build_converted_stream<T, F>(
     device: &Device,
     config: StreamConfig,
     mixer: Arc<Mutex<AudioMixer<16>>>,
+    spectrum: Arc<SpectrumBridge>,
     channels: u8,
     silence: T,
     convert: F,
@@ -42,6 +46,7 @@ where
                             *dst = convert(src);
                         }
                     }
+                    spectrum.store(guard.spectrum_packed());
                 } else {
                     out.fill(silence);
                 }
@@ -58,6 +63,7 @@ where
 pub struct CpalAudioSink {
     stream: Option<Stream>,
     mixer: Option<Arc<Mutex<AudioMixer<16>>>>,
+    spectrum: Arc<SpectrumBridge>,
     state: AudioOutputState,
 }
 
@@ -68,10 +74,11 @@ impl Default for CpalAudioSink {
 }
 
 impl CpalAudioSink {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             stream: None,
             mixer: None,
+            spectrum: Arc::new(SpectrumBridge::new()),
             state: AudioOutputState::Starting,
         }
     }
@@ -93,13 +100,20 @@ impl CpalAudioSink {
                 .map_err(|error| format!("audio mixer init error: {error:?}"))?,
         ));
         let stream = match sample_format {
-            SampleFormat::I16 => {
-                build_converted_stream(&device, config, Arc::clone(&mixer), channels, 0_i16, |s| s)
-            }
+            SampleFormat::I16 => build_converted_stream(
+                &device,
+                config,
+                Arc::clone(&mixer),
+                Arc::clone(&self.spectrum),
+                channels,
+                0_i16,
+                |s| s,
+            ),
             SampleFormat::F32 => build_converted_stream(
                 &device,
                 config,
                 Arc::clone(&mixer),
+                Arc::clone(&self.spectrum),
                 channels,
                 0.0_f32,
                 |src| f32::from(src) * (1.0 / 32_768.0),
@@ -108,6 +122,7 @@ impl CpalAudioSink {
                 &device,
                 config,
                 Arc::clone(&mixer),
+                Arc::clone(&self.spectrum),
                 channels,
                 32_768_u16,
                 |src| (i32::from(src) + 32_768) as u16,
@@ -146,6 +161,32 @@ impl AudioSink for CpalAudioSink {
         guard
             .apply(command)
             .map_err(|error| format!("audio mixer error: {error:?}"))
+    }
+
+    fn load_clip(&mut self, id: ClipId, clip: AudioClip) -> Result<(), Self::Error> {
+        let Some(mixer) = &self.mixer else {
+            return Ok(());
+        };
+        let mut guard = mixer
+            .lock()
+            .map_err(|_| String::from("cpal audio mixer lock poisoned"))?;
+        guard.load_clip(id, clip);
+        Ok(())
+    }
+
+    fn unload_clip(&mut self, id: ClipId) -> Result<(), Self::Error> {
+        let Some(mixer) = &self.mixer else {
+            return Ok(());
+        };
+        let mut guard = mixer
+            .lock()
+            .map_err(|_| String::from("cpal audio mixer lock poisoned"))?;
+        guard.unload_clip(id);
+        Ok(())
+    }
+
+    fn spectrum_packed(&self) -> u64 {
+        self.spectrum.load()
     }
 
     fn suspend(&mut self) {

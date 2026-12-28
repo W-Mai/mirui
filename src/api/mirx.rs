@@ -786,6 +786,7 @@ impl MirxChunkType {
     pub const VECTOR: mirx::ChunkType = mirx::ChunkType::VECTOR;
     pub const FONT: mirx::ChunkType = mirx::ChunkType::FONT;
     pub const MODULE: mirx::ChunkType = mirx::ChunkType::MODULE;
+    pub const AUDIO: mirx::ChunkType = mirx::ChunkType::AUDIO;
     pub const META: mirx::ChunkType = mirx::ChunkType::META;
     pub const PALETTE: mirx::ChunkType = mirx::ChunkType::PALETTE;
 

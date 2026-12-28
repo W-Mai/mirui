@@ -49,7 +49,17 @@ pub struct AssetsSection {
     #[serde(default)]
     pub frames: BTreeMap<String, FramesAssetSpec>,
     #[serde(default)]
+    pub audio: BTreeMap<String, AudioAssetSpec>,
+    #[serde(default)]
     pub ext: BTreeMap<String, ExtAssetSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioAssetSpec {
+    pub mirx: Option<PathBuf>,
+    pub src: Option<PathBuf>,
+    pub sample_rate: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -207,10 +217,12 @@ impl Manifest {
         let vectors: Vec<&str> = self.assets.vectors.keys().map(String::as_str).collect();
         let fonts: Vec<&str> = self.assets.fonts.keys().map(String::as_str).collect();
         let frames: Vec<&str> = self.assets.frames.keys().map(String::as_str).collect();
+        let audio: Vec<&str> = self.assets.audio.keys().map(String::as_str).collect();
         emit_group(&mut out, "images", &images);
         emit_group(&mut out, "vectors", &vectors);
         emit_group(&mut out, "fonts", &fonts);
         emit_group(&mut out, "frames", &frames);
+        emit_group(&mut out, "audio", &audio);
 
         let mut ext_by_kind: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for (name, spec) in &self.assets.ext {
@@ -248,6 +260,9 @@ impl Manifest {
         for (name, spec) in &self.assets.fonts {
             spec.validate(name)?;
         }
+        for (name, spec) in &self.assets.audio {
+            spec.validate(name)?;
+        }
         for (name, spec) in &self.assets.ext {
             spec.validate(name)?;
         }
@@ -259,6 +274,7 @@ impl Manifest {
             || self.assets.vectors.values().any(|s| s.src.is_some())
             || self.assets.fonts.values().any(|s| s.src.is_some())
             || self.assets.frames.values().any(|s| s.src.is_some())
+            || self.assets.audio.values().any(|s| s.src.is_some())
     }
 }
 
@@ -556,6 +572,37 @@ impl ExtAssetSpec {
             )));
         }
         Ok(())
+    }
+}
+
+impl AudioAssetSpec {
+    fn validate(&self, name: &str) -> Result<(), PackError> {
+        match (&self.mirx, &self.src) {
+            (Some(_), Some(_)) => Err(PackError::Manifest(format!(
+                "audio `{name}` cannot specify both `mirx` and `src`"
+            ))),
+            (None, None) => Err(PackError::Manifest(format!(
+                "audio `{name}` must specify either `mirx` or `src`"
+            ))),
+            (Some(_), None) => {
+                if self.sample_rate.is_some() {
+                    return Err(PackError::Manifest(format!(
+                        "pre-encoded audio `{name}` (`mirx = ...`) cannot specify `sample_rate`"
+                    )));
+                }
+                Ok(())
+            }
+            (None, Some(_)) => {
+                if let Some(sr) = self.sample_rate
+                    && !(8_000..=48_000).contains(&sr)
+                {
+                    return Err(PackError::Manifest(format!(
+                        "audio `{name}` `sample_rate` must be in 8000..=48000, got {sr}"
+                    )));
+                }
+                Ok(())
+            }
+        }
     }
 }
 

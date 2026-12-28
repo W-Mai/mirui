@@ -1283,6 +1283,8 @@ pub enum BundleAssetKind {
     /// Its `size_hint` field stores the string-pool index of the extension kind tag
     /// (e.g. `"sprite-stack"`).
     Ext = 5,
+    /// Canonical `ChunkType::AUDIO` (`MRAU` + QOA) bundled sound clip.
+    Audio = 6,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2274,6 +2276,7 @@ impl<'a> ModuleView<'a> {
             3 => BundleAssetKind::I18n,
             4 => BundleAssetKind::Frames,
             5 => BundleAssetKind::Ext,
+            6 => BundleAssetKind::Audio,
             _ => return None,
         };
         Some(BundleAssetEntry {

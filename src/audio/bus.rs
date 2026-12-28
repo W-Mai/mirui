@@ -1,4 +1,4 @@
-use super::{AudioTone, CueId};
+use super::{AudioTone, ClipId, CueId};
 
 /// Fixed number of mix buses supported by [`super::AudioMixer`] and platform sinks.
 pub const MIX_BUS_COUNT: usize = 8;
@@ -107,6 +107,18 @@ pub enum AudioCommand {
         bus: MixBus,
         priority: u8,
     },
+    PlayClip {
+        clip: ClipId,
+        bus: MixBus,
+        gain: u8,
+        /// Fixed-point Q8.8 playback rate multiplier (`256` = 1.0x).
+        rate_q8: u16,
+        looping: bool,
+        priority: u8,
+    },
+    StopClip {
+        clip: ClipId,
+    },
     Stop {
         cue: CueId,
     },
@@ -160,7 +172,10 @@ impl AudioCommand {
     }
 
     const fn is_disposable(self) -> bool {
-        matches!(self, Self::Play { .. } | Self::Tone { .. })
+        matches!(
+            self,
+            Self::Play { .. } | Self::Tone { .. } | Self::PlayClip { .. }
+        )
     }
 
     const fn is_state_control(self) -> bool {

@@ -1,9 +1,123 @@
+use mirx::audio::QoaDecodeCursor;
+
+use super::spectrum::SpectrumAnalyzer;
 use super::{
-    AudioBank, AudioCommand, AudioTone, CueId, DEFAULT_VOICE_PRIORITY, DuckConfig, MIX_BUS_COUNT,
-    MixBus, Score, Waveform,
+    AudioBank, AudioClip, AudioCommand, AudioTone, ClipId, CueId, DEFAULT_VOICE_PRIORITY,
+    DuckConfig, MAX_AUDIO_CLIPS, MIX_BUS_COUNT, MixBus, Score, Waveform,
 };
 
 const DUCK_ONE: u32 = 1 << 24;
+const MAX_CLIP_VOICES: usize = 4;
+
+#[derive(Clone)]
+struct MixerClipSlot {
+    generation: u16,
+    clip: AudioClip,
+}
+
+#[derive(Clone)]
+struct ClipVoice {
+    clip: ClipId,
+    bus: MixBus,
+    gain: u8,
+    priority: u8,
+    looping: bool,
+    serial: u64,
+    cursor: QoaDecodeCursor,
+    cur_sample: i16,
+    next_sample: i16,
+    has_next: bool,
+    phase_fp: u32,
+    step_fp: u32,
+}
+
+impl ClipVoice {
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        clip_id: ClipId,
+        clip: &AudioClip,
+        bus: MixBus,
+        gain: u8,
+        rate_q8: u16,
+        looping: bool,
+        priority: u8,
+        serial: u64,
+        out_rate: u32,
+    ) -> Option<Self> {
+        let mut cursor = clip.cursor();
+        let data = clip.qoa_bytes();
+        let cur_sample = cursor.next_frame_mono(data)?;
+        let next_opt = cursor.next_frame_mono(data);
+        let (next_sample, has_next) = match next_opt {
+            Some(s) => (s, true),
+            None => (cur_sample, false),
+        };
+        let clamped_rate = u64::from(rate_q8.clamp(32, 2048)); // 0.125x .. 8.0x
+        let step_fp = (((u64::from(clip.sample_rate()) << 8) * clamped_rate)
+            / u64::from(out_rate.max(1)))
+        .clamp(1, u64::from(u32::MAX)) as u32;
+        Some(Self {
+            clip: clip_id,
+            bus,
+            gain,
+            priority,
+            looping,
+            serial,
+            cursor,
+            cur_sample,
+            next_sample,
+            has_next,
+            phase_fp: 0,
+            step_fp,
+        })
+    }
+
+    fn next_sample(&mut self, data: &[u8]) -> Option<i32> {
+        let frac = (self.phase_fp & 0xFFFF) as i32;
+        let a = i32::from(self.cur_sample);
+        let b = i32::from(self.next_sample);
+        let interp = a + (((b - a) * frac) >> 16);
+        let out = (i64::from(interp) * i64::from(self.gain) / 255) as i32;
+
+        self.phase_fp = self.phase_fp.saturating_add(self.step_fp);
+        let advance = self.phase_fp >> 16;
+        self.phase_fp &= 0xFFFF;
+
+        for _ in 0..advance {
+            if !self.has_next {
+                if self.looping {
+                    self.cursor.reset();
+                    let first = self.cursor.next_frame_mono(data)?;
+                    self.cur_sample = first;
+                    match self.cursor.next_frame_mono(data) {
+                        Some(second) => {
+                            self.next_sample = second;
+                            self.has_next = true;
+                        }
+                        None => {
+                            self.next_sample = first;
+                            self.has_next = false;
+                        }
+                    }
+                } else {
+                    return None;
+                }
+            } else {
+                self.cur_sample = self.next_sample;
+                match self.cursor.next_frame_mono(data) {
+                    Some(s) => {
+                        self.next_sample = s;
+                    }
+                    None => {
+                        self.next_sample = self.cur_sample;
+                        self.has_next = false;
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MixerError {
@@ -84,6 +198,9 @@ impl DuckState {
 pub struct AudioMixer<const V: usize = 8> {
     bank: &'static AudioBank,
     voices: [Voice; V],
+    clips: [Option<MixerClipSlot>; MAX_AUDIO_CLIPS],
+    clip_voices: [Option<ClipVoice>; MAX_CLIP_VOICES],
+    spectrum: SpectrumAnalyzer,
     sample_rate: u32,
     master_gain: u8,
     bus_gains: [u8; MIX_BUS_COUNT],
@@ -100,6 +217,9 @@ impl<const V: usize> AudioMixer<V> {
         Ok(Self {
             bank,
             voices: [Voice::EMPTY; V],
+            clips: core::array::from_fn(|_| None),
+            clip_voices: core::array::from_fn(|_| None),
+            spectrum: SpectrumAnalyzer::new(sample_rate),
             sample_rate,
             master_gain: 220,
             bus_gains: [u8::MAX; MIX_BUS_COUNT],
@@ -107,6 +227,48 @@ impl<const V: usize> AudioMixer<V> {
             muted: false,
             serial: 0,
         })
+    }
+
+    /// Install or replace a validated dynamic QOA clip for generation-tagged `id`.
+    pub fn load_clip(&mut self, id: ClipId, clip: AudioClip) {
+        let slot = id.slot();
+        if slot >= MAX_AUDIO_CLIPS || !id.is_valid() {
+            return;
+        }
+        self.stop_clip_slot(slot);
+        self.clips[slot] = Some(MixerClipSlot {
+            generation: id.generation(),
+            clip,
+        });
+    }
+
+    /// Stop all voices referencing `id` and drop the clip bytes cleanly.
+    pub fn unload_clip(&mut self, id: ClipId) {
+        let slot = id.slot();
+        if slot >= MAX_AUDIO_CLIPS {
+            return;
+        }
+        if self.clips[slot]
+            .as_ref()
+            .is_some_and(|entry| entry.generation == id.generation())
+        {
+            self.stop_clip_slot(slot);
+            self.clips[slot] = None;
+        }
+    }
+
+    /// Latest 8-band `[u8; 8]` output spectrum packed as `u64::from_le_bytes`.
+    #[inline]
+    pub const fn spectrum_packed(&self) -> u64 {
+        self.spectrum.packed()
+    }
+
+    fn stop_clip_slot(&mut self, slot: usize) {
+        for voice in &mut self.clip_voices {
+            if voice.as_ref().is_some_and(|v| v.clip.slot() == slot) {
+                *voice = None;
+            }
+        }
     }
 
     pub fn apply(&mut self, command: AudioCommand) -> Result<(), MixerError> {
@@ -125,6 +287,25 @@ impl<const V: usize> AudioMixer<V> {
                 self.play_tone(tone, bus, priority);
                 Ok(())
             }
+            AudioCommand::PlayClip {
+                clip,
+                bus,
+                gain,
+                rate_q8,
+                looping,
+                priority,
+            } => {
+                self.play_clip(clip, bus, gain, rate_q8, looping, priority);
+                Ok(())
+            }
+            AudioCommand::StopClip { clip } => {
+                for voice in &mut self.clip_voices {
+                    if voice.as_ref().is_some_and(|v| v.clip == clip) {
+                        *voice = None;
+                    }
+                }
+                Ok(())
+            }
             AudioCommand::Stop { cue } => {
                 for voice in &mut self.voices {
                     if voice.score.is_some() && voice.cue == cue {
@@ -139,12 +320,21 @@ impl<const V: usize> AudioMixer<V> {
                         voice.stop();
                     }
                 }
+                for voice in &mut self.clip_voices {
+                    if voice.as_ref().is_some_and(|v| v.bus == bus) {
+                        *voice = None;
+                    }
+                }
                 Ok(())
             }
             AudioCommand::StopAll => {
                 for voice in &mut self.voices {
                     voice.stop();
                 }
+                for voice in &mut self.clip_voices {
+                    *voice = None;
+                }
+                self.spectrum.reset();
                 Ok(())
             }
             AudioCommand::SetMasterGain(gain) => {
@@ -205,6 +395,7 @@ impl<const V: usize> AudioMixer<V> {
 
     pub fn active_voice_count(&self) -> usize {
         self.voices.iter().filter(|voice| voice.is_active()).count()
+            + self.clip_voices.iter().filter(|v| v.is_some()).count()
     }
 
     pub const fn bus_gain(&self, bus: MixBus) -> u8 {
@@ -265,6 +456,62 @@ impl<const V: usize> AudioMixer<V> {
         };
     }
 
+    fn play_clip(
+        &mut self,
+        clip_id: ClipId,
+        bus: MixBus,
+        gain: u8,
+        rate_q8: u16,
+        looping: bool,
+        priority: u8,
+    ) {
+        let Some(slot_entry) = self
+            .clips
+            .get(clip_id.slot())
+            .and_then(|s| s.as_ref())
+            .filter(|s| s.generation == clip_id.generation())
+        else {
+            return;
+        };
+        if looping
+            && self
+                .clip_voices
+                .iter()
+                .flatten()
+                .any(|v| v.clip == clip_id && v.looping)
+        {
+            return;
+        }
+        let target = self
+            .clip_voices
+            .iter()
+            .position(Option::is_none)
+            .or_else(|| {
+                self.clip_voices
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, v)| v.as_ref().map(|voice| (idx, voice)))
+                    .filter(|(_, voice)| voice.priority <= priority)
+                    .min_by_key(|(_, voice)| (voice.priority, voice.looping, voice.serial))
+                    .map(|(idx, _)| idx)
+            });
+        let Some(target) = target else {
+            return;
+        };
+        self.serial = self.serial.wrapping_add(1);
+        self.clip_voices[target] = ClipVoice::start(
+            clip_id,
+            &slot_entry.clip,
+            bus,
+            gain,
+            rate_q8,
+            looping,
+            priority,
+            self.serial,
+            self.sample_rate,
+        );
+    }
+
     fn voice_slot(&self, incoming_priority: u8) -> Option<usize> {
         self.voices
             .iter()
@@ -292,6 +539,33 @@ impl<const V: usize> AudioMixer<V> {
             bus_sums[bus] += i64::from(sample);
             if audible && self.bus_gains[bus] > 0 && (sample != 0 || voice.is_active()) {
                 bus_keyed[bus] = true;
+            }
+        }
+        for slot in &mut self.clip_voices {
+            let Some(voice) = slot.as_mut() else {
+                continue;
+            };
+            let Some(clip_entry) = self
+                .clips
+                .get(voice.clip.slot())
+                .and_then(|s| s.as_ref())
+                .filter(|s| s.generation == voice.clip.generation())
+            else {
+                *slot = None;
+                continue;
+            };
+            let bus = voice.bus.index();
+            let audible = voice.gain > 0;
+            match voice.next_sample(clip_entry.clip.qoa_bytes()) {
+                Some(sample) => {
+                    bus_sums[bus] += i64::from(sample);
+                    if audible && self.bus_gains[bus] > 0 {
+                        bus_keyed[bus] = true;
+                    }
+                }
+                None => {
+                    *slot = None;
+                }
             }
         }
 
@@ -332,6 +606,7 @@ impl<const V: usize> AudioMixer<V> {
         }
 
         if self.muted {
+            let _ = self.spectrum.push_sample(0);
             return 0;
         }
         let scaled = mixed * i64::from(self.master_gain) / 255;
@@ -342,7 +617,10 @@ impl<const V: usize> AudioMixer<V> {
         } else {
             magnitude
         };
-        (scaled.signum() * compressed).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+        let out =
+            (scaled.signum() * compressed).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let _ = self.spectrum.push_sample(out);
+        out
     }
 
     fn voice_sample(voice: &mut Voice, sample_rate: u32) -> i32 {

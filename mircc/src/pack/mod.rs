@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use mirui::core::i18n::Locale;
 use mirvm::format::{CapabilityMask, VerifyLimits, verify_module};
-use mirvm::{BundleFont, BundleFrames, BundleImage, BundleVector, ModulePackage, PackageError};
+use mirvm::{
+    BundleAudio, BundleFont, BundleFrames, BundleImage, BundleVector, ModulePackage, PackageError,
+};
 
 use crate::{CompileError, CompiledSummary, Compiler};
 use icu::IcuRunner;
@@ -46,6 +48,7 @@ pub struct DirectPackRequest {
     pub fonts: Vec<(String, u16, PathBuf)>,
     pub vectors: Vec<(String, PathBuf)>,
     pub frames: Vec<(String, PathBuf)>,
+    pub audio: Vec<(String, PathBuf)>,
     pub i18n: Vec<(String, PathBuf)>,
     pub options: PackOptions,
 }
@@ -302,6 +305,114 @@ fn open_bundle_frames<'a>(
     BundleFrames::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
 }
 
+fn open_bundle_audio<'a>(
+    asset: &str,
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<BundleAudio<'a>, PackError> {
+    BundleAudio::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
+}
+
+/// Pure-Rust PCM WAV -> canonical MIRX QOA `AUDIO` transcoder for `[assets.audio.*] src = "*.wav"`.
+fn encode_wav_to_audio_mirx(
+    asset: &str,
+    wav_path: &Path,
+    target_rate: Option<u32>,
+) -> Result<Vec<u8>, PackError> {
+    let raw = std::fs::read(wav_path).map_err(|err| PackError::Io {
+        path: wav_path.to_path_buf(),
+        message: err.to_string(),
+    })?;
+    if raw.len() < 44 || &raw[0..4] != b"RIFF" || &raw[8..12] != b"WAVE" {
+        return Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("`{}` is not a RIFF/WAVE file", wav_path.display()),
+        });
+    }
+    let mut pos = 12usize;
+    let mut channels = 0u16;
+    let mut sample_rate = 0u32;
+    let mut bits_per_sample = 0u16;
+    let mut audio_format = 0u16;
+    let mut data_slice: Option<&[u8]> = None;
+
+    while pos + 8 <= raw.len() {
+        let id = &raw[pos..pos + 4];
+        let size = u32::from_le_bytes(raw[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let body_start = pos + 8;
+        let body_end = body_start.saturating_add(size).min(raw.len());
+        let body = &raw[body_start..body_end];
+        if id == b"fmt " && body.len() >= 16 {
+            audio_format = u16::from_le_bytes([body[0], body[1]]);
+            channels = u16::from_le_bytes([body[2], body[3]]);
+            sample_rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
+            bits_per_sample = u16::from_le_bytes([body[14], body[15]]);
+        } else if id == b"data" {
+            data_slice = Some(body);
+        }
+        pos = body_start.saturating_add(size + (size & 1));
+    }
+
+    if audio_format != 1
+        || bits_per_sample != 16
+        || !(1..=2).contains(&channels)
+        || sample_rate == 0
+    {
+        return Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!(
+                "`{}` must be 16-bit PCM mono/stereo WAV (got fmt={audio_format}, ch={channels}, bits={bits_per_sample}, rate={sample_rate})",
+                wav_path.display()
+            ),
+        });
+    }
+    let Some(data) = data_slice else {
+        return Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("`{}` is missing WAV `data` chunk", wav_path.display()),
+        });
+    };
+
+    let ch = channels as usize;
+    let frame_bytes = ch * 2;
+    let frame_count = data.len() / frame_bytes;
+    let mut pcm = Vec::with_capacity(frame_count * ch);
+    for chunk in data[..frame_count * frame_bytes].chunks_exact(2) {
+        pcm.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+    }
+
+    let (final_pcm, final_rate) = if let Some(dst_rate) = target_rate
+        && dst_rate != sample_rate
+        && frame_count > 1
+    {
+        let out_frames =
+            ((frame_count as u64 * u64::from(dst_rate)) / u64::from(sample_rate)).max(1) as usize;
+        let mut resampled = Vec::with_capacity(out_frames * ch);
+        for i in 0..out_frames {
+            let src_pos =
+                (i as u64 * ((frame_count - 1) as u64) * 65536) / out_frames.max(1) as u64;
+            let idx = (src_pos >> 16) as usize;
+            let frac = (src_pos & 0xFFFF) as i32;
+            let next = (idx + 1).min(frame_count - 1);
+            for c in 0..ch {
+                let a = i32::from(pcm[idx * ch + c]);
+                let b = i32::from(pcm[next * ch + c]);
+                resampled.push((a + (((b - a) * frac) >> 16)) as i16);
+            }
+        }
+        (resampled, dst_rate)
+    } else {
+        (pcm, sample_rate)
+    };
+
+    mirx::audio::encode_audio_mirx(&final_pcm, channels as u8, final_rate).map_err(|err| {
+        PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("QOA audio encode failed: {err:?}"),
+        }
+    })
+}
+
 fn build_compiler(
     module_name: Option<String>,
     strip_previews: bool,
@@ -388,6 +499,11 @@ pub fn check_manifest(
         }
         if let Some(cf) = spec.charset_file.as_deref() {
             require_file(cf)?;
+        }
+    }
+    for spec in manifest.assets.audio.values() {
+        if let Some(p) = spec.mirx.as_deref().or(spec.src.as_deref()) {
+            require_file(p)?;
         }
     }
     for spec in manifest.assets.ext.values() {
@@ -549,6 +665,23 @@ pub fn pack_manifest_in_memory(
         font_bufs.push((name.clone(), spec.size, bytes));
     }
 
+    let mut audio_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.audio.len());
+    for (name, spec) in &manifest.assets.audio {
+        let bytes = if let Some(mirx_rel) = &spec.mirx {
+            let full = resolve_rel(base_dir, mirx_rel);
+            watched_paths.push(full.clone());
+            std::fs::read(&full).map_err(|err| PackError::Io {
+                path: full,
+                message: err.to_string(),
+            })?
+        } else {
+            let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            watched_paths.push(src_full.clone());
+            encode_wav_to_audio_mirx(name, &src_full, spec.sample_rate)?
+        };
+        audio_bufs.push((name.clone(), bytes));
+    }
+
     let mut ext_bufs: Vec<(String, String, Vec<u8>)> =
         Vec::with_capacity(manifest.assets.ext.len());
     for (name, spec) in &manifest.assets.ext {
@@ -587,6 +720,10 @@ pub fn pack_manifest_in_memory(
             *size,
             open_bundle_font(name, bytes, &pack_limits)?,
         );
+        asset_count += 1;
+    }
+    for (name, bytes) in &audio_bufs {
+        pkg = pkg.with_audio(name.clone(), open_bundle_audio(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (kind, name, bytes) in &ext_bufs {
@@ -749,6 +886,14 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
         })?;
         font_bufs.push((name.clone(), *size_hint, bytes));
     }
+    let mut audio_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.audio.len());
+    for (name, path) in &req.audio {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        audio_bufs.push((name.clone(), bytes));
+    }
 
     let pack_limits = resolve_pack_limits(&req.options, None);
     let mut pkg = ModulePackage::new(compiled.mrvm_bytes).with_payload_limits(&pack_limits);
@@ -775,6 +920,10 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
             *size_hint,
             open_bundle_font(name, bytes, &pack_limits)?,
         );
+        asset_count += 1;
+    }
+    for (name, bytes) in &audio_bufs {
+        pkg = pkg.with_audio(name.clone(), open_bundle_audio(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
 

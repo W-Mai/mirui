@@ -213,6 +213,21 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
         self.document.replace_module_view(id, module)
     }
 
+    /// Replaces this chunk with a checked AUDIO (`MRAU`) payload.
+    pub fn replace_audio(&mut self, bytes: &[u8]) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_audio(id, bytes)
+    }
+
+    /// Replaces this chunk with a borrowed [`crate::audio::AudioView`] without copying.
+    pub fn replace_audio_view(
+        &mut self,
+        audio: crate::audio::AudioView<'source>,
+    ) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_audio_view(id, audio)
+    }
+
     fn node(&self) -> &ChunkNode<'source> {
         let DocumentState::Chunk(chunks) = &self.document.state else {
             unreachable!("mutable chunk handles are only created for CHUNK documents");

@@ -271,6 +271,7 @@ web-sys = { version = "0.3.99", optional = true, features = [
     "Gamepad",
     "GamepadButton",
     "Storage",
+    "AnalyserNode",
     "AudioBuffer",
     "AudioBufferSourceNode",
     "AudioContext",

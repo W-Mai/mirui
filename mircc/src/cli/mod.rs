@@ -161,6 +161,16 @@ pub(super) struct CompileArgs {
     )]
     pub(super) frames: Vec<(String, PathBuf)>,
 
+    /// Bundle a pre-encoded QOA audio chunk (`<name>=<file.mirx>`)
+    #[arg(
+        long = "audio",
+        value_name = "NAME=FILE.mirx",
+        group = "direct_assets",
+        help_heading = "Direct Assets (.rs mode)",
+        value_parser = parse_kv_path
+    )]
+    pub(super) audio: Vec<(String, PathBuf)>,
+
     /// Bundle an i18n string table (`<locale>=<file.toml|json>`)
     #[arg(
         long = "i18n",
@@ -214,6 +224,7 @@ impl CompileArgs {
             || !self.fonts.is_empty()
             || !self.vectors.is_empty()
             || !self.frames.is_empty()
+            || !self.audio.is_empty()
             || !self.i18n.is_empty()
     }
 

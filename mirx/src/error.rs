@@ -348,6 +348,7 @@ pub enum EditError {
     InvalidPalette(PaletteEncodeError),
     InvalidFrames(FramesError),
     InvalidModule(crate::module::ModuleReadError),
+    InvalidAudio(crate::audio::AudioReadError),
     NonContiguousPayload {
         chunk_type: ChunkType,
     },
@@ -398,6 +399,7 @@ impl core::fmt::Display for EditError {
             Self::InvalidPalette(err) => write!(f, "invalid PALETTE payload: {err}"),
             Self::InvalidFrames(err) => write!(f, "invalid FRAMES payload: {err}"),
             Self::InvalidModule(err) => write!(f, "invalid MODULE payload: {err}"),
+            Self::InvalidAudio(err) => write!(f, "invalid AUDIO payload: {err}"),
             Self::NonContiguousPayload { chunk_type } => {
                 write!(f, "{chunk_type} chunk has a non-contiguous payload")
             }

@@ -1,8 +1,10 @@
 pub(crate) mod bank;
 pub(crate) mod bus;
+pub(crate) mod clip;
 pub(crate) mod handle;
 mod mixer;
 mod sink;
+pub(crate) mod spectrum;
 pub(crate) mod state;
 
 #[cfg(all(feature = "cpal-audio", not(target_arch = "wasm32")))]
@@ -17,10 +19,12 @@ pub use bus::{
     AudioBus, AudioCommand, AudioOutputState, DEFAULT_VOICE_PRIORITY, DuckConfig, MIX_BUS_COUNT,
     MixBus,
 };
+pub use clip::{AudioClip, ClipBytes, ClipId, MAX_AUDIO_CLIPS};
 pub use handle::AudioHandle;
 pub(crate) use handle::SharedAudioCore;
 pub use mixer::{AudioMixer, MixerError};
 pub use sink::{AudioSink, SilentAudioSink};
+pub use spectrum::{AudioSpectrum, AudioSpectrumSignal, SPECTRUM_BANDS, SpectrumBridge};
 pub use state::{AudioState, AudioStateSignal};
 
 #[cfg(all(feature = "cpal-audio", not(target_arch = "wasm32")))]

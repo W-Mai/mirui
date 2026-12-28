@@ -12,6 +12,7 @@ const fn is_known_non_image(chunk_type: ChunkType) -> bool {
         chunk_type,
         ChunkType::FONT
             | ChunkType::MODULE
+            | ChunkType::AUDIO
             | ChunkType::VECTOR
             | ChunkType::META
             | ChunkType::PALETTE

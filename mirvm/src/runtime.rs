@@ -269,6 +269,8 @@ struct ScopedAssets {
     images: Vec<ResourceLayer<Texture<'static>>>,
     vector_assets: Vec<(String, Path)>,
     frames: Vec<(ResourceLayer<Texture<'static>>, BundledPlayback)>,
+    #[cfg(feature = "audio")]
+    audio_clips: Vec<mirui::audio::ClipId>,
     ext_assets: Vec<(
         mirui::api::ModuleAssetId,
         String,
@@ -285,6 +287,8 @@ impl ScopedAssets {
             images: Vec::new(),
             vector_assets: Vec::new(),
             frames: Vec::new(),
+            #[cfg(feature = "audio")]
+            audio_clips: Vec::new(),
             ext_assets: Vec::new(),
         }
     }
@@ -308,6 +312,14 @@ impl ScopedAssets {
             invalidate_image_token(world, layer.token());
         }
         self.vector_assets.clear();
+        #[cfg(feature = "audio")]
+        if let Some(audio) = world.resource::<mirui::audio::AudioHandle>() {
+            for clip in self.audio_clips.drain(..) {
+                audio.unload_clip(clip);
+            }
+        } else {
+            self.audio_clips.clear();
+        }
         for (id, name, vtable) in self.ext_assets.drain(..) {
             (vtable.unload)(world, id, &name);
         }
@@ -6249,6 +6261,11 @@ enum DecodedBundleAsset {
         name: String,
         path: Path,
     },
+    #[cfg(feature = "audio")]
+    Audio {
+        name: String,
+        clip: mirui::audio::AudioClip,
+    },
     Ext {
         name: String,
         vtable: mirui::api::ModuleAssetVtable,
@@ -6440,6 +6457,25 @@ fn decode_bundle_assets(
                     path: Path::from_owned(cmds),
                 });
             }
+            BundleAssetKind::Audio => {
+                let audio = chunk
+                    .audio(&limits)
+                    .map_err(|_| VmError::AssetLoadFailed)?
+                    .ok_or(VmError::AssetLoadFailed)?;
+                #[cfg(feature = "audio")]
+                {
+                    let payload = audio.bytes();
+                    charge_asset::<u8>(&mut budget, payload.len())?;
+                    let clip = mirui::audio::AudioClip::from_audio_payload(payload, &limits)
+                        .map_err(|_| VmError::AssetLoadFailed)?;
+                    decoded.push(DecodedBundleAsset::Audio {
+                        name: asset_string(&mut budget, name)?,
+                        clip,
+                    });
+                }
+                #[cfg(not(feature = "audio"))]
+                let _ = audio;
+            }
             BundleAssetKind::Ext => {
                 let ext_kind = view
                     .get_str(entry.size_hint)
@@ -6564,6 +6600,14 @@ fn install_decoded_bundle_assets(
             }
             DecodedBundleAsset::Vector { name, path } => {
                 scoped.vector_assets.push((name, path));
+            }
+            #[cfg(feature = "audio")]
+            DecodedBundleAsset::Audio { name, clip } => {
+                if let Some(audio) = world.resource::<mirui::audio::AudioHandle>()
+                    && let Some(id) = audio.register_clip(Some(name), clip)
+                {
+                    scoped.audio_clips.push(id);
+                }
             }
             DecodedBundleAsset::Ext {
                 name,

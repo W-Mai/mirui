@@ -1,6 +1,7 @@
 use alloc::rc::Rc;
 
 use crate::app::plugin::{Plugin, PluginContext};
+use crate::audio::clip::ClipOp;
 use crate::audio::{AudioBank, AudioBus, AudioOutputState, AudioSink, SharedAudioCore};
 use crate::ecs::World;
 use crate::surface::InputEvent;
@@ -17,11 +18,11 @@ enum SinkPhase {
 /// Routes a fixed-capacity [`AudioBus`] into one platform audio sink.
 ///
 /// **Inserts**
-/// - resource: `AudioHandle`, `AudioStateSignal`
+/// - resource: `AudioHandle`, `AudioStateSignal`, `AudioSpectrumSignal`
 /// - system:   none
 /// - view:     none
 /// - entity:   none
-/// - hooks:    `build`, `on_event`, `on_host_interaction`, `pre_render`, `on_suspend`, `on_resume`, `on_quit`
+/// - hooks:    `build`, `on_tick`, `on_event`, `on_host_interaction`, `pre_render`, `on_suspend`, `on_resume`, `on_quit`
 pub struct AudioPlugin<S: AudioSink, const N: usize = 32> {
     sink: S,
     bank: &'static AudioBank,
@@ -126,7 +127,17 @@ where
         let core = SharedAudioCore::new(bus);
         app.world.insert_resource(SharedAudioCore::handle(&core));
         app.world.insert_resource(core.state_signal());
+        app.world.insert_resource(core.spectrum_signal());
         self.core = Some(core);
+    }
+
+    fn on_tick(&mut self, _world: &mut World) {
+        if self.phase != SinkPhase::Running {
+            return;
+        }
+        if let Some(core) = &self.core {
+            core.publish_spectrum(self.sink.spectrum_packed());
+        }
     }
 
     fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
@@ -155,6 +166,30 @@ where
             return;
         }
         self.sync_state();
+        if let Some(core) = &self.core {
+            core.publish_spectrum(self.sink.spectrum_packed());
+        }
+        // Flush clip loads/unloads before commands even while locked so clips are
+        // ready the moment audio unlocks.
+        let mut clip_failed = false;
+        if let Some(core) = self.core.clone() {
+            core.drain_clip_ops(|op| {
+                if clip_failed {
+                    return;
+                }
+                let res = match op {
+                    ClipOp::Load { id, clip } => self.sink.load_clip(id, clip),
+                    ClipOp::Unload { id } => self.sink.unload_clip(id),
+                };
+                if res.is_err() {
+                    clip_failed = true;
+                }
+            });
+        }
+        if clip_failed {
+            self.mark_failure(SinkPhase::RuntimeFailed);
+            return;
+        }
         if self.sink.state() != AudioOutputState::Ready {
             return;
         }

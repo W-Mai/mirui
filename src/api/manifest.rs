@@ -54,7 +54,6 @@ crate::native_manifest! {
         crate::surface::rotation::DisplayRotationSignal,
         crate::app::power::PowerLevel,
         crate::app::power::PowerLevelSignal,
-        crate::app::power::KeepAwake,
         crate::surface::InputDeviceKind,
         crate::surface::InputDeviceSignal,
         crate::surface::HostCapabilities,
@@ -1171,25 +1170,32 @@ crate::native_manifest! {
         crate::audio::bank::AudioTone,
         crate::audio::bank::NoteEvent,
         crate::audio::bank::CueId,
+        crate::audio::clip::ClipId,
         crate::audio::bus::MixBus,
         crate::audio::bus::DuckConfig,
         crate::audio::bus::AudioOutputState,
         crate::audio::state::AudioState,
         crate::audio::state::AudioStateSignal,
+        crate::audio::spectrum::AudioSpectrum,
+        crate::audio::spectrum::AudioSpectrumSignal,
         crate::audio::handle::AudioHandle,
     ];
     impls: [
         crate::audio::bank::CueId,
+        crate::audio::clip::ClipId,
         crate::audio::bank::AudioTone,
         crate::audio::bank::NoteEvent,
         crate::audio::bus::MixBus,
         crate::audio::bus::DuckConfig,
         crate::audio::state::AudioState,
         crate::audio::state::AudioStateSignal,
+        crate::audio::spectrum::AudioSpectrum,
+        crate::audio::spectrum::AudioSpectrumSignal,
         crate::audio::handle::AudioHandle,
     ];
     resources: [
         crate::audio::handle::AudioHandle,
+        crate::audio::spectrum::AudioSpectrumSignal,
     ];
 }
 

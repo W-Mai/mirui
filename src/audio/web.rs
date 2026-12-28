@@ -1,11 +1,11 @@
 use web_sys::{
-    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode,
-    DynamicsCompressorNode, GainNode, OscillatorNode, OscillatorType,
+    AnalyserNode, AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState,
+    AudioScheduledSourceNode, DynamicsCompressorNode, GainNode, OscillatorNode, OscillatorType,
 };
 
 use super::{
-    AudioBank, AudioCommand, AudioOutputState, AudioSink, AudioTone, CueId, DuckConfig,
-    MIX_BUS_COUNT, MixBus, Score, Waveform,
+    AudioBank, AudioClip, AudioCommand, AudioOutputState, AudioSink, AudioTone, ClipId, CueId,
+    DuckConfig, MAX_AUDIO_CLIPS, MIX_BUS_COUNT, MixBus, Score, Waveform,
 };
 
 const NODE_CAPACITY: usize = 64;
@@ -32,6 +32,7 @@ impl ScheduledSource {
 
 struct ScheduledNode {
     cue: Option<CueId>,
+    clip: Option<ClipId>,
     bus: MixBus,
     priority: u8,
     audible: bool,
@@ -40,6 +41,12 @@ struct ScheduledNode {
     _env_gain: GainNode,
     cue_gain: GainNode,
     ends_at: f64,
+}
+
+struct WebClipSlot {
+    generation: u16,
+    clip: AudioClip,
+    buffer: Option<AudioBuffer>,
 }
 
 #[derive(Clone, Copy)]
@@ -64,7 +71,9 @@ pub struct WebAudioSink {
     master: Option<GainNode>,
     buses: [Option<BusNodes>; MIX_BUS_COUNT],
     compressor: Option<DynamicsCompressorNode>,
+    analyser: Option<AnalyserNode>,
     noise_buffer: Option<AudioBuffer>,
+    clips: [Option<WebClipSlot>; MAX_AUDIO_CLIPS],
     nodes: [Option<ScheduledNode>; NODE_CAPACITY],
     loops: [Option<LoopSlot>; LOOP_CAPACITY],
     master_gain: u8,
@@ -90,7 +99,9 @@ impl WebAudioSink {
             master: None,
             buses: ::core::array::from_fn(|_| None),
             compressor: None,
+            analyser: None,
             noise_buffer: None,
+            clips: ::core::array::from_fn(|_| None),
             nodes: ::core::array::from_fn(|_| None),
             loops: [None; LOOP_CAPACITY],
             master_gain: 220,
@@ -132,7 +143,11 @@ impl WebAudioSink {
         compressor.attack().set_value(0.004);
         compressor.release().set_value(0.18);
         master.connect_with_audio_node(&compressor)?;
-        compressor.connect_with_audio_node(&context.destination())?;
+        let analyser = context.create_analyser()?;
+        analyser.set_fft_size(64);
+        analyser.set_smoothing_time_constant(0.65);
+        compressor.connect_with_audio_node(&analyser)?;
+        analyser.connect_with_audio_node(&context.destination())?;
         for bus in 0..MIX_BUS_COUNT {
             let user_gain = context.create_gain()?;
             let duck_gain = context.create_gain()?;
@@ -151,6 +166,7 @@ impl WebAudioSink {
         self.context = Some(context);
         self.master = Some(master);
         self.compressor = Some(compressor);
+        self.analyser = Some(analyser);
         self.noise_buffer = Some(noise_buffer);
         self.apply_master_gain()?;
         Ok(())
@@ -488,6 +504,7 @@ impl WebAudioSink {
         let note_audible = note.velocity > 0;
         self.nodes[slot] = Some(ScheduledNode {
             cue,
+            clip: None,
             bus,
             priority,
             audible: note_audible && cue_gain_u8 > 0,
@@ -594,6 +611,137 @@ impl WebAudioSink {
                 slot.next_note += 1;
             }
             self.loops[index] = Some(slot);
+        }
+        Ok(())
+    }
+
+    fn stop_clip(&mut self, clip_id: ClipId) {
+        let mut stopped_buses = [false; MIX_BUS_COUNT];
+        for node in &mut self.nodes {
+            if node.as_ref().is_some_and(|node| node.clip == Some(clip_id))
+                && let Some(active) = node.take()
+            {
+                stopped_buses[active.bus.index()] = true;
+                active.source.stop();
+            }
+        }
+        let now = self
+            .context
+            .as_ref()
+            .map_or(0.0, AudioContext::current_time);
+        for (idx, stopped) in stopped_buses.iter().enumerate() {
+            if *stopped && let Some(bus) = MixBus::new(idx as u8) {
+                self.reconcile_ducking_for_key(bus, now);
+            }
+        }
+    }
+
+    fn decode_clip_buffer(
+        context: &AudioContext,
+        clip: &AudioClip,
+    ) -> Result<AudioBuffer, wasm_bindgen::JsValue> {
+        let ch = u32::from(clip.channels()).clamp(1, 2);
+        let samples = clip.sample_count().max(1);
+        let buffer = context.create_buffer(ch, samples, clip.sample_rate() as f32)?;
+        let mut left = alloc::vec![0.0_f32; samples as usize];
+        let mut right = if ch == 2 {
+            alloc::vec![0.0_f32; samples as usize]
+        } else {
+            alloc::vec::Vec::new()
+        };
+        let mut cursor = clip.cursor();
+        let data = clip.qoa_bytes();
+        for idx in 0..samples as usize {
+            let [l, r] = cursor.next_frame_stereo(data).unwrap_or([0, 0]);
+            left[idx] = f32::from(l) / 32_768.0;
+            if ch == 2 {
+                right[idx] = f32::from(r) / 32_768.0;
+            }
+        }
+        buffer.copy_to_channel(&left, 0)?;
+        if ch == 2 {
+            buffer.copy_to_channel(&right, 1)?;
+        }
+        Ok(buffer)
+    }
+
+    fn schedule_clip(
+        &mut self,
+        clip_id: ClipId,
+        bus: MixBus,
+        gain_u8: u8,
+        rate_q8: u16,
+        looping: bool,
+        priority: u8,
+    ) -> Result<(), wasm_bindgen::JsValue> {
+        let Some(context) = self.context.clone() else {
+            return Err(wasm_bindgen::JsValue::from_str("audio context is locked"));
+        };
+        let slot_idx = clip_id.slot();
+        let (buffer, duration_secs) = {
+            let Some(entry) = self
+                .clips
+                .get_mut(slot_idx)
+                .and_then(|s| s.as_mut())
+                .filter(|s| s.generation == clip_id.generation())
+            else {
+                return Ok(());
+            };
+            if entry.buffer.is_none() {
+                entry.buffer = Some(Self::decode_clip_buffer(&context, &entry.clip)?);
+            }
+            let rate = (f64::from(rate_q8.clamp(32, 2048)) / 256.0).max(0.125);
+            let dur = (f64::from(entry.clip.sample_count())
+                / f64::from(entry.clip.sample_rate().max(1)))
+                / rate;
+            (entry.buffer.clone().unwrap(), dur)
+        };
+
+        let now = context.current_time() + 0.01;
+        let Some(node_slot) = self.allocate_node_slot(priority) else {
+            return Ok(());
+        };
+        let bus_input = self.buses[bus.index()]
+            .as_ref()
+            .map(|nodes| &nodes.user_gain)
+            .or(self.master.as_ref())
+            .ok_or_else(|| wasm_bindgen::JsValue::from_str("audio bus gain is unavailable"))?;
+
+        let env_gain = context.create_gain()?;
+        let cue_gain = context.create_gain()?;
+        env_gain.gain().set_value(1.0);
+        cue_gain.gain().set_value(f32::from(gain_u8) / 255.0);
+        env_gain.connect_with_audio_node(&cue_gain)?;
+        cue_gain.connect_with_audio_node(bus_input)?;
+
+        let source = context.create_buffer_source()?;
+        source.set_buffer(Some(&buffer));
+        source.set_loop(looping);
+        let rate = (f32::from(rate_q8.clamp(32, 2048)) / 256.0).max(0.125);
+        source.playback_rate().set_value(rate);
+        source.connect_with_audio_node(&env_gain)?;
+        source.start_with_when(now)?;
+
+        let ends_at = if looping {
+            f64::INFINITY
+        } else {
+            now + duration_secs + 0.02
+        };
+        let audible = gain_u8 > 0;
+        self.nodes[node_slot] = Some(ScheduledNode {
+            cue: None,
+            clip: Some(clip_id),
+            bus,
+            priority,
+            audible,
+            note_audible: true,
+            source: ScheduledSource::Noise(source),
+            _env_gain: env_gain,
+            cue_gain,
+            ends_at,
+        });
+        if audible && !looping {
+            self.trigger_ducking(bus, now, ends_at)?;
         }
         Ok(())
     }
@@ -762,6 +910,18 @@ impl AudioSink for WebAudioSink {
                 bus,
                 priority,
             } => self.schedule_tone(tone, bus, priority),
+            AudioCommand::PlayClip {
+                clip,
+                bus,
+                gain,
+                rate_q8,
+                looping,
+                priority,
+            } => self.schedule_clip(clip, bus, gain, rate_q8, looping, priority),
+            AudioCommand::StopClip { clip } => {
+                self.stop_clip(clip);
+                Ok(())
+            }
             AudioCommand::Stop { cue } => {
                 self.stop_cue(cue);
                 Ok(())
@@ -820,6 +980,74 @@ impl AudioSink for WebAudioSink {
         }
     }
 
+    fn load_clip(&mut self, id: ClipId, clip: AudioClip) -> Result<(), Self::Error> {
+        let slot = id.slot();
+        if slot >= MAX_AUDIO_CLIPS || !id.is_valid() {
+            return Ok(());
+        }
+        if let Some(old) = self.clips[slot].as_ref() {
+            self.stop_clip(ClipId::from_parts(slot as u16, old.generation));
+        }
+        let buffer = self
+            .context
+            .as_ref()
+            .and_then(|ctx| Self::decode_clip_buffer(ctx, &clip).ok());
+        self.clips[slot] = Some(WebClipSlot {
+            generation: id.generation(),
+            clip,
+            buffer,
+        });
+        Ok(())
+    }
+
+    fn unload_clip(&mut self, id: ClipId) -> Result<(), Self::Error> {
+        let slot = id.slot();
+        if slot >= MAX_AUDIO_CLIPS {
+            return Ok(());
+        }
+        if self.clips[slot]
+            .as_ref()
+            .is_some_and(|entry| entry.generation == id.generation())
+        {
+            self.stop_clip(id);
+            self.clips[slot] = None;
+        }
+        Ok(())
+    }
+
+    fn spectrum_packed(&self) -> u64 {
+        let Some(analyser) = &self.analyser else {
+            return 0;
+        };
+        if self.muted || self.observed_state() != AudioOutputState::Ready {
+            return 0;
+        }
+        let mut bins = [0u8; 32];
+        analyser.get_byte_frequency_data(&mut bins);
+        // Fold 32 FFT bins into 8 log-ish bands matching `SPECTRUM_BANDS`.
+        const RANGES: [(usize, usize); 8] = [
+            (0, 1),
+            (1, 2),
+            (2, 4),
+            (4, 6),
+            (6, 10),
+            (10, 16),
+            (16, 24),
+            (24, 32),
+        ];
+        let mut bands = [0u8; 8];
+        for (i, &(start, end)) in RANGES.iter().enumerate() {
+            let mut peak = 0u8;
+            for &v in &bins[start..end] {
+                if v > peak {
+                    peak = v;
+                }
+            }
+            bands[i] = peak;
+        }
+        u64::from_le_bytes(bands)
+    }
+
     fn suspend(&mut self) {
         if let Some(context) = &self.context {
             let _ = context.suspend();
@@ -848,7 +1076,13 @@ impl AudioSink for WebAudioSink {
             *bus = None;
         }
         self.compressor = None;
+        self.analyser = None;
         self.noise_buffer = None;
+        for slot in &mut self.clips {
+            if let Some(entry) = slot.as_mut() {
+                entry.buffer = None;
+            }
+        }
         self.key_until = [0.0; MIX_BUS_COUNT];
         self.state = AudioOutputState::Stopped;
     }

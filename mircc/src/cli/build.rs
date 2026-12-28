@@ -87,7 +87,7 @@ pub(super) fn run_compile(args: CompileArgs) -> ExitCode {
     if is_manifest {
         if args.has_direct_assets() {
             eprintln!(
-                "error: `--image`/`--font`/`--vector`/`--frames`/`--i18n` are only valid in direct `<input.rs>` mode; declare assets in `{}`",
+                "error: `--image`/`--font`/`--vector`/`--frames`/`--audio`/`--i18n` are only valid in direct `<input.rs>` mode; declare assets in `{}`",
                 input_path.display()
             );
             return ExitCode::FAILURE;
@@ -155,6 +155,7 @@ pub(super) fn run_compile(args: CompileArgs) -> ExitCode {
             fonts: args.fonts,
             vectors: args.vectors,
             frames: args.frames,
+            audio: args.audio,
             i18n: args.i18n,
             options: opts,
         };

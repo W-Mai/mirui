@@ -6,6 +6,7 @@ extern crate alloc;
 extern crate std;
 
 mod alignment;
+pub mod audio;
 #[cfg(test)]
 mod chunk;
 pub mod coding;

@@ -24,6 +24,7 @@ use mirui::render::path::Path;
 use mirui::render::scene::SceneOp;
 use mirui::types::{Color, Transform};
 use mirx::ChunkFlags;
+use mirx::audio::AudioView;
 use mirx::document::{EditError, EncodeError, EncodeOptions};
 use mirx::extension::{Extension, Policy, Relocation};
 use mirx::font::{Font, FontView};
@@ -513,6 +514,63 @@ impl<'a> From<FramesView<'a>> for BundleFrames<'a> {
     }
 }
 
+#[derive(Clone, Debug)]
+enum AudioPayload<'a> {
+    View(AudioView<'a>),
+    Owned(Vec<u8>),
+}
+
+/// Typed `AUDIO` asset input for [`ModulePackage::with_audio`].
+#[derive(Clone, Debug)]
+pub struct BundleAudio<'a> {
+    payload: AudioPayload<'a>,
+    flags: ChunkFlags,
+}
+
+impl<'a> BundleAudio<'a> {
+    /// Open a pre-encoded `.mirx` `AUDIO` container for zero-reencode grafting
+    /// using [`PayloadLimits::EMBEDDED`].
+    pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        Self::from_mirx_with(bytes, &PayloadLimits::EMBEDDED)
+    }
+
+    /// Open a pre-encoded `.mirx` `AUDIO` container for zero-reencode grafting
+    /// with explicit [`PayloadLimits`].
+    pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
+        let chunk = open_single_chunk(ChunkType::AUDIO, bytes, limits)?;
+        let audio = chunk
+            .audio(limits)
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid AUDIO payload: {err:?}")))?
+            .ok_or_else(|| PackageError::InvalidAsset(String::from("missing AUDIO payload")))?;
+        Ok(Self::from(audio).with_flags(chunk.flags()))
+    }
+
+    /// Adopt an already-encoded canonical `MRAU` audio payload (`mirx::audio::encode_audio_payload`).
+    pub fn from_owned_payload(bytes: Vec<u8>) -> Result<Self, PackageError> {
+        AudioView::open(&bytes, &PayloadLimits::HOST)
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid AUDIO payload: {err:?}")))?;
+        Ok(Self {
+            payload: AudioPayload::Owned(bytes),
+            flags: ChunkFlags::NONE,
+        })
+    }
+
+    /// Override the MIRX chunk flags written for this audio chunk.
+    pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl<'a> From<AudioView<'a>> for BundleAudio<'a> {
+    fn from(view: AudioView<'a>) -> Self {
+        Self {
+            payload: AudioPayload::View(view),
+            flags: ChunkFlags::NONE,
+        }
+    }
+}
+
 /// Non-critical MIRX extension chunk storing one co-packaged module extension asset
 /// (`BundleAssetKind::Ext`, e.g. `"sprite-stack"` `.mirx` payload).
 pub const EXT_ASSET_CHUNK_TYPE: ChunkType = ChunkType::new(0x4D41).unwrap();
@@ -542,6 +600,10 @@ enum PackagedAsset<'a> {
     Vector {
         name: String,
         vector: BundleVector<'a>,
+    },
+    Audio {
+        name: String,
+        audio: BundleAudio<'a>,
     },
     Ext {
         kind: String,
@@ -685,6 +747,19 @@ impl<'a> ModulePackage<'a> {
         self.with_vector(name, path)
     }
 
+    /// Co-package a typed `AUDIO` asset (`ChunkType::AUDIO`, QOA-encoded) addressed by name.
+    pub fn with_audio(
+        mut self,
+        name: impl Into<String>,
+        audio: impl Into<BundleAudio<'a>>,
+    ) -> Self {
+        self.assets.push(PackagedAsset::Audio {
+            name: name.into(),
+            audio: audio.into(),
+        });
+        self
+    }
+
     /// Co-package an extension asset payload (e.g. a `"sprite-stack"` `.mirx` file)
     /// decoded at load time by the matching [`mirui::api::ModuleAsset`] registered on `VmRuntime`.
     pub fn with_ext_asset(
@@ -766,6 +841,9 @@ impl<'a> ModulePackage<'a> {
                 }
                 PackagedAsset::Vector { name, .. } => {
                     (BundleAssetKind::Vector, name.as_str(), 0, None)
+                }
+                PackagedAsset::Audio { name, .. } => {
+                    (BundleAssetKind::Audio, name.as_str(), 0, None)
                 }
                 PackagedAsset::Ext { kind, name, .. } => {
                     if kind.is_empty() {
@@ -878,6 +956,14 @@ impl<'a> ModulePackage<'a> {
                         .into();
                         let scene = Scene::from_ops(alloc::vec![op]);
                         doc.push_vector_with_flags(&scene, vector.flags)?;
+                    }
+                },
+                PackagedAsset::Audio { audio, .. } => match &audio.payload {
+                    AudioPayload::View(view) => {
+                        doc.push_audio_view_with_flags(*view, audio.flags)?;
+                    }
+                    AudioPayload::Owned(bytes) => {
+                        doc.push_audio_with_flags(bytes, audio.flags)?;
                     }
                 },
                 PackagedAsset::Ext { bytes, .. } => {

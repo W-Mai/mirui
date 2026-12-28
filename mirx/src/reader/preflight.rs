@@ -1,5 +1,6 @@
 use super::{ChunkRef, ContainerHeader, PayloadLimits, ReadOptions, Reader, UnknownCriticalPolicy};
 use crate::ChunkType;
+use crate::audio::{AudioReadError, AudioView};
 use crate::extension::{ExtensionChunk, ExtensionSpec};
 use crate::font::{FontError, FontView};
 use crate::frames::{FramesError, FramesView};
@@ -48,6 +49,7 @@ pub enum PayloadValidationFailure {
     Palette(PaletteDecodeError),
     Frames(FramesError),
     Module(ModuleReadError),
+    Audio(AudioReadError),
 }
 
 impl core::fmt::Display for PayloadValidationFailure {
@@ -63,6 +65,7 @@ impl core::fmt::Display for PayloadValidationFailure {
             Self::Palette(err) => write!(f, "invalid PALETTE payload: {err}"),
             Self::Frames(err) => write!(f, "invalid FRAMES payload: {err}"),
             Self::Module(err) => write!(f, "invalid MODULE payload: {err}"),
+            Self::Audio(err) => write!(f, "invalid AUDIO payload: {err}"),
         }
     }
 }
@@ -366,6 +369,21 @@ impl StaticChunkProfile for ModuleView<'_> {
     }
 }
 
+impl StaticChunkProfile for AudioView<'_> {
+    fn preflight_critical(chunk: ChunkRef<'_>, limits: &PayloadLimits) -> Result<bool, ReadError> {
+        if chunk.chunk_type() != ChunkType::AUDIO {
+            return Ok(false);
+        }
+        AudioView::open(chunk.payload(), limits).map_err(|err| {
+            ReadError::CriticalPayload(PayloadValidationError::at_chunk(
+                chunk,
+                PayloadValidationFailure::Audio(err),
+            ))
+        })?;
+        Ok(true)
+    }
+}
+
 impl<T: ExtensionSpec> StaticChunkProfile for T {
     fn preflight_critical(chunk: ChunkRef<'_>, _limits: &PayloadLimits) -> Result<bool, ReadError> {
         Ok(chunk.chunk_type() == T::CHUNK_TYPE)
@@ -504,6 +522,18 @@ impl<'a> ChunkView<'a> for ModuleView<'a> {
 
     fn from_chunk(chunk: ChunkRef<'a>, _limits: &PayloadLimits) -> Result<Self, Self::Error> {
         ModuleView::open(chunk.payload())
+    }
+}
+
+impl<'a> ChunkView<'a> for AudioView<'a> {
+    type Error = AudioReadError;
+
+    fn chunk_type() -> ChunkType {
+        ChunkType::AUDIO
+    }
+
+    fn from_chunk(chunk: ChunkRef<'a>, limits: &PayloadLimits) -> Result<Self, Self::Error> {
+        AudioView::open(chunk.payload(), limits)
     }
 }
 
@@ -693,6 +723,13 @@ pub(crate) fn preflight_chunk(
                 .module()
                 .map_err(PayloadValidationFailure::Module)?
                 .expect("MODULE chunk must return a typed view");
+            Ok(PreflightStatus::Validated)
+        }
+        ChunkType::AUDIO => {
+            chunk
+                .audio(limits)
+                .map_err(PayloadValidationFailure::Audio)?
+                .expect("AUDIO chunk must return a typed view");
             Ok(PreflightStatus::Validated)
         }
         chunk_type if chunk_type.is_standard() => Ok(PreflightStatus::UnsupportedStandard),

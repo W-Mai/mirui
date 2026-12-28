@@ -1,6 +1,7 @@
 #[cfg(test)]
 #[path = "../../tests/unit/document/atomic_tests.rs"]
 mod atomic_tests;
+mod audio;
 mod chunk_mut;
 mod demotion;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use core::convert::Infallible;
 
-use super::{AudioBank, AudioCommand, AudioOutputState};
+use super::{AudioBank, AudioClip, AudioCommand, AudioOutputState, ClipId};
 
 pub trait AudioSink {
     type Error;
@@ -16,6 +16,21 @@ pub trait AudioSink {
     }
 
     fn submit(&mut self, command: AudioCommand) -> Result<(), Self::Error>;
+
+    /// Install or replace a validated dynamic QOA clip for generation-tagged `id`.
+    fn load_clip(&mut self, _id: ClipId, _clip: AudioClip) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Stop all voices referencing `id` and release the clip storage cleanly.
+    fn unload_clip(&mut self, _id: ClipId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Latest 8-band `[u8; 8]` spectrum snapshot packed as `u64::from_le_bytes`.
+    fn spectrum_packed(&self) -> u64 {
+        0
+    }
 
     fn suspend(&mut self) {}
 

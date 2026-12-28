@@ -124,6 +124,24 @@ impl RawChunkPolicy {
                     });
                 }
             }
+        } else if chunk_type == ChunkType::AUDIO {
+            match payload.bytes() {
+                Some(bytes) => match crate::audio::AudioView::open(bytes, &limits) {
+                    Ok(_) => true,
+                    Err(_)
+                        if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) =>
+                    {
+                        false
+                    }
+                    Err(error) => return Err(EditError::InvalidAudio(error)),
+                },
+                None if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) => false,
+                None => {
+                    return Err(EditError::NonContiguousPayload {
+                        chunk_type: ChunkType::AUDIO,
+                    });
+                }
+            }
         } else if chunk_type == ChunkType::VECTOR {
             match payload.bytes() {
                 Some(bytes) => match Scene::preflight(bytes, &limits) {

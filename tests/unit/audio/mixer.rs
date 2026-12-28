@@ -402,3 +402,70 @@ fn self_ducking_is_ignored_and_clear_ducking_restores_full_gain() {
         "ClearDucking must restore full bus gain immediately"
     );
 }
+
+#[test]
+fn qoa_clip_resamples_populates_spectrum_and_unloads_safely_without_allocating() {
+    let mut pcm = alloc::vec::Vec::with_capacity(2_400);
+    let period = 24_000u32 / 440;
+    for i in 0..2_400u32 {
+        let phase = ((i % period) * 65_536) / period;
+        let x = (phase as i32) - 32_768;
+        let s =
+            (4i64 * i64::from(x) * i64::from(32_768 - x.abs()) / 32_768 * 20_000 / 32_768) as i16;
+        pcm.push(s);
+    }
+    let mirx = mirx::audio::encode_audio_mirx(&pcm, 1, 24_000).expect("encode_audio_mirx");
+    let clip = crate::audio::AudioClip::from_mirx(&mirx, &mirx::reader::PayloadLimits::EMBEDDED)
+        .expect("load AudioClip");
+    let id_v1 = crate::audio::ClipId::from_parts(0, 1);
+    let stale_id = crate::audio::ClipId::from_parts(0, 99);
+
+    let mut mixer = AudioMixer::<4>::new(&EXT_BANK, 16_000).unwrap();
+    mixer.load_clip(id_v1, clip);
+
+    // Stale generation must be ignored silently.
+    mixer
+        .apply(AudioCommand::PlayClip {
+            clip: stale_id,
+            bus: MixBus::SFX,
+            gain: 255,
+            rate_q8: 256,
+            looping: false,
+            priority: 128,
+        })
+        .unwrap();
+    assert_eq!(mixer.active_voice_count(), 0);
+
+    // Play 24 kHz clip on 16 kHz sink at 1.25x speed (`rate_q8 = 320`), verifying 0 heap allocs.
+    mixer
+        .apply(AudioCommand::PlayClip {
+            clip: id_v1,
+            bus: MixBus::SFX,
+            gain: 255,
+            rate_q8: 320,
+            looping: false,
+            priority: 128,
+        })
+        .unwrap();
+    assert_eq!(mixer.active_voice_count(), 1);
+
+    let mut out = [0_i16; 1024];
+    let allocs = crate::test_support::tracked_allocations(|| {
+        mixer.render_mono(&mut out);
+    });
+    assert_eq!(allocs, 0, "QOA streaming playback must allocate 0 bytes");
+    assert!(rms(&out) > 4_000, "QOA clip output should be full-scale");
+
+    let spec = crate::audio::AudioSpectrum::from_packed(mixer.spectrum_packed());
+    assert!(
+        spec.peak() > 20,
+        "8-band spectrum must respond to active QOA audio: {spec:?}"
+    );
+
+    // Unloading stops the active voice immediately and silences subsequent output.
+    mixer.unload_clip(id_v1);
+    assert_eq!(mixer.active_voice_count(), 0);
+    let mut silent = [0_i16; 256];
+    mixer.render_mono(&mut silent);
+    assert!(silent.iter().all(|&s| s == 0));
+}
