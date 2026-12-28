@@ -53,19 +53,6 @@ fn fading(progress: Fixed, full: i32) -> u8 {
         .clamp(0, 255) as u8
 }
 
-/// A point of light `phase` of the way along the whole beam.
-fn scan_point(points: &[GridPoint], phase: u16) -> Option<Point> {
-    let segments = points.len().checked_sub(1).filter(|&n| n > 0)?;
-    let scaled = u32::from(phase) * segments as u32;
-    let segment = ((scaled >> 16) as usize).min(segments - 1);
-    let fraction = Fixed::from_ratio((scaled & 0xffff) as i32, 65_536);
-    Some(between(
-        cell_center(points[segment]),
-        cell_center(points[segment + 1]),
-        fraction,
-    ))
-}
-
 /// How far the beam front has run past `cell`, in segments; `None` while it
 /// has not reached it.
 fn past(points: &[GridPoint], cell: GridPoint, front: Fixed) -> Option<Fixed> {
@@ -84,12 +71,118 @@ fn mirror_angle(orientation: MirrorOrientation) -> Fixed {
 const PULSES: [u16; 3] = [0, 21845, 43690];
 const RED: Color = Color::rgb(239, 0, 58);
 
-fn pulses(model: &LumenModel) -> [Option<Point>; 3] {
-    PULSES.map(|offset| {
-        scan_point(
-            model.trace().points(),
-            model.scan_phase().wrapping_add(offset),
+/// A glint has a head and a tapered wake. The wake fits inside one tile,
+/// so only the last bend can be between them. It never cuts a corner or
+/// reappears at the receiver when the next pulse leaves the source.
+#[derive(Clone, Copy)]
+pub(super) struct Pulse {
+    pub(super) tip: Point,
+    pub(super) tail: Point,
+    pub(super) bend: Option<Point>,
+    axis: (i8, i8),
+}
+
+pub(super) fn pulse(points: &[GridPoint], front: Fixed) -> Option<Pulse> {
+    let segments = points.len().checked_sub(1).filter(|&n| n != 0)?;
+    let i = (front.to_int() as usize).min(segments - 1);
+    let head = points[i + 1];
+    let base = points[i];
+    let axis = (head.x - base.x, head.y - base.y);
+    let progress = front - Fixed::from_int(i as i32);
+    let here = cell_center(base);
+    let tip = between(here, cell_center(head), progress);
+    let length = Fixed::from_ratio(16, PITCH);
+    let (tail, bend) = if progress >= length {
+        (between(here, cell_center(head), progress - length), None)
+    } else if i == 0 {
+        (here, None)
+    } else {
+        let last = points[i - 1];
+        let corner = (base.x - last.x, base.y - last.y) != axis;
+        (
+            between(here, cell_center(last), length - progress),
+            corner.then_some(here),
         )
+    };
+    Some(Pulse {
+        tip,
+        tail,
+        bend,
+        axis,
+    })
+}
+
+impl Pulse {
+    fn bounds(self) -> Rect {
+        let mut bounds = square(self.tip, 9).union(&square(self.tail, 4));
+        if let Some(at) = self.bend {
+            bounds = bounds.union(&square(at, 12));
+        }
+        bounds
+    }
+
+    fn paint(self, p: &mut PlayPainter<'_, '_>) {
+        if !p.visible(self.bounds()) {
+            return;
+        }
+        let (dx, dy) = (i32::from(self.axis.0), i32::from(self.axis.1));
+        let edge = self.bend.unwrap_or(self.tail);
+        for (width, alpha) in [(5, 121), (3, 238)] {
+            if let Some(at) = self.bend {
+                p.line(
+                    self.tail,
+                    at,
+                    Color::rgba(255, 211, 123, alpha),
+                    Fixed::from_int(width),
+                );
+            }
+            p.line(
+                edge,
+                self.tip,
+                Color::rgba(255, 245, 204, alpha),
+                Fixed::from_int(width),
+            );
+        }
+        if let Some(joint) = self.bend {
+            let fade = ((joint.x - self.tail.x).abs() + (joint.y - self.tail.y).abs()) / 16;
+            let alpha = (fade * 245).to_int().clamp(0, 245) as u8;
+            p.circle(
+                joint,
+                Fixed::from_int(8),
+                Color::rgba(193, 245, 255, alpha / 2),
+            );
+            for side in [-1, 1] {
+                let reach = Fixed::from_int(side) * (Fixed::from_int(6) + fade * 4);
+                let tangent_x = dx + (joint.x - self.tail.x).round().to_int().signum();
+                let tangent_y = dy + (joint.y - self.tail.y).round().to_int().signum();
+                let offset = Point::new(joint.x + reach * tangent_x, joint.y + reach * tangent_y);
+                p.line(joint, offset, Color::rgba(221, 255, 255, alpha), Fixed::ONE);
+            }
+        }
+        p.circle(
+            self.tip,
+            Fixed::from_int(6),
+            Color::rgba(255, 243, 219, 138),
+        );
+        p.circle(self.tip, Fixed::from_int(3), LIGHT);
+        let wing = |sign: i32| {
+            Point::new(
+                self.tip.x - Fixed::from_int(dx * 4 + dy * sign * 5),
+                self.tip.y - Fixed::from_int(dy * 4 - dx * sign * 5),
+            )
+        };
+        for sign in [-1, 1] {
+            p.line(self.tip, wing(sign), LIGHT, Fixed::from_ratio(3, 2));
+        }
+    }
+}
+
+fn pulses(model: &LumenModel) -> [Option<Pulse>; 3] {
+    let points = model.trace().points();
+    let length = points.len().saturating_sub(1) as i32;
+    PULSES.map(|offset| {
+        let phase = model.scan_phase().wrapping_add(offset);
+        pulse(points, Fixed::from_ratio(i32::from(phase) * length, 65_536))
     })
 }
 
@@ -99,7 +192,7 @@ fn pulses(model: &LumenModel) -> [Option<Point>; 3] {
 #[component]
 pub(super) struct BeamDamage {
     revision: Option<u64>,
-    steady: Option<[Option<Point>; 3]>,
+    steady: Option<[Option<Rect>; 3]>,
 }
 
 #[system(order=PreRender)]
@@ -116,15 +209,18 @@ pub(super) fn beam_damage(
         let area = Rect::new(0, 0, rect.0.w, rect.0.h);
         let fit = fit_logical_canvas(area, Transform::IDENTITY, BOARD_WIDTH, BOARD_HEIGHT);
         let now = ModelHandle::read(&board.model, |model| {
-            (!model.motion().optics_moving()).then(|| pulses(model))
+            (!model.motion().optics_moving())
+                .then(|| pulses(model).map(|item| item.map(Pulse::bounds)))
         });
         if let (Some(old), Some(new)) = (tracker.steady, now) {
             for (before, after) in old.into_iter().zip(new) {
-                if before == after {
-                    continue;
+                if let Some(bounds) = before {
+                    commands.invalidate_local_rect(entity, fit.apply_rect_bbox(bounds));
                 }
-                for point in [before, after].into_iter().flatten() {
-                    commands.invalidate_local_rect(entity, fit.apply_rect_bbox(square(point, 8)));
+                if before != after
+                    && let Some(bounds) = after
+                {
+                    commands.invalidate_local_rect(entity, fit.apply_rect_bbox(bounds));
                 }
             }
         } else {
@@ -184,8 +280,8 @@ fn laser(p: &mut PlayPainter<'_, '_>, points: &[GridPoint], front: Fixed, drawin
     if from != end {
         shine(p, from, end);
     }
-    if drawing {
-        spark(p, end);
+    if drawing && let Some(head) = pulse(points, front) {
+        head.paint(p);
     }
 }
 
@@ -321,8 +417,8 @@ fn draw_optics(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &LumenMo
     }
     laser(painter, points, front, !complete);
     if complete {
-        for at in pulses(model).into_iter().flatten() {
-            spark(painter, at);
+        for head in pulses(model).into_iter().flatten() {
+            head.paint(painter);
         }
     }
     for wall in level.walls {

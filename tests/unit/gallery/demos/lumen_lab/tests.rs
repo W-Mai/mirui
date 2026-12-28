@@ -394,3 +394,33 @@ fn light_crossing_a_moving_mirror_and_a_looping_pulse_repaint_cleanly() {
         assert!(partial == app.backend.pixels(), "beam after {frame}");
     }
 }
+
+#[test]
+fn light_trails_turn_at_the_glass_and_never_wrap_back_to_the_end() {
+    use super::board::pulse;
+    use crate::gallery::play::lumen::GridPoint;
+    let points = [
+        GridPoint { x: 0, y: 0 },
+        GridPoint { x: 1, y: 0 },
+        GridPoint { x: 1, y: 1 },
+        GridPoint { x: 0, y: 1 },
+    ];
+    let origin = cell_center(points[0]);
+    let first = pulse(&points, Fixed::ZERO).unwrap();
+    assert_eq!((first.tip, first.tail, first.bend), (origin, origin, None));
+    for i in [1, 2] {
+        let joint = cell_center(points[i]);
+        let pulse = pulse(&points, Fixed::from_int(i as i32) + Fixed::from_ratio(1, 8)).unwrap();
+        assert_eq!(pulse.bend, Some(joint));
+        let axis = |p: Point| p.x == joint.x || p.y == joint.y;
+        assert!(axis(pulse.tail) && axis(pulse.tip));
+        let dx = (pulse.tip.x - pulse.tail.x).abs();
+        let dy = (pulse.tip.y - pulse.tail.y).abs();
+        assert!(!dx.is_zero() && !dy.is_zero());
+        assert!((dx + dy - Fixed::from_int(16)).abs() < Fixed::ONE);
+    }
+    let last = pulse(&points, Fixed::from_int(3)).unwrap();
+    assert_eq!(last.tip, cell_center(points[3]));
+    assert!(last.tail.x > last.tip.x);
+    assert!(pulse(&[], Fixed::ZERO).is_none());
+}
