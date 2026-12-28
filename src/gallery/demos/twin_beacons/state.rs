@@ -1,13 +1,15 @@
+use super::geometry::cell_center;
+use super::render::travel;
 use alloc::rc::Rc;
 use core::cell::RefCell;
 
 use crate::core::model::Model;
 use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::expeditions::{
-    BoardMotion, ExpeditionHintWorkspace, ExpeditionModal, ExpeditionPanel, ExpeditionUiModel,
-    ResultStars, start_result_stars,
+    BoardFrame, BoardMotion, Direction4, ExpeditionHintWorkspace, ExpeditionModal, ExpeditionPanel,
+    ExpeditionUiModel, ResultStars, start_result_stars,
 };
-use crate::gallery::play::twin::{TwinBoard, TwinModel};
+use crate::gallery::play::twin::{TwinBoard, TwinModel, mapped, pressed_for};
 use crate::prelude::*;
 
 #[crate::component]
@@ -32,6 +34,8 @@ pub(super) struct StationTarget {
 pub(super) struct TwinTrack {
     pub(super) board: TwinBoard,
     pub(super) from: [u8; 2],
+    pub(super) launch: [Point; 2],
+    pub(super) facing: [Direction4; 2],
 }
 
 impl Default for TwinTrack {
@@ -39,6 +43,8 @@ impl Default for TwinTrack {
         Self {
             board: TwinBoard::UNSEEN,
             from: [0; 2],
+            launch: [Point::new(0, 0); 2],
+            facing: [Direction4::Down; 2],
         }
     }
 }
@@ -56,6 +62,24 @@ impl TwinHintService {
     }
 }
 
+/// Either lantern may be held back by a wall. The other one's path
+/// identifies the intended heading on both boards, including on undo.
+pub(super) fn headings(from: [u8; 2], to: [u8; 2], mode: u8) -> [Direction4; 2] {
+    let i = usize::from(from[0] == to[0]);
+    let step = match i16::from(to[i]) - i16::from(from[i]) {
+        -6 => Direction4::Up,
+        1 => Direction4::Right,
+        6 => Direction4::Down,
+        -1 => Direction4::Left,
+        _ => return [Direction4::Down; 2],
+    };
+    if i == 0 {
+        [step, mapped(step, mode)]
+    } else {
+        [pressed_for(step, mode), step]
+    }
+}
+
 /// Starts the motion for whatever changed on the boards since last frame:
 /// the beacons travel a cell or bump against a refused move, a new level
 /// shows its banner, a result pops its stars.
@@ -64,6 +88,7 @@ pub(super) fn direct_twin(
     game: model!(TwinModel),
     expedition: model!(ExpeditionUiModel),
     boards: query!(Entity, TwinTrack),
+    frame: res!(BoardFrame<TwinTrack>),
     stars: query!(Entity, ResultStars),
     commands: commands!(),
 ) {
@@ -74,7 +99,12 @@ pub(super) fn direct_twin(
             continue;
         }
         let cues = track.board.shot.cues(now.shot);
-        let mut from = track.from;
+        let mut next = TwinTrack {
+            board: now,
+            ..*track
+        };
+        let mode = crate::gallery::play::expeditions::twin_level(now.shot.level)
+            .map_or(0, |level| level.mode());
         if cues.new_level && expedition.panel() == ExpeditionPanel::None {
             expedition.show_banner();
             BoardMotion::banner(&mut commands, entity);
@@ -83,21 +113,31 @@ pub(super) fn direct_twin(
             expedition.hide_banner();
         }
         if cues.travel {
-            from = track.board.cells;
+            next.from = track.board.cells;
+            next.facing = headings(next.from, now.cells, mode);
+            next.launch = core::array::from_fn(|i| match frame.shown {
+                Some((old, motion)) if old.board.cells == next.from => {
+                    travel(old, motion, i, mode).foot
+                }
+                _ => cell_center(i, next.from[i]),
+            });
             BoardMotion::travel(
                 &mut commands,
                 entity,
                 crate::anim::TweenConfig::new(240, &crate::anim::ease::LINEAR),
             );
         } else if cues.settle {
-            from = now.cells;
+            next.from = now.cells;
+            next.launch = core::array::from_fn(|i| cell_center(i, now.cells[i]));
+            next.facing = [Direction4::Down; 2];
             BoardMotion::settle(&mut commands, entity);
         }
         if cues.bump {
+            next.facing = [now.bump, mapped(now.bump, mode)];
             BoardMotion::bump(&mut commands, entity);
         }
         earned = earned.or(cues.stars);
-        commands.insert(entity, TwinTrack { board: now, from });
+        commands.insert(entity, next);
     }
     if let Some(earned) = earned {
         for (entity, row) in stars {

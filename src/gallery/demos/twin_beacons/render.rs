@@ -2,11 +2,32 @@ use super::geometry::{SURFACE, cell_center, cell_rect, panel};
 use super::state::{TwinSurface, TwinTrack};
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, Tiles, centered, inset};
-use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, TwinCell};
+use crate::gallery::play::expeditions::{BoardFrame, BoardMotion, Direction4, TwinCell};
 use crate::gallery::play::paint::PlayPainter;
 use crate::gallery::play::twin::{TwinModel, mapped};
 use crate::prelude::*;
+use crate::render::texture::IndexedPalette;
 use crate::ui::ComputedRect;
+
+pub(super) struct Lanterns(pub(super) Tiles);
+
+impl Lanterns {
+    fn draw(&self, p: &mut PlayPainter<'_, '_>, station: usize, beacon: Beacon, bounds: Rect) {
+        let tile = beacon.facing.code() * 16 + beacon.key;
+        if station == 0 {
+            self.0.draw(p, tile, bounds);
+        } else {
+            const BERRY: &[u8; 1024] = include_bytes!("../assets/play/lantern.rgba");
+            self.0.recolored(
+                p,
+                tile,
+                bounds,
+                IndexedPalette::from_rgba_bytes(BERRY).unwrap(),
+                255,
+            );
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Beacon {
@@ -14,6 +35,8 @@ pub(super) struct Beacon {
     pub(super) height: Fixed,
     pub(super) arrival: Fixed,
     pub(super) flash: Fixed,
+    pub(super) facing: Direction4,
+    pub(super) key: u8,
 }
 
 impl Beacon {
@@ -23,6 +46,8 @@ impl Beacon {
             height: Fixed::ZERO,
             arrival: Fixed::ONE,
             flash: Fixed::ZERO,
+            facing: Direction4::Down,
+            key: 0,
         }
     }
 }
@@ -52,11 +77,19 @@ pub(super) fn flight(from: Point, to: Point, t: Fixed, station: usize) -> Beacon
         height: hop * 6,
         arrival: settle,
         flash: settle * (Fixed::ONE - settle) * 4,
+        facing: Direction4::Down,
+        key: if phase == Fixed::ZERO || settle == Fixed::ONE {
+            0
+        } else if glide < Fixed::ONE {
+            1 + (glide * 8).to_int() as u8
+        } else {
+            9 + (settle * 5).to_int() as u8
+        },
     }
 }
 
-fn travel(track: TwinTrack, motion: BoardMotion, station: usize, mode: u8) -> Beacon {
-    let from = cell_center(station, track.from[station]);
+pub(super) fn travel(track: TwinTrack, motion: BoardMotion, station: usize, mode: u8) -> Beacon {
+    let from = track.launch[station];
     let to = cell_center(station, track.board.cells[station]);
     let mut pose = flight(from, to, motion.travel, station);
     let bump = if station == 0 {
@@ -64,6 +97,22 @@ fn travel(track: TwinTrack, motion: BoardMotion, station: usize, mode: u8) -> Be
     } else {
         mapped(track.board.bump, mode)
     };
+    pose.facing = track.facing[station];
+    // A blocked partner braces without firing the landing effect.
+    let held = track.from[station] == track.board.cells[station] && track.from != track.board.cells;
+    if held {
+        pose.flash = Fixed::ZERO;
+        if motion.travel < Fixed::HALF {
+            pose.key = 14;
+        }
+    }
+    if motion.bump.abs() > Fixed::HALF {
+        pose.key = if motion.bump.abs() > Fixed::from_int(2) {
+            14
+        } else {
+            15
+        };
+    }
     pose.foot = motion.bumped(pose.foot, bump);
     pose
 }
@@ -73,13 +122,14 @@ fn moving_bounds(track: TwinTrack, motion: BoardMotion) -> [Rect; 2] {
         .map_or(0, |level| level.mode());
     core::array::from_fn(|station| {
         let point = travel(track, motion, station, mode);
-        centered(point.foot, 46, 58)
+        centered(point.foot, 46, 62)
     })
 }
 
 fn paint_board(
     painter: &mut PlayPainter<'_, '_>,
     tiles: &Tiles,
+    lanterns: &Lanterns,
     model: &TwinModel,
     station: usize,
     beacon: Beacon,
@@ -124,9 +174,8 @@ fn paint_board(
     let foot = beacon.foot;
     let docked = foot == cell_center(station, goal);
     let scale = if docked { beacon.arrival } else { Fixed::ZERO };
-    let size = 22 - (scale * 9).round().to_int();
-    let lamp_height = 33 - (scale * 13 + beacon.flash * 3).round().to_int();
-    let mut lamp = centered(foot, size, lamp_height);
+    let side = 40 - (scale * 15).round().to_int();
+    let mut lamp = centered(foot, side, side);
     lamp.y -= Fixed::from_int(2) + beacon.height;
     let mut shade = centered(foot, 16 - beacon.height.to_int(), 4);
     shade.y += if docked {
@@ -160,7 +209,7 @@ fn paint_board(
             painter.fill(centered(pos, 4, 2), spark, Fixed::ONE);
         }
     }
-    tiles.draw(painter, station as u8, lamp);
+    lanterns.draw(painter, station, beacon, lamp);
 }
 
 #[system(order = PreRender)]
@@ -186,6 +235,7 @@ pub(super) fn surface_render(
     frame: res!(BoardFrame<TwinTrack>),
     backdrop: res!(Backdrop),
     tiles: res!(Tiles),
+    lanterns: res!(Lanterns),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -202,6 +252,6 @@ pub(super) fn surface_render(
             }
             _ => Beacon::settled(cell_center(station, cell)),
         };
-        paint_board(&mut painter, &tiles, game, station, beacon);
+        paint_board(&mut painter, &tiles, &lanterns, game, station, beacon);
     }
 }

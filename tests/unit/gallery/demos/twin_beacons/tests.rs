@@ -649,3 +649,39 @@ fn lanterns_settle_in_sequence_and_blocked_lanterns_stay_grounded() {
         assert_eq!(flight(p, p, Fixed::from_ratio(5, 8), i).flash, Fixed::ZERO);
     }
 }
+
+#[test]
+fn either_bank_can_lead_a_turn_or_its_reverse() {
+    use super::state::headings;
+    use crate::gallery::play::twin::mapped;
+    let next = |d: Direction4| {
+        let (dx, dy) = d.delta();
+        (14 + dx + 6 * dy) as u8
+    };
+    for mode in 0..4 {
+        for d in Direction4::ALL {
+            let e = mapped(d, mode);
+            for to in [[next(d), 14], [14, next(e)], [next(d), next(e)]] {
+                assert_eq!(headings([14; 2], to, mode), [d, e]);
+                let back = |v: Direction4| Direction4::ALL[(v.code() as usize + 2) % 4];
+                assert_eq!(headings(to, [14; 2], mode), [back(d), back(e)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn halo_and_tassel_continue_settling_after_touchdown() {
+    use super::render::flight;
+    let a = Point::new(62, 120);
+    let b = Point::new(92, 120);
+    let at = |t| flight(a, b, Fixed::from_ratio(t, 16), 0);
+    let mut seen = [false; 16];
+    for t in 0..=16 {
+        seen[at(t).key as usize] = true;
+    }
+    assert!(seen.into_iter().filter(|v| *v).count() >= 12);
+    assert_eq!(at(8).foot, at(12).foot);
+    assert_ne!(at(8).key, at(12).key);
+    assert_eq!(at(16).key, 0);
+}

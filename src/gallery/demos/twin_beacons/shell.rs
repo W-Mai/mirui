@@ -2,7 +2,7 @@ use super::geometry::target_box;
 use super::input::{board_tap, keyboard, swipe_end};
 #[cfg(feature = "persistence")]
 use super::persistence::install_persistence;
-use super::render::{sample_motion, surface_render};
+use super::render::{Lanterns, sample_motion, surface_render};
 use super::state::{
     StationTarget, TwinHintService, TwinSurface, TwinTrack, direct_twin, next, select_map_level,
 };
@@ -1122,6 +1122,10 @@ where
     app.add_resource(BoardFrame::<TwinTrack>::default());
     app.add_system(sample_motion::system());
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/shrine.mirx")));
+    app.add_resource(Lanterns(Tiles::open(
+        include_bytes!("../assets/play/lantern.mirx"),
+        36,
+    )));
     app.add_resource(Tiles::open(
         include_bytes!("../assets/play/beacons.mirx"),
         32,
