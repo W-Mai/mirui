@@ -1,8 +1,10 @@
 extern crate alloc;
 
+mod art;
 mod audio;
 mod board;
 mod inspector;
+mod motion;
 #[cfg(feature = "persistence")]
 mod persistence;
 mod scenes;
@@ -60,6 +62,7 @@ where
     app.with_widget(board::board_render::view());
     app.with_widget(scenes::scene_board_render::view());
     app.with_widget(settings::settings_panel_render::view());
+    app.with_widget(settings::ruler_render::view());
     #[cfg(feature = "persistence")]
     persistence::install_persistence(app);
     let model = app.add_model(MarbleModel::new()).finish();
@@ -75,6 +78,7 @@ where
             .expect("Marble sound consumer is registered once");
     }
     app.add_system(marble_tick_system::system(model.clone()));
+    app.add_system(motion::marble_damage_system::system());
     #[cfg(feature = "audio")]
     {
         let audio = app.audio();

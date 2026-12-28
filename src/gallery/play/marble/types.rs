@@ -15,7 +15,8 @@ pub(crate) const WORLD_RIGHT: i64 = 461;
 pub(crate) const WORLD_TOP: i64 = 59;
 pub(crate) const WORLD_BOTTOM: i64 = 309;
 
-pub(crate) const PALETTE: [u32; 6] = [0xb4eabd, 0xc6b0ef, 0xeed984, 0xeeac8b, 0xa0d2e8, 0xd5eba0];
+pub(crate) const MARBLE_COLORS: [u32; 3] = [0xfafbff, 0xff6d81, 0x8db7ff];
+pub(crate) const PALETTE: [u32; 6] = [0x375fff, 0x966eff, 0xff304e, 0xff609e, 0x489afe, 0x6753ff];
 pub(crate) const PAD_PITCHES: [u8; 10] = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -75,25 +76,25 @@ pub(crate) const THEMES: [Theme; 3] = [
     Theme {
         name: tr!(en: "DAYDREAM", zh: "午后"),
         subtitle: tr!(en: "NORMAL GRAVITY", zh: "标准重力"),
-        bg: 0x17221c,
-        panel: 0x222f25,
-        accent: 0xd9f88a,
+        bg: 0x101114,
+        panel: 0x23252b,
+        accent: 0x93acff,
         gravity: Fixed64::from_ratio(80, 100),
     },
     Theme {
         name: tr!(en: "AFTER HOURS", zh: "入夜"),
         subtitle: tr!(en: "LOW GRAVITY", zh: "低重力"),
-        bg: 0x1b2029,
-        panel: 0x29303b,
-        accent: 0xcfbbee,
+        bg: 0x151320,
+        panel: 0x252432,
+        accent: 0xb499ff,
         gravity: Fixed64::from_ratio(45, 100),
     },
     Theme {
         name: tr!(en: "ZERO GRAVITY", zh: "失重"),
         subtitle: tr!(en: "NEARLY WEIGHTLESS", zh: "几近失重"),
-        bg: 0x17242a,
-        panel: 0x22343b,
-        accent: 0xa9dfeb,
+        bg: 0x101219,
+        panel: 0x21242c,
+        accent: 0x85aaff,
         gravity: Fixed64::from_ratio(8, 100),
     },
 ];

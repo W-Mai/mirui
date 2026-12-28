@@ -3,8 +3,9 @@ use crate::render::command::DrawCommand;
 use crate::render::path::Path;
 use crate::render::raster::FillRule;
 use crate::render::scene::{LineCap, LineJoin, Paint};
+use crate::render::texture::Texture;
 use crate::types::Transform;
-use crate::ui::view::PaintCtx;
+use crate::ui::view::{BlitOptions, PaintCtx};
 
 /// Radius-one circle, scaled by `PlayPainter::disc`.
 static UNIT_DISC: Path = crate::path!(
@@ -19,6 +20,26 @@ pub(crate) struct PlayPainter<'paint, 'frame> {
 impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
     pub(crate) fn new(paint: &'paint mut PaintCtx<'frame>, transform: Transform) -> Self {
         Self { paint, transform }
+    }
+
+    /// Local vertical bounds for skipping complete groups of draws on narrow strips.
+    /// For rotated or scaled views let the renderer decide coverage.
+    pub(crate) fn visible_rows(&self) -> Option<(Fixed, Fixed)> {
+        let t = self.transform;
+        if t.m10 != Fixed::ZERO || t.m11 != Fixed::ONE || self.paint.quad().is_some() {
+            return None;
+        }
+        let clip = self.paint.clip();
+        let top = clip.y - t.ty;
+        Some((top - Fixed::ONE, top + clip.h + Fixed::ONE))
+    }
+
+    pub(crate) fn blit(&mut self, texture: &Texture<'_>, dst: Rect) {
+        self.paint.blit_with(
+            texture,
+            dst,
+            BlitOptions::new().with_transform(self.transform),
+        );
     }
 
     pub(crate) fn fill(&mut self, area: Rect, color: Color, radius: Fixed) {

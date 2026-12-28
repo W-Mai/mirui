@@ -14,13 +14,9 @@ use super::board::marble_play_page;
 use super::inspector::marble_inspector;
 use super::scenes::marble_scenes_page;
 use super::settings::marble_settings_page;
-use super::style::{MUTED, TEXT, symmetric_padding};
-
-const BAR: Color = Color::rgb(31, 45, 35);
-const CONTROL: Color = Color::rgb(45, 61, 48);
-const LIME: Color = Color::rgb(217, 248, 138);
-const INK: Color = Color::rgb(23, 34, 28);
-const CORAL: Color = Color::rgb(238, 172, 139);
+use super::style::{
+    ACTIVE, ALERT, BOARD_HEIGHT, BOARD_WIDTH, CONTROL, INK, MUTED, TEXT, symmetric_padding,
+};
 
 /// The status line: a toast while one shows, otherwise what the page does.
 fn marble_status(page: Page, paused: bool, add_mode: bool, toast: Phrase) -> Phrase {
@@ -90,19 +86,7 @@ impl fmt::Display for MarbleReadout {
 }
 
 fn nav_color(page: Page, active: Page) -> Color {
-    if page == active {
-        LIME
-    } else {
-        Color::rgb(34, 47, 37)
-    }
-}
-
-fn nav_text_color(page: Page, active: Page) -> Color {
-    if page == active {
-        Color::rgb(48, 69, 41)
-    } else {
-        TEXT
-    }
+    if page == active { ACTIVE } else { INK }
 }
 
 #[cfg(feature = "audio")]
@@ -121,9 +105,10 @@ fn compose_tabs(model: model!(MarbleModel)) -> Entity {
             frame: (40, 24),
             font_size: 10,
             normal_color: ${ nav_color(model.page(), Page::Play) },
-            pressed_color: LIME,
-            text_color: ${ nav_text_color(model.page(), Page::Play) },
-            border_radius: 6
+            pressed_color: ACTIVE,
+            text_color: TEXT,
+            pressed_text_color: TEXT,
+            border_radius: 3
         ) on Tap { model.set_page(Page::Play); }
     };
     ui! {
@@ -134,9 +119,10 @@ fn compose_tabs(model: model!(MarbleModel)) -> Entity {
             frame: (40, 24),
             font_size: 10,
             normal_color: ${ nav_color(model.page(), Page::Edit) },
-            pressed_color: LIME,
-            text_color: ${ nav_text_color(model.page(), Page::Edit) },
-            border_radius: 6
+            pressed_color: ACTIVE,
+            text_color: TEXT,
+            pressed_text_color: TEXT,
+            border_radius: 3
         ) on Tap { model.set_page(Page::Edit); }
     };
     ui! {
@@ -147,9 +133,10 @@ fn compose_tabs(model: model!(MarbleModel)) -> Entity {
             frame: (52, 24),
             font_size: 10,
             normal_color: ${ nav_color(model.page(), Page::Scenes) },
-            pressed_color: LIME,
-            text_color: ${ nav_text_color(model.page(), Page::Scenes) },
-            border_radius: 6
+            pressed_color: ACTIVE,
+            text_color: TEXT,
+            pressed_text_color: TEXT,
+            border_radius: 3
         ) on Tap { model.set_page(Page::Scenes); }
     };
     ui! {
@@ -160,9 +147,10 @@ fn compose_tabs(model: model!(MarbleModel)) -> Entity {
             frame: (62, 24),
             font_size: 10,
             normal_color: ${ nav_color(model.page(), Page::Settings) },
-            pressed_color: LIME,
-            text_color: ${ nav_text_color(model.page(), Page::Settings) },
-            border_radius: 6
+            pressed_color: ACTIVE,
+            text_color: TEXT,
+            pressed_text_color: TEXT,
+            border_radius: 3
         ) on Tap { model.set_page(Page::Settings); }
     }
 }
@@ -190,7 +178,7 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
             padding: symmetric_padding(2, 6),
             align: AlignItems::Center,
             gap: 3,
-            bg_color: BAR
+            bg_color: INK
         ) {
             Text (
                 tr!(en : "MARBLE PLAY", zh : "弹珠乐园"),
@@ -207,13 +195,13 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                 frame: (44, 24),
                 font_size: 10,
                 normal_color: CONTROL,
-                pressed_color: LIME,
-                pressed_text_color: INK,
+                pressed_color: ACTIVE,
+                pressed_text_color: TEXT,
                 text_color: TEXT,
                 text: ${ audio_label(&audio_label_state) },
                 capacity: 8,
                 visible: ${ audio_visible(&audio_button_state) },
-                border_radius: 6
+                border_radius: 3
             ) on Tap {
                 #[cfg(not(feature = "audio"))]
                 let _ = &model;
@@ -239,10 +227,10 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     frame: (50, 24),
                     font_size: 10,
                     normal_color: CONTROL,
-                    pressed_color: LIME,
-                    pressed_text_color: INK,
+                    pressed_color: ACTIVE,
+                    pressed_text_color: TEXT,
                     text_color: TEXT,
-                    border_radius: 6
+                    border_radius: 3
                 ) on Tap { model.set_inspector(true); }
                 Button (
                     tr!(en : "+ PAD", zh : "+ 音盘"),
@@ -250,11 +238,11 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     size: ButtonSize::Compact,
                     frame: (46, 24),
                     font_size: 10,
-                    normal_color: ${ if model.add_mode() { LIME } else { CONTROL } },
-                    pressed_color: LIME,
-                    pressed_text_color: INK,
-                    text_color: ${ if model.add_mode() { INK } else { TEXT } },
-                    border_radius: 6
+                    normal_color: ${ if model.add_mode() { ACTIVE } else { CONTROL } },
+                    pressed_color: ACTIVE,
+                    pressed_text_color: TEXT,
+                    text_color: TEXT,
+                    border_radius: 3
                 ) on Tap { model.toggle_add_mode(); }
                 Button (
                     tr!(en : "REMOVE", zh : "移除"),
@@ -263,10 +251,10 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     frame: (52, 24),
                     font_size: 10,
                     normal_color: CONTROL,
-                    pressed_color: CORAL,
+                    pressed_color: ALERT,
                     pressed_text_color: INK,
                     text_color: TEXT,
-                    border_radius: 6
+                    border_radius: 3
                 ) on Tap { model.remove_selected(); }
             }
             if ${ model.page() != Page::Edit } {
@@ -278,10 +266,10 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     frame: (28, 24),
                     font_size: 10,
                     normal_color: CONTROL,
-                    pressed_color: LIME,
-                    pressed_text_color: INK,
+                    pressed_color: ACTIVE,
+                    pressed_text_color: TEXT,
                     text_color: TEXT,
-                    border_radius: 6
+                    border_radius: 3
                 ) on Tap { model.toggle_pause(); }
                 Button (
                     text: ${
@@ -298,12 +286,12 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     size: ButtonSize::Compact,
                     frame: (46, 24),
                     font_size: 10,
-                    normal_color: ${ if model.recording() { CORAL } else { CONTROL } },
-                    pressed_color: CORAL,
+                    normal_color: ${ if model.recording() { ALERT } else { CONTROL } },
+                    pressed_color: ALERT,
                     pressed_text_color: INK,
                     text_color: ${ if model.recording() { INK } else { TEXT } },
                     visible: ${ audio_visible(&audio_state) },
-                    border_radius: 6
+                    border_radius: 3
                 ) on Tap { model.toggle_recording(); }
                 Button (
                     tr!(en : "+ MARBLE", zh : "+ 弹珠"),
@@ -312,10 +300,10 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                     frame: (58, 24),
                     font_size: 10,
                     normal_color: CONTROL,
-                    pressed_color: LIME,
-                    pressed_text_color: INK,
+                    pressed_color: ACTIVE,
+                    pressed_text_color: TEXT,
                     text_color: TEXT,
-                    border_radius: 6
+                    border_radius: 3
                 ) on Tap { model.drop_ball(); }
             }
         }
@@ -356,7 +344,7 @@ fn compose_status(model: model!(MarbleModel)) -> Entity {
                 id: "marble_readout",
                 frame: (196, 14),
                 font_size: 10,
-                text_color: LIME,
+                text_color: TEXT,
                 paragraph: ParagraphStyle::label_end()
             )
         }
@@ -371,6 +359,7 @@ pub(super) fn build_widgets(
     #[cfg(not(feature = "audio"))]
     let audio = ();
 
+    // Clip the board from its parent so waves cannot spill onto either bar.
     ui! {
         Column (
             frame: (480, 320),
@@ -379,7 +368,9 @@ pub(super) fn build_widgets(
             compose_header (model, audio)
             match ${ model.page() } {
                 Page::Play | Page::Edit => {
-                    marble_play_page (model)
+                    Column (frame: (BOARD_WIDTH, BOARD_HEIGHT), clip_children: true) {
+                        marble_play_page (model)
+                    }
                 }
                 Page::Scenes => {
                     marble_scenes_page (model)

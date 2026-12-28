@@ -1,7 +1,7 @@
 use super::model::MarbleModel;
 use super::types::{
-    Ball, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, Particle, Ring, TRAIL_LEN, Vec2,
-    WORLD_BOTTOM, WORLD_LEFT, WORLD_RIGHT, WORLD_TOP,
+    Ball, MARBLE_COLORS, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, Particle, Ring, TRAIL_LEN,
+    Vec2, WORLD_BOTTOM, WORLD_LEFT, WORLD_RIGHT, WORLD_TOP,
 };
 use crate::tr;
 use crate::types::Fixed64;
@@ -34,7 +34,7 @@ impl MarbleModel {
         self.balls[slot] = Some(Ball {
             pos,
             velocity,
-            color: [0xe1f5a6, 0xf0ecce, 0xbadee6][slot % 3],
+            color: MARBLE_COLORS[slot % MARBLE_COLORS.len()],
             trail: [Vec2::default(); TRAIL_LEN],
             trail_len: 0,
             trail_clock: Fixed64::ZERO,

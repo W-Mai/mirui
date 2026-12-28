@@ -19,7 +19,7 @@ pub(crate) use physics::RAILS;
 pub(crate) use save::{MarbleLayout, SAVE_LEN};
 #[allow(unused_imports)]
 pub(crate) use types::{
-    Ball, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, MarbleSound, PAD_PITCHES, PALETTE, Pad,
-    PadTimbre, Page, Particle, Ring, THEMES, TRAIL_LEN, Theme, Vec2, WORLD_BOTTOM, WORLD_LEFT,
-    WORLD_RIGHT, WORLD_TOP,
+    Ball, MARBLE_COLORS, MAX_BALLS, MAX_PADS, MAX_PARTICLES, MAX_RINGS, MarbleSound, PAD_PITCHES,
+    PALETTE, Pad, PadTimbre, Page, Particle, Ring, THEMES, TRAIL_LEN, Theme, Vec2, WORLD_BOTTOM,
+    WORLD_LEFT, WORLD_RIGHT, WORLD_TOP,
 };

@@ -2,7 +2,7 @@
 use super::audio::audio_bank;
 use super::board::{MarbleBoard, board_render, event_point, paint_play_board};
 use super::scenes::scene_board_render;
-use super::settings::settings_panel_render;
+use super::settings::{ruler_render, settings_panel_render};
 use super::shell::build_widgets;
 use super::style::{BOARD_HEIGHT, BOARD_WIDTH};
 use super::{TEXT_LAYOUT_CAPACITY, VIEWPORT, marble_tick_system, setup_app};
@@ -74,7 +74,8 @@ fn fixture() -> TestApp {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     app.with_widget(board_render::view())
         .with_widget(scene_board_render::view())
-        .with_widget(settings_panel_render::view());
+        .with_widget(settings_panel_render::view())
+        .with_widget(ruler_render::view());
     let model = app.add_model(MarbleModel::new()).finish();
     #[cfg(feature = "audio")]
     {
@@ -1280,4 +1281,133 @@ fn chinese_mode_translates_the_bars_and_pages() {
         text(world, "marble_readout"),
         "音盘 A · 大小 18 · 弹性 1.10"
     );
+}
+
+#[test]
+fn basic_rasterizer_matches_full_frame_across_marble_pages_and_hits() {
+    use crate::gallery::play::marble::Vec2;
+    use crate::render::{SwRasterizer, texture::ColorFormat};
+    use crate::surface::{band::BandSurface, framebuf::FramebufSurface};
+    use core::cell::{Cell, RefCell};
+
+    fn mount<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> MarbleModelHandle {
+        let root = app.spawn_root().id();
+        setup_app(app, root);
+        app.set_root(root);
+        app.world
+            .query::<MarbleBoard>()
+            .iter()
+            .next()
+            .unwrap()
+            .1
+            .model
+            .clone()
+    }
+
+    let (width, height) = VIEWPORT;
+    let format = ColorFormat::RGB565Swapped;
+    let stride = usize::from(width) * format.bytes_per_pixel();
+    let surface = FramebufSurface::builder(width, height, |_, _| {})
+        .format(format)
+        .build();
+    let mut full = App::builder(surface)
+        .manual_clock()
+        .rasterizer(SwRasterizer::BASIC)
+        .build();
+    let a = mount(&mut full);
+    let display = RefCell::new(alloc::vec![0; stride * usize::from(height)]);
+    let transferred = Cell::new(0);
+    // Seven rows deliberately split the edges of pads, rails and highlights.
+    let mut storage = alloc::vec![0; 7 * stride];
+    let band = BandSurface::single(&mut storage[..], width, height, format, |bytes, area| {
+        let mut pixels = display.borrow_mut();
+        let row_bytes = usize::from(area.width()) * format.bytes_per_pixel();
+        for (line, row) in bytes.chunks_exact(row_bytes).enumerate() {
+            let y = usize::from(area.y()) + line;
+            let offset = y * stride + usize::from(area.x()) * format.bytes_per_pixel();
+            pixels[offset..offset + row_bytes].copy_from_slice(row);
+        }
+        transferred.set(transferred.get() + bytes.len());
+    })
+    .build()
+    .unwrap();
+    let mut strips = App::builder(band)
+        .manual_clock()
+        .rasterizer(SwRasterizer::BASIC)
+        .build();
+    let b = mount(&mut strips);
+    for step in 0..13 {
+        for model in [&a, &b] {
+            match step {
+                1 => {
+                    model.tap_board(Vec2::new(143, 125));
+                    model.advance_ms(48);
+                }
+                2 => {
+                    model.set_page(Page::Edit);
+                    model.set_radius(Fixed64::from_int(13));
+                }
+                3 => {
+                    model.set_radius(Fixed64::from_int(23));
+                    model.set_color(2);
+                }
+                4 => {
+                    model.set_inspector(true);
+                }
+                5 => {
+                    model.set_inspector(false);
+                    model.set_page(Page::Scenes);
+                }
+                6 => {
+                    model.reset_scene(1);
+                }
+                7 => {
+                    model.reset_scene(2);
+                }
+                8 => {
+                    model.set_page(Page::Settings);
+                }
+                9 => {
+                    model.set_bpm(Fixed64::from_int(55));
+                    model.set_gravity(Fixed64::from_ratio(16, 10));
+                }
+                10 => {
+                    model.set_page(Page::Edit);
+                    model.set_radius(Fixed64::from_int(23));
+                }
+                11 | 12 => {
+                    // Place the pad against each edge and let its waves expand
+                    // through the clip. Neither bar should need a repaint.
+                    let (from, to) = if step == 11 { (125, 287) } else { (287, 81) };
+                    model.begin_board_drag(Vec2::new(143, from));
+                    model.move_board_drag(Vec2::new(143, to));
+                    model.end_board_drag(false);
+                    model.tap_board(Vec2::new(143, to));
+                }
+                _ => {}
+            }
+        }
+        // The reference always repaints the entire frame. The display keeps
+        // only what actually arrived, including old pixels between updates.
+        for frame in 0..if matches!(step, 0 | 1 | 11 | 12) {
+            32
+        } else {
+            2
+        } {
+            full.advance_clock_ns(16_000_000).try_step().unwrap();
+            full.render().unwrap();
+            strips.advance_clock_ns(16_000_000).try_step().unwrap();
+            assert!(
+                full.backend.pixels() == display.borrow().as_slice(),
+                "step {step}, frame {frame}"
+            );
+            let sent = transferred.replace(0);
+            if (step == 0 && frame == 4) || (step == 1 && frame == 0) {
+                assert!(
+                    sent > 0 && sent < stride * BOARD_HEIGHT as usize,
+                    "motion retransmitted the board"
+                );
+            }
+        }
+    }
 }

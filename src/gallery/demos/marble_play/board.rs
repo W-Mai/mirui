@@ -1,13 +1,19 @@
+use super::art;
 use super::style::{BOARD_HEIGHT, BOARD_WIDTH, color, mix};
 use crate::gallery::fit_logical_canvas;
-use crate::gallery::play::marble::{MarbleModel, Page, RAILS, Theme, Vec2, WORLD_BOTTOM};
+use crate::gallery::play::marble::{MarbleModel, Page, Theme, Vec2, WORLD_BOTTOM};
 use crate::gallery::play::paint::PlayPainter;
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::types::{Fixed64, Transform};
 use crate::ui::ComputedRect;
 
-const BOARD_MODEL_Y_ORIGIN: i32 = 52;
+pub(super) const BOARD_MODEL_Y_ORIGIN: i32 = 52;
+pub(super) const FLOOR_Y: i32 = WORLD_BOTTOM as i32 + 2 - BOARD_MODEL_Y_ORIGIN;
+
+pub(super) fn selection_width(id: u32) -> u8 {
+    (4 + id.min(12)) as u8
+}
 
 #[crate::component]
 pub(super) struct MarbleBoard {
@@ -21,85 +27,99 @@ fn point(value: Vec2, y_offset: i32) -> Point {
     }
 }
 
+/// Each strip replays this view. Skip whole off-strip objects before preparing
+/// colours or issuing any draw commands, including the outer pulse and shadow.
+#[derive(Clone, Copy)]
+pub(super) struct Rows(Option<(Fixed, Fixed)>);
+
+impl Rows {
+    fn overlaps(self, top: Fixed, bottom: Fixed) -> bool {
+        self.0.is_none_or(|(a, b)| bottom >= a && top <= b)
+    }
+
+    pub(super) fn contains(self, top: i32, bottom: i32) -> bool {
+        self.overlaps(Fixed::from_int(top), Fixed::from_int(bottom))
+    }
+}
+
+fn rim(p: &mut PlayPainter<'_, '_>, center: Point, radius: Fixed, ink: Color) {
+    let size = radius + radius;
+    p.border(
+        Rect::new(center.x - radius, center.y - radius, size, size),
+        ink,
+        Fixed::ONE,
+        radius,
+    );
+}
+
+/// Short, moving strokes only. Overlapping round marks keep the trail and the
+/// gravity needle continuous without diagonal line or path support.
+fn stroke(p: &mut PlayPainter<'_, '_>, a: Point, b: Point, ink: Color, width: Fixed) {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let count = dx.abs().max(dy.abs()).ceil().to_int().clamp(1, 16);
+    let step_x = dx / Fixed::from_int(count);
+    let step_y = dy / Fixed::from_int(count);
+    let radius = width / Fixed::from_int(2);
+    let mut at = a;
+    for _ in 0..count {
+        p.circle(at, radius, ink);
+        at.x += step_x;
+        at.y += step_y;
+    }
+}
+
 pub(super) fn paint_play_board(
     painter: &mut PlayPainter<'_, '_>,
     model: &MarbleModel,
     theme: Theme,
 ) {
-    let board = Rect::new(10, 0, 460, BOARD_HEIGHT);
-    painter.fill(board, color(theme.bg), Fixed::from_int(10));
-    painter.border(
-        board,
-        mix(theme.bg, 0x90a679, Fixed::from_ratio(15, 100)),
-        Fixed::ONE,
-        Fixed::from_int(10),
+    let rows = Rows(painter.visible_rows());
+    painter.fill(
+        Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT),
+        color(theme.bg),
+        Fixed::ZERO,
     );
-    for slot in 0..model.ball_count() {
-        painter.circle(
-            Point::new(18 + slot as i32 * 7, 10),
-            Fixed::from_int(2),
-            color(theme.accent).scale_alpha(150),
-        );
-    }
-    for x in (23..463).step_by(16) {
-        for y in (62..WORLD_BOTTOM as i32 + 3).step_by(16) {
+    art::grid(painter, rows, model.page == Page::Edit);
+    if rows.contains(7, 13) {
+        for slot in 0..model.ball_count() {
             painter.circle(
-                Point::new(x, y - BOARD_MODEL_Y_ORIGIN),
-                Fixed::from_ratio(1, 2),
-                mix(
-                    theme.bg,
-                    0x93a278,
-                    if model.page == Page::Edit {
-                        Fixed::from_ratio(25, 100)
-                    } else {
-                        Fixed::from_ratio(13, 100)
-                    },
-                ),
+                Point::new(18 + slot as i32 * 7, 10),
+                Fixed::from_int(2),
+                super::style::TEXT,
             );
         }
+        paint_transport(painter, model, theme);
     }
-    paint_gravity_direction(painter, model, theme);
-    paint_transport(painter, model, theme);
-    for (ax, ay, bx, by) in
-        RAILS.map(|(ax, ay, bx, by)| (ax as i32, ay as i32, bx as i32, by as i32))
-    {
-        painter.line(
-            Point::new(ax, ay - BOARD_MODEL_Y_ORIGIN + 2),
-            Point::new(bx, by - BOARD_MODEL_Y_ORIGIN + 2),
-            mix(theme.bg, 0x05110a, Fixed::from_ratio(65, 100)),
-            Fixed::from_int(6),
-        );
-        painter.line(
-            Point::new(ax, ay - BOARD_MODEL_Y_ORIGIN),
-            Point::new(bx, by - BOARD_MODEL_Y_ORIGIN),
-            Color::rgb(110, 131, 94),
-            Fixed::from_int(5),
-        );
-        painter.line(
-            Point::new(ax, ay - BOARD_MODEL_Y_ORIGIN),
-            Point::new(bx, by - BOARD_MODEL_Y_ORIGIN),
-            Color::rgb(189, 204, 164),
-            Fixed::from_int(2),
-        );
+    if rows.contains(2, 34) {
+        paint_gravity_direction(painter, model, theme);
     }
-    painter.fill(
-        Rect::new(30, WORLD_BOTTOM as i32 + 2 - BOARD_MODEL_Y_ORIGIN, 420, 2),
-        mix(
-            theme.bg,
-            theme.accent,
-            Fixed::from_ratio(22, 100) + model.flash.to_fixed() * Fixed::from_ratio(4, 10),
-        ),
-        Fixed::ONE,
-    );
-    for ring in model.rings.iter().flatten() {
-        painter.arc(
-            point(ring.pos, BOARD_MODEL_Y_ORIGIN),
-            ring.radius.to_fixed(),
-            Fixed::ZERO,
-            Fixed::from_int(360),
-            color(ring.color).scale_alpha(110),
+    art::rails(painter, rows);
+    if rows.contains(FLOOR_Y, FLOOR_Y + 2) {
+        painter.fill(
+            Rect::new(30, FLOOR_Y, 420, 2),
+            mix(
+                theme.bg,
+                theme.accent,
+                Fixed::from_ratio(35, 100) + model.flash.to_fixed() * Fixed::from_ratio(5, 10),
+            ),
             Fixed::ONE,
         );
+    }
+    for ring in model.rings.iter().flatten() {
+        let center = point(ring.pos, BOARD_MODEL_Y_ORIGIN);
+        let radius = ring.radius.to_fixed();
+        if rows.overlaps(center.y - radius, center.y + radius) {
+            let intensity = (Fixed64::from_int(234) - ring.age * Fixed64::from_int(420))
+                .to_int()
+                .clamp(0, 255) as u8;
+            rim(
+                painter,
+                center,
+                radius,
+                color(ring.color).scale_alpha(intensity),
+            );
+        }
     }
     for (slot, pad) in model.pads.iter().enumerate() {
         let Some(pad) = pad else { continue };
@@ -110,42 +130,15 @@ pub(super) fn paint_play_board(
         };
         let radius = (pad.radius * pulse).to_fixed();
         let center = point(pad.pos, BOARD_MODEL_Y_ORIGIN);
-        painter.circle(
-            Point {
-                y: center.y + Fixed::from_int(2),
-                ..center
-            },
-            radius,
-            mix(theme.bg, 0x05110a, Fixed::from_ratio(65, 100)),
-        );
-        painter.circle(
-            center,
-            radius,
-            mix(theme.bg, pad.color, Fixed::from_ratio(65, 100)),
-        );
-        painter.circle(
-            center,
-            radius - Fixed::ONE,
-            mix(theme.bg, pad.color, Fixed::from_ratio(12, 100)),
-        );
-        painter.arc(
-            center,
-            radius - Fixed::from_int(4),
-            Fixed::ZERO,
-            Fixed::from_int(360),
-            color(pad.color).scale_alpha(80),
-            Fixed::ONE,
-        );
-        painter.arc(
-            center,
-            radius - Fixed::ONE,
-            Fixed::from_int(204),
-            Fixed::from_int(281),
-            color(pad.color),
-            Fixed::ONE,
-        );
+        let reach = radius + Fixed::from_int(6);
+        if !rows.overlaps(center.y - reach, center.y + reach) {
+            continue;
+        }
+        let face = color(pad.color);
+        art::pad(painter, center, radius, pad.color);
         if slot == model.selected {
-            let id_width = 4 + model.selected_pad().id.min(12) as i32;
+            let light = face.blend_with(Color::rgb(255, 255, 255), Fixed::from_ratio(65, 100));
+            let id_width = i32::from(selection_width(pad.id));
             painter.fill(
                 Rect::new(
                     center.x - Fixed::from_int(id_width / 2),
@@ -153,55 +146,57 @@ pub(super) fn paint_play_board(
                     id_width,
                     2,
                 ),
-                color(pad.color),
+                Color::rgb(255, 255, 255),
                 Fixed::ONE,
             );
-            painter.arc(
-                center,
-                radius + Fixed::from_int(4),
-                Fixed::from_int(340),
-                Fixed::from_int(380),
-                color(pad.color).scale_alpha(180),
-                Fixed::ONE,
-            );
-            painter.arc(
-                center,
-                radius + Fixed::from_int(4),
-                Fixed::from_int(160),
-                Fixed::from_int(200),
-                color(pad.color).scale_alpha(180),
-                Fixed::ONE,
-            );
+            let offset = radius + Fixed::from_int(4);
+            for side in [-1, 1] {
+                let x = center.x + offset * side;
+                painter.fill(
+                    Rect::new(x - Fixed::ONE, center.y - Fixed::from_int(4), 2, 8),
+                    light,
+                    Fixed::ONE,
+                );
+                let tip = x - Fixed::ONE * side;
+                for y in [center.y - Fixed::from_int(7), center.y + Fixed::from_int(4)] {
+                    painter.fill(Rect::new(tip - Fixed::ONE, y, 2, 3), light, Fixed::ONE);
+                }
+            }
         }
     }
     for ball in model.balls.iter().flatten() {
         if model.trails {
-            for index in 1..ball.trail_len {
-                painter.line(
-                    point(ball.trail[index - 1], BOARD_MODEL_Y_ORIGIN),
-                    point(ball.trail[index], BOARD_MODEL_Y_ORIGIN),
-                    color(ball.color).scale_alpha((24 + index * 27) as u8),
-                    Fixed::from_ratio(5 + index as i32, 4),
-                );
+            for (index, from) in ball.trail[..ball.trail_len].iter().enumerate() {
+                let next = ball.trail[..ball.trail_len]
+                    .get(index + 1)
+                    .copied()
+                    .unwrap_or(ball.pos);
+                let a = point(*from, BOARD_MODEL_Y_ORIGIN);
+                let b = point(next, BOARD_MODEL_Y_ORIGIN);
+                let extent = Fixed::from_int(2);
+                if rows.overlaps(a.y.min(b.y) - extent, a.y.max(b.y) + extent) {
+                    stroke(
+                        painter,
+                        a,
+                        b,
+                        color(ball.color).scale_alpha((26 + index * 20) as u8),
+                        Fixed::from_ratio(6 + index as i32, 4),
+                    );
+                }
             }
         }
         let center = point(ball.pos, BOARD_MODEL_Y_ORIGIN);
-        painter.circle(center, Fixed::from_int(4), color(ball.color));
-        painter.circle(
-            Point {
-                x: center.x - Fixed::ONE,
-                y: center.y - Fixed::ONE,
-            },
-            Fixed::ONE,
-            Color::rgb(251, 255, 239),
-        );
+        let radius = Fixed::from_int(8);
+        if !rows.overlaps(center.y - radius, center.y + radius) {
+            continue;
+        }
+        art::marble(painter, center, ball.color);
     }
     for particle in model.particles.iter().flatten() {
-        painter.circle(
-            point(particle.pos, BOARD_MODEL_Y_ORIGIN),
-            Fixed::ONE,
-            color(particle.color).scale_alpha(170),
-        );
+        let center = point(particle.pos, BOARD_MODEL_Y_ORIGIN);
+        if rows.overlaps(center.y - Fixed::ONE, center.y + Fixed::ONE) {
+            painter.circle(center, Fixed::ONE, color(particle.color).scale_alpha(220));
+        }
     }
 }
 
@@ -211,7 +206,7 @@ fn paint_transport(painter: &mut PlayPainter<'_, '_>, model: &MarbleModel, theme
         let emphasized = beat % 4 == 0;
         let color = if beat == active {
             if model.recording {
-                Color::rgb(238, 172, 139)
+                super::style::ALERT
             } else {
                 color(theme.accent)
             }
@@ -243,13 +238,11 @@ fn paint_gravity_direction(painter: &mut PlayPainter<'_, '_>, model: &MarbleMode
         Fixed::from_int(15),
         mix(theme.bg, theme.panel, Fixed::from_ratio(55, 100)),
     );
-    painter.arc(
+    rim(
+        painter,
         center,
         Fixed::from_int(15),
-        Fixed::ZERO,
-        Fixed::from_int(360),
-        mix(theme.bg, theme.accent, Fixed::from_ratio(35, 100)),
-        Fixed::ONE,
+        mix(theme.bg, theme.accent, Fixed::from_ratio(55, 100)),
     );
     let target = Vec2 {
         x: model.target.x * Fixed64::from_int(190),
@@ -299,7 +292,7 @@ fn paint_gravity_arrow(
         x: center.x + dx * length,
         y: center.y + dy * length,
     };
-    painter.line(center, end, color, width);
+    stroke(painter, center, end, color, width);
     if arrowhead {
         let back = Fixed::from_int(3);
         let side = Fixed::from_int(2);
@@ -307,7 +300,8 @@ fn paint_gravity_arrow(
             x: end.x - dx * back,
             y: end.y - dy * back,
         };
-        painter.line(
+        stroke(
+            painter,
             end,
             Point {
                 x: base.x - dy * side,
@@ -316,7 +310,8 @@ fn paint_gravity_arrow(
             color,
             width,
         );
-        painter.line(
+        stroke(
+            painter,
             end,
             Point {
                 x: base.x + dy * side,
@@ -332,7 +327,10 @@ fn paint_gravity_arrow(
 
 #[crate::view(component = MarbleBoard, name = "MarbleBoard", priority = 60)]
 pub(super) fn board_render(
-    model: model!(component.model, watch(visual_revision)),
+    model: model!(
+        component.model,
+        watch(page, scene, gravity, recording, looping, ball_count)
+    ),
     paint: paint!(),
 ) {
     paint.set_background_handled(true);
@@ -388,12 +386,12 @@ pub(super) fn marble_play_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_play_board",
-            frame: (BOARD_WIDTH, BOARD_HEIGHT),
-            clip_children: true
+            frame: (BOARD_WIDTH, BOARD_HEIGHT)
         ) [
             MarbleBoard {
                 model: model.clone(),
             },
+            super::motion::BoardDamage::default(),
             TouchAction::None,
         ]
             on Tap(|event: event!(Tap), rows: query!(MarbleBoard, ComputedRect)| {

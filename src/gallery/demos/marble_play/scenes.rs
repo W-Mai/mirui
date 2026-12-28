@@ -38,23 +38,23 @@ struct MarbleSceneBoard {
 
 fn paint_scene_cards(painter: &mut PlayPainter<'_, '_>, selected: usize) {
     painter.fill(
-        Rect::new(10, 0, 460, BOARD_HEIGHT),
-        color(THEMES[selected].bg),
-        Fixed::from_int(10),
+        Rect::new(0, 0, BOARD_WIDTH, BOARD_HEIGHT),
+        super::style::INK,
+        Fixed::ZERO,
     );
     for (index, theme) in THEMES.into_iter().enumerate() {
         let x = scene_card_x(index);
         let area = scene_card_rect(index);
-        painter.fill(area, color(theme.panel), Fixed::from_int(8));
+        painter.fill(area, super::style::PANEL, Fixed::from_int(3));
         painter.border(
             area,
             if index == selected {
                 color(theme.accent)
             } else {
-                mix(theme.bg, 0x90a679, Fixed::from_ratio(25, 100))
+                super::style::TRACK
             },
             Fixed::ONE,
-            Fixed::from_int(8),
+            Fixed::from_int(3),
         );
         let top = SCENE_CARD_TOP + PREVIEW_INSET;
         painter.fill(
@@ -65,20 +65,20 @@ fn paint_scene_cards(painter: &mut PlayPainter<'_, '_>, selected: usize) {
                 PREVIEW_HEIGHT,
             ),
             color(theme.bg),
-            Fixed::from_int(6),
+            Fixed::ZERO,
         );
         for dot in 0..3 {
-            painter.circle(
+            super::art::pad(
+                painter,
                 Point::new(x + 37 + dot * 33, top + 42 + (dot % 2) * 34),
-                Fixed::from_int(10),
-                color(PALETTE[(index + dot as usize) % 5]),
+                Fixed::from_int(13),
+                PALETTE[(index + dot as usize) % 5],
             );
         }
-        painter.line(
-            Point::new(x + 22, top + PREVIEW_HEIGHT - 12),
-            Point::new(x + SCENE_CARD_WIDTH - 22, top + PREVIEW_HEIGHT - 12),
+        painter.fill(
+            Rect::new(x + 22, top + PREVIEW_HEIGHT - 13, SCENE_CARD_WIDTH - 44, 2),
             mix(theme.bg, theme.accent, Fixed::from_ratio(30, 100)),
-            Fixed::from_int(2),
+            Fixed::ZERO,
         );
         painter.fill(
             Rect::new(x + 14, SCENE_CARD_TOP + NAME_TOP + 18, 24, 2),
