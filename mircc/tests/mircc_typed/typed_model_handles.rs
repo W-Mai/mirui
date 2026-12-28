@@ -95,10 +95,24 @@ mod host_singleton_ext {
         }
     }
 
+    #[mirui::native(event(no_emit), namespace = "device_hub")]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct HardwarePing {
+        pub seq: u32,
+    }
+
+    impl mirui::input::event::contract::Event for HardwarePing {
+        type Route = mirui::input::event::contract::EntityNotification;
+        type Source = mirui::input::event::contract::EntitySource;
+        type Options = ();
+    }
+
     mirui::native_manifest! {
         pub DeviceHubApi;
         namespace = "device_hub";
         version = 1;
+        types: [HardwarePing];
+        events: [HardwarePing];
         models: [PanelCtrl, DeviceHub];
     }
 }
@@ -112,12 +126,17 @@ fn host_singleton_model_binds_across_compose_event_system_and_timer() {
 
     let src = r#"
         use mirui::prelude::*;
-        use device_hub::DeviceHub;
+        use device_hub::{DeviceHub, HardwarePing};
 
         #[event]
         fn on_tap(dev: model!(DeviceHub)) {
             dev.toggle_muted();
             dev.panel().set_brightness(220);
+        }
+
+        #[event]
+        fn on_hw_ping(ev: event!(HardwarePing), dev: model!(DeviceHub)) {
+            dev.panel().set_brightness((ev.seq & 0xFF) as u8);
         }
 
         #[system(export)]
@@ -149,7 +168,7 @@ fn host_singleton_model_binds_across_compose_event_system_and_timer() {
                     Text (text: $ format!("b:{} m:{} t:{}", dev.panel().brightness(), dev.muted(), dev.ticks()))
                     Button (id: "tap_btn", "Tap") on Tap(on_tap::callback(dev))
                     child_readout(dev)
-                }
+                } on HardwarePing(on_hw_ping::callback(dev))
             }
         }
     "#;
@@ -230,4 +249,12 @@ fn host_singleton_model_binds_across_compose_event_system_and_timer() {
     assert_eq!(host_dev.panel().label(), "timer-fired");
     let tree4 = dump_tree(&app.world, root);
     assert!(tree4.contains("sub:timer-fired"), "{tree4}");
+
+    // Host broadcasting custom extension entity event reaches bare `on HardwarePing(...)` handler.
+    assert_eq!(
+        app.broadcast_entity_event(host_singleton_ext::HardwarePing { seq: 173 }),
+        1
+    );
+    app.step();
+    assert_eq!(host_dev.panel().brightness(), 173);
 }

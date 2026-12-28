@@ -4815,6 +4815,36 @@ impl FnCx<'_, '_> {
                             && !matches!(d.source, mirui_schema::api::EventSourceDesc::Widget(_))
                     })
                 })
+                .or_else(|| {
+                    if let Some(Res::Extern(ExternRes::Type(ns, ty))) =
+                        self.cx
+                            .res
+                            .lookup_name(self.module, &name, crate::resolve_names::Ns::Type)
+                    {
+                        self.described_event(ns, |d| {
+                            (d.name == name
+                                || matches!(d.payload, TyRef::Named(p)
+                                    if p.namespace == ns && p.name == ty.name))
+                                && !matches!(
+                                    d.source,
+                                    mirui_schema::api::EventSourceDesc::Widget(_)
+                                )
+                        })
+                    } else {
+                        self.cx.catalog.descriptions().iter().find_map(|api| {
+                            if api.namespace == FRAMEWORK {
+                                return None;
+                            }
+                            self.described_event(api.namespace, |d| {
+                                d.name == name
+                                    && !matches!(
+                                        d.source,
+                                        mirui_schema::api::EventSourceDesc::Widget(_)
+                                    )
+                            })
+                        })
+                    }
+                })
             }
         };
         let Some((bind, desc)) = found else {
