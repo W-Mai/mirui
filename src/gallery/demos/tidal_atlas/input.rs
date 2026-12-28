@@ -33,13 +33,13 @@ pub(super) fn surface_tap(surface: &TideSurface, rect: Rect, x: Fixed, y: Fixed)
 fn water_damage(model: &TideModel) -> Option<Rect> {
     let mut damage = model.dropping().map(|(index, _)| {
         let (x, y) = super::style::cell_origin(index);
-        Rect::new(
-            x - 16,
-            y - super::render::DROP_HEIGHT - 1,
-            CELL + 32,
-            CELL + super::render::DROP_HEIGHT + 5,
-        )
+        Rect::new(x - 24, y - 26, CELL + 48, CELL + 36)
     });
+    for (other, _) in model.neighbour_effects() {
+        let (x, y) = super::style::cell_origin(other);
+        let affected = Rect::new(x - 24, y - 26, CELL + 48, CELL + 36);
+        damage = Some(damage.map_or(affected, |d| d.union(&affected)));
+    }
     for index in 0..crate::gallery::play::tidal::BOARD_SIZE {
         if model.gain(index) != 0 {
             let (x, y) = super::style::cell_origin(index);

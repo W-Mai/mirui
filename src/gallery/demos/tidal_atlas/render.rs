@@ -121,7 +121,7 @@ fn paint_cell(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
     let drop = model
         .dropping()
         .filter(|&(dropping, _)| dropping == index)
-        .map(|(_, fallen)| fallen);
+        .map(|(_, fallen)| (fallen * 3 / 2).min(Fixed::ONE));
     if tile != Tile::Sea {
         let (lift, squash, _) = drop.map_or((0, 0, 0), landing);
         if lift > 0 {
@@ -237,7 +237,106 @@ fn paint_rack(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideMode
     }
 }
 
-fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideModel) {
+pub(super) struct Gulls(pub(super) Tiles);
+
+/// The gull points along the tangent of its flight, including as it
+/// climbs out of the spray. The wing cycle is independent of bearing.
+pub(super) fn flight_slot(dx: i32, dy: i32, t: i32) -> u8 {
+    let turns = Fixed::atan2(Fixed::from_int(dx), Fixed::from_int(-dy)) * 8 / Fixed::PI;
+    let bearing = turns.round().to_int().rem_euclid(16) as u8;
+    let beat = ((t * 23 / 200 + 8) % 12) as u8;
+    beat * 16 + bearing
+}
+
+fn wake(p: &mut PlayPainter<'_, '_>, gulls: &Gulls, model: &TideModel, index: usize, t: i32) {
+    if !(1..200).contains(&t) {
+        return;
+    }
+    let (x, y) = cell_origin(index);
+    let cx = x + CELL / 2;
+    let cy = y + CELL / 2;
+    let mut strongest = 0;
+    let mut course = None;
+    let reveal = (t * 7).min(255).min((200 - t) * 6);
+    for (other, change) in model.neighbour_effects() {
+        let (tx, ty) = cell_origin(other);
+        let (dx, dy) = (tx - x, ty - y);
+        if i32::from(change).abs() > strongest {
+            strongest = i32::from(change).abs();
+            course = Some((dx, dy));
+        }
+        let ink = if change > 0 {
+            Color::rgb(0, 143, 124)
+        } else {
+            CORAL
+        };
+        if t < 112 {
+            let along = 12 + t * 22 / 112;
+            p.circle(
+                Point::new(cx + dx * along / PITCH, cy + dy * along / PITCH + 4),
+                Fixed::from_int(3),
+                faded(FOAM, reveal),
+            );
+        } else {
+            let r = (t - 112) * 7 / 88;
+            let area = Rect::new(tx + 9 - r, ty + 9 - r, CELL - 18 + 2 * r, CELL - 18 + 2 * r);
+            p.border(
+                area,
+                faded(FOAM, reveal),
+                Fixed::from_int(2),
+                Fixed::from_int(7),
+            );
+            let at = Point::new(tx + CELL - 10, ty + CELL - 10);
+            p.circle(at, Fixed::from_int(7), faded(ink, reveal));
+            p.fill(centered(at, 8, 2), faded(FOAM, reveal), Fixed::ZERO);
+            if change > 0 {
+                p.fill(centered(at, 2, 8), faded(FOAM, reveal), Fixed::ZERO);
+            }
+        }
+    }
+    let (start, dx, dy) = match course {
+        Some((a, b)) => (cx, a, b),
+        None => {
+            let sign = if index % 6 < 3 { 1 } else { -1 };
+            (cx - sign * 14, sign * 28, 0)
+        }
+    };
+    // Arc above the coast. A north/south run banks out to the side,
+    // keeping the silhouette clear of the tile underneath.
+    let rise = if dy == 0 { (cy - 18).min(29) } else { 0 };
+    let bank = if dy == 0 {
+        0
+    } else if index % 6 < 3 {
+        27
+    } else {
+        -27
+    };
+    let curve = t * (200 - t);
+    let x = start + dx * t / 200 + bank * curve / 10_000;
+    let y = cy + dy * t / 200;
+    let at = Point::new(x, y - rise * curve / 10_000);
+    let tile = flight_slot(
+        dx + 4 * bank * (100 - t) / 100,
+        dy - 4 * rise * (100 - t) / 100,
+        t,
+    );
+    p.fill(
+        Rect::new(x - 4, y + 7, 9, 3),
+        Color::rgba(3, 71, 153, (reveal / 3) as u8),
+        Fixed::ONE,
+    );
+    let span = 19 + curve * 16 / 10_000;
+    gulls
+        .0
+        .overlay(p, tile, centered(at, span, span), reveal as u8);
+}
+
+fn paint_surface(
+    painter: &mut PlayPainter<'_, '_>,
+    tiles: &Tiles,
+    gulls: &Gulls,
+    model: &TideModel,
+) {
     let span = 6 * PITCH;
     for i in 0..=6 {
         let ink = faded(FOAM, if i == 0 || i == 6 { 215 } else { 138 });
@@ -251,7 +350,10 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideM
     }
     if let Some((cell, progress)) = model.dropping() {
         let (x, y) = cell_origin(cell);
-        splash(painter, x, y, landing(progress).2);
+        // Keep the original 420 ms landing and let the flight finish afterwards.
+        splash(painter, x, y, landing(progress * 3 / 2).2);
+        let t = ((progress * 630).to_int() - 140) * 200 / 490;
+        wake(painter, gulls, model, cell, t);
     }
     tiles.draw(painter, SAIL, Rect::new(PANEL_X, 47, 24, 24));
     let forecast = Rect::new(PANEL_X, 78, PANEL_W, 34);
@@ -280,6 +382,7 @@ fn paint_surface(painter: &mut PlayPainter<'_, '_>, tiles: &Tiles, model: &TideM
 pub(super) fn surface_render(
     model: model!(component.model, watch(board_revision)),
     water: res!(Backdrop),
+    gulls: res!(Gulls),
     tiles: res!(Tiles),
     paint: paint!(),
 ) {
@@ -287,7 +390,7 @@ pub(super) fn surface_render(
     let transform = fit_logical_canvas(paint.rect(), paint.transform(), 480, 320);
     let mut painter = PlayPainter::new(paint, transform);
     water.draw(&mut painter, Rect::new(0, 0, 480, 320));
-    paint_surface(&mut painter, &tiles, model);
+    paint_surface(&mut painter, &tiles, &gulls, model);
 }
 
 #[crate::view(

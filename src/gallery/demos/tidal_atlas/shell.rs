@@ -1109,6 +1109,10 @@ where
     app.add_plugin(GameFontPlugin);
     app.add_resource(Backdrop::open(include_bytes!("../assets/play/harbor.mirx")));
     app.add_resource(Tiles::open(include_bytes!("../assets/play/isles.mirx"), 48));
+    app.add_resource(super::render::Gulls(Tiles::open(
+        include_bytes!("../assets/play/gulls.mirx"),
+        24,
+    )));
     app.with_widget(cap_render::view());
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());

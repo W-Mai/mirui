@@ -131,6 +131,7 @@ pub(crate) struct TideModel {
     replay: TidalReplayLog,
     /// The tile placed last drops in from above.
     drop_cell: u8,
+    effects: [i8; 4],
     drop: Motion,
     /// What each tile scored at the last harvest, shown as it pops up.
     gains: [u8; BOARD_SIZE],
@@ -160,6 +161,7 @@ impl TideModel {
             #[cfg(feature = "persistence")]
             replay: TidalReplayLog::new(ReplayKind::Tidal, seed.max(1)),
             drop_cell: NO_CELL,
+            effects: [0; 4],
             drop: resting(Fixed::ONE),
             gains: [0; BOARD_SIZE],
             gain_motion: resting(Fixed::ZERO),
@@ -293,6 +295,22 @@ impl TideModel {
     /// Cell and normalized time of the latest drop, including its wake.
     pub(crate) fn dropping(&self) -> Option<(usize, Fixed)> {
         (self.drop_cell != NO_CELL).then(|| (usize::from(self.drop_cell), self.drop.value()))
+    }
+
+    /// Adjacent islands whose yield changed at the last landing.
+    pub(crate) fn neighbour_effects(&self) -> impl Iterator<Item = (usize, i8)> {
+        let active = self.drop_cell != NO_CELL;
+        let home = if active {
+            usize::from(self.drop_cell)
+        } else {
+            0
+        };
+        adjacent(home)
+            .into_iter()
+            .zip(self.effects)
+            .filter_map(move |(i, delta)| {
+                i.filter(|_| active && delta != 0).map(|cell| (cell, delta))
+            })
     }
 
     /// What the tile at `index` scored at the harvest now on show.
@@ -633,6 +651,15 @@ impl TideModel {
         }
         self.history.push(self.state);
         let tile = self.state.offer[usize::from(choice)];
+        // Isolate this tile's effect before the turn advances to a new forecast.
+        let forecast = self.forecast();
+        self.effects = adjacent(index_usize).map(|neighbor| {
+            neighbor.map_or(0, |i| {
+                let before = self.tile_score(i, forecast);
+                let after = self.tile_score_with(i, forecast, Some((index_usize, tile)));
+                (after as i16 - before as i16) as i8
+            })
+        });
         self.state.board[index_usize] = tile;
         self.state.discovered |= 1 << tile as u8;
         self.state.turn += 1;
@@ -640,7 +667,7 @@ impl TideModel {
         self.message = TideMessage::Placed(tile);
         self.clear_gains();
         self.drop_cell = index;
-        self.drop = Transition::tween(420, &ease::LINEAR).motion(Fixed::ZERO, Fixed::ONE);
+        self.drop = Transition::tween(630, &ease::LINEAR).motion(Fixed::ZERO, Fixed::ONE);
         if self.state.turn % 6 == 0 {
             let season = usize::from(self.state.turn / 6 - 1);
             let forecast = self.state.forecasts[season];

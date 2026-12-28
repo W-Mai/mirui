@@ -314,3 +314,25 @@ fn reroll_and_history_are_bounded() {
     }
     assert_eq!(model.history_len(), HISTORY_CAPACITY as u8);
 }
+
+#[test]
+fn wakes_show_only_the_neighbours_changed_by_this_tile_even_at_harvest() {
+    let mut model = TideModel::default();
+    let mut seen = 0;
+    for _ in 0..12 {
+        let (cell, slot) = best_move(&model);
+        let preview = model.preview(usize::from(cell), usize::from(slot)).unwrap();
+        model.place(cell, slot);
+        let mut delta = preview.score as i16;
+        for (index, change) in model.neighbour_effects() {
+            seen += 1;
+            assert_ne!(change, 0);
+            assert!(matches!(usize::from(cell).abs_diff(index), 1 | 6));
+            delta += i16::from(change);
+        }
+        assert_eq!(preview.delta, delta);
+        model.advance_ms(650);
+        assert_eq!(model.neighbour_effects().count(), 0);
+    }
+    assert!(seen > 0);
+}

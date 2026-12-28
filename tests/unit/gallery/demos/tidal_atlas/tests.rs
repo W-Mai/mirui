@@ -479,3 +479,14 @@ fn partial_refresh_clears_the_wake_on_settle_and_undo() {
     }
     assert!(!model.animating());
 }
+
+#[test]
+fn banking_gull_faces_the_course_on_every_wingbeat() {
+    for t in 0..200 {
+        for (x, y, bearing) in [(0, -1, 0), (1, 0, 4), (0, 1, 8), (-1, 0, 12)] {
+            let frame = super::render::flight_slot(x, y, t);
+            assert!(frame < 192);
+            assert_eq!(frame % 16, bearing);
+        }
+    }
+}
