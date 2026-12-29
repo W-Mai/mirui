@@ -136,6 +136,14 @@ pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<
                     return parse_hex_color(s)
                         .map(|(r, g, b, a)| Val::color(Color::rgba(r, g, b, a)));
                 }
+                Some(ValTag::Bool) => {
+                    return match s {
+                        "true" | "1" => Some(Val::bool(true)),
+                        "false" | "0" => Some(Val::bool(false)),
+                        _ => None,
+                    };
+                }
+                Some(ValTag::I32) => return s.parse::<i32>().ok().map(Val::i32),
                 Some(ValTag::Enum) => {
                     let disc = s.strip_prefix('#').unwrap_or(s).parse::<u32>().ok()?;
                     let mut next = existing?;
@@ -165,7 +173,9 @@ pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<
             if s == "false" {
                 return Some(Val::bool(false));
             }
-            if let Some((r, g, b, a)) = parse_hex_color(s) {
+            if s.starts_with('#')
+                && let Some((r, g, b, a)) = parse_hex_color(s)
+            {
                 return Some(Val::color(Color::rgba(r, g, b, a)));
             }
             if let Ok(n) = s.parse::<i32>() {
@@ -178,3 +188,7 @@ pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/device/mirror/val.rs"]
+mod tests;
