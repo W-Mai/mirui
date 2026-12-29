@@ -20,6 +20,7 @@ pub(crate) mod picture;
 pub(crate) mod pixel;
 pub(crate) mod plane;
 pub(crate) mod post;
+pub(crate) mod shell_town;
 #[cfg(feature = "persistence")]
 pub(crate) mod storage;
 pub(crate) mod tidal;

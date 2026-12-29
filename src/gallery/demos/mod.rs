@@ -60,6 +60,7 @@ pub mod pocket_post;
 pub mod render_showcase;
 pub mod scroll;
 pub mod shapes;
+pub mod shell_town;
 #[cfg(feature = "std")]
 pub mod signal_scope;
 pub mod slider_value_changed;

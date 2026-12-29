@@ -727,6 +727,25 @@ split_demo_sources! {
             "runtime.rs",
         ]
     },
+    SHELL_TOWN => {
+        demo: "shell_town",
+        marker: "fn paint_tide_pool",
+        parts: [
+            "layout.rs",
+            "input.rs",
+            "pages.rs",
+            "controls.rs",
+            "words.rs",
+            "art.rs",
+            "scene.rs",
+            "shoreline.rs",
+            "crab.rs",
+            "motion.rs",
+            "battle.rs",
+            "finish.rs",
+            "persistence.rs",
+        ]
+    },
     MARBLE_PLAY => {
         demo: "marble_play",
         marker: "fn paint_play_board",

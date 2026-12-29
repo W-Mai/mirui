@@ -285,6 +285,14 @@ register_demos! {
     ("nearby",               "Nearby",               "Product",     nearby, source = demo_sources::NEARBY, builder = app_builder),
 
     (
+        "shell_town",
+        "Shell Town",
+        "Play",
+        shell_town,
+        source = demo_sources::SHELL_TOWN,
+        preferred_size = mirui::gallery::demos::shell_town::VIEWPORT
+    ),
+    (
         "marble_play",
         "Marble Play",
         "Play",

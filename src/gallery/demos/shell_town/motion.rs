@@ -1,0 +1,201 @@
+//! Retain only the previous frame's moving bounds, including objects that
+//! leave the screen. Static coastlines are replayed inside the damage clip.
+use super::art::xy;
+use super::layout::layout;
+use super::scene::Scene;
+use crate::gallery::play::shell_town::{Ammo, Hull, Move, Page, Prize, Town, Weather};
+use crate::prelude::*;
+use crate::ui::ComputedRect;
+use crate::ui::dirty::{EXACT_DIRTY_REGION_CAPACITY, RegionSet};
+
+type Areas = RegionSet<EXACT_DIRTY_REGION_CAPACITY>;
+
+#[component]
+#[derive(Default)]
+pub(super) struct Motion {
+    revision: Option<u64>,
+    previous: Option<Coverage>,
+}
+
+struct Coverage {
+    areas: Areas,
+    page: Page,
+    viewport: (u16, u16),
+    high: bool,
+    origin: (i32, i32),
+    width: i32,
+    height: i32,
+}
+
+impl Coverage {
+    fn capture(g: &Town) -> Self {
+        let sea = &g.sea;
+        let l = layout(g.viewport);
+        let (w, h) = if g.page == Page::Sea {
+            (sea.size.width, sea.size.height)
+        } else {
+            (l.w, l.h)
+        };
+        let mut now = Self {
+            areas: Areas::new(),
+            page: g.page,
+            viewport: g.viewport,
+            high: sea.high,
+            origin: (sea.coast.x, sea.coast.y),
+            width: w,
+            height: h,
+        };
+        let visible = Rect::new(0, 0, w, h);
+        let mut mark = |x: i32, y: i32, width: i32, height: i32| {
+            if let Some(r) = visible.intersect(&Rect::new(x, y, width, height)) {
+                now.areas.insert(r);
+            }
+        };
+        match g.page {
+            Page::Forge | Page::Fleet | Page::Found => {
+                let (x, y, w, h) = l.preview();
+                mark(x, y, w, h);
+                return now;
+            }
+            Page::Sea => {}
+            _ => {
+                mark(0, 0, w, h);
+                return now;
+            }
+        }
+        // On busy tides the current and spray can reach every strip.
+        // Avoid paying for many small clips on top of a full-screen transfer.
+        if sea.weather == Weather::Current
+            || sea.foes.iter().flatten().count() + sea.shots.iter().flatten().count() > 9
+        {
+            mark(0, 0, w, h);
+            return now;
+        }
+        let (x, y) = xy(sea.player.pos);
+        mark(x - 45, y - 75, 90, 108);
+        if let Some((pad, _)) = g.pad() {
+            let (x, y) = xy(pad);
+            mark(x - 30, y - 30, 60, 60);
+        }
+        if g.home.towns() > 0 {
+            for i in 0..if g.home.hull() == Hull::Fleet { 2 } else { 1 } {
+                let (x, y) = xy(g.boat(i));
+                mark(x - 16, y - 29, 32, 40);
+            }
+        }
+        if g.roaming() {
+            for reef in sea.coast.reefs(-42, -42, w + 42, h + 70) {
+                if let Some((_, at)) = reef.cache {
+                    let (x, y) = xy(at);
+                    mark(x - 20, y - 36, 40, 52);
+                }
+            }
+            if let Some((x, y, _, _)) = super::shoreline::distress(g) {
+                mark(x - 19, y - 19, 39, 39);
+            }
+            super::shoreline::drift(g, |sprite, x, y, side, _| {
+                let r = if sprite.is_none() {
+                    5
+                } else {
+                    (side + 1) / 2 + 6
+                };
+                let h = if sprite.is_some_and(|id| id >= 14) {
+                    r + 26
+                } else {
+                    r * 2
+                };
+                mark(x - r, y - r, r * 2, h);
+            });
+        } else {
+            for i in 0..10 {
+                if g.frame_time().wrapping_add(i * 41) % 107 < 27 {
+                    mark(
+                        (37 + 73 * i as i32) % w - 5,
+                        21 + (87 + 51 * i as i32) % (h - 26),
+                        11,
+                        11,
+                    );
+                }
+            }
+            let (x, y) = xy(sea.kraken());
+            mark(x - 106, y - 67, 212, 125);
+        }
+        if sea.boss.wing > 0
+            || (sea.high && sea.weather == Weather::Squall && sea.elapsed % 291 >= 232)
+        {
+            let (x, y) = xy(sea.boss.sweep);
+            mark(x - 28, y - 37, 56, 66);
+        }
+        for loot in sea.loot.iter().flatten() {
+            let (x, y) = xy(loot.pos);
+            let height = if loot.kind == Prize::Sailor { 36 } else { 25 };
+            mark(x - 16, y - height, 32, height + 16);
+        }
+        for foe in sea.foes.iter().flatten() {
+            let (x, y) = xy(foe.pos);
+            let r = if foe.mode == Move::Warn { 56 } else { 25 };
+            mark(x - r, y - r - 8, r * 2 + 1, r * 2 + 9);
+        }
+        for shot in sea.shots.iter().flatten() {
+            let (x, y) = xy(shot.pos);
+            let lift = if shot.kind == Ammo::Spine {
+                i32::from(shot.ttl.saturating_sub(84)) * 4
+            } else {
+                0
+            };
+            let (dx, dy) = xy(shot.velocity * Fixed::from_int(4));
+            mark(
+                x - dx.max(0) - 14,
+                y - lift - dy.max(0) - 14,
+                28 + dx.abs(),
+                28 + dy.abs(),
+            );
+        }
+        for puff in &sea.sparks {
+            if puff.ttl > 0 {
+                let (x, y) = xy(puff.pos);
+                mark(x - 33, y - 51, 66, 83);
+            }
+        }
+        now
+    }
+}
+
+#[system(order=PreRender)]
+pub(super) fn repaint_sea(
+    rows: query!(Entity, Scene, ComputedRect, mut Motion),
+    commands: commands!(),
+) {
+    for (entity, scene, rect, mut motion) in rows {
+        let revision = scene.model.visual_revision();
+        if motion.revision == Some(revision) {
+            continue;
+        }
+        let now = scene.model.sample(Coverage::capture);
+        let mut changed = Areas::new();
+        if let Some(old) = motion.previous.as_ref().filter(|old| {
+            old.viewport == now.viewport
+                && old.page == now.page
+                && old.high == now.high
+                && old.origin == now.origin
+        }) {
+            for &area in old.areas.as_slice().iter().chain(now.areas.as_slice()) {
+                changed.insert(area);
+            }
+        } else {
+            changed.insert(Rect::new(0, 0, now.width, now.height));
+        }
+        for area in changed.as_slice() {
+            let r = rect.0;
+            let local = Rect::new(
+                r.w * area.x / now.width,
+                r.h * area.y / now.height,
+                r.w * area.w / now.width,
+                r.h * area.h / now.height,
+            );
+            commands.invalidate_local_rect(entity, local.inflate(Fixed::from_int(2)));
+        }
+        motion.revision = Some(revision);
+        motion.previous = Some(now);
+    }
+}
