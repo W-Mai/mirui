@@ -3,8 +3,47 @@ use super::blit_fast::{
     blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda, blit_rounded_source_over,
 };
 use crate::render::command::CompositeMode;
-use crate::render::texture::{AlphaMode, Texture, TexturePixels, TexturePixelsMut};
+use crate::render::texture::{AlphaMode, ColorFormat, Texture, TexturePixels, TexturePixelsMut};
 use crate::types::{Fixed, PhysicalRect, Point, Rect};
+
+/// Determine whether `src_rect` within `src` is guaranteed fully opaque (`a == 255`
+/// everywhere) for hardware `PixelBlitter` dispatch.
+///
+/// `Texture::alpha_mode` defaults to `AlphaMode::Opaque` even for `RGBA8888` /
+/// `BGRA8888` images with transparent pixels; only alpha-less formats (`RGB565`,
+/// `RGB565Swapped`, `RGB888`) or rects whose per-pixel alpha bytes are all `255`
+/// are safe for opaque `copy_rect` or non-blending `scale_blit`.
+#[inline]
+fn effective_blitter_src_alpha(
+    src: &TexturePixels<'_>,
+    src_rect: PhysicalRect,
+    src_alpha_mode: AlphaMode,
+) -> AlphaMode {
+    if src_alpha_mode == AlphaMode::Blend {
+        return AlphaMode::Blend;
+    }
+    match src.direct_format() {
+        Some(ColorFormat::RGB565 | ColorFormat::RGB565Swapped | ColorFormat::RGB888) => {
+            AlphaMode::Opaque
+        }
+        Some(ColorFormat::RGBA8888 | ColorFormat::BGRA8888) => {
+            let sx = usize::from(src_rect.x());
+            let sy = usize::from(src_rect.y());
+            let sw = usize::from(src_rect.width());
+            let sh = usize::from(src_rect.height());
+            let stride = src.stride();
+            let bytes = src.bytes();
+            for row in 0..sh {
+                let off = (sy + row) * stride + sx * 4;
+                if !super::blit_fast::row_all_opaque_rgba(&bytes[off..off + sw * 4]) {
+                    return AlphaMode::Blend;
+                }
+            }
+            AlphaMode::Opaque
+        }
+        None => AlphaMode::Blend,
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn blit_unrounded_aligned(
@@ -169,7 +208,8 @@ impl SwRenderer<'_> {
                         (vx1 - vx0) as u16,
                         (vy1 - vy0) as u16,
                     ) {
-                        if opa == 255 && src_alpha_mode == AlphaMode::Opaque {
+                        let eff_alpha = effective_blitter_src_alpha(src, crop_src, src_alpha_mode);
+                        if opa == 255 && eff_alpha == AlphaMode::Opaque {
                             self.blitter_state
                                 .try_copy_rect(&mut target, dst_origin, src, crop_src)
                                 || self.blitter_state.try_blend_blit(
@@ -178,7 +218,7 @@ impl SwRenderer<'_> {
                                     src,
                                     crop_src,
                                     opa,
-                                    src_alpha_mode,
+                                    eff_alpha,
                                 )
                         } else {
                             self.blitter_state.try_blend_blit(
@@ -187,7 +227,7 @@ impl SwRenderer<'_> {
                                 src,
                                 crop_src,
                                 opa,
-                                src_alpha_mode,
+                                eff_alpha,
                             )
                         }
                     } else {
@@ -205,13 +245,15 @@ impl SwRenderer<'_> {
                             if let Some(full_src) =
                                 PhysicalRect::new(sx0 as u16, sy0 as u16, sw, sh)
                             {
+                                let eff_alpha =
+                                    effective_blitter_src_alpha(src, full_src, src_alpha_mode);
                                 self.blitter_state.try_scale_blit(
                                     &mut target,
                                     dst_rect,
                                     src,
                                     full_src,
                                     opa,
-                                    src_alpha_mode,
+                                    eff_alpha,
                                 )
                             } else {
                                 false
@@ -234,13 +276,15 @@ impl SwRenderer<'_> {
                                     sub_sh as u16,
                                 )
                             {
+                                let eff_alpha =
+                                    effective_blitter_src_alpha(src, crop_src, src_alpha_mode);
                                 self.blitter_state.try_scale_blit(
                                     &mut target,
                                     dst_rect,
                                     src,
                                     crop_src,
                                     opa,
-                                    src_alpha_mode,
+                                    eff_alpha,
                                 )
                             } else {
                                 false

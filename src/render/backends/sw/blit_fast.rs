@@ -202,7 +202,7 @@ pub fn blit_1to1_fast(
 }
 
 #[inline]
-fn row_all_opaque_rgba(row: &[u8]) -> bool {
+pub(super) fn row_all_opaque_rgba(row: &[u8]) -> bool {
     let mut chunks = row.chunks_exact(16);
     for c in &mut chunks {
         if (c[3] & c[7] & c[11] & c[15]) != 255 {
@@ -257,6 +257,82 @@ fn blit_1to1_argb_to_argb(
     }
 }
 
+#[inline(always)]
+fn pack_565_bytes<const SWAPPED: bool>(r: u8, g: u8, b: u8) -> [u8; 2] {
+    let px = crate::render::math::rgb565_pack(r, g, b);
+    if SWAPPED {
+        px.to_be_bytes()
+    } else {
+        px.to_le_bytes()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_1to1_argb_to_565_impl<const SWAPPED: bool>(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    dx0: i32,
+    dy0: i32,
+    run_w: usize,
+    run_h: usize,
+) {
+    let format = if SWAPPED {
+        ColorFormat::RGB565Swapped
+    } else {
+        ColorFormat::RGB565
+    };
+    let src_stride = src.stride();
+    let dst_stride = dst.stride();
+    let alpha_mode = dst.alpha_mode();
+    let src_buf = src.bytes();
+    let dst_buf = dst.bytes_mut();
+    for row in 0..run_h {
+        let src_row_off = (sy0 as usize + row) * src_stride + sx0 as usize * 4;
+        let dst_row_off = (dy0 as usize + row) * dst_stride + dx0 as usize * 2;
+        let source = &src_buf[src_row_off..src_row_off + run_w * 4];
+        let destination = &mut dst_buf[dst_row_off..dst_row_off + run_w * 2];
+        if row_all_opaque_rgba(source) {
+            let mut src_pairs = source.chunks_exact(8);
+            let mut dst_pairs = destination.chunks_exact_mut(4);
+            for (sp, dp) in (&mut src_pairs).zip(&mut dst_pairs) {
+                let p0 = pack_565_bytes::<SWAPPED>(sp[0], sp[1], sp[2]);
+                let p1 = pack_565_bytes::<SWAPPED>(sp[4], sp[5], sp[6]);
+                dp.copy_from_slice(&[p0[0], p0[1], p1[0], p1[1]]);
+            }
+            let srem = src_pairs.remainder();
+            let drem = dst_pairs.into_remainder();
+            if srem.len() >= 4 && drem.len() >= 2 {
+                drem[..2].copy_from_slice(&pack_565_bytes::<SWAPPED>(srem[0], srem[1], srem[2]));
+            }
+            continue;
+        }
+        for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(2)) {
+            let a = source[3];
+            if a == 0 {
+                continue;
+            }
+            if a != 255 {
+                let color = Color::rgba(source[0], source[1], source[2], a);
+                if alpha_mode == crate::render::texture::AlphaMode::Opaque {
+                    crate::render::texture::pixels::blend_565_pixel(
+                        destination,
+                        &color,
+                        a,
+                        SWAPPED,
+                    );
+                } else {
+                    format.blend_pixel(destination, 0, &color, a, alpha_mode);
+                }
+                continue;
+            }
+            destination
+                .copy_from_slice(&pack_565_bytes::<SWAPPED>(source[0], source[1], source[2]));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn blit_1to1_argb_to_565sw(
     dst: &mut TexturePixelsMut<'_>,
@@ -268,32 +344,7 @@ fn blit_1to1_argb_to_565sw(
     run_w: usize,
     run_h: usize,
 ) {
-    let src_stride = src.stride();
-    let dst_stride = dst.stride();
-    let alpha_mode = dst.alpha_mode();
-    let src_buf = src.bytes();
-    let dst_buf = dst.bytes_mut();
-    for row in 0..run_h {
-        let src_row_off = (sy0 as usize + row) * src_stride + sx0 as usize * 4;
-        let dst_row_off = (dy0 as usize + row) * dst_stride + dx0 as usize * 2;
-        let source = &src_buf[src_row_off..src_row_off + run_w * 4];
-        let destination = &mut dst_buf[dst_row_off..dst_row_off + run_w * 2];
-        for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(2)) {
-            let a = source[3];
-            if a == 0 {
-                continue;
-            }
-            if a != 255 {
-                let color = Color::rgba(source[0], source[1], source[2], a);
-                ColorFormat::RGB565Swapped.blend_pixel(destination, 0, &color, a, alpha_mode);
-                continue;
-            }
-            let (r, g, b) = (source[0], source[1], source[2]);
-            let px = ((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3);
-            destination[0] = (px >> 8) as u8;
-            destination[1] = px as u8;
-        }
-    }
+    blit_1to1_argb_to_565_impl::<true>(dst, src, sx0, sy0, dx0, dy0, run_w, run_h);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -333,35 +384,7 @@ fn blit_1to1_argb_to_565(
     run_w: usize,
     run_h: usize,
 ) {
-    // Identical logic to 565sw variant except low/high byte order is
-    // swapped on encode. Separate functions so the format is a
-    // compile-time constant within each.
-    let src_stride = src.stride();
-    let dst_stride = dst.stride();
-    let alpha_mode = dst.alpha_mode();
-    let src_buf = src.bytes();
-    let dst_buf = dst.bytes_mut();
-    for row in 0..run_h {
-        let src_row_off = (sy0 as usize + row) * src_stride + sx0 as usize * 4;
-        let dst_row_off = (dy0 as usize + row) * dst_stride + dx0 as usize * 2;
-        let source = &src_buf[src_row_off..src_row_off + run_w * 4];
-        let destination = &mut dst_buf[dst_row_off..dst_row_off + run_w * 2];
-        for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(2)) {
-            let a = source[3];
-            if a == 0 {
-                continue;
-            }
-            if a != 255 {
-                let color = Color::rgba(source[0], source[1], source[2], a);
-                ColorFormat::RGB565.blend_pixel(destination, 0, &color, a, alpha_mode);
-                continue;
-            }
-            let (r, g, b) = (source[0], source[1], source[2]);
-            let px = ((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3);
-            destination[0] = px as u8;
-            destination[1] = (px >> 8) as u8;
-        }
-    }
+    blit_1to1_argb_to_565_impl::<false>(dst, src, sx0, sy0, dx0, dy0, run_w, run_h);
 }
 
 /// 2× integer-scale blit: dst is exactly twice src in both axes.

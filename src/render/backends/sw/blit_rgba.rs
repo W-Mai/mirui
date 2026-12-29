@@ -1,22 +1,39 @@
-//! Packed RGBA rows for the existing nearest-neighbor sampling paths.
+//! Packed direct-format rows for the existing nearest-neighbor sampling paths.
+use crate::render::math::{rgb565_pack, rgb565_unpack};
 use crate::render::sampling::SampleAxis;
+use crate::render::texture::pixels::{blend_565_pixel, blend_565_span, fill_565_opaque_span};
 use crate::render::texture::{AlphaMode, ColorFormat, TexturePixels, TexturePixelsMut};
 use crate::types::{Color, Fixed, Rect};
+
+#[inline]
+fn accepts_source_bounds(src: &TexturePixels<'_>, rect: (i32, i32, i32, i32)) -> bool {
+    let (x, y, w, h) = rect;
+    x >= 0
+        && y >= 0
+        && w > 0
+        && h > 0
+        && i64::from(x) + i64::from(w) <= i64::from(src.width())
+        && i64::from(y) + i64::from(h) <= i64::from(src.height())
+}
 
 fn accepts(
     dst: &TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
     rect: (i32, i32, i32, i32),
 ) -> bool {
-    let (x, y, w, h) = rect;
     dst.format() == ColorFormat::RGBA8888
         && src.direct_format() == Some(ColorFormat::RGBA8888)
-        && x >= 0
-        && y >= 0
-        && w > 0
-        && h > 0
-        && i64::from(x) + i64::from(w) <= i64::from(src.width())
-        && i64::from(y) + i64::from(h) <= i64::from(src.height())
+        && accepts_source_bounds(src, rect)
+}
+
+#[inline(always)]
+fn pack_565_bytes<const SWAPPED: bool>(r: u8, g: u8, b: u8) -> [u8; 2] {
+    let px = rgb565_pack(r, g, b);
+    if SWAPPED {
+        px.to_be_bytes()
+    } else {
+        px.to_le_bytes()
+    }
 }
 
 #[inline]
@@ -44,7 +61,22 @@ pub(super) fn try_dda(
 ) -> bool {
     let (sx, sy, sw, sh) = rect;
     let (dx, dy, dw, dh) = destination;
-    if dw <= 0 || dh <= 0 || !accepts(dst, src, (sx, sy, i32::from(sw), i32::from(sh))) {
+    if dw <= 0 || dh <= 0 || !accepts_source_bounds(src, (sx, sy, i32::from(sw), i32::from(sh))) {
+        return false;
+    }
+    let Some(src_fmt) = src.direct_format() else {
+        return false;
+    };
+    let dst_fmt = dst.format();
+    let supported = matches!(
+        (src_fmt, dst_fmt),
+        (
+            ColorFormat::RGBA8888,
+            ColorFormat::RGBA8888 | ColorFormat::RGB565 | ColorFormat::RGB565Swapped
+        ) | (ColorFormat::RGB565, ColorFormat::RGB565)
+            | (ColorFormat::RGB565Swapped, ColorFormat::RGB565Swapped)
+    );
+    if !supported {
         return false;
     }
     if opacity == 0 {
@@ -65,7 +97,43 @@ pub(super) fn try_dda(
     let xs = crate::render::sampling::dda_step(sw, dw);
     let ys = crate::render::sampling::dda_step(sh, dh);
     let first_x = (x0 - i64::from(dx)) as u32;
-    let mut y_acc = ((y0 - i64::from(dy)) as u32).wrapping_mul(ys);
+    let y_acc = ((y0 - i64::from(dy)) as u32).wrapping_mul(ys);
+    let bounds = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+    match (src_fmt, dst_fmt) {
+        (ColorFormat::RGBA8888, ColorFormat::RGBA8888) => {
+            dda_rgba_to_rgba(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+        }
+        (ColorFormat::RGBA8888, ColorFormat::RGB565) => {
+            dda_rgba_to_565::<false>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+        }
+        (ColorFormat::RGBA8888, ColorFormat::RGB565Swapped) => {
+            dda_rgba_to_565::<true>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+        }
+        (ColorFormat::RGB565, ColorFormat::RGB565) => {
+            dda_565_same::<false>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+        }
+        (ColorFormat::RGB565Swapped, ColorFormat::RGB565Swapped) => {
+            dda_565_same::<true>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dda_rgba_to_rgba(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    rect: (i32, i32, u16, u16),
+    bounds: (usize, usize, usize, usize),
+    first_x: u32,
+    mut y_acc: u32,
+    xs: u32,
+    ys: u32,
+    opacity: u8,
+) {
+    let (sx, sy, sw, _) = rect;
+    let (x0, y0, x1, y1) = bounds;
     let src_stride = src.stride();
     let dst_stride = dst.stride();
     let mode = dst.alpha_mode();
@@ -77,8 +145,8 @@ pub(super) fn try_dda(
         let row = (sy as usize + (y_acc >> 16) as usize) * src_stride + sx as usize * 4;
         y_acc = y_acc.wrapping_add(ys);
         let pixels = &source[row..row + usize::from(sw) * 4];
-        let begin = y as usize * dst_stride + x0 as usize * 4;
-        let end = y as usize * dst_stride + x1 as usize * 4;
+        let begin = y * dst_stride + x0 * 4;
+        let end = y * dst_stride + x1 * 4;
         let mut row_opaque = false;
         if reuse_rows {
             match previous_row {
@@ -92,7 +160,7 @@ pub(super) fn try_dda(
                     }
                 }
                 _ => {
-                    row_opaque = pixels.chunks_exact(4).all(|p| p[3] == 255);
+                    row_opaque = super::blit_fast::row_all_opaque_rgba(pixels);
                     previous_row = Some((row, begin, row_opaque));
                 }
             }
@@ -114,7 +182,280 @@ pub(super) fn try_dda(
             }
         }
     }
-    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dda_rgba_to_565<const SWAPPED: bool>(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    rect: (i32, i32, u16, u16),
+    bounds: (usize, usize, usize, usize),
+    first_x: u32,
+    mut y_acc: u32,
+    xs: u32,
+    ys: u32,
+    opacity: u8,
+) {
+    let (sx, sy, sw, _) = rect;
+    let (x0, y0, x1, y1) = bounds;
+    let format = if SWAPPED {
+        ColorFormat::RGB565Swapped
+    } else {
+        ColorFormat::RGB565
+    };
+    let src_stride = src.stride();
+    let dst_stride = dst.stride();
+    let mode = dst.alpha_mode();
+    let source = src.bytes();
+    let target = dst.bytes_mut();
+    let width_px = x1 - x0;
+    let reuse_rows = opacity == 255 && ys < (1 << 16);
+    let upscale_x = xs < (1 << 16);
+    let mut previous_row: Option<(usize, usize, bool)> = None;
+
+    for y in y0..y1 {
+        let row = (sy as usize + (y_acc >> 16) as usize) * src_stride + sx as usize * 4;
+        y_acc = y_acc.wrapping_add(ys);
+        let pixels = &source[row..row + usize::from(sw) * 4];
+        let begin = y * dst_stride + x0 * 2;
+        let end = y * dst_stride + x1 * 2;
+        let mut row_opaque = false;
+        if reuse_rows {
+            match previous_row {
+                Some((source_row, completed_row, opaque)) if source_row == row => {
+                    if opaque {
+                        let (completed, destination) = target.split_at_mut(begin);
+                        destination[..end - begin].copy_from_slice(
+                            &completed[completed_row..completed_row + end - begin],
+                        );
+                        continue;
+                    }
+                }
+                _ => {
+                    row_opaque = super::blit_fast::row_all_opaque_rgba(pixels);
+                    previous_row = Some((row, begin, row_opaque));
+                }
+            }
+        } else if opacity == 255 && usize::from(sw) <= width_px {
+            row_opaque = super::blit_fast::row_all_opaque_rgba(pixels);
+        }
+
+        let dst_row = &mut target[begin..end];
+        let mut x_acc = first_x.wrapping_mul(xs);
+        if upscale_x {
+            let mut col = 0usize;
+            while col < width_px {
+                let sample = (x_acc >> 16) as usize;
+                let run_start = col;
+                x_acc = x_acc.wrapping_add(xs);
+                col += 1;
+                while col < width_px && (x_acc >> 16) as usize == sample {
+                    x_acc = x_acc.wrapping_add(xs);
+                    col += 1;
+                }
+                let off = sample * 4;
+                let r = pixels[off];
+                let g = pixels[off + 1];
+                let b = pixels[off + 2];
+                let src_a = pixels[off + 3];
+                let alpha = if row_opaque {
+                    255
+                } else if opacity == 255 {
+                    src_a
+                } else {
+                    ((u16::from(src_a) * u16::from(opacity)) / 255) as u8
+                };
+                if alpha == 0 {
+                    continue;
+                }
+                let span = &mut dst_row[run_start * 2..col * 2];
+                if alpha == 255 {
+                    fill_565_opaque_span(span, pack_565_bytes::<SWAPPED>(r, g, b));
+                } else if mode == AlphaMode::Opaque {
+                    blend_565_span(span, &Color::rgba(r, g, b, src_a), alpha, SWAPPED);
+                } else {
+                    format.blend_solid_span(span, &Color::rgba(r, g, b, src_a), alpha, mode);
+                }
+            }
+        } else if row_opaque {
+            let mut chunks = dst_row.chunks_exact_mut(4);
+            for quad in &mut chunks {
+                let i0 = (x_acc >> 16) as usize * 4;
+                x_acc = x_acc.wrapping_add(xs);
+                let i1 = (x_acc >> 16) as usize * 4;
+                x_acc = x_acc.wrapping_add(xs);
+                let p0 = pack_565_bytes::<SWAPPED>(pixels[i0], pixels[i0 + 1], pixels[i0 + 2]);
+                let p1 = pack_565_bytes::<SWAPPED>(pixels[i1], pixels[i1 + 1], pixels[i1 + 2]);
+                quad.copy_from_slice(&[p0[0], p0[1], p1[0], p1[1]]);
+            }
+            let rem = chunks.into_remainder();
+            if rem.len() >= 2 {
+                let i0 = (x_acc >> 16) as usize * 4;
+                rem[..2].copy_from_slice(&pack_565_bytes::<SWAPPED>(
+                    pixels[i0],
+                    pixels[i0 + 1],
+                    pixels[i0 + 2],
+                ));
+            }
+        } else {
+            for pixel in dst_row.chunks_exact_mut(2) {
+                let off = (x_acc >> 16) as usize * 4;
+                x_acc = x_acc.wrapping_add(xs);
+                let src_a = pixels[off + 3];
+                let alpha = if opacity == 255 {
+                    src_a
+                } else {
+                    ((u16::from(src_a) * u16::from(opacity)) / 255) as u8
+                };
+                if alpha == 0 {
+                    continue;
+                }
+                if alpha == 255 {
+                    pixel.copy_from_slice(&pack_565_bytes::<SWAPPED>(
+                        pixels[off],
+                        pixels[off + 1],
+                        pixels[off + 2],
+                    ));
+                } else {
+                    let color = Color::rgba(pixels[off], pixels[off + 1], pixels[off + 2], src_a);
+                    if mode == AlphaMode::Opaque {
+                        blend_565_pixel(pixel, &color, alpha, SWAPPED);
+                    } else {
+                        format.blend_pixel(pixel, 0, &color, alpha, mode);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dda_565_same<const SWAPPED: bool>(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    rect: (i32, i32, u16, u16),
+    bounds: (usize, usize, usize, usize),
+    first_x: u32,
+    mut y_acc: u32,
+    xs: u32,
+    ys: u32,
+    opacity: u8,
+) {
+    let (sx, sy, sw, _) = rect;
+    let (x0, y0, x1, y1) = bounds;
+    let format = if SWAPPED {
+        ColorFormat::RGB565Swapped
+    } else {
+        ColorFormat::RGB565
+    };
+    let src_stride = src.stride();
+    let dst_stride = dst.stride();
+    let mode = dst.alpha_mode();
+    let source = src.bytes();
+    let target = dst.bytes_mut();
+    let width_px = x1 - x0;
+    let reuse_rows = opacity == 255 && ys < (1 << 16);
+    let upscale_x = xs < (1 << 16);
+    let mut previous_row: Option<(usize, usize)> = None;
+
+    for y in y0..y1 {
+        let row = (sy as usize + (y_acc >> 16) as usize) * src_stride + sx as usize * 2;
+        y_acc = y_acc.wrapping_add(ys);
+        let pixels = &source[row..row + usize::from(sw) * 2];
+        let begin = y * dst_stride + x0 * 2;
+        let end = y * dst_stride + x1 * 2;
+        if reuse_rows {
+            if let Some((source_row, completed_row)) = previous_row
+                && source_row == row
+            {
+                let (completed, destination) = target.split_at_mut(begin);
+                destination[..end - begin]
+                    .copy_from_slice(&completed[completed_row..completed_row + end - begin]);
+                continue;
+            }
+            previous_row = Some((row, begin));
+        }
+
+        let dst_row = &mut target[begin..end];
+        let mut x_acc = first_x.wrapping_mul(xs);
+        if opacity == 255 {
+            if upscale_x {
+                let mut col = 0usize;
+                while col < width_px {
+                    let sample = (x_acc >> 16) as usize;
+                    let run_start = col;
+                    x_acc = x_acc.wrapping_add(xs);
+                    col += 1;
+                    while col < width_px && (x_acc >> 16) as usize == sample {
+                        x_acc = x_acc.wrapping_add(xs);
+                        col += 1;
+                    }
+                    let off = sample * 2;
+                    fill_565_opaque_span(
+                        &mut dst_row[run_start * 2..col * 2],
+                        [pixels[off], pixels[off + 1]],
+                    );
+                }
+            } else {
+                let mut chunks = dst_row.chunks_exact_mut(4);
+                for quad in &mut chunks {
+                    let i0 = (x_acc >> 16) as usize * 2;
+                    x_acc = x_acc.wrapping_add(xs);
+                    let i1 = (x_acc >> 16) as usize * 2;
+                    x_acc = x_acc.wrapping_add(xs);
+                    quad.copy_from_slice(&[pixels[i0], pixels[i0 + 1], pixels[i1], pixels[i1 + 1]]);
+                }
+                let rem = chunks.into_remainder();
+                if rem.len() >= 2 {
+                    let i0 = (x_acc >> 16) as usize * 2;
+                    rem[..2].copy_from_slice(&[pixels[i0], pixels[i0 + 1]]);
+                }
+            }
+        } else if upscale_x {
+            let mut col = 0usize;
+            while col < width_px {
+                let sample = (x_acc >> 16) as usize;
+                let run_start = col;
+                x_acc = x_acc.wrapping_add(xs);
+                col += 1;
+                while col < width_px && (x_acc >> 16) as usize == sample {
+                    x_acc = x_acc.wrapping_add(xs);
+                    col += 1;
+                }
+                let off = sample * 2;
+                let raw = if SWAPPED {
+                    u16::from_be_bytes([pixels[off], pixels[off + 1]])
+                } else {
+                    u16::from_le_bytes([pixels[off], pixels[off + 1]])
+                };
+                let (r, g, b) = rgb565_unpack(raw);
+                let color = Color::rgb(r, g, b);
+                let span = &mut dst_row[run_start * 2..col * 2];
+                if mode == AlphaMode::Opaque {
+                    blend_565_span(span, &color, opacity, SWAPPED);
+                } else {
+                    format.blend_solid_span(span, &color, opacity, mode);
+                }
+            }
+        } else {
+            for pixel in dst_row.chunks_exact_mut(2) {
+                let off = (x_acc >> 16) as usize * 2;
+                x_acc = x_acc.wrapping_add(xs);
+                let raw = if SWAPPED {
+                    u16::from_be_bytes([pixels[off], pixels[off + 1]])
+                } else {
+                    u16::from_le_bytes([pixels[off], pixels[off + 1]])
+                };
+                let (r, g, b) = rgb565_unpack(raw);
+                let color = Color::rgb(r, g, b);
+                if mode == AlphaMode::Opaque {
+                    blend_565_pixel(pixel, &color, opacity, SWAPPED);
+                } else {
+                    format.blend_pixel(pixel, 0, &color, opacity, mode);
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn try_fractional(

@@ -344,3 +344,250 @@ fn fractional_row_reuse_preserves_edge_blending_and_background_gradient() {
         }
     }
 }
+
+#[test]
+fn rgba_to_rgb565_dda_and_1to1_match_masked_reference_bit_for_bit() {
+    let mask = [255_u8; 15 * 11];
+    for dst_fmt in [ColorFormat::RGB565, ColorFormat::RGB565Swapped] {
+        for mixed_alpha in [false, true] {
+            let mut src_bytes = [0xA5_u8; 32 * 5];
+            for y in 0..5 {
+                for x in 0..6 {
+                    let i = y * 32 + x * 4;
+                    src_bytes[i..i + 4].copy_from_slice(&[
+                        (23 * x + 37 * y) as u8,
+                        (91 + 19 * x + 11 * y) as u8,
+                        (211 - 29 * x + 7 * y) as u8,
+                        if mixed_alpha && (y == 1 || y == 3) {
+                            [0, 1, 73, 128, 254, 255][x]
+                        } else {
+                            255
+                        },
+                    ]);
+                }
+            }
+            let mut src_tex = Texture::from_ref(&src_bytes, 6, 5, ColorFormat::RGBA8888).unwrap();
+            src_tex.stride = 32;
+            let source = src_tex.read_pixels().unwrap();
+
+            for mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+                for opacity in [0, 1, 127, 254, 255] {
+                    for rect in [(0, 0, 6, 5), (1, 1, 4, 3)] {
+                        for destination in [
+                            (0, 0, 15, 11),  // upscale both axes (9-slice center)
+                            (0, 0, 6, 11),   // 1:1 X, upscale Y (9-slice vertical edge)
+                            (0, 0, 15, 5),   // upscale X, 1:1 Y (9-slice horizontal edge)
+                            (-2, -3, 13, 9), // negative origin + odd width
+                            (2, 1, 3, 2),    // downscale both axes
+                            (1, 2, 5, 3),    // odd downscale
+                            (0, 0, 6, 5),    // 1:1
+                        ] {
+                            for clip in [(0, 0, 15, 11), (1, 2, 14, 10)] {
+                                let mut actual = [0x5B_u8; 36 * 11 + 6];
+                                for y in 0..11 {
+                                    for x in 0..15 {
+                                        let i = y * 36 + x * 2;
+                                        actual[i] = (x * 17 + y * 9) as u8;
+                                        actual[i + 1] = (y * 23 + x * 5) as u8;
+                                    }
+                                }
+                                let mut expected = actual;
+                                {
+                                    let mut fast =
+                                        Texture::new(&mut actual, 15, 11, dst_fmt).unwrap();
+                                    fast.stride = 36;
+                                    fast.alpha_mode = mode;
+                                    let mut slow =
+                                        Texture::new(&mut expected, 15, 11, dst_fmt).unwrap();
+                                    slow.stride = 36;
+                                    slow.alpha_mode = mode;
+                                    assert_eq!(
+                                        crate::test_support::tracked_allocations(|| {
+                                            assert!(try_dda(
+                                                &mut fast.pixels_mut().unwrap(),
+                                                &source,
+                                                rect,
+                                                destination,
+                                                clip,
+                                                opacity,
+                                            ));
+                                        }),
+                                        0
+                                    );
+                                    let (sx, sy, sw, sh) = rect;
+                                    let (dx, dy, dw, dh) = destination;
+                                    let (cx0, cy0, cx1, cy1) = clip;
+                                    super::super::blit_fast::blit_dda(
+                                        &mut slow.pixels_mut().unwrap(),
+                                        &source,
+                                        sx,
+                                        sy,
+                                        sw,
+                                        sh,
+                                        dx,
+                                        dy,
+                                        dw,
+                                        dh,
+                                        cx0,
+                                        cy0,
+                                        cx1,
+                                        cy1,
+                                        opacity,
+                                        Some(&mask),
+                                    );
+                                }
+                                assert_eq!(
+                                    actual, expected,
+                                    "{dst_fmt:?} mixed={mixed_alpha} mode={mode:?} opa={opacity} rect={rect:?} dst={destination:?} clip={clip:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Also verify 1:1 fast path (including opaque-row 2px batching + odd widths)
+            for run_w in [1u16, 4, 5, 6] {
+                let mut actual = [0x3C_u8; 36 * 8];
+                let mut expected = actual;
+                {
+                    let mut fast = Texture::new(&mut actual, 15, 8, dst_fmt).unwrap();
+                    fast.stride = 36;
+                    let mut slow = Texture::new(&mut expected, 15, 8, dst_fmt).unwrap();
+                    slow.stride = 36;
+                    assert_eq!(
+                        crate::test_support::tracked_allocations(|| {
+                            super::super::blit_fast::blit_1to1_fast(
+                                &mut fast.pixels_mut().unwrap(),
+                                &source,
+                                0,
+                                0,
+                                run_w,
+                                5,
+                                2,
+                                1,
+                                0,
+                                0,
+                                15,
+                                8,
+                            );
+                        }),
+                        0
+                    );
+                    super::super::blit_fast::blit_generic_slow(
+                        &mut slow.pixels_mut().unwrap(),
+                        &source,
+                        0,
+                        0,
+                        run_w,
+                        5,
+                        2,
+                        1,
+                        i32::from(run_w),
+                        5,
+                        0,
+                        0,
+                        15,
+                        8,
+                        255,
+                    );
+                }
+                assert_eq!(
+                    actual, expected,
+                    "1to1 {dst_fmt:?} mixed={mixed_alpha} w={run_w}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rgb565_same_format_dda_matches_masked_reference_bit_for_bit() {
+    let mask = [255_u8; 15 * 11];
+    for fmt in [ColorFormat::RGB565, ColorFormat::RGB565Swapped] {
+        let mut src_bytes = [0x7E_u8; 20 * 5];
+        for y in 0..5 {
+            for x in 0..6 {
+                let i = y * 20 + x * 2;
+                src_bytes[i] = (31 * x + 17 * y) as u8;
+                src_bytes[i + 1] = (19 * y + 7 * x) as u8;
+            }
+        }
+        let mut src_tex = Texture::from_ref(&src_bytes, 6, 5, fmt).unwrap();
+        src_tex.stride = 20;
+        let source = src_tex.read_pixels().unwrap();
+
+        for mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for opacity in [0, 1, 128, 254, 255] {
+                for rect in [(0, 0, 6, 5), (1, 1, 4, 3)] {
+                    for destination in [
+                        (0, 0, 15, 11),
+                        (0, 0, 6, 11),
+                        (0, 0, 15, 5),
+                        (-2, -1, 11, 9),
+                        (2, 1, 3, 2),
+                        (1, 2, 5, 3),
+                    ] {
+                        for clip in [(0, 0, 15, 11), (1, 2, 13, 9)] {
+                            let mut actual = [0x42_u8; 36 * 11 + 4];
+                            for y in 0..11 {
+                                for x in 0..15 {
+                                    let i = y * 36 + x * 2;
+                                    actual[i] = (x * 13 + y * 3) as u8;
+                                    actual[i + 1] = (y * 29 + x * 11) as u8;
+                                }
+                            }
+                            let mut expected = actual;
+                            {
+                                let mut fast = Texture::new(&mut actual, 15, 11, fmt).unwrap();
+                                fast.stride = 36;
+                                fast.alpha_mode = mode;
+                                let mut slow = Texture::new(&mut expected, 15, 11, fmt).unwrap();
+                                slow.stride = 36;
+                                slow.alpha_mode = mode;
+                                assert_eq!(
+                                    crate::test_support::tracked_allocations(|| {
+                                        assert!(try_dda(
+                                            &mut fast.pixels_mut().unwrap(),
+                                            &source,
+                                            rect,
+                                            destination,
+                                            clip,
+                                            opacity,
+                                        ));
+                                    }),
+                                    0
+                                );
+                                let (sx, sy, sw, sh) = rect;
+                                let (dx, dy, dw, dh) = destination;
+                                let (cx0, cy0, cx1, cy1) = clip;
+                                super::super::blit_fast::blit_dda(
+                                    &mut slow.pixels_mut().unwrap(),
+                                    &source,
+                                    sx,
+                                    sy,
+                                    sw,
+                                    sh,
+                                    dx,
+                                    dy,
+                                    dw,
+                                    dh,
+                                    cx0,
+                                    cy0,
+                                    cx1,
+                                    cy1,
+                                    opacity,
+                                    Some(&mask),
+                                );
+                            }
+                            assert_eq!(
+                                actual, expected,
+                                "{fmt:?} mode={mode:?} opa={opacity} rect={rect:?} dst={destination:?} clip={clip:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

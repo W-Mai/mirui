@@ -521,6 +521,96 @@ fn opaque_copy_falls_back_to_blend_blit_when_copy_returns_false() {
 }
 
 #[test]
+fn rgba_with_transparent_pixels_routes_to_blend_not_copy_even_with_default_opaque_mode() {
+    let mut dst_buf = vec![0u8; 32 * 32 * 4];
+    let mut src_buf = vec![0xFFu8; 8 * 8 * 4];
+    // Corner pixel is transparent while center 4x4 subrect is completely opaque.
+    src_buf[3] = 0;
+    // Default Texture::new sets `alpha_mode = AlphaMode::Opaque`.
+    let src = Texture::new(&mut src_buf, 8, 8, ColorFormat::RGBA8888).unwrap();
+    assert_eq!(src.alpha_mode, AlphaMode::Opaque);
+
+    let mut blitter = RecordingBlitter::accept_all();
+    {
+        let dst = Texture::new(&mut dst_buf, 32, 32, ColorFormat::RGBA8888).unwrap();
+        let mut r = SwRenderer::affine(dst).with_blitter(&mut blitter);
+        // Full 8x8 includes transparent corner -> must NOT call copy_rect; routes to blend_blit(Blend)
+        r.blit(
+            &src,
+            &Rect::new(0, 0, 8, 8),
+            Point::new(2, 2),
+            Point::new(8, 8),
+            &Rect::new(0, 0, 32, 32),
+            255,
+            Fixed::ZERO,
+            CompositeMode::SourceOver,
+        );
+        // Scaled full 8x8 -> scale_blit receives AlphaMode::Blend
+        r.blit(
+            &src,
+            &Rect::new(0, 0, 8, 8),
+            Point::new(2, 2),
+            Point::new(16, 16),
+            &Rect::new(0, 0, 32, 32),
+            255,
+            Fixed::ZERO,
+            CompositeMode::SourceOver,
+        );
+        // Opaque interior 4x4 subrect (like a 9-slice center patch) -> safe for copy_rect + Opaque scale_blit!
+        r.blit(
+            &src,
+            &Rect::new(2, 2, 4, 4),
+            Point::new(4, 4),
+            Point::new(4, 4),
+            &Rect::new(0, 0, 32, 32),
+            255,
+            Fixed::ZERO,
+            CompositeMode::SourceOver,
+        );
+        r.blit(
+            &src,
+            &Rect::new(2, 2, 4, 4),
+            Point::new(4, 4),
+            Point::new(12, 12),
+            &Rect::new(0, 0, 32, 32),
+            255,
+            Fixed::ZERO,
+            CompositeMode::SourceOver,
+        );
+        Canvas::flush(&mut r).unwrap();
+    }
+
+    assert_eq!(
+        blitter.ops,
+        vec![
+            Op::Blend {
+                dst_origin: (2, 2),
+                src_rect: prect(0, 0, 8, 8),
+                opa: 255,
+                alpha_mode: AlphaMode::Blend,
+            },
+            Op::Scale {
+                dst_rect: prect(2, 2, 16, 16),
+                src_rect: prect(0, 0, 8, 8),
+                opa: 255,
+                alpha_mode: AlphaMode::Blend,
+            },
+            Op::Copy {
+                dst_origin: (4, 4),
+                src_rect: prect(2, 2, 4, 4),
+            },
+            Op::Scale {
+                dst_rect: prect(4, 4, 12, 12),
+                src_rect: prect(2, 2, 4, 4),
+                opa: 255,
+                alpha_mode: AlphaMode::Opaque,
+            },
+            Op::Sync,
+        ]
+    );
+}
+
+#[test]
 fn active_clip_mask_bypasses_blitter_completely() {
     let mut buf = vec![0u8; 32 * 32 * 4];
     let mut blitter = RecordingBlitter::accept_all();
