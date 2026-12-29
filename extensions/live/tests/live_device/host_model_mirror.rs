@@ -166,10 +166,25 @@ fn upload_module(
             theme: "studio",
         },
     );
-    for t in [10u64, 20, 30, 40] {
-        live.poll(app, t);
+    for t in 0..32u64 {
+        live.poll(app, 10 + t);
     }
-    live.link_mut().tx.clear();
+    let mut saw_status = false;
+    while let Some(raw) = live.link_mut().tx.pop_front() {
+        if let Some((_, ack)) = decode_message::<Ack>(&raw) {
+            assert_eq!(
+                ack.status,
+                StatusCode::Ok,
+                "upload message {} failed: {:?}",
+                ack.req_type,
+                ack.status
+            );
+        } else if let Some((_, st)) = decode_message::<mirui_live::wire::ModuleStatus>(&raw) {
+            saw_status = true;
+            assert!(st.ok, "ModuleCommit failed: {}", st.msg);
+        }
+    }
+    assert!(saw_status, "upload_module did not receive ModuleStatus");
 }
 
 fn collect_deltas(frames: &mut VecDeque<Vec<u8>>) -> Vec<(u32, u16, String)> {
@@ -443,4 +458,206 @@ fn host_singleton_models_mirror_bidirectionally_and_respect_opt_in() {
     );
     let idle = live.poll(&mut app, 350);
     assert_eq!(idle.model_deltas_sent, 0);
+}
+
+#[test]
+fn host_singleton_handle_lifecycle_does_not_leak_handles() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::headless(128, 128);
+    let dev_handle = app
+        .add_model(BenchDevice {
+            display: BenchDisplay {
+                brightness: 200,
+                awake: true,
+                mode: BenchMode::Active,
+                label: String::from("rev-b"),
+            }
+            .into(),
+        })
+        .finish();
+    app.add_resource(
+        VmRuntime::new()
+            .with_native_api::<BenchExtApi>()
+            .expect("register BenchExtApi"),
+    );
+
+    let script = compile_mirx(
+        r#"
+        use mirui::prelude::*;
+        use mirui::ui::widgets::{Button, Column, Text};
+        use bench_ext::{BenchDevice, BenchMode};
+
+        #[model(export)]
+        pub struct UiState {
+            #[observe]
+            pub page: i32,
+            #[observe]
+            pub opt_page: Option<i32>,
+            #[observe]
+            pub ticks: i32,
+        }
+
+        #[model]
+        impl UiState {
+            pub fn new() -> Self { Self { page: 0, opt_page: None, ticks: 0 } }
+            pub fn set_page(&mut self, p: i32) {
+                self.page = p;
+                self.opt_page = if p == 0 { None } else { Some(p) };
+            }
+            pub fn bump(&mut self) { self.ticks += 1; }
+        }
+
+        #[system(order = Animation, export)]
+        fn tick_sys(state: model!(UiState), dev: model!(BenchDevice)) {
+            let _ = dev.display().brightness();
+            let want = match dev.display().mode() {
+                BenchMode::Boost => 1,
+                _ => 0,
+            };
+            if state.page() != want {
+                state.set_page(want);
+            }
+        }
+
+        #[timer(every = 16, export)]
+        fn poll_timer(dev: model!(BenchDevice)) {
+            let _ = dev.display().awake();
+        }
+
+        #[install(export)]
+        fn setup(app: &mut Setup<'_>, state: model!(UiState), dev: model!(BenchDevice)) {
+            app.add_system(tick_sys::system(state, dev));
+            app.add_timer(poll_timer::timer(dev));
+        }
+
+        #[compose]
+        fn sub_page(state: model!(UiState), dev: model!(BenchDevice)) -> Entity {
+            let local_sig = Signal::new(0i32);
+            ui! {
+                Column (width: Dimension::FULL, height: Dimension::FULL) {
+                    Text (capacity: 12, ${ format_args!("br={}", dev.display().brightness()) })
+                    Button (width: 60, height: 24, "SET90") on Tap {
+                        local_sig.set(local_sig.get() + 1);
+                        dev.display().set_brightness(90);
+                        state.set_page(1);
+                    }
+                }
+            }
+        }
+
+        #[preview(name = "Main", size = (128, 128))]
+        pub fn main(state: model!(UiState), dev: model!(BenchDevice)) -> Entity {
+            ui! {
+                Column (width: Dimension::FULL, height: Dimension::FULL) {
+                    Text (capacity: 12, ${ format_args!("top={}", dev.display().brightness()) })
+                    match $ state.opt_page() {
+                        Some(n) => {
+                            Button (width: 60, height: 24, "BACK") on Tap {
+                                state.set_page(n - n);
+                            }
+                        }
+                        None => { sub_page (state, dev) }
+                    }
+                }
+            }
+        }
+        "#,
+        true,
+    );
+
+    let mut link = MemoryLink::new();
+    link.send_msg(
+        1,
+        &Hello {
+            proto_version: PROTOCOL_VERSION,
+            max_frame: 300,
+            window_size: 4,
+        },
+    );
+    let mut live = LiveHost::new(link).export_api::<BenchExtApi>();
+    live.attach(&mut app);
+    live.poll(&mut app, 0);
+    upload_module(&mut live, &mut app, &script, 1);
+
+    let counts = |app: &App<_, _>| {
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .native_handle_counts()
+    };
+    // Exactly 1 live opaque handle is expected while page 0 is mounted: `local_sig`
+    // inside `sub_page`, owned by `claim_captures` for the mounted subtree.
+    let (live_after_mount, slots_after_mount) = counts(&app);
+    assert_eq!(
+        live_after_mount, 1,
+        "mount + setup leaked native handles: live={live_after_mount}, slots={slots_after_mount}"
+    );
+
+    for _ in 0..100 {
+        app.step();
+    }
+    let (live_after_idle, slots_after_idle) = counts(&app);
+    assert_eq!(
+        live_after_idle, 1,
+        "idle system/timer ticks leaked native handles: live={live_after_idle}, slots={slots_after_idle}"
+    );
+
+    for i in 0..50 {
+        dev_handle.display().set_brightness((100 + i) as u8);
+        app.step();
+    }
+    let (live_after_reactive, slots_after_reactive) = counts(&app);
+    assert_eq!(
+        live_after_reactive, 1,
+        "reactive host updates leaked native handles: live={live_after_reactive}, slots={slots_after_reactive}"
+    );
+
+    fn count_tree(w: &mirui::ecs::World, e: mirui::ecs::Entity) -> usize {
+        1 + w
+            .get::<mirui::ui::Children>(e)
+            .map_or(0, |c| c.0.iter().map(|&ch| count_tree(w, ch)).sum())
+    }
+    let nodes_page0 = app.root().map_or(0, |r| count_tree(&app.world, r));
+
+    // Toggle pages repeatedly via `tick_sys` + `UiState::set_page`, forcing the
+    // `RebuildBranch` (`match state.non_zero_page()`) to mount and unmount
+    // `sub_page` (which allocates `local_sig`, captures it in `on Tap`, and
+    // reads the host singleton) 30 times.
+    for i in 0..30 {
+        let mode = if i % 2 == 0 {
+            BenchMode::Boost
+        } else {
+            BenchMode::Active
+        };
+        dev_handle.display().set_mode(mode);
+        app.step();
+        app.step();
+    }
+    // Loop ends on BenchMode::Active (page 0 -> `sub_page` mounted -> 1 live `local_sig`).
+    let (live_after_pages, slots_after_pages) = counts(&app);
+    assert_eq!(
+        app.root().map_or(0, |r| count_tree(&app.world, r)),
+        nodes_page0
+    );
+    assert_eq!(
+        live_after_pages, 1,
+        "page switches with captured signals + host singletons leaked handles: live={live_after_pages}, slots={slots_after_pages}"
+    );
+    // Switching to page 1 unmounts `sub_page` and releases `local_sig` -> 0 live handles.
+    dev_handle.display().set_mode(BenchMode::Boost);
+    app.step();
+    app.step();
+    assert!(
+        app.root().map_or(0, |r| count_tree(&app.world, r)) < nodes_page0,
+        "expected RebuildBranch to unmount sub_page on page 1"
+    );
+    let (live_on_page1, slots_on_page1) = counts(&app);
+    assert_eq!(
+        live_on_page1, 0,
+        "unmounting sub_page did not release local_sig handle: live={live_on_page1}, slots={slots_on_page1}"
+    );
+    assert!(
+        slots_on_page1 <= 16,
+        "handle table grew unboundedly despite reuse: slots={slots_on_page1}"
+    );
 }

@@ -244,6 +244,37 @@ pub(crate) fn exec_function(
     })
 }
 
+/// Like [`exec_function`], but passes returned owned handles/strings/vectors
+/// into the caller's active `string_scope` so the caller can release them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exec_function_scoped(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: &[Val],
+    ctx: &ExecContext,
+    fuel: &mut u32,
+    depth: usize,
+) -> Result<Val, VmError> {
+    let (base, count) = call_frame(
+        rt,
+        &mut WorldAccess::Write(world),
+        module_id,
+        fn_idx,
+        Args::Slice(args),
+        ctx,
+        fuel,
+        depth,
+        true,
+    )?;
+    Ok(if count > 0 {
+        rt.vstack[base]
+    } else {
+        Val::UNIT
+    })
+}
+
 /// Run `fn_idx` with `receiver` as its first argument, followed by `args`,
 /// and return its first result slot (or `Unit`). Unlike [`exec_function`],
 /// the caller needs no buffer to put the receiver in front.
@@ -302,6 +333,36 @@ pub(crate) fn exec_function_slots(
         fuel,
         depth,
     )
+}
+
+/// Like [`exec_function_slots`], but passes returned owned handles/strings/vectors
+/// into the caller's active `string_scope` so the caller can release them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exec_function_slots_scoped(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: &[Val],
+    out: &mut [Val],
+    ctx: &ExecContext,
+    fuel: &mut u32,
+    depth: usize,
+) -> Result<usize, VmError> {
+    let (base, count) = call_frame(
+        rt,
+        &mut WorldAccess::Write(world),
+        module_id,
+        fn_idx,
+        Args::Slice(args),
+        ctx,
+        fuel,
+        depth,
+        true,
+    )?;
+    let copied = count.min(out.len());
+    out[..copied].copy_from_slice(&rt.vstack[base..base + copied]);
+    Ok(count)
 }
 
 /// [`exec_function_slots`] with the access the run has to the World.

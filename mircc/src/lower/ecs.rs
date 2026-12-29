@@ -440,7 +440,7 @@ impl super::Lowerer {
             }
             desc.fn_idx = self.add_function(
                 name,
-                FunctionFlags::NONE,
+                FunctionFlags::SCOPED_STRINGS,
                 desc.init_param_count,
                 scratch_local,
                 32,

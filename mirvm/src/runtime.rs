@@ -5198,34 +5198,41 @@ impl VmRuntime {
                 }
                 *slot = value;
             }
-            for (position, (&index, slot)) in
-                (0u8..).zip(captures.functions().iter().zip(&mut values))
-            {
-                let value = exec_function(
-                    self,
-                    world,
-                    st.module_id,
-                    index,
-                    &[],
-                    ctx,
-                    fuel,
-                    st.depth + 1,
-                )?;
-                *slot = value;
-                if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
-                    let object = self
-                        .native_handles
-                        .value_of(st.module_id, value)
-                        .ok_or(VmError::TypeMismatch)?;
-                    arg_objects.push((position, object));
-                    continue;
+            let scope_base = self.string_scope.len();
+            let capture_res = (|| -> Result<(), VmError> {
+                for (position, (&index, slot)) in
+                    (0u8..).zip(captures.functions().iter().zip(&mut values))
+                {
+                    let value = crate::exec::exec_function_scoped(
+                        self,
+                        world,
+                        st.module_id,
+                        index,
+                        &[],
+                        ctx,
+                        fuel,
+                        st.depth + 1,
+                    )?;
+                    if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
+                        let object = self
+                            .native_handles
+                            .value_of(st.module_id, value)
+                            .ok_or(VmError::TypeMismatch)?;
+                        arg_objects.push((position, object));
+                        *slot = Val::UNIT;
+                        continue;
+                    }
+                    let model = value.tag == ValTag::Handle as u8
+                        && value.aux == HandleKind::ModelSlot as u8;
+                    if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    *slot = value;
                 }
-                let model =
-                    value.tag == ValTag::Handle as u8 && value.aux == HandleKind::ModelSlot as u8;
-                if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
-                    return Err(VmError::TypeMismatch);
-                }
-            }
+                Ok(())
+            })();
+            self.close_string_scope(scope_base, false, &(0..0));
+            capture_res?;
             values
         } else {
             st.compose_args
@@ -5265,38 +5272,45 @@ impl VmRuntime {
     ) -> Result<CaptureRecord, VmError> {
         st.enter(current);
         let mut values = alloc::vec![Val::UNIT; usize::from(captures.record_slots)];
-        crate::exec::exec_function_slots(
-            self,
-            world,
-            st.module_id,
-            captures.record_fn,
-            &[],
-            &mut values,
-            &st.ctx,
-            fuel,
-            st.depth + 1,
-        )?;
+        let scope_base = self.string_scope.len();
         let mut objects = Vec::new();
-        for (index, value) in (0u8..).zip(&values) {
-            // A record holds the full width of each captured value. An enum
-            // variant with a shorter payload leaves its unused slots as unit.
-            if *value == Val::UNIT {
-                continue;
+        let capture_res = (|| -> Result<(), VmError> {
+            crate::exec::exec_function_slots_scoped(
+                self,
+                world,
+                st.module_id,
+                captures.record_fn,
+                &[],
+                &mut values,
+                &st.ctx,
+                fuel,
+                st.depth + 1,
+            )?;
+            for (index, value) in (0u8..).zip(&mut values) {
+                // A record holds the full width of each captured value. An enum
+                // variant with a shorter payload leaves its unused slots as unit.
+                if *value == Val::UNIT {
+                    continue;
+                }
+                if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
+                    let object = self
+                        .native_handles
+                        .value_of(st.module_id, *value)
+                        .ok_or(VmError::TypeMismatch)?;
+                    objects.push((index, object));
+                    *value = Val::UNIT;
+                    continue;
+                }
+                let model =
+                    value.tag == ValTag::Handle as u8 && value.aux == HandleKind::ModelSlot as u8;
+                if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
+                    return Err(VmError::TypeMismatch);
+                }
             }
-            if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
-                let object = self
-                    .native_handles
-                    .value_of(st.module_id, *value)
-                    .ok_or(VmError::TypeMismatch)?;
-                objects.push((index, object));
-                continue;
-            }
-            let model =
-                value.tag == ValTag::Handle as u8 && value.aux == HandleKind::ModelSlot as u8;
-            if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
-                return Err(VmError::TypeMismatch);
-            }
-        }
+            Ok(())
+        })();
+        self.close_string_scope(scope_base, false, &(0..0));
+        capture_res?;
         #[cfg(feature = "builtins")]
         {
             Ok(CaptureRecord {
