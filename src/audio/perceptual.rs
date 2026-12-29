@@ -67,8 +67,8 @@ pub const fn perceptual_volume_gain(percent: u8) -> u8 {
 }
 
 /// Map a human-perceptual volume slider (`0..=100`, clamped) onto a hardware
-/// audio codec DAC volume in `0.5 dB` register units (e.g. ES8311 `0x32`,
-/// WM8960, TLV320AIC31xx).
+/// audio codec DAC volume in `0.5 dB` register units (common `0.5 dB`/LSB I2S
+/// DAC codecs).
 ///
 /// Returns `None` when `percent == 0` so callers can engage hardware soft-mute /
 /// amplifier shutdown. For `1..=100`, applies the Stevens' Power Law attenuation
@@ -84,33 +84,35 @@ pub const fn perceptual_volume_db_half(
         return None;
     }
     let idx = if percent > 100 { 100 } else { percent } as usize;
-    let span = max_db_half - floor_db_half;
+    let floor = floor_db_half as i32;
+    let max = max_db_half as i32;
+    let span = max - floor;
     if span <= 0 {
         return Some(max_db_half);
     }
-    // Base table spans 84 half-dB steps (42 dB); rescale cleanly when a hardware
-    // codec requests a narrower or wider usable dynamic range.
-    let base_att = STEVENS_REL_HALF_DB_45[idx]; // -84..=0
+    // Base table spans 84 half-dB steps (42 dB); rescale cleanly in i32 when a
+    // hardware codec requests a narrower or wider usable dynamic range.
+    let base_att = STEVENS_REL_HALF_DB_45[idx] as i32; // -84..=0
     let scaled_att = if span == 84 {
         base_att
     } else {
         // Round to nearest integer half-dB while preserving exact 0 at 100%.
-        let num = (base_att as i32) * (span as i32);
-        let rounded = if num < 0 {
+        let num = base_att * span;
+        if num < 0 {
             (num - 42) / 84
         } else {
             (num + 42) / 84
-        };
-        rounded as i16
+        }
     };
-    let val = max_db_half + scaled_att;
-    Some(if val < floor_db_half {
-        floor_db_half
-    } else if val > max_db_half {
-        max_db_half
+    let val = max + scaled_att;
+    let clamped = if val < floor {
+        floor
+    } else if val > max {
+        max
     } else {
         val
-    })
+    };
+    Some(clamped as i16)
 }
 
 #[cfg(test)]

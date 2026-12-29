@@ -843,6 +843,7 @@ crate::native_manifest! {
         prelude::NineSlice = render::command::NineSlice,
         prelude::ImageMode = render::command::ImageMode,
         prelude::draw::NineSlice = render::command::NineSlice,
+        prelude::draw::ImageMode = render::command::ImageMode,
     ];
     resources: [
         crate::ecs::time::DeltaTimeMs,

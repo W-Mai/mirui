@@ -1249,17 +1249,6 @@ const extensionApisList = computed(() =>
     .sort((a, b) => a.path.localeCompare(b.path)),
 );
 
-const projectExtensionSummaries = computed(() =>
-  extensionApisList.value
-    .filter(item => item?.info?.namespace)
-    .map(item => ({
-      path: item.path,
-      namespace: item.info.namespace,
-      version: item.info.version,
-      fingerprint: item.info.fingerprint,
-    })),
-);
-
 // Unified list combining local .mrapi files with any live-device advertised extensions
 // so developers discover, sync, and inspect extensions in one clean File Explorer section.
 const mergedExtensionsList = computed(() => {
@@ -1613,15 +1602,6 @@ async function onExtensionInputChange(e) {
   for (const file of list) {
     await importExtensionApiFile(file);
   }
-}
-
-async function onLiveImportExtension(payload) {
-  if (!payload?.namespace || !(payload?.bytes instanceof Uint8Array)) return;
-  await importExtensionApiBytes(`${payload.namespace}.mrapi`, payload.bytes, {
-    expectedNamespace: payload.namespace,
-    expectedVersion: payload.version,
-    expectedFingerprint: payload.fingerprint,
-  });
 }
 
 function removeAssetStanzaFromManifest(tomlText, assetPath) {
@@ -2007,11 +1987,8 @@ function undoDeletedFile() {
         cmEditor?.setValue(rec.prevManifest);
       }
     }
-    if (activeTab.value === 'mrapi' && activeExtensionPath.value === path) {
-      activeExtensionPath.value = null;
-      activeTab.value = 'code';
-    }
     refreshActiveApiCatalog();
+    openExtensionApi(ext.path);
     scheduleStudioPersist();
     compileNow();
   }
@@ -2165,6 +2142,10 @@ function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBi
   activeFile.value = targetFile;
   activeTab.value = 'code';
   activeBinaryAsset.value = null;
+  activeExtensionPath.value = null;
+  pinMenuOpen.value = false;
+  pinStatus.value = '';
+  pinStatusOk.value = false;
   pendingDeleteFile.value = null;
   deletedUndo.value = null;
   clearTimeout(deletedUndoTimer);
@@ -2190,10 +2171,6 @@ function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBi
     }
   } else {
     pendingExtensionApisMap.value = {};
-    if (activeTab.value === 'mrapi' && activeExtensionPath.value === path) {
-      activeExtensionPath.value = null;
-      activeTab.value = 'code';
-    }
     refreshActiveApiCatalog();
   }
   pinnedPreviewIdx.value = null;
@@ -2326,7 +2303,7 @@ function onEditorDragLeave(e) {
   if (isCompact.value) return;
   if (!dragOverFile.value) return;
   dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0 || !e.currentTarget?.contains?.(e.relatedTarget)) {
+  if (dragDepth === 0 || (e.relatedTarget && !e.currentTarget?.contains?.(e.relatedTarget))) {
     dragDepth = 0;
     dragOverFile.value = false;
   }
@@ -3053,6 +3030,17 @@ watch(
     () => liveLink.value.connected.value,
   ],
   () => pushLiveXrayState(false),
+);
+
+watch(
+  () => liveLink.value.connected.value,
+  (connected) => {
+    if (!connected) {
+      pinMenuOpen.value = false;
+      pinStatus.value = '';
+      pinStatusOk.value = false;
+    }
+  },
 );
 
 let livePointerDown = false;
@@ -4867,7 +4855,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="mv-mrapi-card">
                       <div v-for="fnItem in (activeExtensionView.info.function_list || [])" :key="fnItem.path + '::' + fnItem.name" class="mv-mrapi-row">
-                        <code class="mv-mrapi-sig">{{ fnItem.path ? `${fnItem.path}::` : '' }}{{ fnItem.signature }}</code>
+                        <code class="mv-mrapi-sig">{{ fnItem.path ? fnItem.signature.replace(/^((?:pub\s+)?fn\s+)/, `$1${fnItem.path}::`) : fnItem.signature }}</code>
                       </div>
                       <div v-for="c in (activeExtensionView.info.consts || [])" :key="c.path + '::' + c.name" class="mv-mrapi-row">
                         <code>const {{ c.path ? `${c.path}::` : '' }}{{ c.name }}: {{ c.ty }}</code>
@@ -5636,7 +5624,7 @@ html.mv-lock-scroll {
 .mv-host.mv-mode-studio { margin: 0; }
 .mv-host.mv-mode-compact { margin: 0; }
 .mv-scrim { position: fixed; inset: 0; z-index: 199; background: rgba(10, 12, 18, 0.52); backdrop-filter: blur(6px); }
-.mv-studio { --preview-height: clamp(260px, 42vh, 380px); display: flex; flex-direction: column; margin: 0; overflow: visible; }
+.mv-studio { position: relative; --preview-height: clamp(260px, 42vh, 380px); display: flex; flex-direction: column; margin: 0; overflow: visible; }
 .mv-studio.mv-mode-studio {
   height: calc(100dvh - var(--vp-nav-height, 64px));
   min-height: 540px;
@@ -5747,7 +5735,8 @@ html.mv-lock-scroll {
 .mv-studio-toast {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  top: 54px;
+  bottom: auto;
   transform: translateX(-50%);
   z-index: 98;
   display: inline-flex;

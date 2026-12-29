@@ -3161,20 +3161,79 @@ fn bakers_reject_untrusted_utf8_svg_without_panic_and_inspect_host_sized_images(
 fn inspect_extension_api_json_includes_rich_types_and_signatures() {
     let raw = mirui::api::wire::encode(SpriteStackApi::description());
     let json = inspect_extension_api_json(&raw);
+
+    // Structural JSON balance check (ensures valid escaping & closed delimiters).
+    let mut brace_depth = 0i32;
+    let mut bracket_depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in json.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+        } else {
+            match ch {
+                '"' => in_string = true,
+                '{' => brace_depth += 1,
+                '}' => brace_depth -= 1,
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth -= 1,
+                _ => {}
+            }
+            assert!(
+                brace_depth >= 0 && bracket_depth >= 0,
+                "unbalanced json: {json}"
+            );
+        }
+    }
+    assert!(
+        !in_string && brace_depth == 0 && bracket_depth == 0,
+        "malformed json: {json}"
+    );
+    assert!(json.starts_with('{') && json.ends_with('}'), "json={json}");
+
     assert!(json.contains("\"valid\":true"), "json={json}");
     assert!(
         json.contains("\"namespace\":\"mirui_sprite_stack\""),
         "json={json}"
     );
-    assert!(json.contains("\"callable_count\":"), "json={json}");
+    // Extract and verify positive callable_count and real decoded API members.
+    let count_start = json
+        .find("\"callable_count\":")
+        .expect("callable_count key")
+        + "\"callable_count\":".len();
+    let count_digits: String = json[count_start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let callable_count: usize = count_digits.parse().expect("numeric callable_count");
+    assert!(
+        callable_count > 0,
+        "callable_count must be positive: {json}"
+    );
+    assert!(json.contains("\"models\":["), "json={json}");
     assert!(json.contains("\"types\":["), "json={json}");
     assert!(json.contains("\"widget_list\":["), "json={json}");
     assert!(json.contains("\"event_list\":["), "json={json}");
+    assert!(json.contains("\"composes\":["), "json={json}");
     assert!(json.contains("\"function_list\":["), "json={json}");
+    assert!(json.contains("\"consts\":["), "json={json}");
+    assert!(
+        json.contains("\"name\":\"SpriteStack\""),
+        "decoded widget/type SpriteStack must be present: {json}"
+    );
 }
 
 #[test]
 fn nine_slice_image_prop_and_perceptual_audio_compile_and_render_in_mirvm() {
+    use mirui::render::command::{ImageMode, NineSlice};
+    use mirui::ui::widgets::Image;
+
     let mut rgba = vec![0u8; 16 * 16 * 4];
     for y in 0..16usize {
         for x in 0..16usize {
@@ -3189,7 +3248,7 @@ fn nine_slice_image_prop_and_perceptual_audio_compile_and_render_in_mirvm() {
     }
     let key_mirx = encode_image_mirx_bytes(&rgba, 16, 16, "rgba8888").expect("encode key");
 
-    let mut host = headless_host(120, 80, true).expect("headless host");
+    let mut host = headless_host(120, 120, true).expect("headless host");
     host.put_virtual_asset("assets/key.mirx", key_mirx)
         .expect("put key.mirx");
 
@@ -3206,24 +3265,88 @@ use mirui::audio::AudioHandle;
 use mirui::prelude::*;
 use mirui::ui::widgets::Image;
 
+#[model(export)]
+pub struct KeyState {
+    #[observe]
+    pub inset: i32,
+    #[observe]
+    pub cropped: bool,
+    #[observe]
+    pub repeat_mode: bool,
+    #[observe]
+    pub gain50: i32,
+    #[observe]
+    pub applied: bool,
+}
+
+#[model]
+impl KeyState {
+    pub fn new() -> Self {
+        Self {
+            inset: 3,
+            cropped: false,
+            repeat_mode: false,
+            gain50: 0,
+            applied: false,
+        }
+    }
+
+    pub fn apply_reactive(&mut self, inset: i32, cropped: bool, repeat_mode: bool) {
+        self.inset = inset;
+        self.cropped = cropped;
+        self.repeat_mode = repeat_mode;
+    }
+
+    pub fn record_gain(&mut self, g: i32, ok: bool) {
+        self.gain50 = g;
+        self.applied = ok;
+    }
+}
+
+#[event]
+pub fn set_half_volume(audio: res!(AudioHandle), state: model!(KeyState)) {
+    let g = AudioHandle::perceptual_gain(50) as i32;
+    let ok = audio.set_master_volume_percent(50);
+    state.record_gain(g, ok);
+}
+
 #[compose(export)]
-pub fn panel() -> Entity {
-    let _g = AudioHandle::perceptual_gain(50);
+pub fn panel(state: model!(KeyState)) -> Entity {
     ui! {
         Column (width: Dimension::FULL, height: Dimension::FULL, bg_color: ColorToken::Surface) {
             Image (
+                id: "ns_static",
                 src: assets::images::KEY,
                 nine_slice: NineSlice::new_px(3, 3, 3, 3),
                 width: 96,
                 height: 48
             )
+            Row (width: Dimension::FULL, height: 24) {
+                Image (
+                    id: "ns_reactive",
+                    src: assets::images::KEY,
+                    nine_slice: ${ NineSlice::new_px(state.inset(), state.inset(), state.inset(), state.inset()) },
+                    src_rect: ${ if state.cropped() { Some(Rect::new(0, 0, 8, 8)) } else { None } },
+                    width: 48,
+                    height: 24
+                )
+                Image (
+                    id: "mode_reactive",
+                    src: assets::images::KEY,
+                    mode: ${ if state.repeat_mode() { ImageMode::repeat() } else { ImageMode::Stretch } },
+                    width: 24,
+                    height: 24
+                )
+            }
+            Button (id: "vol_btn", "Vol 50%") on Tap(set_half_volume(state))
         }
     }
 }
 
-#[preview(name = "NineSlice", size = (120, 80), theme = "dark")]
+#[preview(name = "NineSlice", size = (120, 120), theme = "dark")]
 pub fn p() -> Entity {
-    ui! { panel() }
+    let state = KeyState::new();
+    ui! { panel(&state) }
 }
 "#
         .to_string(),
@@ -3232,4 +3355,125 @@ pub fn p() -> Entity {
     let report = host.run_project(&files, BundleTheme::Minimal, 0.0, true);
     assert!(report.ok, "compile/render failed: {:?}", report.error);
     host.tick_with_dt(16.0, 0);
+
+    // 1. Verify actual Image component mode on static & reactive nodes.
+    let static_entity = host.app.world.find_by_id("ns_static").expect("ns_static");
+    let reactive_entity = host
+        .app
+        .world
+        .find_by_id("ns_reactive")
+        .expect("ns_reactive");
+    let mode_entity = host
+        .app
+        .world
+        .find_by_id("mode_reactive")
+        .expect("mode_reactive");
+    assert_eq!(
+        host.app.world.get::<Image>(static_entity).unwrap().mode,
+        ImageMode::NineSlice(NineSlice::new_px(3, 3, 3, 3))
+    );
+    assert_eq!(
+        host.app.world.get::<Image>(reactive_entity).unwrap().mode,
+        ImageMode::NineSlice(NineSlice::new_px(3, 3, 3, 3))
+    );
+    assert_eq!(
+        host.app
+            .world
+            .get::<Image>(reactive_entity)
+            .unwrap()
+            .src_rect,
+        None
+    );
+    assert_eq!(
+        host.app.world.get::<Image>(mode_entity).unwrap().mode,
+        ImageMode::Stretch
+    );
+
+    // 2. Verify rendered pixels prove 9-slice border preservation (3px border stays 3px
+    //    instead of stretching 6x to 18px on the 96x48 target!).
+    let snap = host.app.snapshot().unwrap().unwrap();
+    let pixel_buf = snap.pixels().unwrap().unwrap();
+    let pixels = pixel_buf.bytes();
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 120 + x) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    assert_eq!(px(1, 1), [240, 220, 180, 255], "top-left corner border");
+    assert_eq!(px(2, 24), [240, 220, 180, 255], "3px left border intact");
+    assert_eq!(
+        px(4, 24),
+        [50, 90, 220, 255],
+        "x=4 must be stretched blue center (not linearly scaled 18px border)"
+    );
+    assert_eq!(px(94, 24), [240, 220, 180, 255], "3px right border intact");
+
+    // 3. Mutate reactive model fields and confirm $nine_slice, $src_rect, and $mode propagate live.
+    let mod_id = host.active_module_id.expect("active module");
+    let slot = host
+        .app
+        .module_model_slot(mod_id, "KeyState")
+        .expect("KeyState slot");
+    host.app
+        .call_model_method(
+            mod_id,
+            slot,
+            "apply_reactive",
+            &[Val::i32(5), Val::bool(true), Val::bool(true)],
+        )
+        .expect("apply_reactive");
+    host.app.step();
+    assert_eq!(
+        host.app.world.get::<Image>(reactive_entity).unwrap().mode,
+        ImageMode::NineSlice(NineSlice::new_px(5, 5, 5, 5))
+    );
+    assert_eq!(
+        host.app
+            .world
+            .get::<Image>(reactive_entity)
+            .unwrap()
+            .src_rect,
+        Some(mirui::types::Rect::new(0, 0, 8, 8))
+    );
+    assert_eq!(
+        host.app.world.get::<Image>(mode_entity).unwrap().mode,
+        ImageMode::repeat()
+    );
+
+    // 4. Exercise AudioHandle::perceptual_gain(50) & set_master_volume_percent(50) through Tap.
+    use mirui::surface::{InputEvent, PointerButton, PointerKind};
+    let vol_btn = host.app.world.find_by_id("vol_btn").expect("vol_btn");
+    let btn_rect = host
+        .app
+        .world
+        .get::<mirui::ui::ComputedRect>(vol_btn)
+        .expect("vol_btn rect")
+        .0;
+    let cx = btn_rect.x + btn_rect.w / Fixed::from_int(2);
+    let cy = btn_rect.y + btn_rect.h / Fixed::from_int(2);
+    host.app.send_input(InputEvent::PointerDown {
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    host.app.step();
+    host.app.send_input(InputEvent::PointerUp {
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: cx,
+        y: cy,
+    });
+    host.app.step();
+    assert_eq!(
+        host.app.read_model_field(slot, "gain50"),
+        Ok(Val::i32(81)),
+        "Stevens 50% perceptual gain must be 81/255 (~-10 dB)"
+    );
+    assert_eq!(
+        host.app.read_model_field(slot, "applied"),
+        Ok(Val::bool(true)),
+        "set_master_volume_percent(50) must enqueue into live AudioHandle"
+    );
 }

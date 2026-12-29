@@ -1161,3 +1161,85 @@ fn property_effect_roles_match_schema_table() {
         TextPath,
     );
 }
+
+#[test]
+fn image_mode_nine_slice_and_src_rect_properties_update_and_classify_visual_only() {
+    use crate::render::command::{ImageMode, NineSlice};
+    use crate::ui::widgets::Image;
+
+    let mut world = World::new();
+    let plain = world.spawn_empty();
+    world.insert(plain, Widget::default());
+    let nine = NineSlice::new_px(4, 5, 6, 7);
+    let crop = Some(Rect::new(2, 3, 12, 14));
+
+    // Entities without an Image component stay Unchanged and do not mark dirty.
+    assert_eq!(
+        apply_to_world::<prop::ImageMode>(&mut world, plain, ImageMode::repeat()),
+        PropertyChange::Unchanged
+    );
+    assert_eq!(
+        apply_to_world::<prop::ImageNineSlice>(&mut world, plain, nine),
+        PropertyChange::Unchanged
+    );
+    assert_eq!(
+        apply_to_world::<prop::ImageSrcRect>(&mut world, plain, crop),
+        PropertyChange::Unchanged
+    );
+    assert!(!world.has::<VisualDirty>(plain));
+
+    let entity = world.spawn_empty();
+    world.insert(entity, Widget::default());
+    world.insert(entity, Image::new("key"));
+
+    // prop::ImageMode
+    assert_eq!(
+        apply_to_world::<prop::ImageMode>(&mut world, entity, ImageMode::repeat()),
+        PropertyChange::Visual
+    );
+    assert_eq!(
+        world.get::<Image>(entity).unwrap().mode,
+        ImageMode::repeat()
+    );
+    assert!(world.has::<VisualDirty>(entity));
+    assert!(!world.has::<Dirty>(entity));
+    world.remove::<VisualDirty>(entity);
+    assert_eq!(
+        apply_to_world::<prop::ImageMode>(&mut world, entity, ImageMode::repeat()),
+        PropertyChange::Unchanged
+    );
+    assert!(!world.has::<VisualDirty>(entity));
+
+    // prop::ImageNineSlice sets ImageMode::NineSlice and deduplicates identical slices.
+    assert_eq!(
+        apply_to_world::<prop::ImageNineSlice>(&mut world, entity, nine),
+        PropertyChange::Visual
+    );
+    assert_eq!(
+        world.get::<Image>(entity).unwrap().mode,
+        ImageMode::NineSlice(nine)
+    );
+    assert!(world.has::<VisualDirty>(entity));
+    assert!(!world.has::<Dirty>(entity));
+    world.remove::<VisualDirty>(entity);
+    assert_eq!(
+        apply_to_world::<prop::ImageNineSlice>(&mut world, entity, nine),
+        PropertyChange::Unchanged
+    );
+    assert!(!world.has::<VisualDirty>(entity));
+
+    // prop::ImageSrcRect mutates src_rect and stays visual-only.
+    assert_eq!(
+        apply_to_world::<prop::ImageSrcRect>(&mut world, entity, crop),
+        PropertyChange::Visual
+    );
+    assert_eq!(world.get::<Image>(entity).unwrap().src_rect, crop);
+    assert!(world.has::<VisualDirty>(entity));
+    assert!(!world.has::<Dirty>(entity));
+    world.remove::<VisualDirty>(entity);
+    assert_eq!(
+        apply_to_world::<prop::ImageSrcRect>(&mut world, entity, crop),
+        PropertyChange::Unchanged
+    );
+    assert!(!world.has::<VisualDirty>(entity));
+}
