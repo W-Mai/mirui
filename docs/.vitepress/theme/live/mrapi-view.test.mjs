@@ -58,7 +58,7 @@ const SAMPLE_SINGLETON_EXT = {
   ],
 };
 
-test('parseSignatureParts strips receiver and preserves parameter names and return type', () => {
+test('parseSignatureParts strips receiver, handles nested parens, and preserves return type', () => {
   const p1 = parseSignatureParts('fn set_volume(&mut self, level: u8, ramp: bool) -> bool');
   assert.equal(p1.name, 'set_volume');
   assert.equal(p1.receiver, '&mut self');
@@ -70,6 +70,12 @@ test('parseSignatureParts strips receiver and preserves parameter names and retu
   const p2 = parseSignatureParts('fn click(&mut self)');
   assert.equal(p2.compactDecl, 'fn click()');
   assert.deepEqual(p2.paramNames, []);
+
+  const p3 = parseSignatureParts('fn set_pos(&mut self, pt: (i32, i32), cb: fn(u8) -> bool) -> Option<(i32, i32)>');
+  assert.equal(p3.receiver, '&mut self');
+  assert.deepEqual(p3.paramNames, ['pt', 'cb']);
+  assert.equal(p3.ret, 'Option<(i32, i32)>');
+  assert.equal(p3.compactDecl, 'fn set_pos(pt: (i32, i32), cb: fn(u8) -> bool) -> Option<(i32, i32)>');
 });
 
 test('buildMrapiDocModel orders singleton root first, derives owned child paths, and inlines event payloads', () => {
@@ -116,11 +122,13 @@ test('filterMrapiDoc narrows fields, methods, events, and categories cleanly', (
   assert.equal(byEventsOnly.types.length, 0);
 });
 
-test('renderMrapiRustStub outputs valid Rust-like declarations with singleton-first ordering', () => {
+test('renderMrapiRustStub outputs idiomatic Rust declarations with singleton-first ordering', () => {
   const stub = renderMrapiRustStub(SAMPLE_SINGLETON_EXT, { path: 'extensions/sensor_hub.mrapi' });
+  assert.ok(!stub.includes('──'), 'must use idiomatic Rust comments without box-drawing dividers');
+  assert.match(stub, /^\/\/! sensor_hub v2 \| 18 callables/);
   assert.match(stub, /#\[model\(host_singleton\)\]\npub struct SensorHub \{/);
   assert.match(stub, /pub audio: model!\(owned HubAudio\),/);
-  assert.match(stub, /\/\/ Accessed via sensor_hub\.audio/);
+  assert.match(stub, /\/\/\/ Accessed via `sensor_hub\.audio`\./);
   assert.match(stub, /pub fn set_volume\(&mut self, level: u8\);/);
   assert.match(stub, /pub enum AlertLevel \{\n    Low,\n    High,\n\}/);
   assert.match(stub, /pub const dsp::MAX_GAIN: u8;/);

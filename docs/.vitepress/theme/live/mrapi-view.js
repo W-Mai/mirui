@@ -32,8 +32,8 @@ function toSnakeVar(name, fallback = 'ext') {
  */
 export function parseSignatureParts(sig, fallbackName = '') {
   const text = String(sig || '').trim();
-  const m = text.match(/^(?:pub\s+)?fn\s+([A-Za-z0-9_:]+)\s*\(([^)]*)\)(?:\s*->\s*(.+))?$/);
-  if (!m) {
+  const head = text.match(/^(?:pub\s+)?fn\s+([A-Za-z0-9_:]+)\s*\(/);
+  if (!head) {
     return {
       name: fallbackName || text,
       receiver: null,
@@ -44,9 +44,36 @@ export function parseSignatureParts(sig, fallbackName = '') {
       fullDecl: text,
     };
   }
-  const name = m[1];
-  const rawParams = m[2].trim();
-  const ret = (m[3] || '').trim();
+  const name = head[1];
+  const openIdx = head[0].length - 1;
+  let parenDepth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx < 0) {
+    return {
+      name,
+      receiver: null,
+      paramsText: '',
+      paramNames: [],
+      ret: '',
+      compactDecl: text,
+      fullDecl: text,
+    };
+  }
+  const rawParams = text.slice(openIdx + 1, closeIdx).trim();
+  const tail = text.slice(closeIdx + 1).trim();
+  const retMatch = tail.match(/^->\s*(.+)$/);
+  const ret = retMatch ? retMatch[1].trim() : '';
 
   // Split top-level comma-separated parameters (respecting `<...>` / `(...)`).
   const parts = [];
@@ -523,17 +550,17 @@ export function renderMrapiRustStub(info, opts = {}) {
     kb,
     doc.fingerprint ? `FP ${doc.fingerprint}` : '',
   ].filter(Boolean);
-  lines.push(`// ${metaParts.join(' | ')}`);
-  lines.push(`// Read-only interface decoded from ${opts.path || `${doc.namespace}.mrapi`}`);
+  lines.push(`//! ${metaParts.join(' | ')}`);
+  lines.push(`//! Read-only interface decoded from \`${opts.path || `${doc.namespace}.mrapi`}\`.`);
   lines.push('');
 
   if (doc.models.length) {
-    lines.push('// ── Models ──────────────────────────────────────────────────');
+    lines.push('// Models');
     for (const m of doc.models) {
       if (m.singleton) {
         lines.push('#[model(host_singleton)]');
       } else {
-        if (m.isOwnedChild) lines.push(`// Accessed via ${m.accessPath}`);
+        if (m.isOwnedChild) lines.push(`/// Accessed via \`${m.accessPath}\`.`);
         lines.push('#[model]');
       }
       lines.push(`pub struct ${m.name} {`);
@@ -557,7 +584,7 @@ export function renderMrapiRustStub(info, opts = {}) {
   }
 
   if (doc.events.length) {
-    lines.push('// ── Events ──────────────────────────────────────────────────');
+    lines.push('// Events');
     for (const ev of doc.events) {
       lines.push(ev.emittable ? '#[event(emittable)]' : '#[event]');
       if (ev.payloadFields.length) {
@@ -576,7 +603,7 @@ export function renderMrapiRustStub(info, opts = {}) {
   }
 
   if (doc.widgets.length) {
-    lines.push('// ── Widgets ─────────────────────────────────────────────────');
+    lines.push('// Widgets');
     for (const w of doc.widgets) {
       lines.push('#[widget]');
       lines.push(`pub struct ${w.name} {`);
@@ -590,7 +617,7 @@ export function renderMrapiRustStub(info, opts = {}) {
   }
 
   if (doc.composes.length) {
-    lines.push('// ── Composes ────────────────────────────────────────────────');
+    lines.push('// Composes');
     for (const c of doc.composes) {
       lines.push('#[compose]');
       lines.push(`pub ${c.signature};`);
@@ -599,7 +626,7 @@ export function renderMrapiRustStub(info, opts = {}) {
   }
 
   if (doc.types.length) {
-    lines.push('// ── Types ───────────────────────────────────────────────────');
+    lines.push('// Types');
     for (const t of doc.types) {
       if (t.kind === 'enum') {
         lines.push(`pub enum ${t.name} {`);
@@ -621,7 +648,7 @@ export function renderMrapiRustStub(info, opts = {}) {
   }
 
   if (doc.functions.length || doc.consts.length) {
-    lines.push('// ── Functions & Constants ───────────────────────────────────');
+    lines.push('// Functions and constants');
     for (const c of doc.consts) {
       lines.push(`pub ${c.declCode};`);
     }

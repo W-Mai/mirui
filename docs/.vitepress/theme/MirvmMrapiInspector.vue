@@ -48,7 +48,7 @@ const stubText = computed(() =>
     zh: props.zh,
   }),
 );
-const stubLines = computed(() => stubText.value.split('\n'));
+const stubLines = computed(() => stubText.value.replace(/\n$/, '').split('\n'));
 const highlightedStub = computed(() => highlightMirvmCode(stubText.value));
 
 function initExpandedState() {
@@ -106,7 +106,10 @@ function jumpToChildModel(typeName) {
   expandedModels.value = { ...expandedModels.value, [typeName]: true };
   nextTick(() => {
     const anchor = `mrapi-model-${typeName}`;
-    const el = scrollEl.value?.querySelector?.(`[data-mrapi-anchor="${anchor}"]`);
+    const escapedAnchor = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(anchor)
+      : anchor.replace(/["\\\]]/g, '\\$&');
+    const el = scrollEl.value?.querySelector?.(`[data-mrapi-anchor="${escapedAnchor}"]`);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
