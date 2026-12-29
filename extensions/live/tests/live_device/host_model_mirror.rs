@@ -643,6 +643,64 @@ fn host_singleton_handle_lifecycle_does_not_leak_handles() {
         live_after_pages, 1,
         "page switches with captured signals + host singletons leaked handles: live={live_after_pages}, slots={slots_after_pages}"
     );
+
+    // Dispatch a real Tap on `sub_page`'s `SET90` button to exercise
+    // `CaptureRecord::with_args` lending `local_sig` after `*slot = Val::UNIT`
+    // and mutating the host singleton (`brightness -> 90`).
+    let _ = app.prepare_text_layout();
+    app.step();
+    fn find_interactive_rect(
+        w: &mirui::ecs::World,
+        e: mirui::ecs::Entity,
+    ) -> Option<mirui::types::Rect> {
+        if w.get::<mirui::ui::InteractionFeedback>(e).is_some()
+            && let Some(rect) = w.get::<mirui::ui::ComputedRect>(e)
+            && rect.0.w > Fixed::ZERO
+            && rect.0.h > Fixed::ZERO
+        {
+            return Some(rect.0);
+        }
+        if let Some(children) = w.get::<mirui::ui::Children>(e) {
+            for &ch in &children.0 {
+                if let Some(found) = find_interactive_rect(w, ch) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    let btn_rect = app
+        .root()
+        .and_then(|r| find_interactive_rect(&app.world, r))
+        .expect("interactive SET90 button rect on page 0");
+    let btn_center = (btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2);
+    app.send_input(mirui::surface::InputEvent::PointerDown {
+        kind: mirui::surface::PointerKind::Touch,
+        id: 0,
+        button: mirui::surface::PointerButton::Primary,
+        x: btn_center.0,
+        y: btn_center.1,
+    });
+    app.step();
+    app.send_input(mirui::surface::InputEvent::PointerUp {
+        kind: mirui::surface::PointerKind::Touch,
+        id: 0,
+        button: mirui::surface::PointerButton::Primary,
+        x: btn_center.0,
+        y: btn_center.1,
+    });
+    app.step();
+    assert_eq!(
+        dev_handle.display().brightness(),
+        90,
+        "tapping SET90 button must execute on Tap capture handler cleanly"
+    );
+    let (live_after_tap, _) = counts(&app);
+    assert!(
+        live_after_tap <= 1,
+        "tapping button with captured local_sig + host singleton leaked handles: live={live_after_tap}"
+    );
+
     // Switching to page 1 unmounts `sub_page` and releases `local_sig` -> 0 live handles.
     dev_handle.display().set_mode(BenchMode::Boost);
     app.step();

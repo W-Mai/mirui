@@ -5182,24 +5182,25 @@ impl VmRuntime {
             let mut values = [Val::UNIT; 8];
             st.enter(current);
             let ctx = &st.ctx;
-            for (&index, slot) in captures.options().iter().zip(&mut options) {
-                let value = exec_function(
-                    self,
-                    world,
-                    st.module_id,
-                    index,
-                    &[],
-                    ctx,
-                    fuel,
-                    st.depth + 1,
-                )?;
-                if !crate::format::SystemDesc::scalar_param(value.tag) {
-                    return Err(VmError::TypeMismatch);
-                }
-                *slot = value;
-            }
             let scope_base = self.string_scope.len();
+            let borrow_base = self.borrow_arena.len();
             let capture_res = (|| -> Result<(), VmError> {
+                for (&index, slot) in captures.options().iter().zip(&mut options) {
+                    let value = crate::exec::exec_function_scoped(
+                        self,
+                        world,
+                        st.module_id,
+                        index,
+                        &[],
+                        ctx,
+                        fuel,
+                        st.depth + 1,
+                    )?;
+                    if !crate::format::SystemDesc::scalar_param(value.tag) {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    *slot = value;
+                }
                 for (position, (&index, slot)) in
                     (0u8..).zip(captures.functions().iter().zip(&mut values))
                 {
@@ -5232,6 +5233,7 @@ impl VmRuntime {
                 Ok(())
             })();
             self.close_string_scope(scope_base, false, &(0..0));
+            self.close_borrow_arena(borrow_base);
             capture_res?;
             values
         } else {
@@ -5273,6 +5275,7 @@ impl VmRuntime {
         st.enter(current);
         let mut values = alloc::vec![Val::UNIT; usize::from(captures.record_slots)];
         let scope_base = self.string_scope.len();
+        let borrow_base = self.borrow_arena.len();
         let mut objects = Vec::new();
         let capture_res = (|| -> Result<(), VmError> {
             crate::exec::exec_function_slots_scoped(
@@ -5310,6 +5313,7 @@ impl VmRuntime {
             Ok(())
         })();
         self.close_string_scope(scope_base, false, &(0..0));
+        self.close_borrow_arena(borrow_base);
         capture_res?;
         #[cfg(feature = "builtins")]
         {
