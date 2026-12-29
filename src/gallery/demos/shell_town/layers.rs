@@ -132,7 +132,7 @@ impl Frame<'_, '_, '_> {
                     continue;
                 }
                 match c.item {
-                    Object::Crab => self.crab(g, x, y, 64),
+                    Object::Crab => self.mounts(g, x, y),
                     Object::Enemy(i) => self.foe(g, i as usize),
                     Object::Buddy(fish) => {
                         self.bubble(g, fish, x, y);
@@ -172,7 +172,7 @@ impl Frame<'_, '_, '_> {
         // A sail jump lifts the entire shell above the reef, even when
         // takeoff and landing straddle two sector rows.
         if sea.player.skim > 0 {
-            self.crab(g, px, py, 64);
+            self.mounts(g, px, py);
         }
     }
 

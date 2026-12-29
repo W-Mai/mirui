@@ -362,6 +362,7 @@ fn save_preview_reads_only_the_last_valid_crossing_and_never_needs_a_framebuffer
         seals: 6,
         market_record: 41,
         ships: 7,
+        sails: 0,
     };
     assert_eq!(
         tracked_allocations(|| assert_eq!(CheckpointSummary::read(&buffer), Some(info))),

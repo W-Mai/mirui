@@ -183,7 +183,7 @@ impl Layout {
     }
 }
 
-use crate::gallery::play::shell_town::Page;
+use crate::gallery::play::shell_town::{Menu, Page};
 
 pub(super) fn workshop(page: Page) -> bool {
     matches!(page, Page::Forge | Page::Found | Page::Fleet | Page::Pier)
@@ -206,7 +206,50 @@ pub(super) struct Panel {
 }
 
 impl Layout {
+    // The same short-edge sizes apply in the right pane of a landscape
+    // screen. The drawing beside the controls never overlaps a hit target.
+    pub fn pane(self, page: Page) -> Self {
+        if !page.outfitting() {
+            return self;
+        }
+        let w = if self.wide {
+            (self.w / 2).max(240)
+        } else {
+            self.w
+        };
+        let mut pane = layout((w as u16, self.h as u16));
+        let lines = pane.line() * 2 + 4;
+        let rows = if matches!(page, Page::Sails | Page::Patterns) {
+            2
+        } else {
+            1
+        };
+        let available = pane.h - pane.top - 2 * pane.key - 4 * pane.gap - lines;
+        pane.card = if rows == 2 {
+            ((available + pane.key) / 2).clamp(48, pane.card)
+        } else {
+            available.clamp(60, pane.card)
+        };
+        pane
+    }
     pub fn panel(self, page: Page) -> Panel {
+        if page.outfitting() {
+            let p = self.pane(page);
+            let detail = (p.line() * 2 + 4).max(54);
+            let height = match page {
+                Page::Refit => p.card + 2 * p.key + detail + 4 * p.gap,
+                Page::Passage => p.card + p.key + detail + 3 * p.gap,
+                Page::Patterns | Page::Sails => 2 * p.card + p.key + detail + 4 * p.gap,
+                _ => p.h - p.top,
+            }
+            .min(p.h - p.top);
+            return Panel {
+                x: self.w - p.w,
+                y: p.h - height,
+                width: p.w,
+                height,
+            };
+        }
         if page == Page::Album {
             return Panel {
                 x: 0,
@@ -262,6 +305,30 @@ pub(super) struct Grid {
 
 impl Layout {
     /// The pier uses larger live areas than the islands on the water.
+    pub fn harbor(self) -> Spot {
+        let h = self.h - self.top - self.key - self.margin();
+        let size = (self.w - self.margin()).min(h * 112 / 100);
+        let side = (size / 4 + 12).max(46);
+        Spot {
+            left: self.w / 2 - size * 35 / 100 - side / 2,
+            top: (self.top + h / 2 + size * 36 / 100 - side / 2).min(self.top + h - side),
+            side,
+        }
+    }
+
+    // Coordinates inside the illustrated strip. The same strip is used
+    // by the art and by the tap surface below the dock controls.
+    pub fn postcard(self, menu: Menu) -> Panel {
+        let panel = self.panel(menu.page);
+        // The illustration grows into the space of a hidden detail row.
+        let lines = 2 + i32::from(super::words::second(menu));
+        Panel {
+            x: panel.x + 4,
+            y: panel.y + self.line() + 12,
+            width: panel.width - 8,
+            height: panel.height - lines * self.line() - self.key - 16,
+        }
+    }
     pub fn fishing_spot(self, spot: i32) -> Spot {
         let short = self.w.min(self.h);
         let side = (short / 5).clamp(43, 85);

@@ -1,6 +1,7 @@
 //! A hermit crab builds a chain of ports. Drag to move, release to block
 //! and flick after a catch to send the attack back. Tap to walk to a point.
-//! Arrow keys or WASD steer, Enter confirms, Esc goes back and E opens the forge.
+//! Arrows or WASD steer, Enter confirms and Esc goes back. E opens the
+//! workshop or cargo hold. Space opens gear selection when the tide is ready.
 //! Press P at launch, in port or while paused to visit the pier. H gives
 //! a hint at the pier and R cycles the order before leaving shore.
 extern crate alloc;
@@ -8,9 +9,11 @@ extern crate alloc;
 mod angling;
 mod art;
 mod battle;
+mod captions;
 mod controls;
 mod crab;
 mod finish;
+mod fittings;
 mod input;
 mod lantern;
 mod layers;
@@ -21,6 +24,7 @@ mod pages;
 mod persistence;
 mod postcard;
 mod quay;
+mod tactics;
 mod tray;
 #[cfg(feature = "persistence")]
 pub use persistence::CheckpointSummary;
@@ -57,12 +61,12 @@ fn register_labels() {
 }
 
 const TEXT_LAYOUT_CAPACITY: TextLayoutCapacity = TextLayoutCapacity {
-    layout_slots: 20,
-    measurements: 20,
-    lines: 20,
-    runs: 24,
-    glyphs: 196,
-    carets: 216,
+    layout_slots: 26,
+    measurements: 30,
+    lines: 26,
+    runs: 28,
+    glyphs: 248,
+    carets: 272,
     workspace: WorkspaceCapacity {
         runs: 12,
         glyphs: 32,

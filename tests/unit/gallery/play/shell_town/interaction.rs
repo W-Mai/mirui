@@ -251,6 +251,8 @@ fn starting_a_lighthouse_fight_mid_jump_clears_the_coastal_landing() {
     }
     assert!(g.sea.player.skim > 0);
     g.act(Command::Tide);
+    assert_eq!(g.page, Page::Refit);
+    g.act(Command::Skip);
     assert_eq!(g.sea.boss.locks, 3);
     assert_eq!(g.sea.player.skim, 0);
     assert_eq!(g.sea.player.airtime, 0);
@@ -444,6 +446,8 @@ fn paired_sweeps_keep_an_escape_lane_and_commit_before_the_hammer_falls() {
     g.trip.leg = 2;
     g.sea.caught = 4;
     g.act(Command::Tide);
+    assert_eq!(g.page, Page::Refit);
+    g.act(Command::Skip);
     g.sea.boss.locks = 1;
     let warn = |g: &mut Town| {
         g.sea.boss.volley = 57;

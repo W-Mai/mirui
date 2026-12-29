@@ -5,6 +5,8 @@ use crate::gallery::play::expeditions::finish_packet;
 
 mod companion;
 mod pier;
+mod rig;
+mod skills;
 
 fn game() -> Town {
     Town::new((256, 256))
@@ -145,6 +147,8 @@ fn a_stolen_lantern_requires_three_live_reflections_then_becomes_a_town() {
     g.trip.cleared = 2;
     g.sea.caught = 4;
     g.act(Command::Tide);
+    assert_eq!(g.page, Page::Refit);
+    g.act(Command::Skip);
     for lock in (1..=3).rev() {
         assert_eq!(g.sea.boss.locks, lock);
         g.sea.player.guard = GUARD;
@@ -177,9 +181,9 @@ fn a_stolen_lantern_requires_three_live_reflections_then_becomes_a_town() {
     g.act(Command::Claim);
     assert_eq!(g.home.timber, after);
     assert_eq!(g.page, Page::Haven);
-    assert!(g.menu().collecting);
+    assert_eq!(g.menu().collected, 8);
     advance(&mut g, HZ.into());
-    assert!(!g.menu().collecting);
+    assert_eq!(g.menu().collected, 0);
     g.act(Command::Claim);
     assert_eq!(g.page, Page::Sea);
 }
@@ -253,6 +257,10 @@ fn route_rotation_and_the_boss_cycle_outlive_full_counters() {
         }
         assert_eq!(g.page, Page::Landfall);
         g.act(Command::Confirm);
+        if n % 3 == 2 {
+            assert_eq!(g.page, Page::Passage);
+            g.act(Command::Confirm);
+        }
     }
     assert_eq!(routes, 255);
 }
@@ -614,6 +622,8 @@ fn steering_looks_ahead_but_rising_water_does_not_recenter_the_world() {
         let a = &g.sea.coast;
         let low = (a.x, a.y, a.tile(a.x.div_euclid(TILE), a.y.div_euclid(TILE)));
         g.act(Command::Tide);
+        assert_eq!(g.page, Page::Refit);
+        g.act(Command::Skip);
         assert!(g.sea.high);
         let b = &g.sea.coast;
         assert_eq!(
@@ -621,6 +631,9 @@ fn steering_looks_ahead_but_rising_water_does_not_recenter_the_world() {
             (b.x, b.y, b.tile(b.x.div_euclid(TILE), b.y.div_euclid(TILE)))
         );
         let start = pos(b.x, b.y);
+        assert!(g.pad().is_none());
+        g.touch(here, here);
+        g.touch(here, here + heading * Fixed::from_int(50));
         advance(&mut g, 360);
         assert_eq!(g.page, Page::Sea);
         let end = pos(g.sea.coast.x, g.sea.coast.y);

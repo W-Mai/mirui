@@ -238,7 +238,7 @@ fn a_first_crossing_packet_imports_once_without_losing_ports_or_equipment() {
     assert_eq!(resumed.home, g.home);
     assert_eq!(resumed.ledger, Ledger::default());
     resumed.encode_into(&mut bytes).unwrap();
-    assert_eq!(&bytes[..4], b"SHT2");
+    assert_eq!(&bytes[..4], b"SHT3");
     for (i, value) in [(55, 4), (60, 230), (69, 8), (70, 3)] {
         let mut bad = bytes;
         bad[i] = value;

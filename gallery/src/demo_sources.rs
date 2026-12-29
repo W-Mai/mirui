@@ -731,6 +731,9 @@ split_demo_sources! {
         demo: "shell_town",
         marker: "fn paint_tide_pool",
         parts: [
+            "captions.rs",
+            "fittings.rs",
+            "tactics.rs",
             "layout.rs",
             "input.rs",
             "pages.rs",

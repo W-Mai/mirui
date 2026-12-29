@@ -1,11 +1,11 @@
 use super::art::{CYAN, DIM, INK, WHITE};
-use super::controls::{choices, header, icon_key, key, on_board};
-use super::finish::{Action, Action::Fixed as ButtonFor, Finish, Part};
+use super::controls::{choices, header, icon_key, key, more_choices, on_board};
+use super::finish::{Action, Finish, Part};
 use super::input::pool;
 use super::layout::{dialog, layout, workshop};
 use super::scene::Scene;
 use super::words;
-use crate::gallery::play::shell_town::{Command, Notice, Page, Route, Town};
+use crate::gallery::play::shell_town::{Page, Route, Town};
 use crate::prelude::*;
 use crate::ui::widgets::ParagraphStyle;
 
@@ -13,21 +13,18 @@ use crate::ui::widgets::ParagraphStyle;
 fn commands(model: model!(Town)) -> Entity {
     ui! {
         Row (
-            height: ${ layout(model.viewport()).key },
+            height: ${ layout(model.viewport()).pane(model.page()).key },
             width: ${
-                let l = layout(model.viewport());
+                let l = layout(model.viewport()).pane(model.page());
                 let m = model.menu();
-                if m.page == Page::Sea && !m.docked {
-                    Dimension::px(l.wallet() + 22)
-                } else if workshop(m.page) && m.page != Page::Pier
-                    && Action::Secondary.resolve(m).is_none()
+                if workshop(m.page) && m.page != Page::Pier && Action::Secondary.resolve(m).is_none()
                 {
                     Dimension::px(l.controls() * 3 / 4)
                 } else {
                     Dimension::FULL
                 }
             },
-            column_gap: ${ layout(model.viewport()).gap }
+            column_gap: ${ layout(model.viewport()).pane(model.page()).gap }
         ) {
             if ${ matches!(model.page(), Page::Chart | Page::Atlas) } {
                 Text (
@@ -44,7 +41,7 @@ fn commands(model: model!(Town)) -> Entity {
                     grow: 1,
                     height: Dimension::FULL,
                     font_size: ${
-                        let l = layout(model.viewport());
+                        let l = layout(model.viewport()).pane(model.page());
                         if model.page() == Page::Atlas { l.body } else { l.title }
                     },
                     paragraph: ParagraphStyle::label(),
@@ -59,7 +56,11 @@ fn commands(model: model!(Town)) -> Entity {
             if ${ Action::Secondary.resolve(model.menu()).is_some() } {
                 key (model, Action::Secondary, "town_secondary")
             }
-            if ${ Action::Reward.resolve(model.menu()).is_some() } {
+            if ${
+                Action::Reward.resolve(model.menu()).is_some()
+                    || (model.page() == Page::Landfall
+                        && (model.menu().trip.leg < 2 || model.menu().ledger.buddy.is_some()))
+            } {
                 key (model, Action::Reward, "town_rest")
             }
             icon_key (model, Action::Primary, "town_primary")
@@ -90,15 +91,16 @@ fn panel(model: model!(Town)) -> Entity {
                     text: ${ words::title(model.menu()) },
                     capacity: 66,
                     width: Dimension::FULL,
-                    height: ${ layout(model.viewport()).line() + 8 },
+                    height: ${ layout(model.viewport()).pane(model.page()).line() + 8 },
                     paragraph: ParagraphStyle::label(),
-                    font_size: ${ layout(model.viewport()).title },
+                    font_size: ${ layout(model.viewport()).pane(model.page()).title },
                     text_color: WHITE
                 )
             }
             if ${
-                model.page().postcard() || model.page() == Page::Sea
-                    || (model.page() == Page::Haven && model.hud().notice == Notice::None)
+                model.page().postcard()
+                    || matches!(model.page(), Page::Sea | Page::Hold | Page::Loadout)
+                    || model.page() == Page::Haven
             } {
                 View (width: Dimension::FULL, grow: 1) [
                     Finish {
@@ -107,19 +109,28 @@ fn panel(model: model!(Town)) -> Entity {
                     },
                 ]
             }
-            if ${ workshop(model.page()) } {
+            if ${
+                workshop(model.page())
+                    || matches!(
+                        model.page(), Page::Refit | Page::Passage | Page::Sails | Page::Patterns |
+                        Page::Pause
+                    )
+            } {
                 choices (model)
+            }
+            if ${ matches!(model.page(), Page::Sails | Page::Patterns | Page::Pause | Page::Refit) } {
+                more_choices (model)
             }
             if ${
                 !matches!(model.page(), Page::Sea | Page::Haven)
-                    || (model.hud().notice != Notice::None
-                        && !(model.page() == Page::Sea && model.hud().docked))
+                    || (model.page() == Page::Sea && !model.hud().docked
+                        && words::alert(model.hud()).is_some())
             } {
                 Text (
                     id: "town_description",
                     text: ${
                         if matches!(model.page(), Page::Sea | Page::Haven) {
-                            words::hint(model.hud())
+                            words::alert(model.hud()).unwrap_or(crate::tr!(en : "", zh : "")).into()
                         } else if model.page() == Page::Album {
                             words::album_note(model.menu())
                         } else {
@@ -129,16 +140,17 @@ fn panel(model: model!(Town)) -> Entity {
                     capacity: 104,
                     width: Dimension::FULL,
                     height: ${
-                        let l = layout(model.viewport());
+                        let l = layout(model.viewport()).pane(model.page());
                         match model.page() {
                             Page::Album => l.key - 8,
                             Page::Sea | Page::Haven | Page::Chart => l.line() + 4,
+                            p if p.outfitting() && !words::second(model.menu()) => l.line() * 2,
                             _ => l.line(),
                         }
                     },
                     paragraph: ParagraphStyle::label(),
                     text_color: ${ if model.page() == Page::Chart { DIM } else { WHITE } },
-                    font_size: ${ layout(model.viewport()).body }
+                    font_size: ${ layout(model.viewport()).pane(model.page()).body }
                 ) [
                     Finish {
                         model: model.clone(),
@@ -146,43 +158,21 @@ fn panel(model: model!(Town)) -> Entity {
                     },
                 ]
             }
-            if ${ dialog(model.page()) || model.page() == Page::Fleet } {
+            if ${ words::second(model.menu()) } {
                 Text (
                     text: ${ words::detail(model.menu(), true) },
                     capacity: 104,
                     width: Dimension::FULL,
-                    height: ${ layout(model.viewport()).line() },
+                    height: ${ layout(model.viewport()).pane(model.page()).line() },
                     paragraph: ParagraphStyle::label(),
                     text_color: CYAN,
-                    font_size: ${ layout(model.viewport()).body }
+                    font_size: ${ layout(model.viewport()).pane(model.page()).body }
                 )
-            }
-            if ${ model.page() == Page::Pause } {
-                Row (
-                    width: Dimension::FULL,
-                    height: ${ layout(model.viewport()).key },
-                    column_gap: ${ layout(model.viewport()).gap }
-                ) {
-                    key (model, ButtonFor(Command::Aid), "town_assist")
-                    key (model, ButtonFor(Command::Sound), "town_sound")
-                }
-                Row (
-                    width: Dimension::FULL,
-                    height: ${ layout(model.viewport()).key },
-                    column_gap: ${ layout(model.viewport()).gap }
-                ) {
-                    key (model, ButtonFor(Command::Book), "town_book")
-                    key (model, ButtonFor(Command::Pier), "town_arcade")
-                    key (model, ButtonFor(Command::Other), "town_retreat")
-                }
             }
             if ${
                 match model.page() {
                     Page::Album => false,
-                    Page::Sea => {
-                        model.hud().docked
-                            || (model.hud().skip && model.hud().notice == Notice::None)
-                    }
+                    Page::Sea => model.hud().docked,
                     _ => true,
                 }
             } {
@@ -206,7 +196,10 @@ pub(super) fn shell(model: model!(Town)) -> Entity {
         ] {
             if ${
                 on_board(model.page())
-                    || matches!(model.page(), Page::Sea | Page::Chart | Page::Atlas)
+                    || matches!(
+                        model.page(), Page::Sea | Page::Chart | Page::Atlas | Page::Landfall |
+                        Page::Haven
+                    )
             } {
                 pool (model)
             }

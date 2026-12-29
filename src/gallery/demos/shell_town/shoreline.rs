@@ -111,6 +111,9 @@ impl Frame<'_, '_, '_> {
 // A tide pool is large enough for a whole school. Derive its motion from
 // the same lattice and clock during clipping and drawing, with no actor slots.
 pub(super) fn drift(g: &Town, mut draw: impl FnMut(Option<u8>, i32, i32, i32, u8)) {
+    if g.home.reduce_motion {
+        return;
+    }
     let chart = &g.sea.coast;
     let s = g.sea.size;
     let t = g.frame_time();

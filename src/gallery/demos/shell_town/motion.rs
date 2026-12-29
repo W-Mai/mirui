@@ -58,14 +58,21 @@ impl Coverage {
                 now.areas.insert(r);
             }
         };
+        if g.page.outfitting() {
+            let sheet = l.panel(g.page);
+            if sheet.x > 0 {
+                mark(0, 0, sheet.x, h);
+            } else if sheet.y - l.top >= 36 {
+                mark(0, l.top, w, sheet.y - l.top);
+            }
+            if matches!(g.page, Page::Hold | Page::Loadout) {
+                mark(sheet.x, sheet.y, sheet.width, sheet.height);
+            }
+            return now;
+        }
         if g.page.postcard() {
-            let frame = l.panel(g.page);
-            mark(
-                frame.x,
-                frame.y + l.line() + 8,
-                frame.width,
-                frame.height - l.line() * 3 - l.key - 8,
-            );
+            let frame = l.postcard(g.menu());
+            mark(frame.x, frame.y, frame.width, frame.height);
             return now;
         }
         if let (Page::Pastime, Board::Rod(f)) = (g.page, &g.pier.board) {
@@ -99,6 +106,45 @@ impl Coverage {
         }
         let (x, y) = xy(sea.player.pos);
         mark(x - 46, y - 99, 92, 134);
+        if sea.skills.chase.visible() {
+            let (x, y) = xy(sea.skills.chase.at);
+            mark(x - 20, y - 24, 40, 44);
+        }
+        for (i, s) in sea.skills.sides.iter().enumerate() {
+            let fx = &s.effect;
+            if fx.life == 0 {
+                continue;
+            }
+            use crate::gallery::play::shell_town::Tool;
+            let (x, y) = xy(fx.origin);
+            match g.outfit.active[i].tool {
+                Some(Tool::Oil) => {
+                    for q in fx.targets() {
+                        let (x, y) = xy(q);
+                        mark(x - 19, y - 29, 38, 49);
+                    }
+                }
+                Some(Tool::Barbs) => mark(x - 44, y - 44, 88, 88),
+                Some(Tool::Raft) => mark(x - 38, y - 39, 76, 78),
+                Some(Tool::Whistle) => {
+                    for k in 0..usize::from(fx.count) {
+                        let (x, y) = xy(fx.school(k, fx.age));
+                        mark(x - 33, y - 36, 66, 68);
+                    }
+                }
+                _ => {
+                    let (mut a, mut b, mut c, mut d) = (x, y, x, y);
+                    for q in fx.targets() {
+                        let (x, y) = xy(q);
+                        a = a.min(x);
+                        b = b.min(y);
+                        c = c.max(x);
+                        d = d.max(y);
+                    }
+                    mark(a - 14, b - 19, c - a + 28, d - b + 33);
+                }
+            }
+        }
         if let Some((pad, _)) = g.pad() {
             let (x, y) = xy(pad);
             mark(x - 30, y - 30, 60, 60);
@@ -181,7 +227,13 @@ impl Coverage {
         }
         for foe in sea.foes.iter().flatten() {
             let (x, y) = xy(foe.pos);
-            let r = if foe.mode == Move::Warn { 56 } else { 25 };
+            let r = if foe.mode == Move::Warn {
+                56
+            } else if foe.rush != 0 {
+                29
+            } else {
+                25
+            };
             mark(x - r, y - r - 8, r * 2 + 1, r * 2 + 9);
         }
         for shot in sea.shots.iter().flatten() {

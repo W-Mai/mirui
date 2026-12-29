@@ -21,6 +21,8 @@ pub struct CheckpointSummary {
     pub market_record: u16,
     /// Ships successfully guided to port.
     pub ships: u16,
+    /// Distinct sail patterns earned by using paired parts against the octopus.
+    pub sails: u8,
 }
 
 impl CheckpointSummary {
@@ -35,6 +37,7 @@ impl CheckpointSummary {
             seals: save.ledger.stamps.count_ones() as u8,
             market_record: save.ledger.best,
             ships: save.ledger.wins[2],
+            sails: save.rig.count(),
         })
     }
 }

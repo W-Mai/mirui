@@ -1,10 +1,13 @@
 //! Shell Town. An expedition is made of short low and high tides. The port
 //! ledger survives a wreck and the next coast is drawn only on departure.
+mod attacks;
 mod beacon;
 mod fishing;
 mod market;
 mod orders;
 mod pier;
+mod pursuit;
+mod skills;
 pub(crate) use orders::{FREIGHT, Job, Order};
 mod coast;
 mod combat;
@@ -15,7 +18,13 @@ mod depth;
 mod escort;
 mod motion;
 mod obstacles;
+mod outfitter;
 mod progress;
+mod rig;
+pub(crate) use outfitter::{Bounty, Outfit, Tip};
+pub(crate) use rig::{
+    CHASE_REWARD, Fitting, Pair, Rig, SAIL_PRICE, TOOLS, TRIGGERS, Tool, Trigger,
+};
 #[cfg(any(test, feature = "persistence"))]
 mod save;
 mod sea;
@@ -38,7 +47,7 @@ pub(crate) use progress::{Build, GEAR, Gear, Home, Hull, Port, REST_COST, Trip};
 pub(crate) use save::{Checkpoint, SAVE_LEN};
 pub(crate) use sea::*;
 
-pub(crate) const GUIDE_PAGES: u8 = 6;
+pub(crate) const GUIDE_PAGES: u8 = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Page {
@@ -58,6 +67,12 @@ pub(crate) enum Page {
     Pastime,
     Album,
     Prize,
+    Refit,
+    Hold,
+    Loadout,
+    Passage,
+    Sails,
+    Patterns,
 }
 
 impl Page {
@@ -89,7 +104,6 @@ pub(crate) enum Notice {
     Vitality,
     Split,
     Cargo,
-    Refit,
     Heal,
     Squall,
     Locks,
@@ -110,6 +124,7 @@ pub(crate) enum Command {
     Rest,
     Aid,
     Sound,
+    Motion,
     Book,
     Fleet,
     Forge,
@@ -121,6 +136,13 @@ pub(crate) enum Command {
     Order,
     Atlas,
     Hint,
+    Side,
+    Keep,
+    More,
+    Skip,
+    Loadout,
+    SwapTools,
+    Sails,
     Select(u8),
 }
 
@@ -147,11 +169,14 @@ pub(crate) struct Hud {
     pub(crate) seconds: u16,
     pub(crate) hearts: u8,
     pub(crate) maximum: u8,
+    pub(crate) bundles: u8,
+    pub(crate) bounty: Bounty,
     pub(crate) high: bool,
     pub(crate) notice: Notice,
     pub(crate) amount: u16,
     pub(crate) wave: u8,
     pub(crate) skip: bool,
+    pub(crate) ripple: bool,
     pub(crate) locks: u8,
     pub(crate) docked: bool,
     pub(crate) order: Order,
@@ -160,7 +185,7 @@ pub(crate) struct Hud {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Menu {
     pub(crate) page: Page,
-    pub(crate) collecting: bool,
+    pub(crate) collected: u16,
     pub(crate) sailing_with: Option<Companion>,
     pub(crate) docked: bool,
     pub(crate) selection: u8,
@@ -173,6 +198,10 @@ pub(crate) struct Menu {
     pub(crate) order: Order,
     pub(crate) game: Game,
     pub(crate) spot: u8,
+    pub(crate) outfit: Outfit,
+    pub(crate) can_fight: bool,
+    pub(crate) timed_out: bool,
+    pub(crate) high: bool,
 }
 
 #[model(
@@ -193,6 +222,7 @@ pub(crate) struct Town {
     pub(crate) home: Home,
     pub(crate) trip: Trip,
     pub(crate) sea: Arena,
+    pub(crate) outfit: Outfit,
     pub(crate) pier: Pier,
     pub(crate) order: Order,
     pub(crate) ledger: Ledger,
@@ -206,6 +236,7 @@ pub(crate) struct Town {
     pub(crate) notice: Notice,
     amount: u16,
     notice_ticks: u16,
+    ready_step: u16,
     clock: BoundedClock,
     pier_clock: BoundedClock,
     hidden: bool,
@@ -229,6 +260,7 @@ impl Town {
             focus: None,
             home,
             trip,
+            outfit: Outfit::new(trip.seed, Rig::default()),
             sea: Arena::new(Sea::new(viewport), &home, &trip),
             time: 0,
             card_ms: 0,
@@ -243,6 +275,7 @@ impl Town {
             notice: Notice::Steering,
             amount: 0,
             notice_ticks: 0,
+            ready_step: 0,
             clock: BoundedClock::new(HZ, 160, 8),
             pier_clock: BoundedClock::new(HZ, 160, 8),
             hidden: false,
@@ -260,7 +293,15 @@ impl Town {
     // between two idle updates must reproduce exactly the visible pose.
     pub(crate) fn postcard_time(&self) -> u32 {
         let t = u32::from(self.card_ms);
-        if self.page == Page::Guide || t < 880 {
+        if self.home.reduce_motion {
+            // The two stills show the source and the point of impact.
+            return if t % 2_400 < 1_200 { 0 } else { 52 };
+        }
+        if matches!(
+            self.page,
+            Page::Guide | Page::Refit | Page::Loadout | Page::Patterns
+        ) || t < 880
+        {
             t / 40 * 2
         } else {
             t / 100 * 5
@@ -300,6 +341,7 @@ impl Town {
         self.focus = None;
         self.changed = 12;
         self.steering = Steering::default();
+        self.sea.player.distance = Fixed::ZERO;
         if page == Page::Sea && !self.awake {
             self.inform(Notice::Steering, 0);
         } else {
@@ -323,8 +365,24 @@ impl Town {
 impl Town {
     #[observe]
     pub(crate) fn hud(&self) -> Hud {
+        let ready = self.can_call_tide();
+        let since_ready = self.sea.elapsed.saturating_sub(self.ready_step);
         Hud {
-            timber: self.home.timber.saturating_add(self.trip.catch),
+            timber: if !matches!(
+                self.page,
+                Page::Sea | Page::Refit | Page::Hold | Page::Loadout | Page::Passage
+            ) || self.home.built == 0
+            {
+                self.home.timber.saturating_add(self.trip.catch)
+            } else {
+                self.trip.catch
+            },
+            bundles: self.outfit.offers.bundles,
+            bounty: if ready && self.sea.elapsed <= 750 {
+                Bounty::Open
+            } else {
+                self.outfit.bounty
+            },
             seconds: self.sea.seconds(),
             hearts: self.trip.hearts,
             maximum: self.home.max_hearts(),
@@ -332,7 +390,9 @@ impl Town {
             notice: self.notice,
             amount: self.amount,
             wave: self.trip.round(),
-            skip: self.can_call_tide(),
+            skip: ready,
+            // Observe both edges even if the seconds label stays the same.
+            ripple: ready && !self.home.reduce_motion && matches!(since_ready, 0..=19 | 42..=61),
             locks: self.sea.boss.locks,
             docked: !self.awake,
             order: self.order,
@@ -343,7 +403,11 @@ impl Town {
     pub(crate) fn menu(&self) -> Menu {
         Menu {
             page: self.page,
-            collecting: self.page == Page::Haven && self.notice == Notice::Cargo,
+            collected: if self.page == Page::Haven && self.notice == Notice::Cargo {
+                self.amount
+            } else {
+                0
+            },
             sailing_with: self.sailing_with(),
             docked: self.page == Page::Sea && !self.awake,
             selection: self.selection,
@@ -356,6 +420,10 @@ impl Town {
             order: self.order,
             game: self.pier.chosen,
             spot: self.pier.spot,
+            outfit: self.outfit,
+            can_fight: self.tide_ready(),
+            timed_out: !self.sea.high && self.sea.elapsed >= PERIOD,
+            high: self.sea.high,
         }
     }
 
@@ -498,10 +566,13 @@ impl Town {
         }
         // The little stage has its own clock. Reading a lesson cannot even
         // consume a fractional tick from a paused block or boss wind-up.
-        if self.page.postcard() {
+        if self.page.postcard() || self.page.outfitting() {
             let old = self.postcard_time();
             let next = u32::from(self.card_ms) + u32::from(dt);
-            self.card_ms = if self.page == Page::Guide {
+            self.card_ms = if matches!(
+                self.page,
+                Page::Guide | Page::Refit | Page::Patterns | Page::Loadout
+            ) {
                 (next % 9_600) as u16
             } else {
                 next.min(4_000) as u16
@@ -550,6 +621,9 @@ impl Town {
             }
             if self.page == Page::Sea && self.awake {
                 self.advance_sea();
+                if self.page != before {
+                    break;
+                }
             }
         }
         if before != self.page {

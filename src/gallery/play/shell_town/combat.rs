@@ -12,7 +12,7 @@ impl Town {
         (self.home.towns().min(5) + self.trip.cleared.min(12)) as u16
     }
 
-    pub(super) fn spawn_enemy(&mut self) {
+    pub(super) fn full(&self) -> bool {
         let boss = self.sea.boss.locks > 0;
         let level = self.level();
         let cap = if boss {
@@ -22,6 +22,12 @@ impl Town {
         } else {
             4 + (level as usize / 2).min(4)
         };
+        self.sea.foes.iter().flatten().count() >= cap
+    }
+
+    pub(super) fn spawn_enemy(&mut self) {
+        let boss = self.sea.boss.locks > 0;
+        let level = self.level();
         self.sea.spawn = if boss {
             226
         } else if !self.sea.high {
@@ -29,7 +35,7 @@ impl Town {
         } else {
             156 - level * 4
         };
-        if self.sea.foes.iter().flatten().count() >= cap {
+        if self.full() {
             return;
         }
         let Some(slot) = self.sea.foes.iter().position(Option::is_none) else {
@@ -87,7 +93,9 @@ impl Town {
             }
         }
         let elite = level >= 3 && self.sea.roll(5) == 0;
+        self.sea.skills.spawned(slot);
         self.sea.foes[slot] = Some(Enemy {
+            rush: 0,
             kind,
             mode: Move::Swim,
             pos: at,
@@ -119,7 +127,7 @@ impl Town {
         target
     }
 
-    fn strike(&mut self, slot: usize, damage: u8) {
+    pub(super) fn strike(&mut self, slot: usize, damage: u8) {
         let Some(foe) = &mut self.sea.foes[slot] else {
             return;
         };
@@ -152,7 +160,24 @@ impl Town {
                     self.sea
                         .shots
                         .iter()
-                        .position(|s| s.is_some_and(|s| s.kind == Ammo::Spine))
+                        .position(|s| {
+                            s.is_some_and(|s| matches!(s.kind, Ammo::Spine | Ammo::Friend))
+                        })
+                        .or_else(|| {
+                            self.sea
+                                .shots
+                                .iter()
+                                .position(|s| s.is_some_and(|s| s.kind == Ammo::Spark))
+                        })
+                        .or_else(|| {
+                            (kind == Ammo::Return).then(|| {
+                                self.sea
+                                    .shots
+                                    .iter()
+                                    .position(|s| s.is_some_and(|s| s.kind == Ammo::Fire))
+                                    .unwrap_or(0)
+                            })
+                        })
                 })
                 .flatten()
         });
@@ -247,6 +272,7 @@ impl Town {
             if self.home.has(Gear::Lamp) {
                 p.charged = 125;
             }
+            self.blocked(at);
             self.fulfil(super::Job::Guard, 1);
             self.sea.burst(Effect::Shield, at);
             self.sound(Cue::Brace);
@@ -311,6 +337,7 @@ impl Town {
         if echo {
             let aim = unit(self.sea.kraken() - at);
             self.shoot(Ammo::Return, at, aim * Fixed::from_int(6));
+            self.turned(at, Some(aim));
             self.sea.player.protection = 40;
         } else {
             if let Some(enemy) = thrown.and_then(|slot| self.sea.foes[slot].as_mut()) {
@@ -329,6 +356,7 @@ impl Town {
             p.velocity = dir * Fixed::from_int(if self.home.has(Gear::Sail) { 8 } else { 6 });
             p.facing = dir;
             p.protection = 24;
+            self.turned(at, None);
         }
         if matches!(self.notice, Notice::Reflect | Notice::Swipe) {
             self.inform(Notice::None, 0)
@@ -347,6 +375,7 @@ impl Town {
             let hammer = self.home.has(Gear::Mallet);
             if let Some(i) = self.nearest(at, if hammer { 32 } else { 23 }, None) {
                 let armored = self.sea.foes[i].is_some_and(|e| e.kind == Foe::Puffer);
+                self.player_hit(Some(i));
                 self.strike(i, if hammer { 8 } else { 4 });
                 if armored && hammer {
                     self.sea.player.recoil = 0;
@@ -371,6 +400,7 @@ impl Town {
         } else if p.pinch == 0 {
             if let Some(i) = self.nearest(at, 30, None) {
                 self.sea.player.pinch = 26;
+                self.player_hit(None);
                 self.strike(i, 1 + self.skill(Companion::Lion));
             }
         }
@@ -396,6 +426,9 @@ impl Town {
             return;
         }
         self.sea.boss.locks -= 1;
+        if self.sea.boss.locks != 0 {
+            self.picked_wood();
+        }
         self.sea.boss.hurt = 32;
         self.sea.burst(Effect::Break, self.sea.kraken());
         self.sound(Cue::Knock);
@@ -450,6 +483,11 @@ impl Town {
                 }
                 Ammo::Spine | Ammo::Friend => {
                     if let Some(j) = self.nearest(shot.pos, 13, None) {
+                        if shot.kind == Ammo::Spine {
+                            self.player_hit(None);
+                        } else {
+                            self.ally_hit();
+                        }
                         self.strike(j, 1);
                         if self.sea.player.charged != 0 && shot.kind == Ammo::Spine {
                             if let Some(k) = self.nearest(shot.pos, 74, Some(j)) {
@@ -569,6 +607,19 @@ impl Town {
                 }
             }
         }
+        if foe.rush != 0
+            && self.sea.foes[i].is_some_and(|e| e.mode == Move::Charge)
+            && foe.mode == Move::Stun
+        {
+            if foe.rush == 1 && self.sea.player.thrown != Some(i) {
+                foe.rush = 2;
+                foe.mode = Move::Warn;
+                foe.time = 30;
+                foe.aim = unit(self.sea.player.pos - foe.pos);
+            } else {
+                foe.rush = 1;
+            }
+        }
         if self.home.has(Gear::Net)
             && self.home.has(Gear::Lamp)
             && self.sea.player.charged != 0
@@ -607,7 +658,9 @@ impl Town {
             return;
         }
         self.sea.spawn = self.sea.spawn.saturating_sub(1);
-        if self.sea.spawn == 0 {
+        if self.pursue(self.sea.spawn == 0) {
+            self.sea.spawn = 156 - self.level() * 4;
+        } else if self.sea.spawn == 0 {
             self.spawn_enemy();
         }
         for i in 0..self.sea.foes.len() {

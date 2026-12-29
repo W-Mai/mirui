@@ -104,6 +104,11 @@ impl Town {
             self.steering.direction = Vec2::default();
         }
         self.sea.player.pos = at;
+        if swinging {
+            self.oil_step(at);
+        } else if water >= 5 && !within(dir, 0) {
+            self.paddle(crab, at, drift);
+        }
         if swinging && self.sea.player.dash == 0 {
             self.sea.player.velocity = self.sea.player.velocity * Fixed::from_ratio(1, 4);
         }
@@ -337,6 +342,13 @@ impl Town {
                 self.fulfil(super::Job::Timber, bonus as u8);
                 self.sea.caught = self.sea.caught.saturating_add(bonus);
                 self.trip.catch = self.trip.catch.saturating_add(bonus);
+                if item.kind == Prize::Logs && self.sea.high {
+                    self.picked_wood();
+                }
+                if item.kind == Prize::Logs && self.home.built != 0 && !self.sea.high {
+                    let n = &mut self.outfit.offers.bundles;
+                    *n = (*n + 1).min(self.trip.catch.min(3) as u8);
+                }
                 if !self.sea.high
                     && self.home.built == 0
                     && self.home.timber.saturating_add(self.trip.catch) >= 20

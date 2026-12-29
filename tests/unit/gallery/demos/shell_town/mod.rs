@@ -467,6 +467,7 @@ fn a_second_tap_after_healing_cannot_turn_into_a_dock_or_departure() {
     }
 }
 
+mod gear;
 mod pier;
 
 #[cfg(feature = "persistence")]

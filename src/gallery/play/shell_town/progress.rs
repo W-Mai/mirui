@@ -84,6 +84,7 @@ pub(crate) struct Home {
     pub(crate) befriended: u8,
     pub(crate) assist: bool,
     pub(crate) quiet: bool,
+    pub(crate) reduce_motion: bool,
     pub(crate) seed: u32,
 }
 
@@ -105,6 +106,7 @@ impl Default for Home {
             befriended: 0,
             assist: false,
             quiet: false,
+            reduce_motion: false,
             seed: 0x713c_6895,
         }
     }
@@ -273,9 +275,14 @@ impl Home {
         claim
     }
 
+    pub(crate) fn landing(&self, trip: &Trip, safe: bool) -> u16 {
+        let brought = if safe { trip.catch } else { trip.catch / 2 };
+        brought.min(u16::MAX - self.timber)
+    }
+
     pub(crate) fn settle(&mut self, trip: &Trip, safe: bool) -> u16 {
-        let landed = if safe { trip.catch } else { trip.catch / 2 };
-        self.timber = self.timber.saturating_add(landed);
+        let landed = self.landing(trip, safe);
+        self.timber += landed;
         if trip.cleared > 0 {
             self.record = self.record.max(trip.cleared);
             // Founding has already supplied this crossing’s first boat.

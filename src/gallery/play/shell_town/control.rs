@@ -130,6 +130,9 @@ impl Town {
         let plus = bit == RIGHT || bit == DOWN;
         let choices = match self.page {
             Page::Atlas => 8,
+            Page::Sails | Page::Patterns => 6,
+            Page::Passage => 2,
+            Page::Refit => 3,
             Page::Forge if self.from_port => 5,
             Page::Forge | Page::Chart | Page::Found | Page::Fleet | Page::Pier => 3,
             _ => 0,
@@ -141,15 +144,28 @@ impl Town {
             return;
         }
         let items: &[Command] = match self.page {
+            Page::Refit if self.outfit.offers.more => &[Confirm, Skip, Side, Back],
+            Page::Refit if self.sea.elapsed >= super::sea::PERIOD => {
+                &[Confirm, Skip, Side, Keep, More]
+            }
+            Page::Refit => &[Confirm, Skip, Side, Keep, More, Back],
+            Page::Loadout if self.outfit.rig.can_swap() => &[Confirm, SwapTools, Back],
+            Page::Hold if self.tide_ready() => &[Confirm, Tide, Back],
+            Page::Loadout | Page::Hold => &[Confirm, Back],
+            Page::Sails | Page::Patterns | Page::Passage => &[Confirm, Other, Back],
+            Page::Chart if self.home.towns() != 0 => &[Confirm, Sails, Atlas, Back],
             Page::Chart => &[Confirm, Atlas, Back],
             Page::Atlas => &[Confirm, Back],
             Page::Pier => &[Confirm, Journal, Back],
             Page::Prize if self.pier.chosen == super::Game::Fishing => &[Confirm, Back, Journal],
             Page::Prize => &[Confirm, Back],
             Page::Haven if self.home.towns() == 0 => &[Confirm, Claim, Forge, Book, Pier],
-            Page::Haven if self.viewport.0 < 310 => &[Confirm, Claim, Forge, Fleet, Pier],
-            Page::Haven => &[Confirm, Claim, Forge, Fleet, Book, Pier],
-            Page::Pause => &[Confirm, Book, Aid, Sound, Other, Pier],
+            Page::Haven if self.viewport.0 < 310 => &[Confirm, Claim, Forge, Fleet, Pier, Sails],
+            Page::Haven => &[Confirm, Claim, Forge, Fleet, Book, Pier, Sails],
+            Page::Pause if self.tide_ready() => {
+                &[Confirm, Tide, Aid, Sound, Motion, Book, Pier, Other]
+            }
+            Page::Pause => &[Confirm, Aid, Sound, Motion, Book, Pier, Other],
             Page::Guide => &[Next, Back],
             Page::Fleet
                 if self
@@ -160,11 +176,19 @@ impl Town {
                 &[Confirm, Upgrade, Back]
             }
             Page::Forge if self.from_port => &[Confirm, Next, Back],
-            Page::Landfall if self.trip.leg == 2 && self.ledger.trainee().is_some() => {
-                &[Confirm, Train, Back]
-            }
-            Page::Landfall if self.home.can_rest(&self.trip) => &[Confirm, Rest, Back],
-            Page::Landfall | Page::Retreat | Page::Fleet | Page::Forge => &[Confirm, Back],
+            Page::Landfall => match (
+                self.outfit.rig.filled(),
+                self.trip.leg == 2 && self.ledger.trainee().is_some(),
+                self.trip.leg < 2 && self.home.can_rest(&self.trip),
+            ) {
+                (true, true, _) => &[Confirm, Loadout, Train, Back],
+                (true, _, true) => &[Confirm, Loadout, Rest, Back],
+                (true, _, _) => &[Confirm, Loadout, Back],
+                (_, true, _) => &[Confirm, Train, Back],
+                (_, _, true) => &[Confirm, Rest, Back],
+                _ => &[Confirm, Back],
+            },
+            Page::Retreat | Page::Fleet | Page::Forge => &[Confirm, Back],
             _ => &[Confirm],
         };
         let i = items

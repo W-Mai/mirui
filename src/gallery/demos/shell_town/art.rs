@@ -73,6 +73,7 @@ impl Face {
 
 pub(super) struct Artwork {
     pub(super) actors: Tiles,
+    pub(super) tackle: Tiles,
     pub(super) pier: Tiles,
     pub(super) school: Tiles,
     pub(super) coasts: Tiles,
@@ -93,6 +94,7 @@ impl Artwork {
             };
         }
         Self {
+            tackle: Tiles::open(texture!("tackle"), 16),
             pier: Tiles::open(texture!("pier"), 48),
             school: Tiles::open(texture!("pier"), 24),
             actors: Tiles::open(texture!("actors"), 64),

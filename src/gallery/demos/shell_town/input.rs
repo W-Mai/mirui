@@ -117,6 +117,24 @@ impl Pool {
         let (x, y) = ((x - rect.x).to_int(), (y - rect.y).to_int());
         let plan = layout(viewport);
         let slot = match self.model.page() {
+            Page::Haven => {
+                let boat = plan.harbor();
+                if (0..boat.side).contains(&(x - boat.left))
+                    && (0..boat.side).contains(&(y - boat.top))
+                {
+                    self.model.act(Command::Sails);
+                }
+                return;
+            }
+            Page::Landfall => {
+                let card = plan.postcard(self.model.menu());
+                if (0..card.width).contains(&(x - card.x))
+                    && (0..card.height).contains(&(y - card.y))
+                {
+                    self.model.act(Command::Loadout);
+                }
+                return;
+            }
             Page::Atlas | Page::Chart => {
                 if let Some(i) = plan.route_at(self.model.page(), x, y) {
                     self.model.act(Command::Select(i));

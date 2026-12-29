@@ -6,12 +6,15 @@ impl Frame<'_, '_, '_> {
     pub(super) fn paint_tide_pool(&mut self, g: &Town) {
         self.scenery(g);
         self.steering_pad(g);
-        for b in &g.sea.sparks {
-            if b.ttl > 0 && (b.effect != Effect::Scuff || g.sea.depth(b.pos) < 4) {
-                self.tracks(b);
+        if !g.home.reduce_motion {
+            for b in &g.sea.sparks {
+                if b.ttl > 0 && (b.effect != Effect::Scuff || g.sea.depth(b.pos) < 4) {
+                    self.tracks(b);
+                }
             }
         }
         self.ground(g);
+        self.supports(g);
         self.volley(g);
         self.signal(g);
         self.bursts(g);
@@ -22,7 +25,9 @@ impl Frame<'_, '_, '_> {
         let boss = !g.roaming();
         if boss {
             self.sea(2);
-            self.sparkle(true);
+            if !g.home.reduce_motion {
+                self.sparkle(true);
+            }
         } else {
             let high = match g.trip.route {
                 Route::Cove => 9,
@@ -142,6 +147,9 @@ impl Frame<'_, '_, '_> {
         if water < 5 {
             self.shade(x, y + 4, size - 3, 7, 118);
         }
+        if e.rush != 0 {
+            self.part(super::fittings::PENNANT, x + 9, y - size / 2 - 6, 18);
+        }
         if e.elite {
             self.ring(x, y - 4, size / 2 + 1, GOLD);
         }
@@ -259,6 +267,19 @@ impl Frame<'_, '_, '_> {
                 continue;
             }
             let (x, y) = xy(b.pos);
+            if g.home.reduce_motion
+                && matches!(
+                    b.effect,
+                    Effect::Scuff
+                        | Effect::Ripple
+                        | Effect::Wake
+                        | Effect::Spray
+                        | Effect::Chip
+                        | Effect::Shatter
+                )
+            {
+                continue;
+            }
             let rise = 22 - i32::from(b.ttl);
             match b.effect {
                 Effect::Scuff | Effect::Ripple | Effect::Wake => continue,
@@ -370,7 +391,7 @@ impl Frame<'_, '_, '_> {
             0
         };
         let bob = wobble(self.t, 109, 2);
-        let jolt = if boss.hurt > 0 {
+        let jolt = if boss.hurt > 0 && !g.home.reduce_motion {
             wobble(self.t, 8, 4)
         } else {
             0
@@ -382,11 +403,12 @@ impl Frame<'_, '_, '_> {
             self.art.boss.region(&mut self.p, src, rect);
         }
         for i in 0..i32::from(boss.locks) {
-            let shake = if i + 1 == i32::from(boss.locks) && boss.volley < 45 {
-                wobble(self.t, 7, 2)
-            } else {
-                0
-            };
+            let shake =
+                if !g.home.reduce_motion && i + 1 == i32::from(boss.locks) && boss.volley < 45 {
+                    wobble(self.t, 7, 2)
+                } else {
+                    0
+                };
             self.actor(
                 LOCK,
                 x + (i - 1) * 31 + shake,

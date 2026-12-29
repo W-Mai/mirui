@@ -27,6 +27,7 @@ pub(super) fn scene_render(
     };
     let mut canvas = Frame::new(paint, &art, w, h, model.frame_time());
     match model.page {
+        page if page.outfitting() => canvas.bench(model, plan),
         Page::Sea => canvas.paint_tide_pool(model),
         Page::Pier => canvas.pier_view(model, plan),
         Page::Pastime => canvas.play(model, plan),
@@ -211,11 +212,28 @@ impl Frame<'_, '_, '_> {
             self.coast(0, x, y, size);
             self.crab(g, x + size / 7, y + size / 4, (size / 3).max(47));
         }
-        self.actor(
-            BOAT,
-            x - size * 35 / 100 + wobble(self.t, 230, 6),
-            y + size * 36 / 100 + wobble(self.t, 100, 2),
-            (size / 5).max(29),
+        let boat = l.harbor();
+        let bx = boat.left + boat.side / 2;
+        let by = boat.top + boat.side / 2;
+        let d = (size / 5).max(29);
+        if built {
+            self.shade(bx, by + boat.side / 3, boat.side - 3, boat.side / 4, 158);
+            if g.focus == Some(crate::gallery::play::shell_town::Command::Sails) {
+                self.ring(bx, by, boat.side / 2, GOLD);
+            }
+            // A little chevron follows the mast and stays inside the
+            // touch target, even as the boat bobs on the tide.
+            let a = boat.top + 3 + wobble(self.t, 46, 2);
+            for j in 0..3 {
+                self.fill(bx - 6 + j * 2, a + 2 * j - 1, 13 - 4 * j, 4, INK);
+                self.fill(bx - 5 + j * 2, a + 2 * j, 11 - 4 * j, 2, GOLD);
+            }
+        }
+        self.ship(
+            g,
+            bx + wobble(self.t, 230, 4),
+            by + wobble(self.t, 100, 2) + 3,
+            d,
         );
         if l.w > size * 3 / 2 {
             self.school((x - size / 2) / 2, y + 12, 1);
@@ -260,8 +278,8 @@ impl Frame<'_, '_, '_> {
             );
             let side = (h * 11 / 10).min(w * 3 / 4);
             self.coast(port_id(g.selection), cx, cy + wobble(self.t, 100, 2), side);
-            self.actor(
-                BOAT,
+            self.ship(
+                g,
                 cx - side / 2,
                 cy + side / 6 + wobble(self.t, 93, 3),
                 side / 3,

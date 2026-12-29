@@ -52,44 +52,86 @@ impl Frame<'_, '_, '_> {
             Page::Prize => self.payout(g, s),
             Page::Landfall => {
                 let beacon = g.trip.leg == 2;
-                let x = w / 4;
+                // Keep both wakes on the water throughout the approach. The
+                // equipment strip and the frame are outside the moving scene.
+                let equipped = g.outfit.rig.filled();
+                let icon = (s / 3).clamp(16, 28);
+                let left = if equipped { 7 + icon + 8 + 4 } else { 8 };
+                let water = w - left - 8;
+                let middle = left + water / 2;
+                let port = left + water * 4 / 5;
+                let s = s.min(water * 5 / 16);
                 let id = if beacon {
                     port_id(g.home.berth as u8)
                 } else {
                     coast_id(g.trip.route)
                 };
-                self.shade(w - x, y + s / 3, s, s / 4, 123);
-                self.coast(id, w - x, y + bob, s * 5 / 4);
-                let u = x * 2 / 3 + phase * x / 45;
-                let v = y + bob;
-                self.actor(BOAT, u, v, s * 7 / 8);
+                self.shade(port, y + s / 3, s, s / 4, 123);
+                self.coast(id, port, y + bob, s * 5 / 4);
+                let u = left + water / 7 + (water / 4 - water / 7) * phase / 30;
+                let v = y + bob - if beacon { s / 8 } else { 0 };
+                self.ship(g, u, v, s * 7 / 8);
                 self.foam(u, v + s / 4, s / 3, 220);
                 if beacon {
-                    self.actor(BOAT, u - s / 2, v + s / 5, s / 2);
-                    self.foam(u - s / 2, v + 7 * s / 20, s / 5, 161);
+                    let escort_x = u - s / 7;
+                    let escort_y = v + 3 * s / 5;
+                    self.actor(BOAT, escort_x, escort_y, s / 2);
+                    self.foam(escort_x, escort_y + 3 * s / 20, s / 5, 161);
                 }
                 if beacon && let Some(fish) = g.ledger.buddy {
                     let d = s * 3 / 5;
                     let cy = y - s / 7 + bob;
-                    self.item(3, w / 2, cy, d + 9, 248);
-                    self.item(9 + fish as u8, w / 2, cy, d, 255);
+                    self.item(3, middle, cy, d + 9, 248);
+                    self.item(9 + fish as u8, middle, cy, d, 255);
                     if g.ledger.trainee().is_none() {
-                        self.item(0, w / 2 + d / 3, cy - d / 3, d / 2, 255);
-                        self.glint(w / 2 + d / 2, cy - d / 2, 4, WHITE);
+                        self.item(0, middle + d / 3, cy - d / 3, d / 2, 255);
+                        self.glint(middle + d / 2, cy - d / 2, 4, WHITE);
                     }
                     if g.order.complete() {
                         self.item(0, u - s / 6, v - s / 3, s / 3, 255);
                     }
                 } else if g.order.complete() {
                     let size = s / 2 + phase * (30 - phase) * s / 1100;
-                    self.dot(w / 2, y - s / 7, size + 6, INK);
-                    self.item(0, w / 2, y - s / 7, size, 255);
-                    self.glint(w / 2 + size / 3, y - s / 7 - size / 3, 4, WHITE);
+                    self.dot(middle, y - s / 7, size + 6, INK);
+                    self.item(0, middle, y - s / 7, size, 255);
+                    self.glint(middle + size / 3, y - s / 7 - size / 3, 4, WHITE);
                 } else {
-                    self.actor(if beacon { HEART } else { CHEST }, w / 2, y - s / 7, s / 2);
+                    self.actor(if beacon { HEART } else { CHEST }, middle, y - s / 7, s / 2);
+                }
+                if equipped {
+                    let d = icon;
+                    let area = self.bounds(7, 6, d + 8, h - 14);
+                    self.art.faces.case(&mut self.p, Face::Inset as u8, area);
+                    for (k, pair) in g.outfit.rig.sides.into_iter().enumerate() {
+                        let cy = h / 2 + (2 * k as i32 - 1) * (h - 14) / 4;
+                        if let Some(part) = pair
+                            .tool
+                            .map(crate::gallery::play::shell_town::Fitting::Tool)
+                            .or_else(|| {
+                                pair.trigger
+                                    .map(crate::gallery::play::shell_town::Fitting::Trigger)
+                            })
+                        {
+                            self.part(part.index(), 11 + d / 2, cy, d);
+                        } else {
+                            self.ring(11 + d / 2, cy, d / 3, DIM);
+                        }
+                    }
+                    let mark = self.center(11 + d / 2, h / 2, 16, 16);
+                    self.art
+                        .marks
+                        .draw(&mut self.p, super::finish::Mark::Swap as u8, mark);
+                    if g.focus == Some(crate::gallery::play::shell_town::Command::Loadout) {
+                        self.p.border(
+                            area,
+                            GOLD,
+                            crate::types::Fixed::ONE,
+                            crate::types::Fixed::ZERO,
+                        );
+                    }
                 }
                 for i in 0..3 {
-                    let x = w / 2 + (i - 1) * 14;
+                    let x = middle + (i - 1) * 14;
                     let y = h * 4 / 5 - 3;
                     self.dot(x, y, 12, INK);
                     self.dot(
@@ -245,6 +287,57 @@ impl Frame<'_, '_, '_> {
                 self.actor(BOAT, x, v + bob, s / 2);
                 self.foam(x, v + s / 6, s / 4, 157);
                 self.actor(HEART, b, v - s / 3, 20);
+            }
+            6 => {
+                crab = false;
+                self.crab(g, w / 2, v + s / 5, s);
+                for (x, trigger, tool) in [(a, 3, 11), (b, 4, 10)] {
+                    let d = s / 2;
+                    for (y, id) in [(v - d / 2 - 8, trigger), (v + d / 2 - 5, tool)] {
+                        self.dot(x, y, d, INK);
+                        self.part(id, x, y, d);
+                    }
+                }
+            }
+            7 => {
+                crab = false;
+                self.actor(CHEST, b, v, s * 2 / 3);
+                for i in 0..3 {
+                    let offset = progress(15 + i * 31, 38);
+                    if offset < 38 {
+                        self.actor(
+                            WOOD,
+                            a + span * offset / 38,
+                            v + (i - 1) * s / 3 + bob,
+                            s / 2,
+                        );
+                    } else if offset == 38 && frame < 68 + i * 31 {
+                        self.glint(b, v, 5, GOLD);
+                    }
+                }
+            }
+            8 => {
+                self.part(4, w / 2, v - 5, s * 2 / 3);
+                let drift = progress(15, 56);
+                if drift < 56 {
+                    self.actor(FIRE, b - drift * span / 112, v - 4, 22);
+                } else {
+                    self.actor(WOOD, b, v, s / 2);
+                    self.part(15, b, v - s / 3, s / 2);
+                    self.glint(w / 2, v, (80 - frame).clamp(0, 6), GOLD);
+                }
+            }
+            9 => {
+                crab = false;
+                self.actor(BOAT, w / 2, v + bob, s);
+                self.part(
+                    super::fittings::SAIL + 23,
+                    w / 2 + s / 9,
+                    v - s / 4 + bob,
+                    s * 2 / 3,
+                );
+                self.part(3, a, v, s / 2);
+                self.part(11, b, v, s / 2);
             }
             _ => {
                 crab = false;

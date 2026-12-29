@@ -252,6 +252,7 @@ impl Arena {
         self.coast.y += dy;
         let shift = pos(-dx, -dy);
         self.player.pos += shift;
+        self.skills.transform(|p| *p += shift);
         self.boss.sweep += shift;
         for foe in self.foes.iter_mut().flatten() {
             foe.pos += shift

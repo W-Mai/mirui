@@ -5,12 +5,13 @@ use crate::gallery::play::expeditions::{
     ExpeditionSaveError as Error, finish_packet, validate_packet,
 };
 
-use super::{Job, Ledger, Order};
+use super::{Job, Ledger, Order, Outfit, Rig, TOOLS, TRIGGERS};
 
 // The first 49 bytes hold the expedition. The pier record is persisted
 // even when a side trip starts from a paused, unbanked crossing.
 const CROSSING: usize = 49;
-const PAYLOAD: usize = CROSSING + 31;
+const PIER: usize = CROSSING + 31;
+const PAYLOAD: usize = PIER + 12;
 pub(crate) const SAVE_LEN: usize = PAYLOAD + 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub(crate) struct Checkpoint {
     anchor: Page,
     pub(crate) ledger: Ledger,
     order: Order,
+    pub(crate) rig: Rig,
 }
 
 impl Checkpoint {
@@ -30,12 +32,14 @@ impl Checkpoint {
             anchor: Page::Sea,
             ledger: Ledger::default(),
             order: Order::default(),
+            rig: Rig::default(),
         }
     }
 
     pub(super) fn capture(model: &Town) -> Self {
         let anchor = match model.page {
             Page::Landfall | Page::Found | Page::Sea => model.page,
+            Page::Loadout => Page::Landfall,
             _ => Page::Haven,
         };
         Self {
@@ -44,15 +48,20 @@ impl Checkpoint {
             anchor,
             ledger: model.ledger,
             order: model.order,
+            rig: model.outfit.rig,
         }
     }
 
     pub(crate) fn decode(buf: &[u8]) -> Result<Self, Error> {
-        let previous = buf.starts_with(b"SHT1");
-        validate_packet(buf, if previous { CROSSING } else { PAYLOAD })?;
-        if !previous && &buf[..4] != b"SHT2" {
-            return Err(Error::InvalidMagic);
-        }
+        let len = match buf.get(..4) {
+            Some(b"SHT1") => CROSSING,
+            Some(b"SHT2") => PIER,
+            Some(b"SHT3") => PAYLOAD,
+            Some(_) => return Err(Error::InvalidMagic),
+            None => return Err(Error::InvalidLength),
+        };
+        validate_packet(buf, len)?;
+        let previous = len == CROSSING;
         let word = |n: usize| u16::from_le_bytes([buf[n], buf[n + 1]]);
         let long = |n: usize| u32::from_le_bytes([buf[n], buf[n + 1], buf[n + 2], buf[n + 3]]);
         let port = |n: usize| {
@@ -78,6 +87,7 @@ impl Checkpoint {
             befriended: buf[31],
             assist: buf[32] & 1 != 0,
             quiet: buf[32] & 2 != 0,
+            reduce_motion: len == PAYLOAD && buf[91] & 2 != 0,
             seed: long(33),
         };
         if home.plans & 7 != 7
@@ -186,12 +196,50 @@ impl Checkpoint {
                 return Err(Error::InvalidState);
             }
         }
+        let mut rig = Rig::default();
+        if len == PAYLOAD {
+            for (side, pair) in rig.sides.iter_mut().zip(buf[80..84].chunks_exact(2)) {
+                if let Some(i) = pair[0].checked_sub(1) {
+                    side.trigger = Some(*TRIGGERS.get(i as usize).ok_or(Error::InvalidState)?);
+                }
+                if let Some(i) = pair[1].checked_sub(1) {
+                    side.tool = Some(*TOOLS.get(i as usize).ok_or(Error::InvalidState)?);
+                }
+            }
+            rig.flags.copy_from_slice(&buf[84..89]);
+            rig.displayed = buf[89];
+            rig.booked = buf[90];
+            rig.pursuit = buf[91] & 1 != 0;
+            let bare = anchor == Page::Haven || (anchor == Page::Sea && trip.cleared == 0);
+            if (buf[80] != 0 && buf[80] == buf[82])
+                || (buf[81] != 0 && buf[81] == buf[83])
+                || (rig.filled() && (bare || home.built == 0))
+                || buf[88] & 0xf0 != 0
+                || (rig.count() != 0 && home.towns() == 0 && anchor != Page::Found)
+                || (rig.displayed != 0 && !rig.owns(rig.displayed - 1))
+                || (rig.booked != 0
+                    && (!rig.owns(rig.booked - 1)
+                        || home.towns() == 0
+                        || trip.leg != 0
+                        || trip.cleared != 0
+                        || anchor != Page::Sea))
+                || buf[91] & !3 != 0
+                || (rig.pursuit
+                    && (home.towns() == 0
+                        || trip.cleared < 3
+                        || anchor == Page::Haven
+                        || (anchor != Page::Sea && trip.leg == 2)))
+            {
+                return Err(Error::InvalidState);
+            }
+        }
         Ok(Self {
             home,
             trip,
             anchor,
             ledger,
             order,
+            rig,
         })
     }
 }
@@ -207,8 +255,9 @@ impl Town {
             anchor,
             ledger,
             order,
+            rig,
         } = self.checkpoint;
-        buf[..4].copy_from_slice(b"SHT2");
+        buf[..4].copy_from_slice(b"SHT3");
         buf[4..6].copy_from_slice(&home.timber.to_le_bytes());
         buf[6] = home.plans;
         buf[7] = home.built;
@@ -254,6 +303,14 @@ impl Town {
         buf[79] = order
             .job
             .map_or(0, |j| ((j as u8 + 1) << 4) | order.progress);
+        for (dst, side) in buf[80..84].chunks_exact_mut(2).zip(rig.sides) {
+            dst[0] = side.trigger.map_or(0, |t| t as u8 + 1);
+            dst[1] = side.tool.map_or(0, |t| t as u8 + 1);
+        }
+        buf[84..89].copy_from_slice(&rig.flags);
+        buf[89] = rig.displayed;
+        buf[90] = rig.booked;
+        buf[91] = u8::from(rig.pursuit) | (u8::from(home.reduce_motion) << 1);
         finish_packet(buf, PAYLOAD);
         Ok(())
     }
@@ -265,6 +322,7 @@ impl Town {
         self.order = checkpoint.order;
         self.pier = Default::default();
         self.trip = checkpoint.trip;
+        self.outfit = Outfit::new(self.trip.seed, checkpoint.rig);
         self.show(checkpoint.anchor);
         self.awake = false;
         self.from_port = self.page == Page::Haven;

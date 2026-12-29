@@ -147,6 +147,7 @@ pub(crate) struct Enemy {
     pub(crate) pos: Vec2,
     pub(crate) aim: Vec2,
     pub(crate) elite: bool,
+    pub(crate) rush: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -257,6 +258,7 @@ pub(crate) struct Arena {
     pub(crate) high: bool,
     pub(crate) elapsed: u16,
     pub(crate) player: Crab,
+    pub(crate) skills: super::skills::Skills,
     pub(super) buddy: Option<super::Companion>,
     pub(crate) wake_side: i8,
     pub(crate) foes: [Option<Enemy>; MAX_FOES],
@@ -274,10 +276,9 @@ pub(crate) struct Arena {
     next_burst: usize,
 }
 
-impl Arena {
-    pub(super) fn new(size: Sea, home: &Home, trip: &Trip) -> Self {
-        let route = trip.route;
-        let weather = match route {
+impl Weather {
+    pub(crate) fn forecast(home: &Home, trip: &Trip) -> Self {
+        match trip.route {
             Route::Mill => Weather::Current,
             Route::Cove => Weather::Moon,
             Route::Caldera => Weather::Squall,
@@ -288,7 +289,14 @@ impl Arena {
                 Weather::Current,
                 Weather::Squall,
             ][(trip.seed >> 20) as usize % 4],
-        };
+        }
+    }
+}
+
+impl Arena {
+    pub(super) fn new(size: Sea, home: &Home, trip: &Trip) -> Self {
+        let route = trip.route;
+        let weather = Weather::forecast(home, trip);
         let player = size.at(111, 140);
         let mut sea = Self {
             size,
@@ -303,6 +311,7 @@ impl Arena {
             elapsed: 0,
             buddy: None,
             wake_side: -31,
+            skills: Default::default(),
             player: Crab {
                 pos: player,
                 facing: pos(1, 0),
@@ -523,6 +532,7 @@ impl Arena {
             v.y = v.y * to.height / from.height;
         };
         map(&mut self.player.pos);
+        self.skills.transform(map);
         for boat in self.escorts.iter_mut().flatten() {
             map(boat);
         }
