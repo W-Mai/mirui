@@ -88,7 +88,14 @@ impl AudioClip {
 
     /// Validate and adopt a standalone `.mirx` container with an `AUDIO` chunk.
     pub fn from_mirx(mirx_bytes: &[u8], limits: &PayloadLimits) -> Result<Self, AudioReadError> {
-        let reader = mirx::Reader::open(mirx_bytes).map_err(|_| AudioReadError::BadMagic)?;
+        let opts = mirx::reader::ReadOptions::new().with_payload_limits(limits);
+        let reader = mirx::Reader::open_with(mirx_bytes, &opts).map_err(|err| match err {
+            mirx::reader::ReadError::CriticalPayload(p) => match p.failure() {
+                mirx::reader::PayloadValidationFailure::Audio(a) => a,
+                _ => AudioReadError::BadMagic,
+            },
+            _ => AudioReadError::BadMagic,
+        })?;
         let chunk = reader
             .primary()
             .filter(|c| c.chunk_type() == mirx::ChunkType::AUDIO)

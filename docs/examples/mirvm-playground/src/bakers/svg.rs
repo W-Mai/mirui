@@ -98,8 +98,13 @@ pub fn encode_svg_vector_mirx(svg_text: &str) -> Result<Vec<u8>, String> {
             continue;
         }
         if let Some(closing) = trimmed.strip_prefix('/') {
-            let tag_name = closing.split_whitespace().next().unwrap_or("");
-            if matches!(tag_name, "g" | "svg") && style_stack.len() > 1 {
+            let raw_close = closing.split_whitespace().next().unwrap_or("");
+            let tag_name = raw_close
+                .rsplit(':')
+                .next()
+                .unwrap_or(raw_close)
+                .to_ascii_lowercase();
+            if matches!(tag_name.as_str(), "g" | "svg") && style_stack.len() > 1 {
                 style_stack.pop();
             }
             continue;
@@ -413,6 +418,9 @@ fn apply_style_attributes(style: &mut StyleState, attrs: &[(String, String)]) {
 fn parse_svg_color(raw: &str) -> Option<Color> {
     let s = raw.trim();
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
@@ -1013,6 +1021,9 @@ fn append_svg_arc(
     };
 
     for s in 0..segs {
+        if cmds.len() >= MAX_PATH_CMDS {
+            break;
+        }
         let t0 = theta1 + step * s as f32;
         let t1 = t0 + step;
         let (s0, c0) = t0.sin_cos();

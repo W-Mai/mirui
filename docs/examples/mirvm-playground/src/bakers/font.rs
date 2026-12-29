@@ -111,7 +111,8 @@ pub fn encode_ttf_font_mirx(
             let bounds = outlined.px_bounds();
             let w = bounds.width().ceil().max(0.0) as u32;
             let h = bounds.height().ceil().max(0.0) as u32;
-            if w > 0 && h > 0 && w <= 256 && h <= 256 {
+            let max_glyph_dim = MAX_ATLAS_DIM.saturating_sub(2 * GLYPH_PAD).min(256);
+            if w > 0 && h > 0 && w <= max_glyph_dim && h <= max_glyph_dim {
                 let mut pixels = vec![0u8; (w * h) as usize];
                 outlined.draw(|x, y, cov| {
                     if x < w && y < h {
@@ -146,12 +147,18 @@ pub fn encode_ttf_font_mirx(
         }
     }
 
-    // Shelf-pack glyphs into an A8 atlas.
-    let atlas_w: u32 = if glyph_count > 160 || px_size >= 36 {
+    // Shelf-pack glyphs into an A8 atlas guaranteed wide enough for every rasterized glyph + padding.
+    let max_glyph_w = rasters.iter().map(|g| g.width).max().unwrap_or(0);
+    let min_atlas_w = max_glyph_w
+        .saturating_add(2 * GLYPH_PAD)
+        .next_power_of_two()
+        .clamp(256, MAX_ATLAS_DIM);
+    let base_atlas_w: u32 = if glyph_count > 160 || px_size >= 36 {
         512
     } else {
         256
     };
+    let atlas_w: u32 = base_atlas_w.max(min_atlas_w);
     let mut cur_x = GLYPH_PAD;
     let mut cur_y = GLYPH_PAD;
     let mut row_h = 0u32;

@@ -697,6 +697,10 @@ impl WebAudioSink {
             (entry.buffer.clone().unwrap(), dur)
         };
 
+        if looping {
+            self.stop_clip(clip_id);
+        }
+
         let now = context.current_time() + 0.01;
         let Some(node_slot) = self.allocate_node_slot(priority) else {
             return Ok(());

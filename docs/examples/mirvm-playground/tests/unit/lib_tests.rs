@@ -3136,3 +3136,23 @@ pub fn canonical() -> Entity {
         "canonical preview must render: {texts:?}"
     );
 }
+
+#[test]
+fn bakers_reject_untrusted_utf8_svg_without_panic_and_inspect_host_sized_images() {
+    // Regression for P0-2: 3-byte/6-byte UTF-8 after '#' in SVG colors must never panic.
+    let utf8_svg = r##"<svg viewBox="0 0 24 24"><svg:g fill="#中"><path d="M0 0 L24 24" stroke="#中文"/></svg:g></svg>"##;
+    let vec_mirx = encode_svg_vector_mirx_bytes(utf8_svg)
+        .expect("non-ASCII hex color should be ignored safely without panic");
+    let vec_info = project::inspect_mirx_bytes(&vec_mirx);
+    assert!(vec_info.valid, "{vec_info:?}");
+
+    // Regression for P1-2: 256x256 RGBA8888 (256 KB > EMBEDDED 128 KB limit) must inspect valid under HOST limits.
+    let rgba = vec![0x80u8; 256 * 256 * 4];
+    let img_mirx = encode_image_mirx_bytes(&rgba, 256, 256, "rgba8888").expect("encode 256x256");
+    let img_info = project::inspect_mirx_bytes(&img_mirx);
+    assert!(
+        img_info.valid,
+        "HOST-sized 256x256 RGBA image must inspect valid: {img_info:?}"
+    );
+    assert_eq!(img_info.detected_kind.as_deref(), Some("image"));
+}

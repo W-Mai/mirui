@@ -27,6 +27,7 @@ struct ClipVoice {
     cur_sample: i16,
     next_sample: i16,
     has_next: bool,
+    finished: bool,
     phase_fp: u32,
     step_fp: u32,
 }
@@ -67,12 +68,16 @@ impl ClipVoice {
             cur_sample,
             next_sample,
             has_next,
+            finished: false,
             phase_fp: 0,
             step_fp,
         })
     }
 
     fn next_sample(&mut self, data: &[u8]) -> Option<i32> {
+        if self.finished {
+            return None;
+        }
         let frac = (self.phase_fp & 0xFFFF) as i32;
         let a = i32::from(self.cur_sample);
         let b = i32::from(self.next_sample);
@@ -87,7 +92,10 @@ impl ClipVoice {
             if !self.has_next {
                 if self.looping {
                     self.cursor.reset();
-                    let first = self.cursor.next_frame_mono(data)?;
+                    let Some(first) = self.cursor.next_frame_mono(data) else {
+                        self.finished = true;
+                        break;
+                    };
                     self.cur_sample = first;
                     match self.cursor.next_frame_mono(data) {
                         Some(second) => {
@@ -100,7 +108,8 @@ impl ClipVoice {
                         }
                     }
                 } else {
-                    return None;
+                    self.finished = true;
+                    break;
                 }
             } else {
                 self.cur_sample = self.next_sample;

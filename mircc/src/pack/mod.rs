@@ -350,7 +350,7 @@ fn encode_wav_to_audio_mirx(
         } else if id == b"data" {
             data_slice = Some(body);
         }
-        pos = body_start.saturating_add(size + (size & 1));
+        pos = body_start.saturating_add(size).saturating_add(size & 1);
     }
 
     if audio_format != 1

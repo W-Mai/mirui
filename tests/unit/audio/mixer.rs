@@ -469,3 +469,84 @@ fn qoa_clip_resamples_populates_spectrum_and_unloads_safely_without_allocating()
     mixer.render_mono(&mut silent);
     assert!(silent.iter().all(|&s| s == 0));
 }
+
+#[test]
+fn spectrum_analyzer_converges_to_exact_zero_after_negative_signal_and_one_sample_clip_emits() {
+    use crate::audio::{AudioClip, AudioCommand, ClipId, MixBus};
+
+    // 1. Regression for P1-1: negative PCM followed by silence must decay spectrum_packed() to exact 0.
+    let neg_pcm = [-12_000_i16; 600];
+    let neg_mirx = mirx::audio::encode_audio_mirx(&neg_pcm, 1, 24_000).expect("encode neg QOA");
+    let neg_clip = AudioClip::from_mirx(&neg_mirx, &mirx::reader::PayloadLimits::HOST).unwrap();
+    let id = ClipId::from_parts(0, 1);
+    let mut mixer = AudioMixer::<4>::new(&EXT_BANK, 24_000).unwrap();
+    mixer.load_clip(id, neg_clip);
+    mixer
+        .apply(AudioCommand::PlayClip {
+            clip: id,
+            bus: MixBus::SFX,
+            gain: 255,
+            rate_q8: 256,
+            looping: false,
+            priority: 128,
+        })
+        .unwrap();
+    let mut buf = [0_i16; 512];
+    mixer.render_mono(&mut buf);
+    assert_ne!(mixer.spectrum_packed(), 0, "active audio excites spectrum");
+    mixer.unload_clip(id);
+    for _ in 0..80 {
+        mixer.render_mono(&mut buf);
+    }
+    assert_eq!(
+        mixer.spectrum_packed(),
+        0,
+        "spectrum must converge strictly to 0 in silence (got 0x{:016x})",
+        mixer.spectrum_packed()
+    );
+
+    // 2. Regression for P1-4: 1-sample non-looping clip must emit its sample before terminating.
+    let one_pcm = [16_000_i16; 1];
+    let one_mirx =
+        mirx::audio::encode_audio_mirx(&one_pcm, 1, 24_000).expect("encode 1-sample QOA");
+    let one_clip = AudioClip::from_mirx(&one_mirx, &mirx::reader::PayloadLimits::HOST).unwrap();
+    let id2 = ClipId::from_parts(1, 1);
+    mixer.load_clip(id2, one_clip);
+    mixer
+        .apply(AudioCommand::PlayClip {
+            clip: id2,
+            bus: MixBus::SFX,
+            gain: 255,
+            rate_q8: 256,
+            looping: false,
+            priority: 128,
+        })
+        .unwrap();
+    let mut one_out = [0_i16; 8];
+    mixer.render_mono(&mut one_out);
+    assert!(
+        one_out[0] > 4_000,
+        "1-sample clip must emit non-zero first sample: {one_out:?}"
+    );
+    assert_eq!(mixer.active_voice_count(), 0);
+}
+
+#[test]
+fn audio_clip_from_mirx_honors_host_limits_above_embedded_cap() {
+    use crate::audio::AudioClip;
+
+    // 1.4M samples mono @ 24 kHz -> QOA > 560 KB (exceeds EMBEDDED 512 KB, within HOST 8 MB).
+    let pcm = vec![0_i16; 1_400_000];
+    let mirx_bytes = mirx::audio::encode_audio_mirx(&pcm, 1, 24_000).expect("encode large QOA");
+    assert!(
+        mirx_bytes.len() > mirx::reader::PayloadLimits::EMBEDDED.max_audio_bytes(),
+        "fixture must exceed EMBEDDED audio limit"
+    );
+    assert!(
+        AudioClip::from_mirx(&mirx_bytes, &mirx::reader::PayloadLimits::EMBEDDED).is_err(),
+        "EMBEDDED limit must reject >512 KB audio"
+    );
+    let clip = AudioClip::from_mirx(&mirx_bytes, &mirx::reader::PayloadLimits::HOST)
+        .expect("HOST limit must accept >512 KB audio");
+    assert_eq!(clip.sample_count(), 1_400_000);
+}

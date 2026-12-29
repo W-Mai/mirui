@@ -478,6 +478,9 @@ impl QoaDecodeCursor {
     }
 
     fn refill_slice(&mut self, data: &[u8]) -> bool {
+        if !(1..=2).contains(&self.channels) {
+            return false;
+        }
         if self.frame_remaining == 0 && !self.begin_frame(data) {
             return false;
         }

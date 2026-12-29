@@ -621,22 +621,26 @@ impl<L: LiveLink> LiveHost<L> {
             }
             if hdr.msg_id == PinModule::ID {
                 let mut r = WireReader::new(hdr.body);
-                let (status, arg) = match PinModule::decode_body(&mut r) {
-                    None => (StatusCode::InvalidPayload, 0),
-                    Some(msg) => match self.pin_store.as_mut() {
-                        None => (StatusCode::Unsupported, 0),
-                        Some(store) if msg.pin => match self.transfer.current_mirx_slice() {
-                            Some(bytes) => match store.save_pinned(bytes) {
-                                Ok(()) => (StatusCode::Ok, bytes.len() as u32),
+                let (status, arg) = if self.transfer.is_active() {
+                    (StatusCode::Busy, 0)
+                } else {
+                    match PinModule::decode_body(&mut r) {
+                        None => (StatusCode::InvalidPayload, 0),
+                        Some(msg) => match self.pin_store.as_mut() {
+                            None => (StatusCode::Unsupported, 0),
+                            Some(store) if msg.pin => match self.transfer.current_mirx_slice() {
+                                Some(bytes) => match store.save_pinned(bytes) {
+                                    Ok(()) => (StatusCode::Ok, bytes.len() as u32),
+                                    Err(err) => (err, 0),
+                                },
+                                None => (StatusCode::NotFound, 0),
+                            },
+                            Some(store) => match store.clear_pinned() {
+                                Ok(()) => (StatusCode::Ok, 0),
                                 Err(err) => (err, 0),
                             },
-                            None => (StatusCode::NotFound, 0),
                         },
-                        Some(store) => match store.clear_pinned() {
-                            Ok(()) => (StatusCode::Ok, 0),
-                            Err(err) => (err, 0),
-                        },
-                    },
+                    }
                 };
                 let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
                 tx.ack(hdr.seq, PinModule::ID, status, arg);

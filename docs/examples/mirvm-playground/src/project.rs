@@ -652,10 +652,10 @@ pub struct MirxInspectInfo {
 /// Inspect any `.mirx` container byte slice dynamically using `mirx::Reader`
 /// and known chunk descriptors (never hardcoded per preset).
 pub fn inspect_mirx_bytes(bytes: &[u8]) -> MirxInspectInfo {
-    use mirx::reader::PayloadLimits;
+    use mirx::reader::{PayloadLimits, ReadOptions};
     use mirx::{ChunkType, Reader};
 
-    let reader = match Reader::open(bytes) {
+    let reader = match Reader::open_with(bytes, &ReadOptions::host()) {
         Ok(r) => r,
         Err(err) => {
             return MirxInspectInfo {

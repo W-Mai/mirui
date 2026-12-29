@@ -255,7 +255,8 @@ export function resampleFloatChannelsToPcm16(channels, srcRate, targetRate = DEF
   const srcFrames = channels[0].length;
   const outChannels = channels.length >= 2 ? 2 : 1;
   const clampedSrcRate = Math.max(1, Math.round(Number(srcRate) || targetRate));
-  const outRate = Math.min(clampedSrcRate, Math.max(8_000, Math.round(Number(targetRate) || DEFAULT_AUDIO_TARGET_RATE)));
+  const clampedTarget = Math.max(8_000, Math.round(Number(targetRate) || DEFAULT_AUDIO_TARGET_RATE));
+  const outRate = Math.max(8_000, Math.min(clampedSrcRate, clampedTarget));
   const outFrames = Math.max(1, Math.round((srcFrames * outRate) / clampedSrcRate));
   const pcm = new Int16Array(outFrames * outChannels);
 
@@ -269,11 +270,42 @@ export function resampleFloatChannelsToPcm16(channels, srcRate, targetRate = DEF
     const idx = Math.floor(pos);
     const next = Math.min(srcFrames - 1, idx + 1);
     const frac = pos - idx;
-    for (let c = 0; c < outChannels; c++) {
-      const chBuf = channels[c] || channels[0];
+    if (outChannels === 1) {
+      const chBuf = channels[0];
       const a = chBuf[idx] || 0;
       const b = chBuf[next] || 0;
-      pcm[i * outChannels + c] = clampSample(a + (b - a) * frac);
+      pcm[i] = clampSample(a + (b - a) * frac);
+    } else if (channels.length === 2) {
+      for (let c = 0; c < 2; c++) {
+        const chBuf = channels[c] || channels[0];
+        const a = chBuf[idx] || 0;
+        const b = chBuf[next] || 0;
+        pcm[i * 2 + c] = clampSample(a + (b - a) * frac);
+      }
+    } else {
+      // Mix >2 surround channels cleanly into stereo (even -> L, odd -> R, center split equally).
+      let accL = 0;
+      let accR = 0;
+      let countL = 0;
+      let countR = 0;
+      for (let c = 0; c < channels.length; c++) {
+        const chBuf = channels[c];
+        const v = (chBuf[idx] || 0) + ((chBuf[next] || 0) - (chBuf[idx] || 0)) * frac;
+        if (c === 2) {
+          accL += v * 0.707;
+          accR += v * 0.707;
+          countL += 0.707;
+          countR += 0.707;
+        } else if (c % 2 === 0) {
+          accL += v;
+          countL += 1;
+        } else {
+          accR += v;
+          countR += 1;
+        }
+      }
+      pcm[i * 2] = clampSample(countL > 0 ? accL / countL : 0);
+      pcm[i * 2 + 1] = clampSample(countR > 0 ? accR / countR : 0);
     }
   }
   return { pcm, channels: outChannels, sampleRate: outRate };
@@ -316,7 +348,7 @@ async function decodeAudioFileToPcm16(file, targetRate = DEFAULT_AUDIO_TARGET_RA
   try {
     const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
     const channels = [];
-    const chCount = Math.min(2, Math.max(1, decoded.numberOfChannels));
+    const chCount = Math.max(1, decoded.numberOfChannels);
     for (let c = 0; c < chCount; c++) {
       channels.push(decoded.getChannelData(c));
     }

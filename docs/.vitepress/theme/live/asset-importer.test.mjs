@@ -114,6 +114,23 @@ test('resampleFloatChannelsToPcm16 caps sample rate and converts float PCM accur
   assert.equal(pcm.length, 240);
   const peak = pcm.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
   assert.ok(peak > 15_000 && peak < 17_000, `unexpected peak ${peak}`);
+
+  // Low sample rates (< 8 kHz) upsample to 8 kHz QOA minimum; >2 channels downmix to stereo.
+  const low = resampleFloatChannelsToPcm16([new Float32Array(40).fill(0.25)], 4_000, 24_000);
+  assert.equal(low.sampleRate, 8_000);
+  assert.equal(low.channels, 1);
+
+  const surround = resampleFloatChannelsToPcm16(
+    [
+      new Float32Array(16).fill(0.0),
+      new Float32Array(16).fill(0.0),
+      new Float32Array(16).fill(0.8), // center channel must contribute to both L and R
+    ],
+    24_000,
+    24_000,
+  );
+  assert.equal(surround.channels, 2);
+  assert.ok(surround.pcm[0] > 4_000 && surround.pcm[1] > 4_000);
 });
 
 test('targetImageFormatFromRenderMode derives format without board hardcoding', () => {

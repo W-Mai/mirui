@@ -196,11 +196,21 @@ impl SpectrumAnalyzer {
     pub(crate) fn push_sample(&mut self, sample: i16) -> Option<u64> {
         let x = i32::from(sample);
         // Cascade 1-pole lowpass filters from lowest cutoff (shift=8) to highest (shift=1).
+        // Use symmetric zero-converging steps so `lp` always settles cleanly to `0` in silence
+        // (plain arithmetic `>>` rounds toward -inf and leaves negative values stuck forever).
         let mut prev_lp = 0i32;
         for band in 0..SPECTRUM_BANDS {
             let shift = (SPECTRUM_BANDS - band) as u32;
             let state = self.lp[band];
-            let next = state + ((x - state) >> shift);
+            let diff = x - state;
+            let step = if diff > 0 {
+                (diff >> shift).max(1)
+            } else if diff < 0 {
+                -((-diff) >> shift).max(1)
+            } else {
+                0
+            };
+            let next = state + step;
             self.lp[band] = next;
             let band_val = if band == 0 {
                 next.unsigned_abs()
@@ -224,7 +234,7 @@ impl SpectrumAnalyzer {
                 self.smoothed[band] = if raw >= prev {
                     raw
                 } else {
-                    prev.saturating_sub(((prev - raw) >> 2).max(4))
+                    prev.saturating_sub(((prev - raw) >> 2).max(4)).max(raw)
                 };
                 self.acc[band] = 0;
             }
