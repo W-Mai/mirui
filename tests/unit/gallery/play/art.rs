@@ -282,3 +282,31 @@ fn snapping_inner_cuts_never_extends_a_key_beyond_its_damage_pixels() {
         }
     }
 }
+
+#[test]
+fn fractional_keycaps_retain_the_last_border_texel_away_from_pixel_centers() {
+    let sheet = Tiles::open(
+        include_bytes!("../../../../src/gallery/demos/assets/play/isles.mirx"),
+        48,
+    );
+    let dpi = Fixed::from_ratio(5, 4);
+    let to_screen = Transform::scale(dpi, dpi);
+    for button in [Rect::new(411, 6, 28, 25), Rect::new(442, 6, 28, 25)] {
+        let rect = snap_cuts(button, Transform::IDENTITY, dpi, NineSlice::px(12));
+        let output = to_screen.apply_rect_bbox(rect);
+        assert_eq!(
+            sheet.cap_source(11, output).pixel_bounds(),
+            (144, 96, 192, 144)
+        );
+    }
+
+    let shifted = |bits| Fixed::from_int(31) + Fixed::from_bits(bits);
+    for offset in [-4, -1, 0, 1, 4] {
+        let half = shifted(Fixed::HALF.to_bits() + offset);
+        let whole = shifted(offset);
+        let horiz = Rect::new(Fixed::ZERO, Fixed::ZERO, half, whole);
+        let vert = Rect::new(Fixed::ZERO, Fixed::ZERO, whole, half);
+        assert_eq!(sheet.cap_source(0, horiz).pixel_bounds(), (0, 0, 47, 48));
+        assert_eq!(sheet.cap_source(0, vert).pixel_bounds(), (0, 0, 48, 47));
+    }
+}

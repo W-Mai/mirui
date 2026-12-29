@@ -191,16 +191,17 @@ impl Tiles {
         }
     }
 
-    // Nine-slice cuts round the half-texel guards in source() back to
-    // integers. If the destination edge crosses a pixel centre, its last
-    // sample can then land on a different button. Keep the boundary texel
-    // as a guard on that side only, retaining every pixel at native size.
+    // Nine-slice cuts round the half-texel guards in source() to integers.
+    // Only a trailing edge on a pixel centre risks sampling the next tile.
+    // Allow one 24.8 layout step at up to 4x scale for the inverse transform
+    // in snap_cuts. Cropping every fractional edge erases thin borders.
     fn cap_source(&self, slot: u8, output: Rect) -> Rect {
+        let on_center = |edge: Fixed| (edge.fract() - Fixed::HALF).abs() <= Fixed::from_bits(4);
         let mut source = self.source(slot);
-        if !(output.x + output.w).fract().is_zero() {
+        if on_center(output.x + output.w) {
             source.w -= Fixed::HALF;
         }
-        if !(output.y + output.h).fract().is_zero() {
+        if on_center(output.y + output.h) {
             source.h -= Fixed::HALF;
         }
         source
