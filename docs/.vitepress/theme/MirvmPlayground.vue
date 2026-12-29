@@ -694,16 +694,31 @@ function syncRenderTargetToPlayground() {
 }
 
 function syncSafeAreaToPlayground() {
-  if (!playground || typeof playground.set_safe_area_insets !== 'function') return;
-  const insets = deviceFrame.value === 'live' && liveDeviceFrame.value?.safeInsets
-    ? liveDeviceFrame.value.safeInsets
-    : [0, 0, 0, 0];
-  playground.set_safe_area_insets(
-    insets[0] || 0,
-    insets[1] || 0,
-    insets[2] || 0,
-    insets[3] || 0,
-  );
+  if (!playground) return;
+  const isLive = deviceFrame.value === 'live' && !!liveDeviceFrame.value;
+  const activeFrame = isLive ? liveDeviceFrame.value : DEVICE_FRAMES[deviceFrame.value];
+  const screenRadius = deviceFrame.value === 'free'
+    ? 0
+    : Math.max(0, Number(activeFrame?.screen) || 0);
+  if (typeof playground.set_safe_area_insets === 'function') {
+    const insets = isLive && liveDeviceFrame.value?.safeInsets
+      ? liveDeviceFrame.value.safeInsets
+      : screenRadius >= 16
+        ? (() => {
+            const d = Math.ceil(screenRadius * 0.293);
+            return [d, d, d, d];
+          })()
+        : [0, 0, 0, 0];
+    playground.set_safe_area_insets(
+      insets[0] || 0,
+      insets[1] || 0,
+      insets[2] || 0,
+      insets[3] || 0,
+    );
+  }
+  if (typeof playground.set_screen_radius === 'function') {
+    playground.set_screen_radius(screenRadius);
+  }
 }
 
 function rotateStage90() {

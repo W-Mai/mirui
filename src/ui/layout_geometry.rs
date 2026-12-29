@@ -142,13 +142,31 @@ pub(crate) fn publish(
     paths: &LayoutPaths,
     viewport: Rect,
 ) {
+    let safe_area = world
+        .resource::<super::render_system::LayoutSnapshot>()
+        .map(|snapshot| &snapshot.safe_area);
+    publish_with_safe_area(world, tree, entities, paths, viewport, safe_area);
+}
+
+#[inline(never)]
+pub(crate) fn publish_with_safe_area(
+    world: &World,
+    tree: &SnapshotTree,
+    entities: &[Entity],
+    paths: &LayoutPaths,
+    viewport: Rect,
+    safe_area: Option<&super::layout::SafeAreaTable>,
+) {
     let Some(outputs) = world.resource::<Outputs<LayoutGeometry>>() else {
         return;
     };
     if !outputs.has_requests() || tree.is_empty() {
         return;
     }
-    let styles = LayoutStyleReader::new(world);
+    let styles = match safe_area {
+        Some(table) if !table.is_empty() => LayoutStyleReader::with_safe_table(world, table),
+        _ => LayoutStyleReader::new(world),
+    };
     if let Some(selected) = paths.selected() {
         outputs.reset_where(|entity| !selected.contains(entity));
         publish_selected(
@@ -186,7 +204,12 @@ pub(crate) fn publish_subtree(
     if tree.is_empty() {
         return;
     }
-    let styles = LayoutStyleReader::new(world);
+    let styles = match world.resource::<super::render_system::LayoutSnapshot>() {
+        Some(snapshot) if !snapshot.safe_area.is_empty() => {
+            LayoutStyleReader::with_safe_table(world, &snapshot.safe_area)
+        }
+        _ => LayoutStyleReader::new(world),
+    };
     if let Some(outputs) = world.resource::<Outputs<LayoutGeometry>>()
         && let Some(path) = paths.path(target)
         && let Some(selected) = paths.selected().and_then(|selected| selected.subtree(path))

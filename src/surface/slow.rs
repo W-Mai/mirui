@@ -94,6 +94,10 @@ impl<S: Surface> Surface for SlowSurface<S> {
         self.inner.safe_area_insets()
     }
 
+    fn screen_radius(&self) -> crate::types::Fixed {
+        self.inner.screen_radius()
+    }
+
     fn host_capabilities(&self) -> HostCapabilities {
         self.inner.host_capabilities()
     }

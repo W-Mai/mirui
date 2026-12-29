@@ -147,6 +147,7 @@ pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     storage: S,
     meta: SurfaceMeta,
     safe_area: SafeAreaInsets,
+    screen_radius: Fixed,
     rotation: DisplayRotation,
     flush: F,
     input: I,
@@ -186,6 +187,12 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
+    /// Declare the physical display corner radius in logical pixels (for concentric UI corners).
+    pub const fn screen_radius(mut self, radius: Fixed) -> Self {
+        self.screen_radius = radius;
+        self
+    }
+
     /// Set the initial clockwise display rotation.
     pub const fn rotation(mut self, rotation: DisplayRotation) -> Self {
         self.rotation = rotation;
@@ -198,6 +205,7 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
             storage: self.storage,
             meta: self.meta,
             safe_area: self.safe_area,
+            screen_radius: self.screen_radius,
             rotation: self.rotation,
             flush: self.flush,
             input,
@@ -216,6 +224,7 @@ impl<F: FlushHandler, I, S> FramebufSurfaceBuilder<F, I, S> {
             storage: self.storage,
             meta: self.meta,
             safe_area: self.safe_area,
+            screen_radius: self.screen_radius,
             rotation: self.rotation,
             flush: FallibleFlush(flush),
             input: self.input,
@@ -259,6 +268,7 @@ impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage>
             buf,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            screen_radius: self.screen_radius,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -284,6 +294,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
             buf: self.storage,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            screen_radius: self.screen_radius,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -311,6 +322,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
             buf: self.storage,
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
+            screen_radius: self.screen_radius,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -330,6 +342,7 @@ pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     buf: S,
     meta: SurfaceMeta,
     safe_area: SafeAreaInsets,
+    screen_radius: Fixed,
     rotation: DisplayRotation,
     flush_cb: F,
     input: I,
@@ -360,6 +373,12 @@ impl<F, I, S> FramebufSurface<F, I, S> {
     pub fn set_rotation(&mut self, rotation: DisplayRotation) {
         self.rotation = rotation;
     }
+
+    /// Update the physical display corner radius in logical pixels.
+    #[inline]
+    pub fn set_screen_radius(&mut self, radius: Fixed) {
+        self.screen_radius = radius.max(Fixed::ZERO);
+    }
 }
 
 impl FramebufSurface<fn(&[u8], PhysicalRect)> {
@@ -388,6 +407,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
@@ -412,6 +432,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
@@ -442,6 +463,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 BackbufferPersistence::Persistent,
             ),
             safe_area: SafeAreaInsets::default(),
+            screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
@@ -474,6 +496,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 BackbufferPersistence::DoubleBuffered,
             ),
             safe_area: SafeAreaInsets::default(),
+            screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
@@ -594,6 +617,10 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
         self.rotation.rotate_safe_area(self.safe_area)
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.screen_radius.max(Fixed::ZERO)
     }
 }
 
@@ -753,6 +780,10 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
         self.rotation.rotate_safe_area(self.safe_area)
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.screen_radius.max(Fixed::ZERO)
     }
 }
 

@@ -1717,12 +1717,11 @@ struct PendingCompile {
 #[compose]
 fn stage_shell(target: String) -> Entity {
     ui! {
-        Column (
+        Stack (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            align: AlignItems::Stretch,
-            justify: JustifyContent::Center,
-            bg_color: ColorToken::SurfaceVariant
+            padding: 0,
+            align: AlignItems::Stretch
         ) {
             mount (target)
         }

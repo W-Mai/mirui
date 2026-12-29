@@ -131,7 +131,7 @@ fn checkbox_render(cb: component!(), theme: res!(crate::ui::Theme), paint: paint
         transform: paint.transform(),
         quad: paint.quad(),
         color,
-        radius: paint.style().border_radius,
+        radius: paint.border_radius(),
         opa: 255,
     });
     paint.set_background_handled(true);

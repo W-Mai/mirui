@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x1d7c_173f_e9eb_c1b2
+        0x7b64_f381_78c9_7a77
     );
 }
 

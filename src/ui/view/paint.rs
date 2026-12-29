@@ -167,6 +167,7 @@ pub struct PaintCtx<'frame> {
     waker: &'frame Waker,
     resource_pending: bool,
     opacity: u8,
+    border_radius: Fixed,
     projective_active: bool,
     text_clip: Option<Rect>,
     /// The painting view's own word (see [`Self::view_data`]).
@@ -202,6 +203,7 @@ impl<'frame> PaintCtx<'frame> {
             waker: Waker::noop(),
             resource_pending: false,
             opacity: 255,
+            border_radius: style.border_radius,
             projective_active: false,
             text_clip: None,
             view_data: 0,
@@ -236,6 +238,18 @@ impl<'frame> PaintCtx<'frame> {
     #[inline]
     pub(crate) fn set_opacity(&mut self, opacity: u8) {
         self.opacity = opacity;
+    }
+
+    /// Effective corner radius for this widget, incorporating [`ConcentricRadius`][crate::ui::ConcentricRadius]
+    /// when attached and falling back to `style().border_radius` otherwise.
+    #[inline]
+    pub fn border_radius(&self) -> Fixed {
+        self.border_radius
+    }
+
+    #[inline]
+    pub(crate) fn set_border_radius(&mut self, radius: Fixed) {
+        self.border_radius = radius;
     }
 
     pub fn style(&self) -> &Style {
@@ -371,7 +385,7 @@ impl<'frame> PaintCtx<'frame> {
     /// Inner corner radius inside `border_width`: `(border_radius - border_inset).max(0)`.
     #[inline]
     pub fn inner_radius(&self) -> Fixed {
-        (self.style.border_radius - self.style.border_inset()).max(Fixed::ZERO)
+        (self.border_radius - self.style.border_inset()).max(Fixed::ZERO)
     }
 
     /// Pre-transformed quad for a sub-rectangle of this widget under affine transforms,
@@ -1088,6 +1102,7 @@ impl<'frame> PaintCtx<'frame> {
                 waker: self.waker,
                 resource_pending: self.resource_pending,
                 opacity: self.opacity,
+                border_radius: self.border_radius,
                 projective_active: self.projective_active,
                 text_clip: self.text_clip,
                 view_data: self.view_data,

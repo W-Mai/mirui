@@ -199,7 +199,7 @@ fn background_blur_render(bg: component!(), paint: paint!()) {
         }
     };
 
-    let corner_radius = paint.style().border_radius;
+    let corner_radius = paint.border_radius();
     // output_rect already has the paint transform baked in; applying it again would double-translate.
     if crop_x != 0 || crop_y != 0 || crop_w != tmp.width || crop_h != tmp.height {
         let Ok(Some(pixels)) = tmp.pixels() else {

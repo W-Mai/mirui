@@ -615,7 +615,13 @@ fn acknowledge_layout_fallback(
         return;
     };
     {
-        let styles = LayoutStyleReader::new(world);
+        let mut safe_area = ui::layout::SafeAreaTable::default();
+        safe_area.prepare(&layout_tree, world);
+        let styles = if safe_area.is_empty() {
+            LayoutStyleReader::new(world)
+        } else {
+            LayoutStyleReader::with_safe_table(world, &safe_area)
+        };
         compute_snapshot_layout(
             &mut layout_tree,
             &styles,
@@ -1267,6 +1273,8 @@ pub(crate) fn try_collect_dirty_regions_into(
         crate::input::event::hit_test::geometry_matches(world, root, logical_w, logical_h);
     let snapshot_stale = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
         !snapshot.matches(root, logical_w, logical_h)
+            || !snapshot.screen_radius_current(world)
+            || !snapshot.maintenance_current(world)
             || snapshot.bindings_pending
             || !snapshot.scroll_config_current(world)
     });
@@ -1373,6 +1381,17 @@ fn collect_active_dirty_regions(
     }) else {
         return finish_empty_snapshot(world);
     };
+    if !layout_recomputed {
+        // Visual-only parent `Style.border_radius` mutations (including transitions)
+        // can change enclosing rounded frames without triggering full layout.
+        super::layout_snapshot::resolve_concentric_radii(
+            &snapshot.layout_tree,
+            &mut snapshot.concentric_frames,
+            logical_w,
+            logical_h,
+            world,
+        );
+    }
 
     let prepare_outputs = needs_geometry_preparation(world);
     let output_plan = if prepare_outputs {
@@ -1599,12 +1618,13 @@ fn prepare_geometry_outputs(
         snapshot.publish_scroll_bounds(world);
     }
     snapshot.prepare_geometry_plan(world);
-    ui::layout_geometry::publish(
+    ui::layout_geometry::publish_with_safe_area(
         world,
         &snapshot.layout_tree,
         &snapshot.entities,
         &snapshot.paths,
         Rect::new(0, 0, logical_w, logical_h),
+        Some(&snapshot.safe_area),
     );
     ui::view::ViewRegistry::propagate_output_publications(world);
     Ok(output_plan::measure_for_dirty(

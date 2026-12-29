@@ -97,14 +97,15 @@ pub(super) fn probe_module(runtime: &VmRuntime, bytes: &SharedBytes) -> Result<M
 #[mirui::compose]
 fn stage_shell() -> Entity {
     use mirui::prelude::*;
+    // Transparent full-viewport passthrough so user modules control their own
+    // background bleed, `[IgnoreSafeArea]`, and `[ConcentricRadius]` directly
+    // against `App`'s root surface without an opaque gray frame.
     ui! {
-        Column (
+        Stack (
             width: Dimension::FULL,
             height: Dimension::FULL,
             padding: 0,
-            align: AlignItems::Stretch,
-            justify: JustifyContent::Center,
-            bg_color: ColorToken::SurfaceVariant
+            align: AlignItems::Stretch
         )
     }
 }

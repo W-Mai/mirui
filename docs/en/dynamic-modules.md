@@ -223,7 +223,7 @@ Use the bracket list on a UI node to attach built-in, module-local, or extension
 | Area | Built-in enchants |
 | --- | --- |
 | Input, focus, and state | `IgnoreHitTest`, `HitTarget`, `Focusable`, `FocusScope`, `InitialFocus`, `PointerFocus`, `UserState`, `TouchAction`, `Draggable`, `DropTarget`, `InteractionFeedback`, `Hidden`, `InputBlocked`, `Dirty` |
-| Layout, scrolling, and navigation | `RespectSafeArea`, `LayoutContainer`, `TabContent`, `ScrollConfig`, `ScrollOffset`, `Scrollbar`, `ListSelection`, `Popover`, `TreeNavigation` |
+| Layout, scrolling, and navigation | `IgnoreSafeArea`, `SafeAreaPadding`, `ConcentricRadius`, `LayoutContainer`, `TabContent`, `ScrollConfig`, `ScrollOffset`, `Scrollbar`, `ListSelection`, `Popover`, `TreeNavigation` |
 | Text | `Text`, `Placeholder`, `TextEditing` |
 | Compositing and effects | `NodeOpacity`, `Outline`, `OffscreenRender`, `DropShadow`, `DropGlow`, `BackgroundBlur`, `FollowBounds`, `MirrorOf`, `TemporalMix` |
 | Transforms | `TransformOrigin`, `WidgetTransform`, `WidgetTransform3D` |

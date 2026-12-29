@@ -461,8 +461,6 @@ fn geometry_content_box_matches_flex_children_and_safe_area() {
     let (mut app, root, _, source) = fixture();
     let reader = app.world.find_by_id("reader").unwrap();
     app.world.get_mut::<GeometryReader>(reader).unwrap().source = root;
-    app.world
-        .insert(root, crate::ui::RespectSafeArea::default());
     app.render().unwrap();
     app.world
         .resource::<crate::surface::SafeAreaSignal>()

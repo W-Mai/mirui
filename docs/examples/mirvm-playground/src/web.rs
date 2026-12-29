@@ -197,6 +197,16 @@ impl MirvmPlayground {
         self.host.app.request_redraw();
     }
 
+    /// Inject simulated or connected-device physical display corner radius (logical px)
+    /// into `ScreenRadiusSignal` and `ConcentricRadius` layout resolution.
+    pub fn set_screen_radius(&mut self, radius: u16) {
+        self.host
+            .app
+            .backend
+            .set_screen_radius(mirui::types::Fixed::from_int(i32::from(radius)));
+        self.host.app.request_redraw();
+    }
+
     /// Switch live between native HTML5 Canvas 2D (`"web"`) and genuine `mirui`
     /// CPU `SwRenderer` targeting a hardware `ColorFormat` (`"sw:rgba8888"`,
     /// `"sw:bgra8888"`, `"sw:rgb888"`, `"sw:rgb565"`, `"sw:rgb565_swapped"`).

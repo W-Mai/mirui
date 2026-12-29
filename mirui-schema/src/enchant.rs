@@ -64,7 +64,7 @@ macro_rules! enchant_table {
 enchant_table! {
     IgnoreHitTest => (false, false, &[]),
     HitTarget => (false, false, &[]),
-    RespectSafeArea => (
+    SafeAreaPadding => (
         false,
         false,
         &[
@@ -75,6 +75,22 @@ enchant_table! {
             arg("left", Bool),
         ]
     ),
+    IgnoreSafeArea => (
+        false,
+        false,
+        &[
+            arg("top", Bool),
+            arg("right", Bool),
+            arg("bottom", Bool),
+            arg("left", Bool),
+        ]
+    ),
+    ConcentricRadius => (
+        false,
+        false,
+        &[arg("min_radius", Fixed), arg("max_radius", Fixed)]
+    ),
+    KeepAwake => (false, false, &[]),
     Focusable => (false, false, &[]),
     PointerFocus => (false, false, &[arg("mode", Enum)]),
     UserState => (false, false, &[arg("state", Enum)]),

@@ -6,13 +6,14 @@
 //! deterministic 64-bit `style_hash` rather than duplicating `LayoutStyle` per node.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::ops::{Deref, Range};
 
 use crate::ecs::sparse_set::SparseSet;
 use crate::ecs::{Entity, World};
 use crate::surface::{SafeAreaInsets, SafeAreaSignal};
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::{RespectSafeArea, SafeAreaMode, Style};
+use crate::ui::{IgnoreSafeArea, SafeAreaMode, SafeAreaPadding, Style};
 
 use super::node::{LayoutFlags, LayoutStyle, Padding, Position};
 
@@ -832,10 +833,479 @@ impl Deref for ResolvedStyle<'_> {
 pub(crate) trait StyleLookup {
     fn style(&self, entity: Entity) -> ResolvedStyle<'_>;
 
+    /// Non-style layout insets (`border_width` and reserved scrollbar gutters).
     #[inline]
     fn insets(&self, _entity: Entity) -> LayoutInsets {
         LayoutInsets::ZERO
     }
+
+    /// Outward safe-area expansion insets for a node carrying [`IgnoreSafeArea`].
+    #[inline]
+    fn safe_expand(&self, _node_idx: usize) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
+    }
+
+    /// Whether tree-propagated safe-area state is active for this layout pass.
+    #[inline]
+    fn has_safe_table(&self) -> bool {
+        false
+    }
+
+    /// Toggle whether style lookups use pre-expansion measure insets (`true` during
+    /// bottom-up measurement) or post-expansion placement insets (`false` during child
+    /// placement and post-layout geometry queries).
+    #[inline]
+    fn set_safe_measuring(&self, _measuring: bool) {}
+
+    /// Commit the actual per-edge expansion applied to `node_idx` (zero on non-abutting edges)
+    /// and propagate resulting unconsumed safe-area insets to its direct children before they
+    /// are laid out. Returns `true` when this node's own pre-expansion measure insets
+    /// changed relative to the preceding measure pass.
+    #[inline]
+    fn commit_safe_expand(&self, _node_idx: usize, _actual_expand: SafeAreaInsets) -> bool {
+        false
+    }
+}
+
+/// Resolved per-edge safe-area padding policy for a node in [`SafeAreaTable`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EdgeSafePolicy {
+    pub(crate) top: Option<SafeAreaMode>,
+    pub(crate) right: Option<SafeAreaMode>,
+    pub(crate) bottom: Option<SafeAreaMode>,
+    pub(crate) left: Option<SafeAreaMode>,
+}
+
+impl EdgeSafePolicy {
+    #[inline]
+    const fn any(&self) -> bool {
+        self.top.is_some() || self.right.is_some() || self.bottom.is_some() || self.left.is_some()
+    }
+
+    #[inline]
+    const fn from_padding(padding: Option<SafeAreaPadding>) -> Self {
+        match padding {
+            Some(p) => Self {
+                top: if p.top { Some(p.mode) } else { None },
+                right: if p.right { Some(p.mode) } else { None },
+                bottom: if p.bottom { Some(p.mode) } else { None },
+                left: if p.left { Some(p.mode) } else { None },
+            },
+            None => Self {
+                top: None,
+                right: None,
+                bottom: None,
+                left: None,
+            },
+        }
+    }
+
+    #[inline]
+    const fn for_root(ignore: Option<IgnoreSafeArea>, padding: Option<SafeAreaPadding>) -> Self {
+        let ig = match ignore {
+            Some(i) => i,
+            None => IgnoreSafeArea {
+                top: false,
+                right: false,
+                bottom: false,
+                left: false,
+            },
+        };
+        let explicit = Self::from_padding(padding);
+        Self {
+            top: match explicit.top {
+                Some(mode) => Some(mode),
+                None if !ig.top => Some(SafeAreaMode::Minimum),
+                None => None,
+            },
+            right: match explicit.right {
+                Some(mode) => Some(mode),
+                None if !ig.right => Some(SafeAreaMode::Minimum),
+                None => None,
+            },
+            bottom: match explicit.bottom {
+                Some(mode) => Some(mode),
+                None if !ig.bottom => Some(SafeAreaMode::Minimum),
+                None => None,
+            },
+            left: match explicit.left {
+                Some(mode) => Some(mode),
+                None if !ig.left => Some(SafeAreaMode::Minimum),
+                None => None,
+            },
+        }
+    }
+}
+
+/// Per-node propagated safe-area state computed per layout snapshot in BFS order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeSafeArea {
+    /// Unconsumed surface safe-area insets inherited from ancestors BEFORE this node's own
+    /// outward [`IgnoreSafeArea`] expansion (used when measuring this node inside its parent).
+    pub(crate) measure_available: SafeAreaInsets,
+    /// Unconsumed surface safe-area insets available to this node's [`SafeAreaPadding`]
+    /// AFTER committing its own abutting outward expansion (used when placing children and
+    /// publishing post-layout geometry).
+    pub(crate) place_available: SafeAreaInsets,
+    /// Ancestor-consumed safe-area insets this node may expand across via [`IgnoreSafeArea`].
+    pub(crate) expand: SafeAreaInsets,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NodeSafeMeta {
+    entity: Entity,
+    first_child: u32,
+    child_count: u16,
+    ignore: Option<IgnoreSafeArea>,
+    policy: EdgeSafePolicy,
+}
+
+/// Reusable zero-per-frame-allocation table of propagated safe-area state indexed by
+/// [`SnapshotTree`] BFS node index. Remains empty when surface safe-area insets are zero.
+#[derive(Default)]
+pub(crate) struct SafeAreaTable {
+    surface: SafeAreaInsets,
+    meta: Vec<NodeSafeMeta>,
+    entries: Vec<Cell<NodeSafeArea>>,
+    entity_to_idx: Vec<u32>,
+    incoming: Vec<Cell<(SafeAreaInsets, SafeAreaInsets)>>,
+    measuring: Cell<bool>,
+    has_expand: bool,
+}
+
+impl SafeAreaTable {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn has_expand(&self) -> bool {
+        self.has_expand
+    }
+
+    #[inline]
+    pub(crate) fn set_measuring(&self, measuring: bool) {
+        self.measuring.set(measuring);
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.surface = SafeAreaInsets::ZERO;
+        self.meta = Vec::new();
+        self.entries = Vec::new();
+        self.entity_to_idx = Vec::new();
+        self.incoming = Vec::new();
+        self.measuring.set(false);
+        self.has_expand = false;
+    }
+
+    #[inline]
+    pub(crate) fn expand(&self, node_idx: usize) -> SafeAreaInsets {
+        self.entries
+            .get(node_idx)
+            .map_or(SafeAreaInsets::ZERO, |e| e.get().expand)
+    }
+
+    #[inline]
+    pub(crate) fn padding_for(&self, entity: Entity) -> Option<(EdgeSafePolicy, SafeAreaInsets)> {
+        let &idx = self.entity_to_idx.get(entity.id as usize)?;
+        match (self.meta.get(idx as usize), self.entries.get(idx as usize)) {
+            (Some(meta), Some(entry)) if meta.entity == entity && meta.policy.any() => {
+                let state = entry.get();
+                let insets = if self.measuring.get() {
+                    state.measure_available
+                } else {
+                    state.place_available
+                };
+                Some((meta.policy, insets))
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn resolve_edge(
+        rem: Fixed,
+        bleed: Fixed,
+        surf: Fixed,
+        actual_expand: Fixed,
+        apply_pad: bool,
+    ) -> (Fixed, Fixed, Fixed, Fixed) {
+        let measure_avail = rem.min(surf);
+        let place_avail = (rem + actual_expand).min(surf);
+        let consumed = if apply_pad { place_avail } else { Fixed::ZERO };
+        let child_rem = (place_avail - consumed).max(Fixed::ZERO);
+        let bleed_after = (bleed - actual_expand).max(Fixed::ZERO);
+        let child_bleed = (bleed_after + consumed).min(surf);
+        (measure_avail, place_avail, child_rem, child_bleed)
+    }
+
+    /// Commit the actual per-edge expansion applied to `node_idx` during placement and
+    /// propagate exact unconsumed insets to its children before they lay out.
+    pub(crate) fn commit_expand(&self, node_idx: usize, actual_expand: SafeAreaInsets) -> bool {
+        let (Some(meta), Some(entry_cell), Some(inc_cell)) = (
+            self.meta.get(node_idx),
+            self.entries.get(node_idx),
+            self.incoming.get(node_idx),
+        ) else {
+            return false;
+        };
+        let (rem, bleed) = inc_cell.get();
+        let surf = self.surface;
+        let (ig_t, ig_r, ig_b, ig_l) = meta.ignore.map_or((false, false, false, false), |i| {
+            (i.top, i.right, i.bottom, i.left)
+        });
+
+        let (mav_t, pav_t, crem_t, cbl_t) = Self::resolve_edge(
+            rem.top,
+            bleed.top,
+            surf.top,
+            actual_expand.top,
+            meta.policy.top.is_some(),
+        );
+        let (mav_r, pav_r, crem_r, cbl_r) = Self::resolve_edge(
+            rem.right,
+            bleed.right,
+            surf.right,
+            actual_expand.right,
+            meta.policy.right.is_some(),
+        );
+        let (mav_b, pav_b, crem_b, cbl_b) = Self::resolve_edge(
+            rem.bottom,
+            bleed.bottom,
+            surf.bottom,
+            actual_expand.bottom,
+            meta.policy.bottom.is_some(),
+        );
+        let (mav_l, pav_l, crem_l, cbl_l) = Self::resolve_edge(
+            rem.left,
+            bleed.left,
+            surf.left,
+            actual_expand.left,
+            meta.policy.left.is_some(),
+        );
+
+        let next_measure = SafeAreaInsets {
+            top: mav_t,
+            right: mav_r,
+            bottom: mav_b,
+            left: mav_l,
+        };
+        let next_place = SafeAreaInsets {
+            top: pav_t,
+            right: pav_r,
+            bottom: pav_b,
+            left: pav_l,
+        };
+        let next_expand = SafeAreaInsets {
+            top: if ig_t { bleed.top } else { Fixed::ZERO },
+            right: if ig_r { bleed.right } else { Fixed::ZERO },
+            bottom: if ig_b { bleed.bottom } else { Fixed::ZERO },
+            left: if ig_l { bleed.left } else { Fixed::ZERO },
+        };
+        let prev = entry_cell.get();
+        entry_cell.set(NodeSafeArea {
+            measure_available: next_measure,
+            place_available: next_place,
+            expand: next_expand,
+        });
+
+        let child_incoming = (
+            SafeAreaInsets {
+                top: crem_t,
+                right: crem_r,
+                bottom: crem_b,
+                left: crem_l,
+            },
+            SafeAreaInsets {
+                top: cbl_t,
+                right: cbl_r,
+                bottom: cbl_b,
+                left: cbl_l,
+            },
+        );
+        let start = meta.first_child as usize;
+        let end = start + usize::from(meta.child_count);
+        for slot in &self.incoming[start.min(self.incoming.len())..end.min(self.incoming.len())] {
+            slot.set(child_incoming);
+        }
+
+        // Only trigger a re-measure pass when ancestor-restored unconsumed insets changed
+        // this node's own measure-phase padding (`measure_available`). A node's own outward
+        // expansion (`actual_expand`) already grew its placed rect outside its parent's safe
+        // box, so re-measuring with `place_available` would double-count that inset.
+        meta.policy.any() && prev.measure_available != next_measure
+    }
+
+    /// Propagate surface safe-area insets down `tree` in linear BFS order (`0..len`):
+    /// - Root (`idx == 0`) respects surface safe-area insets by default on every edge not
+    ///   opted out via [`IgnoreSafeArea`].
+    /// - Consumed edges become `0` for descendants (preventing nested double-padding).
+    /// - Descendant [`IgnoreSafeArea`] records eligible expansion bleed; restored insets on
+    ///   an edge are committed only when placement confirms that edge actually abuts the
+    ///   safe-area boundary.
+    pub(crate) fn prepare(&mut self, tree: &SnapshotTree, world: &World) {
+        self.measuring.set(false);
+        let surface = world
+            .resource::<SafeAreaSignal>()
+            .map_or(SafeAreaInsets::ZERO, SafeAreaSignal::get_untracked);
+        if tree.is_empty() || surface.is_zero() {
+            self.surface = SafeAreaInsets::ZERO;
+            self.meta.clear();
+            self.entries.clear();
+            self.entity_to_idx.clear();
+            self.incoming.clear();
+            self.has_expand = false;
+            return;
+        }
+        let padding_set = world.storage::<SafeAreaPadding>();
+        let ignore_set = world.storage::<IgnoreSafeArea>();
+        self.surface = surface;
+        self.has_expand = false;
+        let len = tree.nodes.len();
+        self.meta.clear();
+        self.meta.resize(
+            len,
+            NodeSafeMeta {
+                entity: Entity {
+                    id: u32::MAX,
+                    generation: 0,
+                },
+                first_child: 0,
+                child_count: 0,
+                ignore: None,
+                policy: EdgeSafePolicy::default(),
+            },
+        );
+        self.entries.clear();
+        self.entries
+            .resize_with(len, || Cell::new(NodeSafeArea::default()));
+        let max_id = tree
+            .nodes
+            .iter()
+            .map(|n| n.entity.id as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        self.entity_to_idx.clear();
+        self.entity_to_idx.resize(max_id, u32::MAX);
+        self.incoming.clear();
+        self.incoming.resize_with(len, || {
+            Cell::new((SafeAreaInsets::ZERO, SafeAreaInsets::ZERO))
+        });
+        self.incoming[0].set((surface, SafeAreaInsets::ZERO));
+
+        for idx in 0..len {
+            let (rem, bleed) = self.incoming[idx].get();
+            let node = &tree.nodes[idx];
+            let ignore = ignore_set.and_then(|s| s.get(node.entity).copied());
+            let padding = padding_set.and_then(|s| s.get(node.entity).copied());
+            let policy = if idx == 0 {
+                EdgeSafePolicy::for_root(ignore, padding)
+            } else {
+                EdgeSafePolicy::from_padding(padding)
+            };
+            self.meta[idx] = NodeSafeMeta {
+                entity: node.entity,
+                first_child: node.first_child,
+                child_count: node.child_count,
+                ignore: if idx == 0 { None } else { ignore },
+                policy,
+            };
+            self.entity_to_idx[node.entity.id as usize] = idx as u32;
+
+            let (ig_t, ig_r, ig_b, ig_l) = if idx == 0 {
+                (false, false, false, false)
+            } else {
+                ignore.map_or((false, false, false, false), |i| {
+                    (i.top, i.right, i.bottom, i.left)
+                })
+            };
+
+            // Initial pre-placement pass assumes zero speculative expansion so non-abutting
+            // edges never receive phantom padding; abutting edges are committed during placement.
+            let expand = SafeAreaInsets {
+                top: if ig_t { bleed.top } else { Fixed::ZERO },
+                right: if ig_r { bleed.right } else { Fixed::ZERO },
+                bottom: if ig_b { bleed.bottom } else { Fixed::ZERO },
+                left: if ig_l { bleed.left } else { Fixed::ZERO },
+            };
+            if !expand.is_zero() {
+                self.has_expand = true;
+            }
+            let (mav_t, pav_t, crem_t, cbl_t) = Self::resolve_edge(
+                rem.top,
+                bleed.top,
+                surface.top,
+                Fixed::ZERO,
+                policy.top.is_some(),
+            );
+            let (mav_r, pav_r, crem_r, cbl_r) = Self::resolve_edge(
+                rem.right,
+                bleed.right,
+                surface.right,
+                Fixed::ZERO,
+                policy.right.is_some(),
+            );
+            let (mav_b, pav_b, crem_b, cbl_b) = Self::resolve_edge(
+                rem.bottom,
+                bleed.bottom,
+                surface.bottom,
+                Fixed::ZERO,
+                policy.bottom.is_some(),
+            );
+            let (mav_l, pav_l, crem_l, cbl_l) = Self::resolve_edge(
+                rem.left,
+                bleed.left,
+                surface.left,
+                Fixed::ZERO,
+                policy.left.is_some(),
+            );
+
+            self.entries[idx].set(NodeSafeArea {
+                measure_available: SafeAreaInsets {
+                    top: mav_t,
+                    right: mav_r,
+                    bottom: mav_b,
+                    left: mav_l,
+                },
+                place_available: SafeAreaInsets {
+                    top: pav_t,
+                    right: pav_r,
+                    bottom: pav_b,
+                    left: pav_l,
+                },
+                expand,
+            });
+
+            let child_incoming = (
+                SafeAreaInsets {
+                    top: crem_t,
+                    right: crem_r,
+                    bottom: crem_b,
+                    left: crem_l,
+                },
+                SafeAreaInsets {
+                    top: cbl_t,
+                    right: cbl_r,
+                    bottom: cbl_b,
+                    left: cbl_l,
+                },
+            );
+            for child_idx in node.child_indices() {
+                if let Some(slot) = self.incoming.get(child_idx as usize) {
+                    slot.set(child_incoming);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RawSafeFallback<'w> {
+    padding: Option<&'w SparseSet<SafeAreaPadding>>,
+    ignore: Option<&'w SparseSet<IgnoreSafeArea>>,
+    root: Option<Entity>,
+    insets: SafeAreaInsets,
 }
 
 /// Fast zero-allocation effective `LayoutStyle` reader backed directly by `World` storages.
@@ -843,7 +1313,8 @@ pub(crate) trait StyleLookup {
 pub(crate) struct LayoutStyleReader<'w> {
     world: &'w World,
     styles: Option<&'w SparseSet<Style>>,
-    safe_area: Option<(&'w SparseSet<RespectSafeArea>, SafeAreaInsets)>,
+    raw_safe: Option<RawSafeFallback<'w>>,
+    safe_table: Option<&'w SafeAreaTable>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
     scroll_gutter: Option<&'w super::ScrollGutterDriver>,
 }
@@ -851,15 +1322,32 @@ pub(crate) struct LayoutStyleReader<'w> {
 impl<'w> LayoutStyleReader<'w> {
     #[inline]
     pub(crate) fn new(world: &'w World) -> Self {
+        Self::build(world, None)
+    }
+
+    #[inline]
+    pub(crate) fn with_safe_table(world: &'w World, table: &'w SafeAreaTable) -> Self {
+        let safe_table = (!table.is_empty()).then_some(table);
+        Self::build(world, safe_table)
+    }
+
+    #[inline]
+    fn build(world: &'w World, safe_table: Option<&'w SafeAreaTable>) -> Self {
         let styles = world.storage::<Style>();
-        let safe_area = world
-            .storage::<RespectSafeArea>()
-            .filter(|s| !s.is_empty())
-            .and_then(|rsa| {
-                world
-                    .resource::<SafeAreaSignal>()
-                    .map(|sig| (rsa, sig.get_untracked()))
-            });
+        let raw_safe = if safe_table.is_some() {
+            None
+        } else {
+            world
+                .resource::<SafeAreaSignal>()
+                .map(SafeAreaSignal::get_untracked)
+                .filter(|insets| !insets.is_zero())
+                .map(|insets| RawSafeFallback {
+                    padding: world.storage::<SafeAreaPadding>(),
+                    ignore: world.storage::<IgnoreSafeArea>(),
+                    root: world.resource::<crate::ui::WidgetRoot>().map(|r| r.0),
+                    insets,
+                })
+        };
         let view_overrides = world
             .resource::<crate::ui::view::ViewRegistry>()
             .map_or(&[][..], |registry| {
@@ -871,7 +1359,8 @@ impl<'w> LayoutStyleReader<'w> {
         Self {
             world,
             styles,
-            safe_area,
+            raw_safe,
+            safe_table,
             view_overrides,
             scroll_gutter,
         }
@@ -882,7 +1371,11 @@ impl<'w> LayoutStyleReader<'w> {
         let Some(style) = self.styles.and_then(|s| s.get(entity)) else {
             return ResolvedStyle::Ref(&DEFAULT_LAYOUT_STYLE);
         };
-        if self.safe_area.is_none() && self.view_overrides.is_empty() && !style.layout.has_em() {
+        if self.safe_table.is_none()
+            && self.raw_safe.is_none()
+            && self.view_overrides.is_empty()
+            && !style.layout.has_em()
+        {
             return ResolvedStyle::Ref(&style.layout);
         }
         self.style_with_overrides(entity, &style.layout)
@@ -894,7 +1387,11 @@ impl<'w> LayoutStyleReader<'w> {
         entity: Entity,
         authored: &'w LayoutStyle,
     ) -> ResolvedStyle<'w> {
-        if self.safe_area.is_none() && self.view_overrides.is_empty() && !authored.has_em() {
+        if self.safe_table.is_none()
+            && self.raw_safe.is_none()
+            && self.view_overrides.is_empty()
+            && !authored.has_em()
+        {
             return ResolvedStyle::Ref(authored);
         }
         self.style_with_overrides(entity, authored)
@@ -918,9 +1415,19 @@ impl<'w> LayoutStyleReader<'w> {
     #[cold]
     fn style_with_overrides(&self, entity: Entity, authored: &'w LayoutStyle) -> ResolvedStyle<'w> {
         let has_em = authored.has_em();
-        let safe = self
-            .safe_area
-            .and_then(|(rsa, insets)| rsa.get(entity).copied().map(|policy| (policy, insets)));
+        let safe = if let Some(table) = self.safe_table {
+            table.padding_for(entity)
+        } else if let Some(raw) = self.raw_safe {
+            let pad = raw.padding.and_then(|s| s.get(entity).copied());
+            let policy = if raw.root == Some(entity) {
+                EdgeSafePolicy::for_root(raw.ignore.and_then(|s| s.get(entity).copied()), pad)
+            } else {
+                EdgeSafePolicy::from_padding(pad)
+            };
+            policy.any().then_some((policy, raw.insets))
+        } else {
+            None
+        };
         let has_view_override = !self.view_overrides.is_empty()
             && self
                 .view_overrides
@@ -945,20 +1452,18 @@ impl<'w> LayoutStyleReader<'w> {
             }
         }
         if let Some((policy, insets)) = safe {
-            if policy.top {
-                layout.padding.top = safe_area_padding(layout.padding.top, insets.top, policy.mode);
+            if let Some(mode) = policy.top {
+                layout.padding.top = safe_area_padding(layout.padding.top, insets.top, mode);
             }
-            if policy.right {
-                layout.padding.right =
-                    safe_area_padding(layout.padding.right, insets.right, policy.mode);
+            if let Some(mode) = policy.right {
+                layout.padding.right = safe_area_padding(layout.padding.right, insets.right, mode);
             }
-            if policy.bottom {
+            if let Some(mode) = policy.bottom {
                 layout.padding.bottom =
-                    safe_area_padding(layout.padding.bottom, insets.bottom, policy.mode);
+                    safe_area_padding(layout.padding.bottom, insets.bottom, mode);
             }
-            if policy.left {
-                layout.padding.left =
-                    safe_area_padding(layout.padding.left, insets.left, policy.mode);
+            if let Some(mode) = policy.left {
+                layout.padding.left = safe_area_padding(layout.padding.left, insets.left, mode);
             }
         }
         ResolvedStyle::Owned(layout)
@@ -974,6 +1479,30 @@ impl StyleLookup for LayoutStyleReader<'_> {
     #[inline]
     fn insets(&self, entity: Entity) -> LayoutInsets {
         LayoutStyleReader::insets(self, entity)
+    }
+
+    #[inline]
+    fn safe_expand(&self, node_idx: usize) -> SafeAreaInsets {
+        self.safe_table
+            .map_or(SafeAreaInsets::ZERO, |table| table.expand(node_idx))
+    }
+
+    #[inline]
+    fn has_safe_table(&self) -> bool {
+        self.safe_table.is_some()
+    }
+
+    #[inline]
+    fn set_safe_measuring(&self, measuring: bool) {
+        if let Some(table) = self.safe_table {
+            table.set_measuring(measuring);
+        }
+    }
+
+    #[inline]
+    fn commit_safe_expand(&self, node_idx: usize, actual_expand: SafeAreaInsets) -> bool {
+        self.safe_table
+            .is_some_and(|table| table.commit_expand(node_idx, actual_expand))
     }
 }
 

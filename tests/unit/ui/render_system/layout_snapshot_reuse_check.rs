@@ -99,6 +99,7 @@ fn stable_value_refresh_matches_structural_refresh_without_allocating() {
                 refresh_stable_layout_tree(
                     &world,
                     &mut stable.layout_tree,
+                    &stable.safe_area,
                     &mut LayoutTreeChanges::default(),
                 )
                 .unwrap();
@@ -375,6 +376,7 @@ fn parked_refresh_reports_swaps_without_a_pool_length_change() {
             &mut world,
             root,
             &mut snapshot.layout_tree,
+            &mut snapshot.safe_area,
             &mut snapshot.staging_nodes,
             &mut snapshot.parked,
             &mut changes,
@@ -1008,12 +1010,11 @@ fn hidden_descendant_dirty_stays_idle_until_revealed() {
 }
 
 #[test]
-fn safe_area_is_minimum_root_padding() {
+fn safe_area_is_minimum_root_padding_by_default() {
     let mut world = World::new();
     let root = widget(&mut world, 64);
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
-    world.insert(root, super::super::RespectSafeArea::default());
     world.insert_resource(crate::surface::SafeAreaSignal::new(
         crate::surface::SafeAreaInsets {
             top: Fixed::from_int(7),
@@ -1042,7 +1043,6 @@ fn authored_padding_larger_than_safe_area_is_preserved() {
     let root = widget(&mut world, 64);
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
-    world.insert(root, super::super::RespectSafeArea::default());
     world.get_mut::<Style>(root).unwrap().layout.padding = crate::ui::layout::Padding::all(13);
     world.insert_resource(crate::surface::SafeAreaSignal::new(
         crate::surface::SafeAreaInsets {
@@ -1078,17 +1078,27 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
     ));
 
     // Additive mode on all four edges: child placed at (4+11, 4+7) = (15, 11).
-    world.insert(root, super::super::RespectSafeArea::additive());
+    world.insert(root, super::super::SafeAreaPadding::all().additive());
     try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
     assert_eq!(
         world.get::<super::super::ComputedRect>(child).unwrap().0,
         Rect::new(15, 11, 10, 10)
     );
 
-    // Mutate RespectSafeArea in-place to top_only(): left drops back to authored 4, top stays 4+7=11.
+    // On default root (no IgnoreSafeArea), SafeAreaPadding::top().additive() upgrades top to
+    // Additive (4+7=11) while left keeps built-in default Minimum (max(4,11)=11).
     *world
-        .get_mut::<super::super::RespectSafeArea>(root)
-        .unwrap() = super::super::RespectSafeArea::additive().top_only();
+        .get_mut::<super::super::SafeAreaPadding>(root)
+        .unwrap() = super::super::SafeAreaPadding::top().additive();
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(11, 11, 10, 10)
+    );
+
+    // With IgnoreSafeArea::all() on root, only edges enabled in SafeAreaPadding are padded:
+    // left drops back to authored 4, top stays 4+7=11.
+    world.insert(root, super::super::IgnoreSafeArea::all());
     try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
     assert_eq!(
         world.get::<super::super::ComputedRect>(child).unwrap().0,
@@ -1097,21 +1107,20 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
 
     // Mutate to horizontal() Minimum mode: left = max(4, 11) = 11, top = authored 4.
     *world
-        .get_mut::<super::super::RespectSafeArea>(root)
-        .unwrap() = super::super::RespectSafeArea::minimum().horizontal();
+        .get_mut::<super::super::SafeAreaPadding>(root)
+        .unwrap() = super::super::SafeAreaPadding::horizontal().minimum();
     try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
     assert_eq!(
         world.get::<super::super::ComputedRect>(child).unwrap().0,
         Rect::new(11, 4, 10, 10)
     );
 
-    // left_only / right_only / with_mode ergonomics.
-    let left_add = super::super::RespectSafeArea::default()
-        .left_only()
-        .with_mode(super::super::SafeAreaMode::Additive);
+    // left / right / with_mode ergonomics.
+    let left_add =
+        super::super::SafeAreaPadding::left().with_mode(super::super::SafeAreaMode::Additive);
     assert_eq!(
         left_add,
-        super::super::RespectSafeArea {
+        super::super::SafeAreaPadding {
             mode: super::super::SafeAreaMode::Additive,
             top: false,
             right: false,
@@ -1120,7 +1129,7 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
         }
     );
     *world
-        .get_mut::<super::super::RespectSafeArea>(root)
+        .get_mut::<super::super::SafeAreaPadding>(root)
         .unwrap() = left_add;
     try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
     assert_eq!(
@@ -1128,12 +1137,11 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
         Rect::new(15, 4, 10, 10)
     );
 
-    let right_min = super::super::RespectSafeArea::additive()
-        .right_only()
-        .with_mode(super::super::SafeAreaMode::Minimum);
+    let right_min =
+        super::super::SafeAreaPadding::right().with_mode(super::super::SafeAreaMode::Minimum);
     assert_eq!(
         right_min,
-        super::super::RespectSafeArea {
+        super::super::SafeAreaPadding {
             mode: super::super::SafeAreaMode::Minimum,
             top: false,
             right: true,
@@ -1142,7 +1150,7 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
         }
     );
     *world
-        .get_mut::<super::super::RespectSafeArea>(root)
+        .get_mut::<super::super::SafeAreaPadding>(root)
         .unwrap() = right_min;
     try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
     assert_eq!(
@@ -1207,13 +1215,13 @@ fn safe_area_signal_and_root_builder_safe_area_propagate_surface_inset_changes()
     let mut app = App::builder(surface).manual_clock().build();
     let root = app
         .spawn_root()
-        .safe_area(super::super::RespectSafeArea::additive().top_only())
+        .safe_area_padding(super::super::SafeAreaPadding::top().additive())
         .id();
     assert_eq!(
         *app.world
-            .get::<super::super::RespectSafeArea>(root)
+            .get::<super::super::SafeAreaPadding>(root)
             .unwrap(),
-        super::super::RespectSafeArea::additive().top_only()
+        super::super::SafeAreaPadding::top().additive()
     );
     let signal = app.world.resource::<SafeAreaSignal>().unwrap().clone();
     assert_eq!(signal.get_untracked().top, Fixed::from_int(6));
@@ -1227,6 +1235,487 @@ fn safe_area_signal_and_root_builder_safe_area_propagate_surface_inset_changes()
     insets.set(next);
     app.step();
     assert_eq!(signal.get_untracked(), next);
+}
+
+#[test]
+fn safe_area_deduplicates_nested_padding_expands_abutting_ignore_and_reverts_on_removal() {
+    let mut world = World::new();
+    let full_box = |w: &mut World, dir: crate::ui::layout::FlexDirection| {
+        let e = w.spawn_empty();
+        w.insert(e, Widget::default());
+        w.insert(
+            e,
+            Style {
+                layout: crate::ui::layout::LayoutStyle {
+                    direction: dir,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: crate::ui::layout::AlignItems::Stretch,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        e
+    };
+
+    // root (240x240, built-in safe area) -> stack -> { bg [IgnoreSafeArea::all()], hud [SafeAreaPadding::all()] -> inner }
+    let root = full_box(&mut world, crate::ui::layout::FlexDirection::Stack);
+    let stack = full_box(&mut world, crate::ui::layout::FlexDirection::Stack);
+    let bg = full_box(&mut world, crate::ui::layout::FlexDirection::Stack);
+    let hud = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    let inner = widget(&mut world, 20);
+    world.insert(root, Children(vec![stack]));
+    world.insert(stack, Children(vec![bg, hud]));
+    world.insert(hud, Children(vec![inner]));
+    world.insert(bg, super::super::IgnoreSafeArea::all());
+    world.insert(hud, super::super::SafeAreaPadding::all());
+    world.insert_resource(crate::surface::SafeAreaSignal::new(
+        crate::surface::SafeAreaInsets::uniform(Fixed::from_int(12)),
+    ));
+
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+
+    // 1. Background breaks out to full physical viewport (0, 0, 240, 240).
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(bg).unwrap().0,
+        Rect::new(0, 0, 240, 240)
+    );
+    // 2. Sibling HUD stays inside safe area (12, 12, 216, 216).
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(hud).unwrap().0,
+        Rect::new(12, 12, 216, 216)
+    );
+    // 3. Redundant SafeAreaPadding on HUD does NOT double-pad inner (stays at x=12, y=12, NOT 24).
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(inner).unwrap().0,
+        Rect::new(12, 12, 20, 10)
+    );
+
+    // 4. Regression for P0-2: removing IgnoreSafeArea WITHOUT changing Children must collapse
+    //    `bg` back into the safe area (12, 12, 216, 216), never sticking at (0, 0, 240, 240).
+    world.remove::<super::super::IgnoreSafeArea>(bg);
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(bg).unwrap().0,
+        Rect::new(12, 12, 216, 216)
+    );
+    world.insert(bg, super::super::IgnoreSafeArea::all());
+
+    // 5. Full-bleed container with BOTH IgnoreSafeArea + SafeAreaPadding paints full 240x240
+    //    while keeping its children safely padded at (12, 12).
+    let leaf = widget(&mut world, 16);
+    world.insert(bg, Children(vec![leaf]));
+    world.insert(bg, super::super::SafeAreaPadding::all());
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(bg).unwrap().0,
+        Rect::new(0, 0, 240, 240)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(leaf).unwrap().0,
+        Rect::new(12, 12, 16, 10)
+    );
+
+    // 6. Selective re-opt-in: container with IgnoreSafeArea::all() restores insets for descendants,
+    //    so child with SafeAreaPadding::top() consumes only the top edge (y=12, x=0).
+    world.remove::<super::super::SafeAreaPadding>(bg);
+    let header = full_box(&mut world, crate::ui::layout::FlexDirection::Row);
+    world.get_mut::<Style>(header).unwrap().layout.height = Dimension::px(30);
+    let label = widget(&mut world, 10);
+    world.insert(bg, Children(vec![header]));
+    world.insert(header, Children(vec![label]));
+    world.insert(header, super::super::SafeAreaPadding::top());
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(header).unwrap().0,
+        Rect::new(0, 0, 240, 30)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(label).unwrap().0,
+        Rect::new(0, 12, 10, 10)
+    );
+
+    // 7. Regression for P1-1: non-abutting edges of IgnoreSafeArea NEVER receive phantom padding.
+    //    A 36px top navbar inside safe `root` abuts top/left/right (expands to (0,0,240,48))
+    //    but NOT bottom (48 < 228), so its child aligned to FlexEnd sits flush at bottom y=48 (NOT 36)!
+    let navbar = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    world.get_mut::<Style>(navbar).unwrap().layout.height = Dimension::px(36);
+    world.get_mut::<Style>(navbar).unwrap().layout.justify =
+        crate::ui::layout::JustifyContent::FlexEnd;
+    let nav_bottom = widget(&mut world, 20);
+    world.insert(navbar, Children(vec![nav_bottom]));
+    world.insert(navbar, super::super::IgnoreSafeArea::all());
+    world.insert(navbar, super::super::SafeAreaPadding::all());
+    world.insert(stack, Children(vec![navbar]));
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(navbar).unwrap().0,
+        Rect::new(0, 0, 240, 48)
+    );
+    // Child height=10 anchored at bottom of 48px navbar -> y=38 (0 bottom padding, NOT 26!).
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(nav_bottom)
+            .unwrap()
+            .0,
+        Rect::new(12, 38, 20, 10)
+    );
+
+    // 8. Regression for P1-NEW-1: Auto-sized container carrying BOTH [IgnoreSafeArea, SafeAreaPadding]
+    //    must NEVER double-count its expanded top inset on re-measure and must NOT push following
+    //    Column siblings down by a phantom 12px.
+    let col = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    let auto_nav = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    world.get_mut::<Style>(auto_nav).unwrap().layout.height = Dimension::Auto;
+    let nav_title = widget(&mut world, 80);
+    world.get_mut::<Style>(nav_title).unwrap().layout.height = Dimension::px(20);
+    let sibling = widget(&mut world, 80);
+    world.get_mut::<Style>(sibling).unwrap().layout.height = Dimension::px(16);
+    world.insert(auto_nav, Children(vec![nav_title]));
+    world.insert(auto_nav, super::super::IgnoreSafeArea::all());
+    world.insert(auto_nav, super::super::SafeAreaPadding::all());
+    world.insert(col, Children(vec![auto_nav, sibling]));
+    world.insert(root, Children(vec![col]));
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    // Auto navbar: content=20px at y=12..32 + 12px top bleed -> (0, 0, 240, 32), NOT h=44!
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(auto_nav).unwrap().0,
+        Rect::new(0, 0, 240, 32)
+    );
+    // Title sits at safe (12, 12, 80, 20) flush with bottom of auto_nav (y=32).
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(nav_title)
+            .unwrap()
+            .0,
+        Rect::new(12, 12, 80, 20)
+    );
+    // Following sibling sits flush at y=32 (NOT y=44!).
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(sibling).unwrap().0,
+        Rect::new(12, 32, 80, 16)
+    );
+
+    // 9. Nested Auto-height SafeAreaPadding child inside IgnoreSafeArea container DOES re-measure
+    //    to include the ancestor-restored top inset (12 + 10 = 22) and pushes its own sibling to y=22.
+    let full_col = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    world.insert(full_col, super::super::IgnoreSafeArea::all());
+    let inner_hdr = full_box(&mut world, crate::ui::layout::FlexDirection::Column);
+    world.get_mut::<Style>(inner_hdr).unwrap().layout.height = Dimension::Auto;
+    world.insert(inner_hdr, super::super::SafeAreaPadding::top());
+    let hdr_lbl = widget(&mut world, 40);
+    let body = widget(&mut world, 40);
+    world.insert(inner_hdr, Children(vec![hdr_lbl]));
+    world.insert(full_col, Children(vec![inner_hdr, body]));
+    world.insert(root, Children(vec![full_col]));
+    try_update_layout(&mut world, root, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(inner_hdr)
+            .unwrap()
+            .0,
+        Rect::new(0, 0, 240, 22)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(hdr_lbl).unwrap().0,
+        Rect::new(0, 12, 40, 10)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(body).unwrap().0,
+        Rect::new(0, 22, 40, 10)
+    );
+}
+
+#[derive(Default)]
+struct SeenScreenRadius(Option<(Fixed, Fixed)>);
+
+#[crate::event]
+fn record_screen_radius(
+    ev: event!(crate::input::event::lifecycle::ScreenRadiusChanged),
+    seen: res!(mut SeenScreenRadius),
+) {
+    seen.0 = Some((ev.old, ev.new));
+}
+
+#[test]
+fn concentric_radius_tracks_screen_radius_clamping_removal_parent_updates_and_3d() {
+    use crate::app::App;
+    use crate::input::event::lifecycle::ScreenRadiusChanged;
+    use crate::prelude::Event;
+    use crate::render::RenderError;
+    use crate::render::factory::{DefaultRenderer, SwRendererFactory};
+    use crate::render::texture::{ColorFormat, Texture};
+    use crate::surface::{
+        DisplayInfo, FramebufferAccess, InputEvent, SafeAreaInsets, SafeAreaSignal,
+        ScreenRadiusSignal, Surface,
+    };
+    use crate::types::{Color, PhysicalRect, Transform3D};
+    use crate::ui::{ConcentricRadius, effective_border_radius};
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
+    // Pure-integer corner-radius inset bound: R=28 -> ceil(28 * 0.2929) >= 8.2px.
+    let auto_safe = SafeAreaInsets::from_corner_radius(Fixed::from_int(28));
+    assert!(auto_safe.top >= Fixed::from_int(8) && auto_safe.top <= Fixed::from_int(9));
+    assert_eq!(
+        SafeAreaInsets::from_corner_radius(Fixed::ZERO),
+        SafeAreaInsets::ZERO
+    );
+
+    let mut world = World::new();
+    let root = world.spawn_empty();
+    world.insert(root, Widget::default());
+    world.insert(
+        root,
+        Style {
+            layout: crate::ui::layout::LayoutStyle {
+                direction: crate::ui::layout::FlexDirection::Stack,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: crate::ui::layout::AlignItems::Stretch,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let card = world.spawn_empty();
+    world.insert(card, Widget::default());
+    world.insert(
+        card,
+        Style {
+            border_radius: Fixed::from_int(3),
+            layout: crate::ui::layout::LayoutStyle {
+                direction: crate::ui::layout::FlexDirection::Column,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: crate::ui::layout::Padding::all(4),
+                justify: crate::ui::layout::JustifyContent::SpaceBetween,
+                align: crate::ui::layout::AlignItems::Stretch,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    world.insert(card, ConcentricRadius::minimum(Fixed::from_int(6)));
+
+    let inner_btn = world.spawn_empty();
+    world.insert(inner_btn, Widget::default());
+    world.insert(
+        inner_btn,
+        Style {
+            layout: crate::ui::layout::LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::px(36),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    world.insert(
+        inner_btn,
+        ConcentricRadius::clamped(Fixed::from_int(4), Fixed::from_int(10)),
+    );
+
+    let thin_pill = world.spawn_empty();
+    world.insert(thin_pill, Widget::default());
+    world.insert(
+        thin_pill,
+        Style {
+            layout: crate::ui::layout::LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::px(12),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    world.insert(thin_pill, ConcentricRadius::new());
+
+    let center_chip = world.spawn_empty();
+    world.insert(center_chip, Widget::default());
+    world.insert(
+        center_chip,
+        Style {
+            layout: crate::ui::layout::LayoutStyle {
+                position: crate::ui::layout::Position::Absolute,
+                left: Dimension::px(80),
+                top: Dimension::px(80),
+                width: Dimension::px(40),
+                height: Dimension::px(24),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    world.insert(center_chip, ConcentricRadius::minimum(Fixed::from_int(6)));
+
+    world.insert(root, Children(vec![card]));
+    world.insert(card, Children(vec![inner_btn, thin_pill, center_chip]));
+    world.insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+        Fixed::from_int(12),
+    )));
+    world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(28)));
+
+    let viewport = Viewport::new(240, 240, Fixed::ONE);
+    try_update_layout(&mut world, root, &viewport).unwrap();
+
+    // Card inset 12px from R28 display -> concentric radius = 28 - 12 = 16.
+    assert_eq!(
+        effective_border_radius(&world, card, world.get::<Style>(card).unwrap()),
+        Fixed::from_int(16)
+    );
+    // Inner button inset 4px inside R16 card -> 16 - 4 = 12, clamped to max_radius = 10.
+    assert_eq!(
+        effective_border_radius(&world, inner_btn, world.get::<Style>(inner_btn).unwrap()),
+        Fixed::from_int(10)
+    );
+    // Thin 12px-tall strip -> clamped to half_min_dim = 6.
+    assert_eq!(
+        effective_border_radius(&world, thin_pill, world.get::<Style>(thin_pill).unwrap()),
+        Fixed::from_int(6)
+    );
+    // Small centered chip far from R16 corners -> falls back to min_radius = 6.
+    assert_eq!(
+        effective_border_radius(
+            &world,
+            center_chip,
+            world.get::<Style>(center_chip).unwrap()
+        ),
+        Fixed::from_int(6)
+    );
+
+    // Regression for P1-4: ScreenRadiusSignal change automatically invalidates LayoutSnapshot
+    // WITHOUT any manual `snapshot.invalidate()` call!
+    world
+        .resource::<ScreenRadiusSignal>()
+        .unwrap()
+        .publish(Fixed::ZERO);
+    try_update_layout(&mut world, root, &viewport).unwrap();
+    assert_eq!(
+        effective_border_radius(&world, card, world.get::<Style>(card).unwrap()),
+        Fixed::from_int(6)
+    );
+
+    // Regression for P0-3 & P1-4: removing ConcentricRadius on `card` clears ComputedBorderRadius
+    // back to authored `style.border_radius = 3`, AND visual-only mutation of `card`'s authored
+    // `Style.border_radius` to 18 propagates to `inner_btn` via `collect_dirty_regions`!
+    world.remove::<ConcentricRadius>(card);
+    super::collect_dirty_regions(&mut world, root, &viewport).unwrap();
+    assert_eq!(
+        effective_border_radius(&world, card, world.get::<Style>(card).unwrap()),
+        Fixed::from_int(3)
+    );
+    // Visual-only mutation on parent card (`border_radius: 3 -> 18`, VisualDirty only, no Dirty).
+    world.get_mut::<Style>(card).unwrap().border_radius = Fixed::from_int(18);
+    world.invalidate_visual(card);
+    super::collect_dirty_regions(&mut world, root, &viewport).unwrap();
+    // `inner_btn` (inset 4px inside card's R18) updates from min=4 -> clamped(18-4=14, max=10) = 10!
+    assert_eq!(
+        effective_border_radius(&world, inner_btn, world.get::<Style>(inner_btn).unwrap()),
+        Fixed::from_int(10)
+    );
+
+    // Regression for P0-1 & P1-4: App-driven `ScreenRadiusChanged` + 3D transform (`render_views_3d`)
+    // uses `ComputedBorderRadius` (rounding corner pixel away from solid fill).
+    struct DynamicRadiusSurface {
+        buf: alloc::vec::Vec<u8>,
+        radius: Rc<Cell<Fixed>>,
+    }
+    impl DefaultRenderer for DynamicRadiusSurface {
+        type Factory = SwRendererFactory;
+        fn default_renderer(&self) -> Self::Factory {
+            SwRendererFactory::platform_default()
+        }
+    }
+    impl Surface for DynamicRadiusSurface {
+        fn display_info(&self) -> DisplayInfo {
+            DisplayInfo::new(64, 64, Fixed::ONE, ColorFormat::RGBA8888)
+        }
+        fn screen_radius(&self) -> Fixed {
+            self.radius.get()
+        }
+        fn flush(&mut self, _: PhysicalRect) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+    }
+    impl FramebufferAccess for DynamicRadiusSurface {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            Texture::new(&mut self.buf, 64, 64, ColorFormat::RGBA8888).unwrap()
+        }
+    }
+
+    let radius_cell = Rc::new(Cell::new(Fixed::from_int(24)));
+    let surface = DynamicRadiusSurface {
+        buf: alloc::vec![0u8; 64 * 64 * 4],
+        radius: radius_cell.clone(),
+    };
+    let mut app = App::builder(surface).manual_clock().build();
+    app.add_resource(SeenScreenRadius::default());
+    app.on_event(ScreenRadiusChanged::EVENT, record_screen_radius::callback());
+    let app_root = app
+        .spawn_root()
+        .bg_color(Color::rgb(0, 0, 0))
+        .ignore_safe_area()
+        .id();
+    let box3d = app.world.spawn_empty();
+    app.world.insert(box3d, Widget::default());
+    app.world.insert(
+        box3d,
+        Style {
+            bg_color: Some(Color::rgb(255, 0, 0).into()),
+            border_radius: Fixed::ZERO,
+            layout: crate::ui::layout::LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world.insert(box3d, ConcentricRadius::new());
+    // Non-identity perspective homography exercises `render_views_3d`; top-left corner projects
+    // to ~(4.4, 4.4), so screen pixel (6, 6) lies inside the sharp quad (~1.9, ~1.9 local)
+    // yet strictly outside the R=24 concentric corner arc.
+    app.world.insert(
+        box3d,
+        crate::ui::widgets::WidgetTransform3D(Transform3D::perspective(Fixed::from_int(400))),
+    );
+    app.world.insert(app_root, Children(vec![box3d]));
+    app.step();
+
+    let probe = (6 * 64 + 6) * 4;
+    let fb = app.backend.framebuffer();
+    let pixels = fb.read_pixels().unwrap();
+    let px = pixels.bytes();
+    assert_eq!(
+        &px[probe..probe + 4],
+        &[0, 0, 0, 255],
+        "render_views_3d must apply ComputedBorderRadius on concentric 3D widget"
+    );
+    // Center pixel (32, 32) is red!
+    let center = (32 * 64 + 32) * 4;
+    assert_eq!(&px[center..center + 3], &[255, 0, 0]);
+
+    // Updating Surface::screen_radius emits ScreenRadiusChanged and updates ScreenRadiusSignal.
+    radius_cell.set(Fixed::ZERO);
+    app.step();
+    assert_eq!(
+        app.world.resource::<SeenScreenRadius>().unwrap().0,
+        Some((Fixed::from_int(24), Fixed::ZERO))
+    );
+    let fb2 = app.backend.framebuffer();
+    let pixels2 = fb2.read_pixels().unwrap();
+    let px2 = pixels2.bytes();
+    assert_eq!(
+        &px2[probe..probe + 3],
+        &[255, 0, 0],
+        "pixel (6,6) turns solid red inside sharp 3D quad when screen_radius drops to 0"
+    );
 }
 
 #[test]

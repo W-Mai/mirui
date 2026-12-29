@@ -73,6 +73,10 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("CompositionUpdated", "Native IME preedit notification."),
     ("CopySelection", "Host clipboard copy request."),
     ("CutSelection", "Host clipboard cut request."),
+    (
+        "DisplayRotationChanged",
+        "Host display-rotation notification.",
+    ),
     ("DragCancelled", "ProgressBar-specific drag notification."),
     ("HostFocusChanged", "Host window focus notification."),
     (
@@ -92,8 +96,16 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("PointerDown", "Host raw pointer down input payload."),
     ("PointerMove", "Host raw pointer move input payload."),
     ("PointerUp", "Host raw pointer up input payload."),
+    (
+        "PowerLevelChanged",
+        "Host power-level lifecycle notification.",
+    ),
     ("Rotary", "Host rotary input payload."),
     ("SafeAreaChanged", "Host safe-area notification."),
+    (
+        "ScreenRadiusChanged",
+        "Host display corner-radius notification.",
+    ),
     ("SelectAll", "Native editor selection command."),
     ("SizeChanged", "Framework layout observer notification."),
     ("TextCommitted", "Host committed text input payload."),

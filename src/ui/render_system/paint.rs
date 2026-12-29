@@ -1162,6 +1162,7 @@ fn enter_node_content(
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
                     ctx.set_parent_typography(resolved_typography.as_ref());
                     set_em_line_height_if_needed(world, entity, style, &mut ctx);
+                    ctx.set_border_radius(ui::effective_border_radius(world, entity, style));
                     ctx.set_opacity(effective_opacity);
                     render_views(
                         world,
@@ -1366,6 +1367,7 @@ fn render_after_children_views(
         ctx.set_layout_offset(layout_offset);
         ctx.set_parent_typography(parent_typography);
         set_em_line_height_if_needed(world, entity, style, &mut ctx);
+        ctx.set_border_radius(ui::effective_border_radius(world, entity, style));
         ctx.set_opacity(opacity);
         dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
     } else {
@@ -1376,6 +1378,7 @@ fn render_after_children_views(
         ctx.set_layout_offset(layout_offset);
         ctx.set_parent_typography(parent_typography);
         set_em_line_height_if_needed(world, entity, style, &mut ctx);
+        ctx.set_border_radius(ui::effective_border_radius(world, entity, style));
         ctx.set_opacity(opacity);
         dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
     }
@@ -1577,6 +1580,7 @@ fn render_views_3d(
     ctx.set_layout_offset(layout_offset);
     ctx.set_parent_typography(parent_typography);
     set_em_line_height_if_needed(world, entity, style, &mut ctx);
+    ctx.set_border_radius(ui::effective_border_radius(world, entity, style));
     ctx.set_opacity(opacity);
     render_views(
         world,
@@ -1819,6 +1823,7 @@ pub(super) fn draw_output_subtree(
                     None,
                     state,
                 );
+                ctx.set_border_radius(ui::effective_border_radius(world, entity, style));
                 if world.get::<crate::ui::widgets::Text>(entity).is_some()
                     && world.get::<crate::text::TextPath>(entity).is_none()
                     && let Some(node) = tree.get(node_idx)
@@ -2034,7 +2039,13 @@ pub fn render(
     else {
         return Ok(());
     };
-    let styles = LayoutStyleReader::new(world);
+    let mut safe_area = ui::layout::SafeAreaTable::default();
+    safe_area.prepare(&layout_tree, world);
+    let styles = if safe_area.is_empty() {
+        LayoutStyleReader::new(world)
+    } else {
+        LayoutStyleReader::with_safe_table(world, &safe_area)
+    };
     compute_snapshot_layout(
         &mut layout_tree,
         &styles,
@@ -2126,7 +2137,7 @@ fn entity_is_opaque_unclipped_bg(
     let Some(style) = world.get::<Style>(entity) else {
         return false;
     };
-    if style.border_radius > Fixed::ZERO {
+    if ui::effective_border_radius(world, entity, style) > Fixed::ZERO {
         return false;
     }
     let Some(bg) = style.bg_color else {
@@ -2575,7 +2586,13 @@ fn render_region_uncached(
     else {
         return Ok(());
     };
-    let styles = LayoutStyleReader::new(world);
+    let mut safe_area = ui::layout::SafeAreaTable::default();
+    safe_area.prepare(&layout_tree, world);
+    let styles = if safe_area.is_empty() {
+        LayoutStyleReader::new(world)
+    } else {
+        LayoutStyleReader::with_safe_table(world, &safe_area)
+    };
     compute_snapshot_layout(
         &mut layout_tree,
         &styles,

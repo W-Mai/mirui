@@ -328,7 +328,7 @@ fn with_layout_request<R>(
         content: input_content_rect_for_line(
             rect,
             style.border_inset(),
-            style.border_radius,
+            crate::ui::effective_border_radius(world, entity, style),
             metrics.line_height,
             metrics.line_height * i32::from(rows),
             style.layout.padding,

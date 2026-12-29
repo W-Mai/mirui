@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::surface::FramebufferAccess;
 use crate::ui::layout::Position;
 use crate::ui::widgets::Text;
-use crate::ui::{ComputedRect, RespectSafeArea};
+use crate::ui::{ComputedRect, SafeAreaPadding};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -333,7 +333,7 @@ fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
                 app.world.get_mut::<Style>(leaf).unwrap().layout.position = Position::Absolute;
             }
             5 => {
-                app.world.insert(leaf, RespectSafeArea::default());
+                app.world.insert(leaf, SafeAreaPadding::all());
                 app.world
                     .insert_resource(crate::surface::SafeAreaSignal::new(
                         crate::surface::SafeAreaInsets::default(),
@@ -454,7 +454,7 @@ fn content_box_changes_keep_follower_publication() {
                     top: 6,
                     bg_color: Color::rgb(30, 40, 100)
                 ) [
-                    RespectSafeArea::default(),
+                    SafeAreaPadding::all(),
                 ]
                 View (id: "follower", border_width: 1, border_color: Color::rgb(0, 180, 20)) [
                     FollowBounds::new(id("source")).with_content(true),
@@ -497,12 +497,11 @@ fn content_box_changes_keep_follower_publication() {
 #[test]
 fn effective_safe_area_inputs_match_complete_layout() {
     let mut app = App::headless(120, 90);
-    let root = app.spawn_root().id();
-    app.world.remove::<RespectSafeArea>(root);
+    let root = app.spawn_root().ignore_safe_area().id();
     app.compose(root, |cx| {
         ui! {
             View (id: "leaf", width: 40, height: 30, position: Position::Absolute) [
-                RespectSafeArea::default(),
+                SafeAreaPadding::all(),
             ]
         }
     });

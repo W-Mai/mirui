@@ -198,6 +198,47 @@ pub struct SafeAreaInsets {
     pub left: Fixed,
 }
 
+#[mirui::native]
+impl SafeAreaInsets {
+    /// Zero insets on all four edges.
+    pub const ZERO: Self = Self {
+        top: Fixed::ZERO,
+        right: Fixed::ZERO,
+        bottom: Fixed::ZERO,
+        left: Fixed::ZERO,
+    };
+
+    /// Identical inset on all four edges.
+    pub const fn uniform(inset: Fixed) -> Self {
+        Self {
+            top: inset,
+            right: inset,
+            bottom: inset,
+            left: inset,
+        }
+    }
+
+    /// Minimum uniform safe-area inset that keeps rectangular content clear of a
+    /// display with physical corner radius `radius`: `ceil(radius * (1 - sqrt(2)/2))`.
+    pub const fn from_corner_radius(radius: Fixed) -> Self {
+        if radius.to_bits() <= 0 {
+            return Self::ZERO;
+        }
+        // 1 - sqrt(2)/2 ≈ 0.292893; 300 / 1024 = 0.292969 gives a tight, conservative
+        // pure-integer upper bound with zero float arithmetic.
+        let bits = ((radius.to_bits() as i64 * 300 + 1023) >> 10) as i32;
+        Self::uniform(Fixed::from_bits(bits))
+    }
+
+    /// Returns `true` when all four edges are zero or negative.
+    pub const fn is_zero(&self) -> bool {
+        self.top.to_bits() <= 0
+            && self.right.to_bits() <= 0
+            && self.bottom.to_bits() <= 0
+            && self.left.to_bits() <= 0
+    }
+}
+
 /// Reactive safe-area insets published by [`App`][crate::app::App].
 ///
 /// Updates automatically whenever [`Surface::safe_area_insets`] changes so
@@ -233,6 +274,48 @@ impl SafeAreaSignal {
             return false;
         }
         self.0.set(next);
+        true
+    }
+}
+
+/// Reactive physical display corner radius (in logical pixels) published by [`App`][crate::app::App].
+///
+/// Updates automatically whenever [`Surface::screen_radius`] changes so
+/// `#[compose]` views can subscribe via `res!(ScreenRadiusSignal).get()` and
+/// [`ConcentricRadius`][crate::ui::ConcentricRadius] containers curve concentrically
+/// with the physical screen glass.
+#[mirui::native(opaque, resource)]
+#[derive(Clone)]
+pub struct ScreenRadiusSignal(crate::core::reactive::Signal<Fixed>);
+
+impl Default for ScreenRadiusSignal {
+    fn default() -> Self {
+        Self::new(Fixed::ZERO)
+    }
+}
+
+#[mirui::native]
+impl ScreenRadiusSignal {
+    pub(crate) fn new(initial: Fixed) -> Self {
+        Self(crate::core::reactive::Signal::new(initial.max(Fixed::ZERO)))
+    }
+
+    /// Read the current display corner radius in logical pixels and subscribe.
+    pub fn get(&self) -> Fixed {
+        self.0.get()
+    }
+
+    /// Read the current display corner radius without creating a reactive dependency.
+    pub fn get_untracked(&self) -> Fixed {
+        self.0.get_untracked()
+    }
+
+    pub(crate) fn publish(&self, next: Fixed) -> bool {
+        let clamped = next.max(Fixed::ZERO);
+        if self.0.get_untracked() == clamped {
+            return false;
+        }
+        self.0.set(clamped);
         true
     }
 }
@@ -453,6 +536,11 @@ pub trait Surface {
     /// Current logical safe-area insets. Surfaces without cutouts or system overlays return zero.
     fn safe_area_insets(&self) -> SafeAreaInsets {
         SafeAreaInsets::default()
+    }
+
+    /// Logical corner radius of the physical display glass / bezel mask (`0` for rectangular screens).
+    fn screen_radius(&self) -> Fixed {
+        Fixed::ZERO
     }
 
     /// Host environment and input-modality capabilities reported by this surface.

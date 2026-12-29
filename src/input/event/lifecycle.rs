@@ -56,6 +56,20 @@ impl Event for SafeAreaChanged {
     type Options = ();
 }
 
+/// A change to the surface's physical display corner radius, expressed in logical pixels.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenRadiusChanged {
+    pub old: crate::types::Fixed,
+    pub new: crate::types::Fixed,
+}
+
+impl Event for ScreenRadiusChanged {
+    type Route = AppNotification;
+    type Source = AppSource;
+    type Options = ();
+}
+
 /// A change to the surface's display orientation.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

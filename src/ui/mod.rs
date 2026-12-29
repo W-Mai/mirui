@@ -104,7 +104,7 @@ pub(crate) mod defaults;
 
 impl crate::ecs::Component for Widget {}
 
-/// How [`RespectSafeArea`] combines surface safe-area insets with authored layout padding.
+/// How [`SafeAreaPadding`] combines surface safe-area insets with authored layout padding.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SafeAreaMode {
@@ -115,11 +115,17 @@ pub enum SafeAreaMode {
     Additive,
 }
 
-/// Applies the surface safe area to layout padding on selected edges.
+/// Applies unconsumed surface safe-area insets as inner layout padding on selected edges.
+///
+/// The root viewport already respects surface safe-area insets by default, so ordinary
+/// widgets never need this component. Attach `SafeAreaPadding` only inside an
+/// [`IgnoreSafeArea`] subtree (or alongside [`IgnoreSafeArea`] on a full-bleed bar/canvas)
+/// to keep inner content clear of display corners, cutouts, or system bars, or on the root
+/// to switch selected edges to [`SafeAreaMode::Additive`].
 #[crate::component]
 #[mirui::native(component)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RespectSafeArea {
+pub struct SafeAreaPadding {
     pub mode: SafeAreaMode,
     pub top: bool,
     pub right: bool,
@@ -128,16 +134,16 @@ pub struct RespectSafeArea {
 }
 
 #[mirui::native]
-impl Default for RespectSafeArea {
+impl Default for SafeAreaPadding {
     fn default() -> Self {
-        Self::minimum()
+        Self::all()
     }
 }
 
 #[mirui::native]
-impl RespectSafeArea {
-    /// Minimum-mode safe area on all four edges (`max(padding, inset)`).
-    pub const fn minimum() -> Self {
+impl SafeAreaPadding {
+    /// Pad all four edges with unconsumed safe-area insets (`Minimum` mode).
+    pub const fn all() -> Self {
         Self {
             mode: SafeAreaMode::Minimum,
             top: true,
@@ -147,15 +153,45 @@ impl RespectSafeArea {
         }
     }
 
-    /// Additive-mode safe area on all four edges (`padding + inset`).
-    pub const fn additive() -> Self {
+    /// Select which edges apply unconsumed safe-area padding (`Minimum` mode).
+    pub const fn edges(top: bool, right: bool, bottom: bool, left: bool) -> Self {
         Self {
-            mode: SafeAreaMode::Additive,
-            top: true,
-            right: true,
-            bottom: true,
-            left: true,
+            mode: SafeAreaMode::Minimum,
+            top,
+            right,
+            bottom,
+            left,
         }
+    }
+
+    /// Pad only the top edge (status bar / top bezel).
+    pub const fn top() -> Self {
+        Self::edges(true, false, false, false)
+    }
+
+    /// Pad only the right edge.
+    pub const fn right() -> Self {
+        Self::edges(false, true, false, false)
+    }
+
+    /// Pad only the bottom edge (home indicator / bottom bezel).
+    pub const fn bottom() -> Self {
+        Self::edges(false, false, true, false)
+    }
+
+    /// Pad only the left edge.
+    pub const fn left() -> Self {
+        Self::edges(false, false, false, true)
+    }
+
+    /// Pad only the left and right edges (landscape cutouts).
+    pub const fn horizontal() -> Self {
+        Self::edges(false, true, false, true)
+    }
+
+    /// Pad only the top and bottom edges.
+    pub const fn vertical() -> Self {
+        Self::edges(true, false, true, false)
     }
 
     /// Override how safe-area insets combine with authored layout padding.
@@ -164,43 +200,177 @@ impl RespectSafeArea {
         self
     }
 
-    /// Select which edges apply safe-area insets.
-    pub const fn edges(mut self, top: bool, right: bool, bottom: bool, left: bool) -> Self {
-        self.top = top;
-        self.right = right;
-        self.bottom = bottom;
-        self.left = left;
-        self
+    /// Use `max(authored_padding, inset)` on enabled edges.
+    pub const fn minimum(self) -> Self {
+        self.with_mode(SafeAreaMode::Minimum)
     }
 
-    /// Apply safe-area insets only to the top edge (status bar / notch).
-    pub const fn top_only(self) -> Self {
-        self.edges(true, false, false, false)
+    /// Add `authored_padding + inset` on enabled edges.
+    pub const fn additive(self) -> Self {
+        self.with_mode(SafeAreaMode::Additive)
+    }
+}
+
+/// Opts a widget out of default or ancestor-applied surface safe-area insets on
+/// selected edges.
+///
+/// On the root widget, enabled edges disable the built-in root safe-area padding
+/// and pass those insets down as unconsumed. On a descendant widget, each enabled
+/// edge that abuts the safe-area boundary expands outward to the physical viewport
+/// edge and restores those insets as unconsumed for descendants (so an inner bar
+/// or the same node can selectively pad content via [`SafeAreaPadding`]).
+/// Non-abutting edges remain unchanged.
+#[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IgnoreSafeArea {
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+#[mirui::native]
+impl Default for IgnoreSafeArea {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+#[mirui::native]
+impl IgnoreSafeArea {
+    /// Ignore safe-area insets on all four edges (full-bleed edge-to-edge).
+    pub const fn all() -> Self {
+        Self {
+            top: true,
+            right: true,
+            bottom: true,
+            left: true,
+        }
     }
 
-    /// Apply safe-area insets only to the right edge.
-    pub const fn right_only(self) -> Self {
-        self.edges(false, true, false, false)
+    /// Select which edges ignore safe-area insets.
+    pub const fn edges(top: bool, right: bool, bottom: bool, left: bool) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
     }
 
-    /// Apply safe-area insets only to the bottom edge (home indicator).
-    pub const fn bottom_only(self) -> Self {
-        self.edges(false, false, true, false)
+    /// Ignore safe-area insets only on the top edge.
+    pub const fn top() -> Self {
+        Self::edges(true, false, false, false)
     }
 
-    /// Apply safe-area insets only to the left edge.
-    pub const fn left_only(self) -> Self {
-        self.edges(false, false, false, true)
+    /// Ignore safe-area insets only on the right edge.
+    pub const fn right() -> Self {
+        Self::edges(false, true, false, false)
     }
 
-    /// Apply safe-area insets only to left and right edges (landscape cutouts).
-    pub const fn horizontal(self) -> Self {
-        self.edges(false, true, false, true)
+    /// Ignore safe-area insets only on the bottom edge.
+    pub const fn bottom() -> Self {
+        Self::edges(false, false, true, false)
     }
 
-    /// Apply safe-area insets only to top and bottom edges.
-    pub const fn vertical(self) -> Self {
-        self.edges(true, false, true, false)
+    /// Ignore safe-area insets only on the left edge.
+    pub const fn left() -> Self {
+        Self::edges(false, false, false, true)
+    }
+
+    /// Ignore safe-area insets only on left and right edges.
+    pub const fn horizontal() -> Self {
+        Self::edges(false, true, false, true)
+    }
+
+    /// Ignore safe-area insets only on top and bottom edges.
+    pub const fn vertical() -> Self {
+        Self::edges(true, false, true, false)
+    }
+
+    /// Returns `true` when at least one edge ignores safe area.
+    pub const fn any(&self) -> bool {
+        self.top || self.right || self.bottom || self.left
+    }
+}
+
+/// Resolves a widget's corner radius concentrically against its enclosing
+/// rounded container or the physical display's [`Surface::screen_radius`][crate::surface::Surface::screen_radius]:
+///
+/// `radius = clamp(max(0, outer_radius - corner_inset), min_radius, max_radius)`.
+///
+/// On flat rectangular displays (`screen_radius == 0`), cleanly falls back to `min_radius`.
+#[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConcentricRadius {
+    /// Minimum / fallback corner radius when no enclosing rounded corner applies.
+    pub min_radius: Fixed,
+    /// Optional upper radius clamp (`0` = uncapped).
+    pub max_radius: Fixed,
+}
+
+#[mirui::native]
+impl ConcentricRadius {
+    /// Pure concentric radius with `min_radius = 0` and no upper cap.
+    pub const fn new() -> Self {
+        Self {
+            min_radius: Fixed::ZERO,
+            max_radius: Fixed::ZERO,
+        }
+    }
+
+    /// Concentric radius with a minimum fallback radius for flat rectangular displays.
+    pub const fn minimum(min_radius: Fixed) -> Self {
+        let min_clamped = if min_radius.to_bits() < 0 {
+            Fixed::ZERO
+        } else {
+            min_radius
+        };
+        Self {
+            min_radius: min_clamped,
+            max_radius: Fixed::ZERO,
+        }
+    }
+
+    /// Concentric radius clamped between `min_radius` and `max_radius` (`0` = uncapped).
+    pub const fn clamped(min_radius: Fixed, max_radius: Fixed) -> Self {
+        let min_clamped = if min_radius.to_bits() < 0 {
+            Fixed::ZERO
+        } else {
+            min_radius
+        };
+        let max_clamped = if max_radius.to_bits() < 0 {
+            Fixed::ZERO
+        } else {
+            max_radius
+        };
+        Self {
+            min_radius: min_clamped,
+            max_radius: max_clamped,
+        }
+    }
+}
+
+/// Effective border radius resolved during layout for entities carrying [`ConcentricRadius`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ComputedBorderRadius(pub Fixed);
+
+impl crate::ecs::Component for ComputedBorderRadius {}
+
+/// Effective corner radius for `entity`: prefers layout-resolved [`ComputedBorderRadius`]
+/// when [`ConcentricRadius`] is active, falling back to `style.border_radius`.
+#[inline]
+pub(crate) fn effective_border_radius(
+    world: &crate::ecs::World,
+    entity: crate::ecs::Entity,
+    style: &Style,
+) -> Fixed {
+    if let Some(computed) = world.get::<ComputedBorderRadius>(entity) {
+        computed.0
+    } else {
+        style.border_radius
     }
 }
 

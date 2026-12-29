@@ -76,6 +76,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
             bottom: Fixed::from_int(12),
             left: Fixed::from_int(6),
         })
+        .screen_radius(Fixed::from_int(36))
         .headless(true)
         .build();
     let mut app = App::new(surface);
@@ -94,7 +95,6 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     link.push_hello(11);
     let mut live = LiveHost::new(link)
         .with_device_name("HiDPI Square DevKit")
-        .with_screen_radius(36)
         .with_shell(shell);
     live.attach(&mut app);
 

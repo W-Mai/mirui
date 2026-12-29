@@ -6,11 +6,11 @@ pub(crate) fn studio(dark: bool) -> Theme {
     let (base, paper, ink, inset, muted, line, blue, green, red) = if dark {
         (
             Theme::dark(),
-            rgb(20, 21, 24),
-            rgb(236, 236, 238),
-            rgb(32, 34, 39),
-            rgb(159, 162, 172),
-            rgb(67, 70, 80),
+            rgb(0, 0, 0),
+            rgb(236, 236, 240),
+            rgb(28, 28, 30),
+            rgb(142, 142, 147),
+            rgb(56, 56, 62),
             rgb(111, 130, 255),
             rgb(64, 192, 104),
             rgb(240, 88, 96),

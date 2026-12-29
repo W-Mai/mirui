@@ -50,6 +50,7 @@ const SW_SDF_CACHE_BYTES: usize = 96 * 1024;
 pub(crate) struct PlaygroundSurface {
     inner: WebCanvasSurface,
     mode: Cell<RenderBackendMode>,
+    screen_radius: Cell<Fixed>,
     dirty_config: Cell<bool>,
     fb: Vec<u8>,
     fb_size: (u16, u16),
@@ -63,6 +64,7 @@ impl PlaygroundSurface {
         Ok(Self {
             inner,
             mode: Cell::new(RenderBackendMode::WebCanvas),
+            screen_radius: Cell::new(Fixed::ZERO),
             dirty_config: Cell::new(false),
             fb: Vec::new(),
             fb_size: (0, 0),
@@ -90,6 +92,14 @@ impl PlaygroundSurface {
     pub(crate) fn set_safe_area_override(&self, insets: Option<SafeAreaInsets>) {
         self.inner.set_safe_area_override(insets);
         self.dirty_config.set(true);
+    }
+
+    pub(crate) fn set_screen_radius(&self, radius: Fixed) {
+        let clamped = radius.max(Fixed::ZERO);
+        if self.screen_radius.get() != clamped {
+            self.screen_radius.set(clamped);
+            self.dirty_config.set(true);
+        }
     }
 
     pub(crate) fn set_scale_override(&self, scale: Option<Fixed>) {
@@ -182,6 +192,10 @@ impl Surface for PlaygroundSurface {
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
         self.inner.safe_area_insets()
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.screen_radius.get()
     }
 
     fn display_rotation(&self) -> DisplayRotation {

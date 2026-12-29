@@ -46,7 +46,7 @@ impl PaintedScroll {
                     world, entity,
                 )
                 && style.is_none_or(|style| {
-                    style.border_radius == Fixed::ZERO
+                    crate::ui::effective_border_radius(world, entity, style) == Fixed::ZERO
                         && style.border_inset() == Fixed::ZERO
                         && crate::ui::style_view::entity_overlay_width(world, entity, style)
                             == Fixed::ZERO
@@ -99,7 +99,8 @@ pub(super) fn children_are_transferable(world: &World, entity: Entity) -> bool {
             .get::<crate::ui::NodeOpacity>(entity)
             .is_none_or(|opacity| opacity.0 == 255)
         && world.get::<Style>(entity).is_none_or(|style| {
-            (!style.clip_children || style.border_radius == Fixed::ZERO)
+            (!style.clip_children
+                || crate::ui::effective_border_radius(world, entity, style) == Fixed::ZERO)
                 && crate::ui::style_view::entity_overlay_width(world, entity, style) == Fixed::ZERO
         })
 }

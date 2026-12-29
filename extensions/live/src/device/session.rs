@@ -35,7 +35,6 @@ pub(crate) struct SessionService {
     render_status_pending: bool,
     pub(super) page_limit: u16,
     device_name: String,
-    screen_radius: u16,
     shell: Option<DeviceShell>,
     last_display: Option<DeviceDisplay>,
     saved_inhibit_deep_sleep: Option<bool>,
@@ -64,7 +63,6 @@ impl SessionService {
             render_status_pending: false,
             page_limit: u16::MAX,
             device_name: String::from("mirui-device"),
-            screen_radius: 0,
             shell: None,
             last_display: None,
             saved_inhibit_deep_sleep: None,
@@ -102,10 +100,6 @@ impl SessionService {
 
     pub(crate) fn set_device_name(&mut self, name: String) {
         self.device_name = name;
-    }
-
-    pub(crate) fn set_screen_radius(&mut self, radius: u16) {
-        self.screen_radius = radius;
     }
 
     pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
@@ -228,6 +222,7 @@ impl SessionService {
             clamp_inset(insets.bottom),
             clamp_inset(insets.left),
         ];
+        let screen_radius = clamp_inset(app.backend.screen_radius());
         DeviceDisplay {
             logical_w,
             logical_h,
@@ -235,7 +230,7 @@ impl SessionService {
             color_format,
             rotation,
             safe_insets,
-            screen_radius: self.screen_radius,
+            screen_radius,
         }
     }
 

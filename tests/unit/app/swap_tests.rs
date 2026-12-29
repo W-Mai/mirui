@@ -40,14 +40,17 @@ fn spawned_root_does_not_intercept_pointer_input() {
 fn spawned_root_respects_safe_area_by_default() {
     let mut app = App::headless(64, 64);
     let root = app.spawn_root().id();
-    assert!(app.world.get::<crate::ui::RespectSafeArea>(root).is_some());
+    assert!(app.world.get::<crate::ui::IgnoreSafeArea>(root).is_none());
 }
 
 #[test]
 fn root_can_opt_out_of_safe_area() {
     let mut app = App::headless(64, 64);
     let root = app.spawn_root().ignore_safe_area().id();
-    assert!(app.world.get::<crate::ui::RespectSafeArea>(root).is_none());
+    assert_eq!(
+        app.world.get::<crate::ui::IgnoreSafeArea>(root).copied(),
+        Some(crate::ui::IgnoreSafeArea::all())
+    );
 }
 
 #[test]

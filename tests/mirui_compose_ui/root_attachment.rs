@@ -2,7 +2,7 @@ use mirui::app::App;
 use mirui::ecs::Entity;
 use mirui::types::{Color, Dimension};
 use mirui::ui::layout::LayoutStyle;
-use mirui::ui::{Children, IgnoreHitTest, RespectSafeArea, Style, Widget, WidgetRoot};
+use mirui::ui::{Children, IgnoreHitTest, IgnoreSafeArea, Style, Widget, WidgetRoot};
 use mirui::{compose, ui, view};
 
 #[derive(Default)]
@@ -58,15 +58,15 @@ struct RootAppearance(Option<(Color, Dimension, bool, bool)>);
 #[mirui::event]
 fn record_root_appearance(
     entity: entity!(),
-    widgets: query!(Style, optional RespectSafeArea, optional IgnoreHitTest),
+    widgets: query!(Style, optional IgnoreSafeArea, optional IgnoreHitTest),
     theme: res!(mirui::ui::Theme),
     result: res!(mut RootAppearance),
 ) {
-    let (style, safe_area, ignore_hit) = widgets.get(entity).unwrap();
+    let (style, ignore_safe, ignore_hit) = widgets.get(entity).unwrap();
     let appearance = (
         style.bg_color.unwrap().resolve(&theme),
         style.layout.width,
-        safe_area.is_some(),
+        ignore_safe.is_some(),
         ignore_hit.is_some(),
     );
     let recorded = &mut result.0;
@@ -95,7 +95,7 @@ fn root_attachment_observes_final_builder_overrides() {
         .id();
     assert_eq!(
         app.world.resource::<RootAppearance>().unwrap().0,
-        Some((color, Dimension::px(40), false, true))
+        Some((color, Dimension::px(40), true, true))
     );
     app.set_root(root);
 }

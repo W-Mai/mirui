@@ -1755,8 +1755,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         let entity = builder.id();
         self.world.insert(entity, crate::ui::IgnoreHitTest);
-        self.world
-            .insert(entity, crate::ui::RespectSafeArea::default());
         RootBuilder {
             app: self,
             entity,
@@ -1901,13 +1899,26 @@ impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
     pub fn ignore_safe_area(self) -> Self {
         self.app
             .world
-            .remove::<crate::ui::RespectSafeArea>(self.entity);
+            .insert(self.entity, crate::ui::IgnoreSafeArea::all());
         self
     }
 
-    /// Customize how the root applies surface safe-area insets (mode and enabled edges).
-    pub fn safe_area(self, policy: crate::ui::RespectSafeArea) -> Self {
-        self.app.world.insert(self.entity, policy);
+    /// Opt selected root edges out of the built-in surface safe-area padding.
+    pub fn ignore_safe_area_edges(self, edges: crate::ui::IgnoreSafeArea) -> Self {
+        if edges.any() {
+            self.app.world.insert(self.entity, edges);
+        } else {
+            self.app
+                .world
+                .remove::<crate::ui::IgnoreSafeArea>(self.entity);
+        }
+        self
+    }
+
+    /// Customize safe-area padding mode (e.g. [`SafeAreaMode::Additive`][crate::ui::SafeAreaMode::Additive])
+    /// on selected edges of the root.
+    pub fn safe_area_padding(self, padding: crate::ui::SafeAreaPadding) -> Self {
+        self.app.world.insert(self.entity, padding);
         self
     }
 

@@ -351,7 +351,7 @@ fn text_input_render(
         content: input_content_rect_for_line(
             rect,
             paint.style().border_inset(),
-            paint.style().border_radius,
+            paint.border_radius(),
             metrics.line_height,
             metrics.line_height * i32::from(rows),
             paint.style().layout.padding,

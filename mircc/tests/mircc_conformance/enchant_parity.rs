@@ -14,8 +14,8 @@ use mirui::ui::widgets::{
     Placeholder, TabContent, Text, TransformOrigin, WidgetTransform, WidgetTransform3D,
 };
 use mirui::ui::{
-    Hidden, HitTarget, IgnoreHitTest, InteractionFeedback, LayoutContainer, OffscreenRender,
-    RespectSafeArea, UserState,
+    ConcentricRadius, Hidden, HitTarget, IgnoreHitTest, IgnoreSafeArea, InteractionFeedback,
+    LayoutContainer, OffscreenRender, SafeAreaPadding, UserState,
 };
 use mirvm::{Module, Val, VmRuntime};
 
@@ -41,7 +41,9 @@ fixture! {
                 View (id: "markers", frame: (20, 20)) [
                     IgnoreHitTest,
                     HitTarget,
-                    RespectSafeArea::additive().top_only(),
+                    SafeAreaPadding::top().additive(),
+                    IgnoreSafeArea::bottom(),
+                    ConcentricRadius::minimum(Fixed::from_int(6)),
                     Focusable,
                     PointerFocus::Preserve,
                     UserState::Errored,
@@ -184,7 +186,9 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
     has::<LayoutContainer>(a, v, "container");
     has::<IgnoreHitTest>(a, v, "markers");
     has::<HitTarget>(a, v, "markers");
-    has::<RespectSafeArea>(a, v, "markers");
+    has::<SafeAreaPadding>(a, v, "markers");
+    has::<IgnoreSafeArea>(a, v, "markers");
+    has::<ConcentricRadius>(a, v, "markers");
     has::<Focusable>(a, v, "markers");
     has::<PointerFocus>(a, v, "markers");
     has::<UserState>(a, v, "markers");
@@ -237,8 +241,16 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
                 .is_some()
         );
         assert_eq!(
-            *world.get::<RespectSafeArea>(find("markers")).unwrap(),
-            RespectSafeArea::additive().top_only()
+            *world.get::<SafeAreaPadding>(find("markers")).unwrap(),
+            SafeAreaPadding::top().additive()
+        );
+        assert_eq!(
+            *world.get::<IgnoreSafeArea>(find("markers")).unwrap(),
+            IgnoreSafeArea::bottom()
+        );
+        assert_eq!(
+            *world.get::<ConcentricRadius>(find("markers")).unwrap(),
+            ConcentricRadius::minimum(Fixed::from_int(6))
         );
         assert_eq!(world.get::<NodeOpacity>(card).unwrap().0, 190);
         let label = world.get::<Text>(find("label")).unwrap();

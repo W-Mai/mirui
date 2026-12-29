@@ -4,6 +4,7 @@
 //! while keeping zero references to `LayoutNode` or `compute_layout` so Fat LTO
 //! eliminates `compute_layout(&mut LayoutNode)` completely from `App` binaries.
 
+use crate::surface::SafeAreaInsets;
 use crate::types::{Dimension, Fixed, Rect};
 
 use super::flex::{
@@ -41,20 +42,84 @@ pub(crate) fn compute_snapshot_layout(
         return;
     }
     let len = tree.nodes.len();
+    let has_safe = styles.has_safe_table();
     for pass in 0..MAX_WRAP_PASSES {
         let reset_wrap_hints = pass == 0;
+        if has_safe {
+            styles.set_safe_measuring(true);
+        }
         for idx in (0..len).rev() {
             measure_snapshot_node(&mut tree.nodes, idx, styles, reset_wrap_hints);
+        }
+        if has_safe {
+            styles.set_safe_measuring(false);
         }
         resolve_snapshot_rect(&mut tree.nodes[0], styles, x, y, avail_w, avail_h, true);
         let mut wrap_changed = false;
         for idx in 0..len {
+            if has_safe {
+                let expand = styles.safe_expand(idx);
+                let actual = if expand.is_zero() {
+                    SafeAreaInsets::ZERO
+                } else {
+                    apply_safe_area_expand(&mut tree.nodes[idx], expand, x, y, avail_w, avail_h)
+                };
+                wrap_changed |= styles.commit_safe_expand(idx, actual);
+            }
             wrap_changed |= layout_snapshot_children(&mut tree.nodes, idx, styles, idx == 0);
         }
         if !wrap_changed {
             break;
         }
     }
+}
+
+/// Expand a widget carrying [`IgnoreSafeArea`][crate::ui::IgnoreSafeArea] outward into
+/// ancestor-consumed safe-area edges that it abuts, before laying out its children.
+/// Returns the actual per-edge expansion applied (`0` on non-abutting edges).
+#[inline]
+fn apply_safe_area_expand(
+    node: &mut SnapshotNode,
+    expand: SafeAreaInsets,
+    vp_x: Fixed,
+    vp_y: Fixed,
+    vp_w: Fixed,
+    vp_h: Fixed,
+) -> SafeAreaInsets {
+    let vp_r = vp_x + vp_w;
+    let vp_b = vp_y + vp_h;
+    let mut actual = SafeAreaInsets::ZERO;
+    if expand.left > Fixed::ZERO {
+        let gap = node.rect.x - vp_x;
+        if gap > Fixed::ZERO && gap <= expand.left {
+            node.rect.x -= gap;
+            node.rect.w += gap;
+            actual.left = gap;
+        }
+    }
+    if expand.top > Fixed::ZERO {
+        let gap = node.rect.y - vp_y;
+        if gap > Fixed::ZERO && gap <= expand.top {
+            node.rect.y -= gap;
+            node.rect.h += gap;
+            actual.top = gap;
+        }
+    }
+    if expand.right > Fixed::ZERO {
+        let gap = vp_r - (node.rect.x + node.rect.w);
+        if gap > Fixed::ZERO && gap <= expand.right {
+            node.rect.w += gap;
+            actual.right = gap;
+        }
+    }
+    if expand.bottom > Fixed::ZERO {
+        let gap = vp_b - (node.rect.y + node.rect.h);
+        if gap > Fixed::ZERO && gap <= expand.bottom {
+            node.rect.h += gap;
+            actual.bottom = gap;
+        }
+    }
+    actual
 }
 
 /// Recompute layout for an interior subtree rooted at `root_idx`.

@@ -40,7 +40,7 @@ pub(crate) fn resolve_entity_overlay(
         .get::<super::Outline>(entity)
         .filter(|outline| outline.is_visible());
     let outline_width = outline.map_or(Fixed::ZERO, super::Outline::effective_width);
-    let radius = style.border_radius.max(Fixed::ZERO);
+    let radius = super::effective_border_radius(world, entity, style).max(Fixed::ZERO);
     let focus_kind = if style.border_inset() > Fixed::ZERO || outline.is_some() {
         OverlayKind::Frame
     } else {
@@ -103,7 +103,7 @@ fn style_render(theme: res!(crate::ui::Theme), paint: paint!()) {
     let bg_color = style.bg_color;
     let border_color = style.border_color;
     let border_width = style.border_inset();
-    let border_radius = style.border_radius;
+    let border_radius = paint.border_radius();
     if !paint.background_handled() {
         if let Some(color) = bg_color {
             paint.draw(&DrawCommand::Fill {
@@ -155,7 +155,8 @@ fn style_measurement(
     let coverage = if style.bg_color.is_some() {
         PaintCoverage::solid(rect)
     } else if w_eff > Fixed::ZERO {
-        let inset = w_eff.max(style.border_radius.max(Fixed::ZERO));
+        let inset =
+            w_eff.max(super::effective_border_radius(world, entity, style).max(Fixed::ZERO));
         PaintCoverage::frame(rect, rect.inset_uniform(inset))
     } else {
         PaintCoverage::EMPTY

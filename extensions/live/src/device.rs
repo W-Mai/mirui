@@ -364,13 +364,6 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
-    /// Advertise physical screen glass corner radius in logical pixels in `Welcome`
-    /// (`0` = sharp rectangle, `logical_w / 2` = circular watch display).
-    pub fn with_screen_radius(mut self, radius: u16) -> Self {
-        self.session.set_screen_radius(radius);
-        self
-    }
-
     /// Advertise an optional outer hardware shell descriptor in `Welcome` so
     /// Studio can wrap the live preview in the device's real bezel/housing.
     pub fn with_shell(mut self, shell: DeviceShell) -> Self {

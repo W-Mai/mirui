@@ -336,7 +336,7 @@ fn button_render(component: component!(), paint: paint!(), theme: res!(crate::ui
         transform: paint.transform(),
         quad: paint.quad(),
         color,
-        radius: paint.style().border_radius,
+        radius: paint.border_radius(),
         opa: 255,
     });
     paint.set_background_handled(true);
