@@ -14,55 +14,46 @@ use crate::reflect::ReflectType;
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{Val, ValTag};
 
-pub(super) fn encode_scalar_for_type(
+/// Width- and finiteness-checked encoder for single-slot scalar values shared
+/// by both VM bytecode `DynamicModelSlot` editing and native host-singleton editing.
+pub(in crate::inspect) fn encode_single_slot_scalar(
     ty: &ReflectType,
     input: ScalarInput,
-) -> Result<Vec<Val>, VmError> {
+) -> Result<Val, VmError> {
     match (ty, input) {
-        (ReflectType::Bool, ScalarInput::Bool(b)) => Ok(alloc::vec![Val::bool(b)]),
-        (ReflectType::Char, ScalarInput::Char(c)) => Ok(alloc::vec![Val::u32(c as u32)]),
+        (ReflectType::Bool, ScalarInput::Bool(b)) => Ok(Val::bool(b)),
+        (ReflectType::Char, ScalarInput::Char(c)) => Ok(Val::u32(c as u32)),
         (ReflectType::Char, ScalarInput::Unsigned(u)) => {
             let c = u32::try_from(u)
                 .ok()
                 .and_then(char::from_u32)
                 .ok_or(VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::u32(c as u32)])
+            Ok(Val::u32(c as u32))
         }
         (ReflectType::I8, ScalarInput::Signed(v)) => {
             let v = i8::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::i32(i32::from(v))])
+            Ok(Val::i32(i32::from(v)))
         }
         (ReflectType::I16, ScalarInput::Signed(v)) => {
             let v = i16::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::i32(i32::from(v))])
+            Ok(Val::i32(i32::from(v)))
         }
         (ReflectType::I32 | ReflectType::Isize, ScalarInput::Signed(v)) => {
             let v = i32::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::i32(v)])
-        }
-        (ReflectType::I64, ScalarInput::Signed(v)) => {
-            let bits = v as u64;
-            Ok(alloc::vec![
-                Val::word(bits as u32),
-                Val::word((bits >> 32) as u32)
-            ])
+            Ok(Val::i32(v))
         }
         (ReflectType::U8, ScalarInput::Unsigned(v)) => {
             let v = u8::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::u32(u32::from(v))])
+            Ok(Val::u32(u32::from(v)))
         }
         (ReflectType::U16, ScalarInput::Unsigned(v)) => {
             let v = u16::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::u32(u32::from(v))])
+            Ok(Val::u32(u32::from(v)))
         }
         (ReflectType::U32 | ReflectType::Usize, ScalarInput::Unsigned(v)) => {
             let v = u32::try_from(v).map_err(|_| VmError::TypeMismatch)?;
-            Ok(alloc::vec![Val::u32(v)])
+            Ok(Val::u32(v))
         }
-        (ReflectType::U64, ScalarInput::Unsigned(v)) => Ok(alloc::vec![
-            Val::word(v as u32),
-            Val::word((v >> 32) as u32)
-        ]),
         (ReflectType::F32, ScalarInput::Float(f)) => {
             if !f.is_finite() {
                 return Err(VmError::TypeMismatch);
@@ -71,20 +62,10 @@ pub(super) fn encode_scalar_for_type(
             if !f32_val.is_finite() {
                 return Err(VmError::TypeMismatch);
             }
-            Ok(alloc::vec![Val::f32(f32_val)])
-        }
-        (ReflectType::F64, ScalarInput::Float(f)) => {
-            if !f.is_finite() {
-                return Err(VmError::TypeMismatch);
-            }
-            let bits = f.to_bits();
-            Ok(alloc::vec![
-                Val::word(bits as u32),
-                Val::word((bits >> 32) as u32)
-            ])
+            Ok(Val::f32(f32_val))
         }
         (ReflectType::Fixed, ScalarInput::FixedBits(bits)) => {
-            Ok(alloc::vec![Val::fixed(Fixed::from_bits(bits))])
+            Ok(Val::fixed(Fixed::from_bits(bits)))
         }
         (ReflectType::Fixed, ScalarInput::FixedFloat(f)) => {
             if !f.is_finite() {
@@ -99,10 +80,43 @@ pub(super) fn encode_scalar_for_type(
             } else {
                 (scaled - 0.5) as i32
             };
-            Ok(alloc::vec![Val::fixed(Fixed::from_bits(rounded))])
+            Ok(Val::fixed(Fixed::from_bits(rounded)))
         }
         (ReflectType::Color, ScalarInput::Color { r, g, b, a }) => {
-            Ok(alloc::vec![Val::color(Color::rgba(r, g, b, a))])
+            Ok(Val::color(Color::rgba(r, g, b, a)))
+        }
+        _ => Err(VmError::TypeMismatch),
+    }
+}
+
+pub(super) fn encode_scalar_for_type(
+    ty: &ReflectType,
+    input: ScalarInput,
+) -> Result<Vec<Val>, VmError> {
+    if let Ok(val) = encode_single_slot_scalar(ty, input) {
+        return Ok(alloc::vec![val]);
+    }
+    match (ty, input) {
+        (ReflectType::I64, ScalarInput::Signed(v)) => {
+            let bits = v as u64;
+            Ok(alloc::vec![
+                Val::word(bits as u32),
+                Val::word((bits >> 32) as u32)
+            ])
+        }
+        (ReflectType::U64, ScalarInput::Unsigned(v)) => Ok(alloc::vec![
+            Val::word(v as u32),
+            Val::word((v >> 32) as u32)
+        ]),
+        (ReflectType::F64, ScalarInput::Float(f)) => {
+            if !f.is_finite() {
+                return Err(VmError::TypeMismatch);
+            }
+            let bits = f.to_bits();
+            Ok(alloc::vec![
+                Val::word(bits as u32),
+                Val::word((bits >> 32) as u32)
+            ])
         }
         (ReflectType::ColorToken { slots }, ScalarInput::ColorToken(disc)) => {
             if disc >= 14 {
@@ -172,24 +186,16 @@ pub(super) fn apply_stripped_field_edit(
             }
         }
         ModelEditOp::SetScalar(input) => {
-            let next = match (cur.tag_enum(), input) {
-                (Some(ValTag::Bool), ScalarInput::Bool(b)) => Val::bool(b),
-                (Some(ValTag::I32), ScalarInput::Signed(v)) => {
-                    Val::i32(i32::try_from(v).map_err(|_| VmError::TypeMismatch)?)
-                }
-                (Some(ValTag::U32), ScalarInput::Unsigned(v)) => {
-                    Val::u32(u32::try_from(v).map_err(|_| VmError::TypeMismatch)?)
-                }
-                (Some(ValTag::F32), ScalarInput::Float(f)) if f.is_finite() => Val::f32(f as f32),
-                (Some(ValTag::Fixed), ScalarInput::FixedBits(b)) => Val::fixed(Fixed::from_bits(b)),
-                (Some(ValTag::Fixed), ScalarInput::FixedFloat(f)) if f.is_finite() => {
-                    Val::fixed(Fixed::from_bits((f * 256.0) as i32))
-                }
-                (Some(ValTag::Color), ScalarInput::Color { r, g, b, a }) => {
-                    Val::color(Color::rgba(r, g, b, a))
-                }
+            let reflect_ty = match cur.tag_enum() {
+                Some(ValTag::Bool) => ReflectType::Bool,
+                Some(ValTag::I32) => ReflectType::I32,
+                Some(ValTag::U32) => ReflectType::U32,
+                Some(ValTag::F32) => ReflectType::F32,
+                Some(ValTag::Fixed) => ReflectType::Fixed,
+                Some(ValTag::Color) => ReflectType::Color,
                 _ => return Err(VmError::TypeMismatch),
             };
+            let next = encode_single_slot_scalar(&reflect_ty, input)?;
             rt.get_model_slot_mut(slot_id)
                 .ok_or(VmError::ModelSlotNotFound)?
                 .store(field_idx, next)?

@@ -14,14 +14,16 @@ use mirui::ecs::World;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use mirui::types::Fixed;
 use mirvm::inspect::{
-    HostEditError, HostFieldInput, HostFieldValue, ModelEditOp, ModelEditTarget, is_host_model_slot,
+    HostEditError, HostFieldEdit, ModelEditOp, ModelEditTarget, ScalarInput, is_host_model_slot,
+    string_field_fingerprint,
 };
 use mirvm::val::{HandleKind, ValTag};
 use mirvm::{ModelSlotId, ModuleId, Val, VmRuntime};
 
 use self::layout::collect_layout_nodes;
 use self::val::{
-    WireScratch, field_fingerprint, fnv1a64, is_wire_mirrorable, vm_val_to_wire, wire_val_to_vm,
+    WireScratch, field_fingerprint, host_val_to_wire, is_wire_mirrorable, vm_val_to_wire,
+    wire_val_to_vm,
 };
 use super::channel::DeviceTx;
 use super::{LiveLimits, LivePollReport, LiveXray, ModelSyncMode};
@@ -383,43 +385,18 @@ fn apply_remote_host_field_edit(
     let Some(mid) = active_module else {
         return StatusCode::NotFound;
     };
-    let input = match wire_val {
-        WireVal::Bool(b) => HostFieldInput::Bool(b),
-        WireVal::I32(n) => HostFieldInput::I32(n),
-        WireVal::FixedBits(bits) => HostFieldInput::Fixed(Fixed::from_bits(bits)),
-        WireVal::Str(s) => HostFieldInput::Str(s),
+    let edit = match wire_val {
+        WireVal::Bool(b) => HostFieldEdit::Scalar(ScalarInput::Bool(b)),
+        WireVal::I32(n) => HostFieldEdit::Scalar(ScalarInput::Signed(i64::from(n))),
+        WireVal::FixedBits(bits) => HostFieldEdit::Scalar(ScalarInput::FixedBits(bits)),
+        WireVal::Str(s) => HostFieldEdit::Str(s),
     };
-    match VmRuntime::edit_host_model_field(world, mid, slot, field_idx, input) {
+    match VmRuntime::edit_host_model_field(world, mid, slot, field_idx, edit) {
         Ok(()) => StatusCode::Ok,
         Err(HostEditError::NotFound) => StatusCode::NotFound,
         Err(HostEditError::InvalidPayload) => StatusCode::InvalidPayload,
         Err(HostEditError::ReadOnly) => StatusCode::Unsupported,
         Err(HostEditError::VmError) => StatusCode::VmError,
-    }
-}
-
-fn host_val_to_wire<'a>(
-    val: HostFieldValue<'a>,
-    scratch: &'a mut WireScratch,
-) -> Option<WireVal<'a>> {
-    match val {
-        HostFieldValue::Bool(b) => Some(WireVal::Bool(b)),
-        HostFieldValue::I32(n) => Some(WireVal::I32(n)),
-        HostFieldValue::U32(u) => {
-            if let Ok(i) = i32::try_from(u) {
-                Some(WireVal::I32(i))
-            } else {
-                Some(WireVal::Str(scratch.fmt(format_args!("{u}"))?))
-            }
-        }
-        HostFieldValue::F32(f) => Some(WireVal::Str(scratch.fmt(format_args!("{f}"))?)),
-        HostFieldValue::Fixed(fx) => Some(WireVal::FixedBits(fx.to_bits())),
-        HostFieldValue::Color(c) => Some(WireVal::Str(scratch.fmt(format_args!(
-            "#{:02x}{:02x}{:02x}{:02x}",
-            c.r, c.g, c.b, c.a
-        ))?)),
-        HostFieldValue::Enum(tag) => Some(WireVal::Str(scratch.fmt(format_args!("#{tag}"))?)),
-        HostFieldValue::Str(s) => Some(WireVal::Str(s)),
     }
 }
 
@@ -470,7 +447,7 @@ fn apply_remote_field_edit<B: Surface, F: RendererFactory<B>>(
                 mirror.record_cached_field(CachedField {
                     slot,
                     field_idx,
-                    val_bits: fnv1a64(text.as_bytes()) ^ 0x5354_525f_534c_4f54,
+                    val_bits: string_field_fingerprint(text),
                 });
                 StatusCode::Ok
             }

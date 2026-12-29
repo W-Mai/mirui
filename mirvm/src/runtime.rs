@@ -3864,7 +3864,7 @@ impl VmRuntime {
         module_id: ModuleId,
         slot: ModelSlotId,
         field_idx: u16,
-        input: crate::inspect::HostFieldInput<'_>,
+        edit: crate::inspect::HostFieldEdit<'_>,
     ) -> Result<(), crate::inspect::HostEditError> {
         let found = world.resource::<VmRuntime>().and_then(|rt| {
             for api in rt.registry.native_host_models() {
@@ -3880,7 +3880,7 @@ impl VmRuntime {
         let Some((api, inst_idx, imported)) = found else {
             return Err(crate::inspect::HostEditError::NotFound);
         };
-        api.edit_field(world, inst_idx, imported, field_idx, input)
+        api.edit_field(world, inst_idx, imported, field_idx, edit)
     }
 
     /// Decode a single boxed `Val` belonging to `module_id` into `(type_name, InspectedValue, editable)`.

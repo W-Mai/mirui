@@ -1,15 +1,11 @@
-//! Built-in native host-singleton reflection, path-addressed editing, and
-//! zero-snapshot-alloc streaming mirror engine for `VmRuntime`.
+//! Single native `HOST_SINGLETON` reflection, editing, and zero-snapshot-alloc
+//! streaming mirror engine for `VmRuntime`.
 //!
 //! Automatically populated by [`crate::ModuleRegistry::register_native`] for
 //! any [`mirui::api::NativeApi`] declaring `HOST_SINGLETON` models (zero work
-//! and zero heap allocations for APIs without host singletons). Powers:
-//! - [`crate::VmRuntime::inspect_models_with_world`] & [`crate::VmRuntime::edit_model`]
-//!   for native desktop/TUI/Studio inspectors;
-//! - [`crate::VmRuntime::visit_host_model_fields`],
-//!   [`crate::VmRuntime::read_host_model_field`], and
-//!   [`crate::VmRuntime::edit_host_model_field`] for zero-snapshot-alloc wire
-//!   mirroring (such as `mirui-live`).
+//! and zero allocations for APIs without host singletons). Reuses
+//! `mirvm::inspect::edit::scalar::encode_single_slot_scalar`, `ScalarInput`,
+//! `parse_hex_color`, and `format_ty_name` with zero parallel codec paths.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -20,15 +16,15 @@ use core::any::Any;
 
 use mirui::api::Caps;
 use mirui::ecs::World;
-use mirui::types::{Color, Fixed};
 use mirui_schema::api::{
     ApiDescription, CallableRef, FieldDesc, FieldFlags, ModelDesc, Receiver, TyRef, VariantDesc,
 };
 
+use super::edit::scalar::encode_single_slot_scalar;
 use super::host::{
-    ActiveNativeImports, HOST_MODEL_INSTANCE_MASK, HostEditError, HostFieldInput, HostFieldValue,
-    MAX_HOST_MODEL_DEPTH, host_model_slot_id, is_host_model_slot, ty_compatible_for_setter,
-    unit_enum_variants, view_imports_model,
+    ActiveNativeImports, HOST_MODEL_INSTANCE_MASK, HostEditError, HostFieldEdit, HostFieldValue,
+    MAX_HOST_MODEL_DEPTH, format_ty_name, host_model_slot_id, is_host_model_slot,
+    string_field_fingerprint, ty_compatible_for_setter, unit_enum_variants, view_imports_model,
 };
 use super::types::{
     FieldPathSeg, FloatWidth, InspectedChild, InspectedEnumVariant, InspectedField, InspectedValue,
@@ -38,12 +34,11 @@ use crate::WorldAccess;
 use crate::format::ModuleView;
 use crate::model::ModelSlotId;
 use crate::native::{NativeCx, NativeHandles, NativeStrings, NativeThunk, Trap};
-use crate::reflect::ReflectVariantStyle;
+use crate::reflect::{ReflectType, ReflectVariantStyle};
 use crate::val::{HandleKind, Val, ValTag};
 
 const MAX_SETTER_RET_SLOTS: usize = 8;
 const ENUM_FINGERPRINT_SALT: u64 = 0x454e_554d_5441_4700;
-const STRING_FINGERPRINT_SALT: u64 = 0x5354_525f_534c_4f54;
 
 #[derive(Clone, Copy)]
 enum NativeHostSetter {
@@ -83,15 +78,13 @@ struct NativeHostRoot {
     singleton_thunk: NativeThunk,
 }
 
-/// Precomputed reflection and live-mirroring plan for one native API's
-/// `HOST_SINGLETON` models and their recursive `OWNED_CHILD` trees.
 pub(crate) struct NativeHostApi {
     desc: &'static ApiDescription,
     roots: Vec<NativeHostRoot>,
     instances: Vec<NativeHostInstance>,
 }
 
-/// Fixed stack-backed opaque handle arena sized for `MAX_HOST_MODEL_DEPTH`.
+/// Fixed stack-backed handle arena sized for `MAX_HOST_MODEL_DEPTH`.
 struct HostHandles {
     slots: [Option<Rc<dyn Any>>; MAX_HOST_MODEL_DEPTH + 2],
     len: usize,
@@ -105,6 +98,14 @@ impl HostHandles {
         }
     }
 
+    fn idx(slot: Val) -> Result<usize, Trap> {
+        if slot.tag == ValTag::Handle as u8 && slot.aux == HandleKind::Opaque as u8 {
+            Ok(slot.data as usize)
+        } else {
+            Err(Trap::InvalidHandle)
+        }
+    }
+
     fn truncate(&mut self, len: usize) {
         while self.len > len {
             self.len -= 1;
@@ -115,21 +116,15 @@ impl HostHandles {
 
 impl NativeHandles for HostHandles {
     fn get(&self, slot: Val) -> Result<&dyn Any, Trap> {
-        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
-            return Err(Trap::InvalidHandle);
-        }
         self.slots
-            .get(slot.data as usize)
+            .get(Self::idx(slot)?)
             .and_then(|item| item.as_deref())
             .ok_or(Trap::InvalidHandle)
     }
 
     fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
-        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
-            return Err(Trap::InvalidHandle);
-        }
         self.slots
-            .get_mut(slot.data as usize)
+            .get_mut(Self::idx(slot)?)
             .and_then(|item| item.as_mut())
             .and_then(Rc::get_mut)
             .ok_or(Trap::InvalidHandle)
@@ -146,22 +141,16 @@ impl NativeHandles for HostHandles {
     }
 
     fn share(&self, slot: Val) -> Result<Rc<dyn Any>, Trap> {
-        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
-            return Err(Trap::InvalidHandle);
-        }
         self.slots
-            .get(slot.data as usize)
+            .get(Self::idx(slot)?)
             .and_then(Option::clone)
             .ok_or(Trap::InvalidHandle)
     }
 
     fn take(&mut self, slot: Val) -> Result<Rc<dyn Any>, Trap> {
-        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
-            return Err(Trap::InvalidHandle);
-        }
         let entry = self
             .slots
-            .get_mut(slot.data as usize)
+            .get_mut(Self::idx(slot)?)
             .ok_or(Trap::InvalidHandle)?;
         match entry {
             Some(value) if Rc::strong_count(value) == 1 => entry.take().ok_or(Trap::InvalidHandle),
@@ -170,24 +159,8 @@ impl NativeHandles for HostHandles {
     }
 }
 
-/// Borrowed single-slot string arena avoiding steady-state heap allocations.
-struct BorrowedHostStrings<'a> {
-    buf: &'a mut String,
-}
-
-impl<'a> BorrowedHostStrings<'a> {
-    fn new(buf: &'a mut String) -> Self {
-        Self { buf }
-    }
-
-    fn clear(&mut self) {
-        self.buf.clear();
-    }
-
-    fn as_str(&self) -> &str {
-        self.buf.as_str()
-    }
-}
+/// Borrowed single-slot string arena avoiding steady-state arena reallocations.
+struct BorrowedHostStrings<'a>(&'a mut String);
 
 impl NativeStrings for BorrowedHostStrings<'_> {
     fn read(&self, slot: Val) -> Result<&str, Trap> {
@@ -195,26 +168,25 @@ impl NativeStrings for BorrowedHostStrings<'_> {
             && slot.aux == HandleKind::StringSlot as u8
             && slot.data == 0
         {
-            Ok(self.buf.as_str())
+            Ok(self.0.as_str())
         } else {
             Err(Trap::InvalidHandle)
         }
     }
 
     fn alloc(&mut self, text: &str) -> Result<Val, Trap> {
-        self.buf.clear();
-        self.buf.push_str(text);
+        self.0.clear();
+        self.0.push_str(text);
         Ok(Val::handle(HandleKind::StringSlot, 0))
     }
 }
 
 impl NativeHostApi {
-    /// Build a plan if `desc` declares at least one `HOST_SINGLETON` model.
     pub(crate) fn build(desc: &'static ApiDescription, thunks: &[NativeThunk]) -> Option<Rc<Self>> {
-        if desc.namespace.is_empty() || desc.namespace == "lang" {
-            return None;
-        }
-        if !desc.models.iter().any(ModelDesc::is_host_singleton) {
+        if desc.namespace.is_empty()
+            || desc.namespace == "lang"
+            || !desc.models.iter().any(ModelDesc::is_host_singleton)
+        {
             return None;
         }
         let mut roots = Vec::new();
@@ -223,7 +195,11 @@ impl NativeHostApi {
             if !model.is_host_singleton() || instances.len() > HOST_MODEL_INSTANCE_MASK as usize {
                 continue;
             }
-            let Some(singleton_thunk) = find_singleton_thunk(desc, thunks, model.name) else {
+            let Some(singleton_thunk) = find_thunk(
+                desc,
+                thunks,
+                |c| matches!(c, CallableRef::ModelSingleton(m) if m.name == model.name),
+            ) else {
                 continue;
             };
             let root_idx = roots.len() as u16;
@@ -243,18 +219,25 @@ impl NativeHostApi {
                 singleton_thunk,
             });
         }
-        if roots.is_empty() {
-            return None;
-        }
-        Some(Rc::new(Self {
-            desc,
-            roots,
-            instances,
-        }))
+        (!roots.is_empty()).then(|| {
+            Rc::new(Self {
+                desc,
+                roots,
+                instances,
+            })
+        })
     }
 
     pub(crate) fn namespace(&self) -> &'static str {
         self.desc.namespace
+    }
+
+    pub(crate) fn desc(&self) -> &'static ApiDescription {
+        self.desc
+    }
+
+    pub(crate) fn root_model_name_for(&self, inst_idx: usize) -> Option<&'static str> {
+        Some(self.roots[usize::from(self.instances.get(inst_idx)?.root_idx)].model_name)
     }
 
     pub(crate) fn find_instance(&self, slot: ModelSlotId) -> Option<usize> {
@@ -268,7 +251,6 @@ impl NativeHostApi {
             .then_some(local_idx)
     }
 
-    /// Build full [`ModelNodeSnapshot`] trees for active imported host singletons.
     pub(crate) fn snapshot_models(
         &self,
         world: &World,
@@ -285,16 +267,14 @@ impl NativeHostApi {
                 continue;
             }
             handles.truncate(0);
-            let mut strings = BorrowedHostStrings::new(&mut str_buf);
-            let Some(root_handle) =
-                call_singleton(world, root.singleton_thunk, &mut handles, &mut strings)
+            let Some(h) = call_read_1(world, root.singleton_thunk, &[], &mut handles, &mut str_buf)
             else {
                 continue;
             };
             out.push(self.snapshot_instance(
                 world,
                 root.root_instance,
-                root_handle,
+                h,
                 &mut handles,
                 &mut str_buf,
             ));
@@ -311,41 +291,37 @@ impl NativeHostApi {
         str_buf: &mut String,
     ) -> ModelNodeSnapshot {
         let inst = &self.instances[usize::from(inst_idx)];
-        let mut fields = Vec::with_capacity(inst.fields.len());
-        for &field in &inst.fields {
-            let mut strings = BorrowedHostStrings::new(str_buf);
-            if let Some((_, val)) = read_field_value(world, handle, field, handles, &mut strings) {
-                let inspected = host_value_to_inspected(field, val);
-                fields.push(InspectedField {
+        let fields = inst
+            .fields
+            .iter()
+            .filter_map(|&field| {
+                let (_, val) = read_field_value(world, handle, field, handles, str_buf)?;
+                Some(InspectedField {
                     index: field.field_idx,
                     slot_offset: field.field_idx,
                     slot_count: 1,
                     name: String::from(field.desc.name),
-                    type_name: format_field_ty_name(&field.desc.ty),
+                    type_name: format_ty_name(&field.desc.ty),
                     observed: field.desc.flags.contains(FieldFlags::OBSERVED),
                     persisted: false,
                     editable: field.setter.is_some(),
-                    value: inspected,
-                });
-            }
-        }
+                    value: host_value_to_inspected(field, val),
+                })
+            })
+            .collect();
         let mut children = Vec::with_capacity(inst.children.len());
-        for (child_idx, &(child_getter, field_name, child_inst)) in inst.children.iter().enumerate()
-        {
-            let saved_len = handles.len;
-            let mut strings = BorrowedHostStrings::new(str_buf);
-            if let Some(child_handle) =
-                call_child_getter(world, handle, child_getter, handles, &mut strings)
-            {
-                let node =
-                    self.snapshot_instance(world, child_inst, child_handle, handles, str_buf);
+        for (child_idx, &(getter, field_name, child_inst)) in inst.children.iter().enumerate() {
+            let saved = handles.len;
+            if let Some(child_h) = call_read_1(world, getter, &[handle], handles, str_buf) {
                 children.push(InspectedChild::Model {
                     child_idx: child_idx as u16,
                     field_name: String::from(field_name),
-                    node: Box::new(node),
+                    node: Box::new(
+                        self.snapshot_instance(world, child_inst, child_h, handles, str_buf),
+                    ),
                 });
             }
-            handles.truncate(saved_len);
+            handles.truncate(saved);
         }
         ModelNodeSnapshot {
             slot: inst.slot,
@@ -358,8 +334,6 @@ impl NativeHostApi {
         }
     }
 
-    /// Zero-snapshot-alloc streaming scan of every mirrorable field on active
-    /// imported host singletons.
     pub(crate) fn visit_fields(
         &self,
         world: &World,
@@ -373,24 +347,13 @@ impl NativeHostApi {
                 continue;
             }
             handles.truncate(0);
-            let mut strings = BorrowedHostStrings::new(str_buf);
-            let Some(root_handle) =
-                call_singleton(world, root.singleton_thunk, &mut handles, &mut strings)
-            else {
-                continue;
-            };
-            self.visit_instance_recursive(
-                world,
-                root.root_instance,
-                root_handle,
-                &mut handles,
-                str_buf,
-                visitor,
-            );
+            if let Some(h) = call_read_1(world, root.singleton_thunk, &[], &mut handles, str_buf) {
+                self.visit_instance(world, root.root_instance, h, &mut handles, str_buf, visitor);
+            }
         }
     }
 
-    fn visit_instance_recursive(
+    fn visit_instance(
         &self,
         world: &World,
         inst_idx: u16,
@@ -401,32 +364,19 @@ impl NativeHostApi {
     ) {
         let inst = &self.instances[usize::from(inst_idx)];
         for &field in &inst.fields {
-            let mut strings = BorrowedHostStrings::new(str_buf);
-            if let Some((fp, value)) = read_field_value(world, handle, field, handles, &mut strings)
-            {
-                visitor(inst.slot, field.field_idx, fp, value);
+            if let Some((fp, val)) = read_field_value(world, handle, field, handles, str_buf) {
+                visitor(inst.slot, field.field_idx, fp, val);
             }
         }
-        for &(child_getter, _, child_inst) in &inst.children {
-            let saved_len = handles.len;
-            let mut strings = BorrowedHostStrings::new(str_buf);
-            if let Some(child_handle) =
-                call_child_getter(world, handle, child_getter, handles, &mut strings)
-            {
-                self.visit_instance_recursive(
-                    world,
-                    child_inst,
-                    child_handle,
-                    handles,
-                    str_buf,
-                    visitor,
-                );
+        for &(getter, _, child_inst) in &inst.children {
+            let saved = handles.len;
+            if let Some(child_h) = call_read_1(world, getter, &[handle], handles, str_buf) {
+                self.visit_instance(world, child_inst, child_h, handles, str_buf, visitor);
             }
-            handles.truncate(saved_len);
+            handles.truncate(saved);
         }
     }
 
-    /// Read a single field on `inst_idx` without allocating snapshots.
     pub(crate) fn read_field<R>(
         &self,
         world: &World,
@@ -436,25 +386,13 @@ impl NativeHostApi {
         reader: impl FnOnce(u64, HostFieldValue<'_>) -> R,
     ) -> Option<R> {
         let inst = self.instances.get(inst_idx)?;
-        let root = &self.roots[usize::from(inst.root_idx)];
         let &field = inst.fields.iter().find(|f| f.field_idx == field_idx)?;
-        let mut chain = [root.singleton_thunk; MAX_HOST_MODEL_DEPTH];
-        let chain_len = self.collect_child_chain(inst_idx, &mut chain);
         let mut handles = HostHandles::new();
-        let mut strings = BorrowedHostStrings::new(str_buf);
-        let target_handle = resolve_target_handle(
-            world,
-            root.singleton_thunk,
-            &chain[..chain_len],
-            &mut handles,
-            &mut strings,
-        )?;
-        let (fp, value) =
-            read_field_value(world, target_handle, field, &mut handles, &mut strings)?;
-        Some(reader(fp, value))
+        let target = self.resolve_handle(world, inst_idx, &mut handles, str_buf)?;
+        let (fp, val) = read_field_value(world, target, field, &mut handles, str_buf)?;
+        Some(reader(fp, val))
     }
 
-    /// Apply a path-addressed [`ModelEditOp`] to a real native host singleton.
     pub(crate) fn edit_model_op(
         &self,
         world: &mut World,
@@ -463,36 +401,30 @@ impl NativeHostApi {
         target: &ModelEditTarget,
         op: &ModelEditOp,
     ) -> bool {
-        if !imported {
-            return false;
-        }
-        let Some((first, rest)) = target.path.split_first() else {
+        let Some((first, [])) = target.path.split_first() else {
             return false;
         };
-        if !rest.is_empty() {
-            return false;
-        }
         let field_idx = match *first {
             FieldPathSeg::Field(i) | FieldPathSeg::SlotOffset(i) => i,
             _ => return false,
         };
-        let mut scratch = String::new();
-        let Some(input) = model_edit_op_to_input(op, &mut scratch) else {
-            return false;
+        let edit = match op {
+            ModelEditOp::SetScalar(s) => HostFieldEdit::Scalar(*s),
+            ModelEditOp::SetString(s) => HostFieldEdit::Str(s.as_str()),
+            ModelEditOp::SetEnumVariant { disc } => HostFieldEdit::Enum(*disc),
+            _ => return false,
         };
-        self.edit_field(world, inst_idx, true, field_idx, input)
+        self.edit_field(world, inst_idx, imported, field_idx, edit)
             .is_ok()
     }
 
-    /// Invoke the matching `set_<field>` (or boolean `toggle_<field>`) setter on
-    /// `inst_idx` directly against `World`.
     pub(crate) fn edit_field(
         &self,
         world: &mut World,
         inst_idx: usize,
         imported: bool,
         field_idx: u16,
-        input: HostFieldInput<'_>,
+        edit: HostFieldEdit<'_>,
     ) -> Result<(), HostEditError> {
         if !imported {
             return Err(HostEditError::NotFound);
@@ -501,7 +433,6 @@ impl NativeHostApi {
             .instances
             .get(inst_idx)
             .ok_or(HostEditError::NotFound)?;
-        let root = &self.roots[usize::from(inst.root_idx)];
         let &field = inst
             .fields
             .iter()
@@ -509,99 +440,76 @@ impl NativeHostApi {
             .ok_or(HostEditError::InvalidPayload)?;
         let setter = field.setter.ok_or(HostEditError::ReadOnly)?;
 
-        let mut chain = [root.singleton_thunk; MAX_HOST_MODEL_DEPTH];
-        let chain_len = self.collect_child_chain(inst_idx, &mut chain);
         let mut handles = HostHandles::new();
         let mut str_buf = String::new();
-        let mut strings = BorrowedHostStrings::new(&mut str_buf);
-        let target_handle = resolve_target_handle(
-            world,
-            root.singleton_thunk,
-            &chain[..chain_len],
-            &mut handles,
-            &mut strings,
-        )
-        .ok_or(HostEditError::VmError)?;
+        let target = self
+            .resolve_handle(world, inst_idx, &mut handles, &mut str_buf)
+            .ok_or(HostEditError::VmError)?;
 
+        let mut out = [Val::UNIT; MAX_SETTER_RET_SLOTS];
         match setter {
             NativeHostSetter::Set {
                 thunk,
                 param_ty,
                 ret_slots,
             } => {
-                let arg_val = input_to_val(input, &param_ty, field.enum_variants, &mut strings)
+                let arg = edit_to_val(edit, &param_ty, field.enum_variants, &mut str_buf)
                     .ok_or(HostEditError::InvalidPayload)?;
-                let mut out = [Val::UNIT; MAX_SETTER_RET_SLOTS];
-                let mut cx = NativeCx::with_access(
-                    WorldAccess::Write(world),
-                    Caps::READ_WORLD.union(Caps::WRITE_WORLD),
-                )
-                .with_handles(&mut handles)
-                .with_strings(&mut strings);
-                thunk(
-                    &mut cx,
-                    &[target_handle, arg_val],
+                call_write(
+                    world,
+                    thunk,
+                    &[target, arg],
                     &mut out[..usize::from(ret_slots)],
+                    &mut handles,
+                    &mut str_buf,
                 )
-                .map_err(|_| HostEditError::VmError)
             }
             NativeHostSetter::Toggle { thunk, ret_slots } => {
-                let desired = input_to_bool(input).ok_or(HostEditError::InvalidPayload)?;
-                let current = {
-                    let mut out = [Val::UNIT; 1];
-                    let mut cx = NativeCx::with_access(WorldAccess::Read(world), Caps::READ_WORLD)
-                        .with_handles(&mut handles)
-                        .with_strings(&mut strings);
-                    (field.getter)(&mut cx, &[target_handle], &mut out)
-                        .map_err(|_| HostEditError::VmError)?;
-                    out[0].as_bool().unwrap_or(false)
-                };
+                let desired = edit_to_bool(edit).ok_or(HostEditError::InvalidPayload)?;
+                let current =
+                    call_read_1(world, field.getter, &[target], &mut handles, &mut str_buf)
+                        .and_then(|v| v.as_bool().ok())
+                        .ok_or(HostEditError::VmError)?;
                 if current == desired {
                     return Ok(());
                 }
-                let mut out = [Val::UNIT; MAX_SETTER_RET_SLOTS];
-                let mut cx = NativeCx::with_access(
-                    WorldAccess::Write(world),
-                    Caps::READ_WORLD.union(Caps::WRITE_WORLD),
-                )
-                .with_handles(&mut handles)
-                .with_strings(&mut strings);
-                thunk(
-                    &mut cx,
-                    &[target_handle],
+                call_write(
+                    world,
+                    thunk,
+                    &[target],
                     &mut out[..usize::from(ret_slots)],
+                    &mut handles,
+                    &mut str_buf,
                 )
-                .map_err(|_| HostEditError::VmError)
             }
         }
     }
 
-    pub(crate) fn root_model_name_for(&self, inst_idx: usize) -> Option<&'static str> {
-        let inst = self.instances.get(inst_idx)?;
-        Some(self.roots[usize::from(inst.root_idx)].model_name)
-    }
-
-    pub(crate) fn desc(&self) -> &'static ApiDescription {
-        self.desc
-    }
-
-    fn collect_child_chain(
+    fn resolve_handle(
         &self,
+        world: &World,
         inst_idx: usize,
-        out: &mut [NativeThunk; MAX_HOST_MODEL_DEPTH],
-    ) -> usize {
+        handles: &mut HostHandles,
+        str_buf: &mut String,
+    ) -> Option<Val> {
+        let root = &self.roots[usize::from(self.instances[inst_idx].root_idx)];
+        let mut chain = [root.singleton_thunk; MAX_HOST_MODEL_DEPTH];
         let mut len = 0usize;
         let mut cur = inst_idx;
         while let Some((parent_idx, getter)) = self.instances[cur].parent {
-            if len >= out.len() {
+            if len >= chain.len() {
                 break;
             }
-            out[len] = getter;
+            chain[len] = getter;
             len += 1;
             cur = usize::from(parent_idx);
         }
-        out[..len].reverse();
-        len
+        chain[..len].reverse();
+        let mut h = call_read_1(world, root.singleton_thunk, &[], handles, str_buf)?;
+        for &getter in &chain[..len] {
+            h = call_read_1(world, getter, &[h], handles, str_buf)?;
+        }
+        Some(h)
     }
 }
 
@@ -617,9 +525,8 @@ fn build_instance(
     depth: usize,
 ) -> u16 {
     let inst_id = instances.len() as u16;
-    let slot = host_model_slot_id(desc.namespace, u32::from(inst_id));
     instances.push(NativeHostInstance {
-        slot,
+        slot: host_model_slot_id(desc.namespace, u32::from(inst_id)),
         model_idx,
         model,
         root_idx,
@@ -631,6 +538,11 @@ fn build_instance(
     let mut fields = Vec::new();
     let mut children = Vec::new();
     for (logical_idx, field) in model.fields.iter().enumerate() {
+        let getter = find_thunk(
+            desc,
+            thunks,
+            |c| matches!(c, CallableRef::ModelGet { model: m, field: f } if m.name == model.name && f.name == field.name),
+        );
         if field.flags.contains(FieldFlags::OWNED_CHILD)
             && depth < MAX_HOST_MODEL_DEPTH
             && instances.len() <= HOST_MODEL_INSTANCE_MASK as usize
@@ -642,7 +554,7 @@ fn build_instance(
                 .enumerate()
                 .find(|(_, m)| m.name == path.name)
         {
-            if let Some(child_getter) = find_field_getter(desc, thunks, model.name, field.name) {
+            if let Some(child_getter) = getter {
                 let child_id = build_instance(
                     desc,
                     thunks,
@@ -659,20 +571,21 @@ fn build_instance(
         }
 
         let enum_variants = unit_enum_variants(desc, &field.ty);
-        if !is_mirrorable_field_ty(&field.ty, enum_variants) {
+        if enum_variants.is_none()
+            && ty_to_reflect_scalar(&field.ty).is_none()
+            && !matches!(field.ty, TyRef::Str | TyRef::String)
+        {
             continue;
         }
-        let Some(getter) = find_field_getter(desc, thunks, model.name, field.name) else {
-            continue;
-        };
-        let setter = find_field_setter(desc, thunks, model.name, field.name, &field.ty);
-        fields.push(NativeHostField {
-            field_idx: logical_idx as u16,
-            desc: field,
-            getter,
-            setter,
-            enum_variants,
-        });
+        if let Some(getter) = getter {
+            fields.push(NativeHostField {
+                field_idx: logical_idx as u16,
+                desc: field,
+                getter,
+                setter: find_field_setter(desc, thunks, model.name, field.name, &field.ty),
+                enum_variants,
+            });
+        }
     }
 
     instances[usize::from(inst_id)].fields = fields;
@@ -680,37 +593,15 @@ fn build_instance(
     inst_id
 }
 
-fn find_singleton_thunk(
+fn find_thunk(
     desc: &'static ApiDescription,
     thunks: &[NativeThunk],
-    model_name: &str,
+    mut pred: impl FnMut(CallableRef) -> bool,
 ) -> Option<NativeThunk> {
-    desc.callables().find_map(|(local_id, call)| {
-        if let CallableRef::ModelSingleton(m) = call
-            && m.name == model_name
-        {
-            thunks.get(usize::from(local_id)).copied()
-        } else {
-            None
-        }
-    })
-}
-
-fn find_field_getter(
-    desc: &'static ApiDescription,
-    thunks: &[NativeThunk],
-    model_name: &str,
-    field_name: &str,
-) -> Option<NativeThunk> {
-    desc.callables().find_map(|(local_id, call)| {
-        if let CallableRef::ModelGet { model, field } = call
-            && model.name == model_name
-            && field.name == field_name
-        {
-            thunks.get(usize::from(local_id)).copied()
-        } else {
-            None
-        }
+    desc.callables().find_map(|(id, call)| {
+        pred(call)
+            .then(|| thunks.get(usize::from(id)).copied())
+            .flatten()
     })
 }
 
@@ -757,105 +648,66 @@ fn find_field_setter(
     toggle_fallback
 }
 
-fn is_mirrorable_field_ty(ty: &TyRef, enum_variants: Option<&'static [VariantDesc]>) -> bool {
-    if enum_variants.is_some() {
-        return true;
-    }
-    match ty {
-        TyRef::Bool
-        | TyRef::I8
-        | TyRef::I16
-        | TyRef::I32
-        | TyRef::Isize
-        | TyRef::U8
-        | TyRef::U16
-        | TyRef::U32
-        | TyRef::Usize
-        | TyRef::F32
-        | TyRef::Str
-        | TyRef::String => true,
-        TyRef::Named(path) => path.namespace == "mirui" && matches!(path.name, "Fixed" | "Color"),
-        _ => false,
-    }
+fn ty_to_reflect_scalar(ty: &TyRef) -> Option<ReflectType> {
+    Some(match ty {
+        TyRef::Bool => ReflectType::Bool,
+        TyRef::I8 => ReflectType::I8,
+        TyRef::I16 => ReflectType::I16,
+        TyRef::I32 => ReflectType::I32,
+        TyRef::Isize => ReflectType::Isize,
+        TyRef::U8 => ReflectType::U8,
+        TyRef::U16 => ReflectType::U16,
+        TyRef::U32 => ReflectType::U32,
+        TyRef::Usize => ReflectType::Usize,
+        TyRef::F32 => ReflectType::F32,
+        TyRef::Named(p) if p.namespace == "mirui" && p.name == "Fixed" => ReflectType::Fixed,
+        TyRef::Named(p) if p.namespace == "mirui" && p.name == "Color" => ReflectType::Color,
+        _ => return None,
+    })
 }
 
 fn ret_slot_count(desc: &'static ApiDescription, ty: &TyRef) -> Option<u8> {
-    let slots = match ty {
-        TyRef::Unit => 0,
-        TyRef::Bool
-        | TyRef::Char
-        | TyRef::I8
-        | TyRef::I16
-        | TyRef::I32
-        | TyRef::Isize
-        | TyRef::U8
-        | TyRef::U16
-        | TyRef::U32
-        | TyRef::Usize
-        | TyRef::F32
-        | TyRef::Str
-        | TyRef::String => 1,
-        TyRef::Named(path)
-            if path.namespace == "mirui" && matches!(path.name, "Fixed" | "Color") =>
-        {
-            1
-        }
-        TyRef::Named(_) if unit_enum_variants(desc, ty).is_some() => 1,
-        _ => return None,
-    };
-    (slots <= MAX_SETTER_RET_SLOTS).then_some(slots as u8)
+    if *ty == TyRef::Unit {
+        return Some(0);
+    }
+    let one = ty_to_reflect_scalar(ty).is_some()
+        || matches!(ty, TyRef::Char | TyRef::Str | TyRef::String)
+        || unit_enum_variants(desc, ty).is_some();
+    one.then_some(1)
 }
 
-fn call_singleton(
+fn call_read_1(
     world: &World,
     thunk: NativeThunk,
+    args: &[Val],
     handles: &mut HostHandles,
-    strings: &mut BorrowedHostStrings<'_>,
+    str_buf: &mut String,
 ) -> Option<Val> {
     let mut out = [Val::UNIT; 1];
+    let mut strings = BorrowedHostStrings(str_buf);
     let mut cx = NativeCx::with_access(WorldAccess::Read(world), Caps::READ_WORLD)
         .with_handles(handles)
-        .with_strings(strings);
-    thunk(&mut cx, &[], &mut out).ok()?;
+        .with_strings(&mut strings);
+    thunk(&mut cx, args, &mut out).ok()?;
     Some(out[0])
 }
 
-fn call_child_getter(
-    world: &World,
-    parent_handle: Val,
+fn call_write(
+    world: &mut World,
     thunk: NativeThunk,
+    args: &[Val],
+    out: &mut [Val],
     handles: &mut HostHandles,
-    strings: &mut BorrowedHostStrings<'_>,
-) -> Option<Val> {
-    let mut out = [Val::UNIT; 1];
-    let mut cx = NativeCx::with_access(WorldAccess::Read(world), Caps::READ_WORLD)
-        .with_handles(handles)
-        .with_strings(strings);
-    thunk(&mut cx, &[parent_handle], &mut out).ok()?;
-    Some(out[0])
-}
-
-fn resolve_target_handle(
-    world: &World,
-    root_thunk: NativeThunk,
-    child_chain: &[NativeThunk],
-    handles: &mut HostHandles,
-    strings: &mut BorrowedHostStrings<'_>,
-) -> Option<Val> {
-    let mut current = call_singleton(world, root_thunk, handles, strings)?;
-    for &getter in child_chain {
-        current = call_child_getter(world, current, getter, handles, strings)?;
-    }
-    Some(current)
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
+    str_buf: &mut String,
+) -> Result<(), HostEditError> {
+    let mut strings = BorrowedHostStrings(str_buf);
+    let mut cx = NativeCx::with_access(
+        WorldAccess::Write(world),
+        Caps::READ_WORLD.union(Caps::WRITE_WORLD),
+    )
+    .with_handles(handles)
+    .with_strings(&mut strings);
+    thunk(&mut cx, args, out).map_err(|_| HostEditError::VmError)
 }
 
 fn read_field_value<'a>(
@@ -863,17 +715,10 @@ fn read_field_value<'a>(
     handle: Val,
     field: NativeHostField,
     handles: &mut HostHandles,
-    strings: &'a mut BorrowedHostStrings<'_>,
+    str_buf: &'a mut String,
 ) -> Option<(u64, HostFieldValue<'a>)> {
-    strings.clear();
-    let mut out = [Val::UNIT; 1];
-    {
-        let mut cx = NativeCx::with_access(WorldAccess::Read(world), Caps::READ_WORLD)
-            .with_handles(handles)
-            .with_strings(strings);
-        (field.getter)(&mut cx, &[handle], &mut out).ok()?;
-    }
-    let val = out[0];
+    str_buf.clear();
+    let val = call_read_1(world, field.getter, &[handle], handles, str_buf)?;
     if field.enum_variants.is_some() {
         let tag = val.as_u32().ok()?;
         return Some((
@@ -884,171 +729,113 @@ fn read_field_value<'a>(
     if matches!(field.desc.ty, TyRef::Str | TyRef::String)
         || (val.tag == ValTag::Handle as u8 && val.aux == HandleKind::StringSlot as u8)
     {
-        let text = strings.as_str();
-        let fp = fnv1a64(text.as_bytes()) ^ STRING_FINGERPRINT_SALT;
-        return Some((fp, HostFieldValue::Str(text)));
+        let text = str_buf.as_str();
+        return Some((string_field_fingerprint(text), HostFieldValue::Str(text)));
     }
-    let fp = val.to_bits();
-    let value = match val.tag_enum()? {
-        ValTag::Bool => HostFieldValue::Bool(val.as_bool().ok()?),
-        ValTag::I32 => HostFieldValue::I32(val.as_i32().ok()?),
-        ValTag::U32 => HostFieldValue::U32(val.as_u32().ok()?),
-        ValTag::F32 => HostFieldValue::F32(val.as_f32().ok()?),
-        ValTag::Fixed => HostFieldValue::Fixed(val.as_fixed().ok()?),
-        ValTag::Color => HostFieldValue::Color(val.as_color().ok()?),
-        ValTag::Enum => HostFieldValue::Enum(val.data),
-        _ => return None,
-    };
-    Some((fp, value))
+    Some((val.to_bits(), HostFieldValue::from_scalar_val(val)?))
 }
 
-fn input_to_bool(input: HostFieldInput<'_>) -> Option<bool> {
-    match input {
-        HostFieldInput::Bool(b) => Some(b),
-        HostFieldInput::I32(0) => Some(false),
-        HostFieldInput::I32(1) => Some(true),
-        HostFieldInput::Str(raw) => match raw.trim() {
+fn edit_to_bool(edit: HostFieldEdit<'_>) -> Option<bool> {
+    match edit {
+        HostFieldEdit::Scalar(ScalarInput::Bool(b)) => Some(b),
+        HostFieldEdit::Scalar(ScalarInput::Signed(0) | ScalarInput::Unsigned(0)) => Some(false),
+        HostFieldEdit::Scalar(ScalarInput::Signed(1) | ScalarInput::Unsigned(1)) => Some(true),
+        HostFieldEdit::Str(raw) => match raw.trim() {
             "true" | "1" => Some(true),
             "false" | "0" => Some(false),
             _ => None,
         },
-        HostFieldInput::I32(_) | HostFieldInput::Fixed(_) => None,
-    }
-}
-
-fn input_to_i32(input: HostFieldInput<'_>) -> Option<i32> {
-    match input {
-        HostFieldInput::I32(n) => Some(n),
-        HostFieldInput::Str(raw) => raw.trim().parse::<i32>().ok(),
         _ => None,
     }
 }
 
-fn input_to_u32(input: HostFieldInput<'_>) -> Option<u32> {
-    match input {
-        HostFieldInput::I32(n) => u32::try_from(n).ok(),
-        HostFieldInput::Str(raw) => raw.trim().parse::<u32>().ok(),
-        _ => None,
-    }
-}
-
-fn input_to_val(
-    input: HostFieldInput<'_>,
+fn edit_to_val(
+    edit: HostFieldEdit<'_>,
     param_ty: &TyRef,
     enum_variants: Option<&'static [VariantDesc]>,
-    strings: &mut BorrowedHostStrings<'_>,
+    str_buf: &mut String,
 ) -> Option<Val> {
     let ty = match param_ty {
         TyRef::Into(inner) => inner,
         other => other,
     };
     if let Some(variants) = enum_variants {
-        let tag = match input {
-            HostFieldInput::I32(n) => u32::try_from(n).ok()?,
-            HostFieldInput::Str(raw) => {
-                let trimmed = raw.trim();
-                if let Some(idx) = variants.iter().position(|v| v.name == trimmed) {
-                    idx as u32
-                } else {
-                    trimmed
-                        .strip_prefix('#')
-                        .unwrap_or(trimmed)
-                        .parse::<u32>()
-                        .ok()?
-                }
+        let tag = match edit {
+            HostFieldEdit::Enum(d) => d,
+            HostFieldEdit::Scalar(ScalarInput::Signed(n)) => u32::try_from(n).ok()?,
+            HostFieldEdit::Scalar(ScalarInput::Unsigned(n)) => u32::try_from(n).ok()?,
+            HostFieldEdit::Str(raw) => {
+                let s = raw.trim();
+                variants
+                    .iter()
+                    .position(|v| v.name == s)
+                    .map(|i| i as u32)
+                    .or_else(|| s.strip_prefix('#').unwrap_or(s).parse::<u32>().ok())?
             }
             _ => return None,
         };
         return ((tag as usize) < variants.len()).then_some(Val::u32(tag));
     }
-    match ty {
-        TyRef::Bool => input_to_bool(input).map(Val::bool),
-        TyRef::I8 => input_to_i32(input)
-            .filter(|&n| i8::try_from(n).is_ok())
-            .map(Val::i32),
-        TyRef::I16 => input_to_i32(input)
-            .filter(|&n| i16::try_from(n).is_ok())
-            .map(Val::i32),
-        TyRef::I32 | TyRef::Isize => input_to_i32(input).map(Val::i32),
-        TyRef::U8 => input_to_u32(input)
-            .filter(|&n| u8::try_from(n).is_ok())
-            .map(Val::u32),
-        TyRef::U16 => input_to_u32(input)
-            .filter(|&n| u16::try_from(n).is_ok())
-            .map(Val::u32),
-        TyRef::U32 | TyRef::Usize => input_to_u32(input).map(Val::u32),
-        TyRef::F32 => match input {
-            HostFieldInput::I32(n) => Some(Val::f32(n as f32)),
-            HostFieldInput::Fixed(fx) => Some(Val::f32(fx.to_f32())),
-            HostFieldInput::Str(raw) => raw
-                .trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|f| f.is_finite())
-                .map(Val::f32),
-            HostFieldInput::Bool(_) => None,
-        },
-        TyRef::Str | TyRef::String => match input {
-            HostFieldInput::Str(text) => strings.alloc(text).ok(),
-            _ => None,
-        },
-        TyRef::Named(path) if path.namespace == "mirui" && path.name == "Fixed" => match input {
-            HostFieldInput::Fixed(fx) => Some(Val::fixed(fx)),
-            HostFieldInput::I32(n) => Some(Val::fixed(Fixed::from_int(n))),
-            HostFieldInput::Str(raw) => raw
-                .trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|f| f.is_finite())
-                .map(|f| Val::fixed(Fixed::from_f32(f))),
-            HostFieldInput::Bool(_) => None,
-        },
-        TyRef::Named(path) if path.namespace == "mirui" && path.name == "Color" => match input {
-            HostFieldInput::Str(raw) => {
-                let (r, g, b, a) = parse_hex_color(raw)?;
-                Some(Val::color(Color::rgba(r, g, b, a)))
-            }
-            _ => None,
-        },
-        _ => None,
+    if matches!(ty, TyRef::Str | TyRef::String) {
+        let HostFieldEdit::Str(text) = edit else {
+            return None;
+        };
+        return BorrowedHostStrings(str_buf).alloc(text).ok();
+    }
+    let reflect_ty = ty_to_reflect_scalar(ty)?;
+    let scalar = match edit {
+        HostFieldEdit::Scalar(input) => coerce_scalar_for_target(&reflect_ty, input)?,
+        HostFieldEdit::Str(raw) => parse_str_scalar(&reflect_ty, raw.trim())?,
+        HostFieldEdit::Enum(_) => return None,
+    };
+    encode_single_slot_scalar(&reflect_ty, scalar).ok()
+}
+
+fn coerce_scalar_for_target(ty: &ReflectType, input: ScalarInput) -> Option<ScalarInput> {
+    match (ty, input) {
+        (
+            ReflectType::U8 | ReflectType::U16 | ReflectType::U32 | ReflectType::Usize,
+            ScalarInput::Signed(n),
+        ) => u64::try_from(n).ok().map(ScalarInput::Unsigned),
+        (
+            ReflectType::I8 | ReflectType::I16 | ReflectType::I32 | ReflectType::Isize,
+            ScalarInput::Unsigned(n),
+        ) => i64::try_from(n).ok().map(ScalarInput::Signed),
+        (ReflectType::F32, ScalarInput::Signed(n)) => Some(ScalarInput::Float(n as f64)),
+        (ReflectType::F32, ScalarInput::Unsigned(n)) => Some(ScalarInput::Float(n as f64)),
+        (ReflectType::F32, ScalarInput::FixedBits(b)) => {
+            Some(ScalarInput::Float(f64::from(b) / 256.0))
+        }
+        (ReflectType::Fixed, ScalarInput::Signed(n)) => Some(ScalarInput::FixedFloat(n as f64)),
+        (ReflectType::Fixed, ScalarInput::Unsigned(n)) => Some(ScalarInput::FixedFloat(n as f64)),
+        (ReflectType::Bool, ScalarInput::Signed(0) | ScalarInput::Unsigned(0)) => {
+            Some(ScalarInput::Bool(false))
+        }
+        (ReflectType::Bool, ScalarInput::Signed(1) | ScalarInput::Unsigned(1)) => {
+            Some(ScalarInput::Bool(true))
+        }
+        _ => Some(input),
     }
 }
 
-fn model_edit_op_to_input<'a>(
-    op: &'a ModelEditOp,
-    scratch: &'a mut String,
-) -> Option<HostFieldInput<'a>> {
-    match op {
-        ModelEditOp::SetScalar(ScalarInput::Bool(b)) => Some(HostFieldInput::Bool(*b)),
-        ModelEditOp::SetScalar(ScalarInput::Signed(v)) => {
-            i32::try_from(*v).ok().map(HostFieldInput::I32)
+fn parse_str_scalar(ty: &ReflectType, s: &str) -> Option<ScalarInput> {
+    match ty {
+        ReflectType::Bool => match s {
+            "true" | "1" => Some(ScalarInput::Bool(true)),
+            "false" | "0" => Some(ScalarInput::Bool(false)),
+            _ => None,
+        },
+        ReflectType::I8 | ReflectType::I16 | ReflectType::I32 | ReflectType::Isize => {
+            s.parse::<i64>().ok().map(ScalarInput::Signed)
         }
-        ModelEditOp::SetScalar(ScalarInput::Unsigned(v)) => {
-            if let Ok(i) = i32::try_from(*v) {
-                Some(HostFieldInput::I32(i))
-            } else {
-                *scratch = format!("{v}");
-                Some(HostFieldInput::Str(scratch.as_str()))
-            }
+        ReflectType::U8 | ReflectType::U16 | ReflectType::U32 | ReflectType::Usize => {
+            s.parse::<u64>().ok().map(ScalarInput::Unsigned)
         }
-        ModelEditOp::SetScalar(ScalarInput::Float(v)) => {
-            *scratch = format!("{v}");
-            Some(HostFieldInput::Str(scratch.as_str()))
-        }
-        ModelEditOp::SetScalar(ScalarInput::FixedBits(bits)) => {
-            Some(HostFieldInput::Fixed(Fixed::from_bits(*bits)))
-        }
-        ModelEditOp::SetScalar(ScalarInput::FixedFloat(v)) => v
-            .is_finite()
-            .then(|| HostFieldInput::Fixed(Fixed::from_f32(*v as f32))),
-        ModelEditOp::SetScalar(ScalarInput::Color { r, g, b, a }) => {
-            *scratch = format!("#{r:02x}{g:02x}{b:02x}{a:02x}");
-            Some(HostFieldInput::Str(scratch.as_str()))
-        }
-        ModelEditOp::SetString(s) => Some(HostFieldInput::Str(s.as_str())),
-        ModelEditOp::SetEnumVariant { disc } => {
-            *scratch = format!("#{disc}");
-            Some(HostFieldInput::Str(scratch.as_str()))
+        ReflectType::F32 => s.parse::<f64>().ok().map(ScalarInput::Float),
+        ReflectType::Fixed => s.parse::<f64>().ok().map(ScalarInput::FixedFloat),
+        ReflectType::Color => {
+            let (r, g, b, a) = parse_hex_color(s)?;
+            Some(ScalarInput::Color { r, g, b, a })
         }
         _ => None,
     }
@@ -1057,30 +844,24 @@ fn model_edit_op_to_input<'a>(
 fn host_value_to_inspected(field: NativeHostField, val: HostFieldValue<'_>) -> InspectedValue {
     match val {
         HostFieldValue::Bool(b) => InspectedValue::Bool(b),
-        HostFieldValue::I32(n) => {
-            let width = match field.desc.ty {
+        HostFieldValue::I32(n) => InspectedValue::Signed {
+            width: match field.desc.ty {
                 TyRef::I8 => IntWidth::I8,
                 TyRef::I16 => IntWidth::I16,
                 TyRef::Isize => IntWidth::Isize,
                 _ => IntWidth::I32,
-            };
-            InspectedValue::Signed {
-                width,
-                value: i64::from(n),
-            }
-        }
-        HostFieldValue::U32(n) => {
-            let width = match field.desc.ty {
+            },
+            value: i64::from(n),
+        },
+        HostFieldValue::U32(n) => InspectedValue::Unsigned {
+            width: match field.desc.ty {
                 TyRef::U8 => IntWidth::U8,
                 TyRef::U16 => IntWidth::U16,
                 TyRef::Usize => IntWidth::Usize,
                 _ => IntWidth::U32,
-            };
-            InspectedValue::Unsigned {
-                width,
-                value: u64::from(n),
-            }
-        }
+            },
+            value: u64::from(n),
+        },
         HostFieldValue::F32(f) => InspectedValue::Float {
             width: FloatWidth::F32,
             bits: f64::from(f).to_bits(),
@@ -1099,18 +880,12 @@ fn host_value_to_inspected(field: NativeHostField, val: HostFieldValue<'_>) -> I
         HostFieldValue::Str(s) => InspectedValue::String(String::from(s)),
         HostFieldValue::Enum(tag) => {
             let variants = field.enum_variants.unwrap_or(&[]);
-            let variant_name = variants
-                .get(tag as usize)
-                .map(|v| String::from(v.name))
-                .unwrap_or_else(|| format!("#{tag}"));
-            let type_name = match field.desc.ty {
-                TyRef::Named(path) => String::from(path.name),
-                _ => String::from("Enum"),
-            };
             InspectedValue::Enum {
-                type_name,
+                type_name: format_ty_name(&field.desc.ty),
                 disc: tag,
-                variant_name,
+                variant_name: variants
+                    .get(tag as usize)
+                    .map_or_else(|| format!("#{tag}"), |v| String::from(v.name)),
                 style: ReflectVariantStyle::Unit,
                 variants: variants
                     .iter()
@@ -1124,24 +899,5 @@ fn host_value_to_inspected(field: NativeHostField, val: HostFieldValue<'_>) -> I
                 fields: Vec::new(),
             }
         }
-    }
-}
-
-fn format_field_ty_name(ty: &TyRef) -> String {
-    match ty {
-        TyRef::Bool => String::from("bool"),
-        TyRef::I8 => String::from("i8"),
-        TyRef::I16 => String::from("i16"),
-        TyRef::I32 => String::from("i32"),
-        TyRef::Isize => String::from("isize"),
-        TyRef::U8 => String::from("u8"),
-        TyRef::U16 => String::from("u16"),
-        TyRef::U32 => String::from("u32"),
-        TyRef::Usize => String::from("usize"),
-        TyRef::F32 => String::from("f32"),
-        TyRef::Str => String::from("&str"),
-        TyRef::String => String::from("String"),
-        TyRef::Named(path) => String::from(path.name),
-        _ => String::from("?"),
     }
 }

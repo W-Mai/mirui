@@ -3,6 +3,7 @@
 use core::fmt;
 
 use mirui::types::{Color, Fixed};
+use mirvm::inspect::{HostFieldValue, parse_hex_color, string_field_fingerprint};
 use mirvm::val::{HandleKind, ValTag};
 use mirvm::{Val, VmRuntime};
 
@@ -43,32 +44,14 @@ impl fmt::Write for WireScratch {
     }
 }
 
-pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
-
 /// Returns `true` if `val` can be mirrored over `ModelDelta`.
 pub(super) fn is_wire_mirrorable(rt: &VmRuntime, val: Val) -> bool {
-    match val.tag_enum() {
-        Some(
-            ValTag::Bool
-            | ValTag::I32
-            | ValTag::U32
-            | ValTag::Fixed
-            | ValTag::F32
-            | ValTag::Color
-            | ValTag::Enum,
-        ) => true,
-        Some(ValTag::Handle) if val.aux == HandleKind::StringSlot as u8 => {
-            rt.read_string_slot(val.data).is_some()
-        }
-        _ => false,
+    if HostFieldValue::from_scalar_val(val).is_some() {
+        return true;
     }
+    val.tag == ValTag::Handle as u8
+        && val.aux == HandleKind::StringSlot as u8
+        && rt.read_string_slot(val.data).is_some()
 }
 
 /// Fingerprint of a slot's logical value for delta detection (hashes `StringSlot` contents
@@ -78,35 +61,33 @@ pub(super) fn field_fingerprint(rt: &VmRuntime, val: Val) -> u64 {
         && val.aux == HandleKind::StringSlot as u8
         && let Some(s) = rt.read_string_slot(val.data)
     {
-        return fnv1a64(s.as_bytes()) ^ 0x5354_525f_534c_4f54;
+        return string_field_fingerprint(s);
     }
     val.to_bits()
 }
 
-fn scalar_val_to_wire<'a>(val: Val, scratch: &'a mut WireScratch) -> Option<WireVal<'a>> {
-    match val.tag_enum()? {
-        ValTag::Bool => Some(WireVal::Bool(val.as_bool().ok()?)),
-        ValTag::I32 => Some(WireVal::I32(val.as_i32().ok()?)),
-        ValTag::U32 => {
-            let u = val.as_u32().ok()?;
+pub(super) fn host_val_to_wire<'a>(
+    val: HostFieldValue<'a>,
+    scratch: &'a mut WireScratch,
+) -> Option<WireVal<'a>> {
+    match val {
+        HostFieldValue::Bool(b) => Some(WireVal::Bool(b)),
+        HostFieldValue::I32(n) => Some(WireVal::I32(n)),
+        HostFieldValue::U32(u) => {
             if let Ok(i) = i32::try_from(u) {
                 Some(WireVal::I32(i))
             } else {
                 Some(WireVal::Str(scratch.fmt(format_args!("{u}"))?))
             }
         }
-        ValTag::Fixed => Some(WireVal::FixedBits(val.as_fixed().ok()?.to_bits())),
-        ValTag::F32 => Some(WireVal::Str(
-            scratch.fmt(format_args!("{}", val.as_f32().ok()?))?,
-        )),
-        ValTag::Color => {
-            let [r, g, b, a] = val.data.to_le_bytes();
-            Some(WireVal::Str(
-                scratch.fmt(format_args!("#{r:02x}{g:02x}{b:02x}{a:02x}"))?,
-            ))
-        }
-        ValTag::Enum => Some(WireVal::Str(scratch.fmt(format_args!("#{}", val.data))?)),
-        _ => None,
+        HostFieldValue::Fixed(fx) => Some(WireVal::FixedBits(fx.to_bits())),
+        HostFieldValue::F32(f) => Some(WireVal::Str(scratch.fmt(format_args!("{f}"))?)),
+        HostFieldValue::Color(c) => Some(WireVal::Str(scratch.fmt(format_args!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            c.r, c.g, c.b, c.a
+        ))?)),
+        HostFieldValue::Enum(tag) => Some(WireVal::Str(scratch.fmt(format_args!("#{tag}"))?)),
+        HostFieldValue::Str(s) => Some(WireVal::Str(s)),
     }
 }
 
@@ -115,30 +96,14 @@ pub(super) fn vm_val_to_wire<'a>(
     val: Val,
     scratch: &'a mut WireScratch,
 ) -> Option<WireVal<'a>> {
-    if val.tag == ValTag::Handle as u8 && val.aux == HandleKind::StringSlot as u8 {
-        return Some(WireVal::Str(rt.read_string_slot(val.data)?));
-    }
-    scalar_val_to_wire(val, scratch)
-}
-
-pub(super) fn parse_hex_color(raw: &str) -> Option<Color> {
-    let hex = raw.trim().strip_prefix('#')?;
-    match hex.len() {
-        6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(Color::rgba(r, g, b, 255))
-        }
-        8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-            Some(Color::rgba(r, g, b, a))
-        }
-        _ => None,
-    }
+    let field_val = if let Some(scalar) = HostFieldValue::from_scalar_val(val) {
+        scalar
+    } else if val.tag == ValTag::Handle as u8 && val.aux == HandleKind::StringSlot as u8 {
+        HostFieldValue::Str(rt.read_string_slot(val.data)?)
+    } else {
+        return None;
+    };
+    host_val_to_wire(field_val, scratch)
 }
 
 pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<Val> {
@@ -167,7 +132,10 @@ pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<
         WireVal::Str(raw) => {
             let s = raw.trim();
             match existing_tag {
-                Some(ValTag::Color) => return parse_hex_color(s).map(Val::color),
+                Some(ValTag::Color) => {
+                    return parse_hex_color(s)
+                        .map(|(r, g, b, a)| Val::color(Color::rgba(r, g, b, a)));
+                }
                 Some(ValTag::Enum) => {
                     let disc = s.strip_prefix('#').unwrap_or(s).parse::<u32>().ok()?;
                     let mut next = existing?;
@@ -197,8 +165,8 @@ pub(super) fn wire_val_to_vm(val: WireVal<'_>, existing: Option<Val>) -> Option<
             if s == "false" {
                 return Some(Val::bool(false));
             }
-            if let Some(color) = parse_hex_color(s) {
-                return Some(Val::color(color));
+            if let Some((r, g, b, a)) = parse_hex_color(s) {
+                return Some(Val::color(Color::rgba(r, g, b, a)));
             }
             if let Ok(n) = s.parse::<i32>() {
                 return wire_val_to_vm(WireVal::I32(n), existing);

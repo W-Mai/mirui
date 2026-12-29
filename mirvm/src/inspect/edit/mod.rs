@@ -6,7 +6,7 @@ mod collections;
 mod defaults;
 mod ops;
 mod path;
-mod scalar;
+pub(super) mod scalar;
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;

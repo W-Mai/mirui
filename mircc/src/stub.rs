@@ -23,7 +23,7 @@ use mirvm::inspect::{
     ActiveNativeImports, FieldPathSeg, FloatWidth, HOST_MODEL_INSTANCE_MASK, HOST_MODEL_SLOT_BIT,
     HostModelReflector, InspectedChild, InspectedEnumVariant, InspectedField, InspectedNamedValue,
     InspectedValue, IntWidth, MAX_HOST_MODEL_DEPTH, ModelEditOp, ModelEditTarget,
-    ModelNodeSnapshot, ScalarInput, host_model_slot_id, ty_compatible_for_setter,
+    ModelNodeSnapshot, ScalarInput, format_ty_name, host_model_slot_id, ty_compatible_for_setter,
 };
 use mirvm::native::{DynamicNativeHandler, NativeCx, Trap};
 use mirvm::reflect::ReflectVariantStyle;
@@ -982,35 +982,6 @@ fn read_stub_value(
 // ---------------------------------------------------------------------------
 // HostModelReflector <-> StubValue conversion and path editing
 // ---------------------------------------------------------------------------
-
-fn format_ty_name(ty: &TyRef) -> String {
-    match ty {
-        TyRef::Unit => "()".into(),
-        TyRef::Bool => "bool".into(),
-        TyRef::Char => "char".into(),
-        TyRef::I8 => "i8".into(),
-        TyRef::I16 => "i16".into(),
-        TyRef::I32 => "i32".into(),
-        TyRef::I64 => "i64".into(),
-        TyRef::Isize => "isize".into(),
-        TyRef::U8 => "u8".into(),
-        TyRef::U16 => "u16".into(),
-        TyRef::U32 => "u32".into(),
-        TyRef::U64 => "u64".into(),
-        TyRef::Usize => "usize".into(),
-        TyRef::F32 => "f32".into(),
-        TyRef::F64 => "f64".into(),
-        TyRef::Str => "&str".into(),
-        TyRef::String => "String".into(),
-        TyRef::Named(p) => p.name.into(),
-        TyRef::Option(t) => format!("Option<{}>", format_ty_name(t)),
-        TyRef::Tuple(ts) => {
-            let parts: Vec<String> = ts.iter().map(format_ty_name).collect();
-            format!("({})", parts.join(", "))
-        }
-        _ => "Opaque".into(),
-    }
-}
 
 fn to_inspected_value(
     desc: &ApiDescription,
