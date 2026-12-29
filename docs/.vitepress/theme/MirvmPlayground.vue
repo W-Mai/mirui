@@ -36,6 +36,7 @@ import MirvmDeviceLog from './MirvmDeviceLog.vue';
 import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
 import { deviceDiagnostics } from './live/diagnostics.js';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
+import MirvmMrapiInspector from './MirvmMrapiInspector.vue';
 import MirvmModelTree from './MirvmModelTree.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
 import { miruiLiveLink } from './mirvm-live-link.js';
@@ -1331,14 +1332,6 @@ const activeExtensionView = computed(() => {
     const sameFp = String(info.fingerprint || '').toLowerCase() === String(remote.fingerprint || '').toLowerCase();
     deviceState = sameVer && sameFp ? 'synced' : 'outdated';
   }
-  const importNames = [
-    ...(info?.models || []).map(m => m.name),
-    ...(info?.events || []),
-    ...(info?.widgets || []),
-  ].filter(Boolean).slice(0, 4);
-  const useLine = importNames.length
-    ? `use ${ns}::{${importNames.join(', ')}};`
-    : `use ${ns}::*;`;
   return {
     path,
     bytes: rec.bytes,
@@ -1346,7 +1339,6 @@ const activeExtensionView = computed(() => {
     namespace: ns,
     deviceState,
     deviceExt: remote,
-    useLine,
   };
 });
 
@@ -4703,166 +4695,18 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <div v-show="activeTab === 'mrapi' && activeExtensionView" class="mv-asset-card-wrap mv-mrapi-wrap">
-                <div v-if="activeExtensionView" class="mv-mrapi-inspector">
-                  <div class="mv-mrapi-head">
-                    <div class="mv-mrapi-title">
-                      <span class="mv-asset-badge">.mrapi</span>
-                      <strong>{{ activeExtensionView.namespace }}</strong>
-                      <span v-if="activeExtensionView.info?.version != null" class="mv-mrapi-pill">v{{ activeExtensionView.info.version }}</span>
-                      <span v-if="activeExtensionView.deviceState === 'synced'" class="mv-mrapi-pill ok">{{ zh ? '已与设备同步' : 'Device synced' }}</span>
-                      <span v-else-if="activeExtensionView.deviceState === 'outdated'" class="mv-mrapi-pill warn">{{ zh ? '设备有更新' : 'Outdated' }}</span>
-                    </div>
-                    <div class="mv-mrapi-head-actions">
-                      <button
-                        v-if="activeExtensionView.deviceState === 'outdated'"
-                        type="button"
-                        class="mv-btn primary"
-                        :disabled="Boolean(fetchingDeviceExt)"
-                        @click="fetchAndImportDeviceExtension(activeExtensionView, $event)"
-                      >
-                        {{ zh ? '同步设备版本' : 'Sync Device' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="mv-btn subtle"
-                        @click="downloadExtensionApi(activeExtensionView)"
-                      >
-                        {{ zh ? '下载 .mrapi' : 'Download .mrapi' }}
-                      </button>
-                      <button
-                        v-if="files['mirvm.toml'] !== undefined"
-                        type="button"
-                        class="mv-btn subtle"
-                        @click="selectFile('mirvm.toml')"
-                      >
-                        mirvm.toml
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="mv-mrapi-meta">
-                    <span>{{ activeExtensionView.path }}</span>
-                    <span v-if="activeExtensionView.info?.fingerprint">FP {{ activeExtensionView.info.fingerprint }}</span>
-                    <span v-if="activeExtensionView.info?.callable_count != null">
-                      {{ activeExtensionView.info.callable_count }} {{ zh ? '个可调用接口' : 'callables' }}
-                    </span>
-                    <span v-if="activeExtensionView.bytes?.length">
-                      {{ (activeExtensionView.bytes.length / 1024).toFixed(1) }} KB
-                    </span>
-                  </div>
-
-                  <div class="mv-mrapi-use">
-                    <code>{{ activeExtensionView.useLine }}</code>
-                  </div>
-
-                  <!-- Models -->
-                  <div v-if="activeExtensionView.info?.models?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '模型 Models' : 'Models' }} ({{ activeExtensionView.info.models.length }})
-                    </div>
-                    <div v-for="m in activeExtensionView.info.models" :key="m.name" class="mv-mrapi-card">
-                      <div class="mv-mrapi-card-head">
-                        <code>struct {{ m.name }}</code>
-                        <span v-if="m.singleton" class="mv-mrapi-tag singleton">host singleton</span>
-                        <span class="mv-mrapi-count">{{ m.fields }} fields / {{ m.methods }} methods</span>
-                      </div>
-                      <div v-if="m.field_list?.length" class="mv-mrapi-list">
-                        <div v-for="f in m.field_list" :key="f.name" class="mv-mrapi-row">
-                          <span class="mv-mrapi-row-code">
-                            <span v-if="f.observed" class="mv-mrapi-attr">#[observe]</span>
-                            <span v-if="f.owned_child" class="mv-mrapi-attr owned">owned</span>
-                            <code>{{ f.name }}: {{ f.ty }}</code>
-                          </span>
-                        </div>
-                      </div>
-                      <div v-if="m.method_list?.length" class="mv-mrapi-list methods">
-                        <div v-for="fnItem in m.method_list" :key="fnItem.name" class="mv-mrapi-row">
-                          <code class="mv-mrapi-sig">{{ fnItem.signature }}</code>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Events -->
-                  <div v-if="activeExtensionView.info?.event_list?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '事件 Events' : 'Events' }} ({{ activeExtensionView.info.event_list.length }})
-                    </div>
-                    <div class="mv-mrapi-card">
-                      <div v-for="ev in activeExtensionView.info.event_list" :key="ev.name" class="mv-mrapi-row">
-                        <code>event {{ ev.name }}({{ ev.payload }})</code>
-                        <span v-if="ev.emittable" class="mv-mrapi-tag">emittable</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Types / Enums -->
-                  <div v-if="activeExtensionView.info?.types?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '类型 Types' : 'Types' }} ({{ activeExtensionView.info.types.length }})
-                    </div>
-                    <div v-for="t in activeExtensionView.info.types" :key="t.name" class="mv-mrapi-card">
-                      <div class="mv-mrapi-card-head">
-                        <code>{{ t.kind === 'enum' ? 'enum' : t.kind === 'struct' ? 'struct' : 'type' }} {{ t.name }}</code>
-                        <span class="mv-mrapi-tag">{{ t.kind }}</span>
-                      </div>
-                      <div v-if="t.variants?.length" class="mv-mrapi-chips">
-                        <code v-for="v in t.variants" :key="v" class="mv-mrapi-chip">{{ v }}</code>
-                      </div>
-                      <div v-else-if="t.fields?.length" class="mv-mrapi-list">
-                        <div v-for="f in t.fields" :key="f.name" class="mv-mrapi-row">
-                          <code>{{ f.name }}: {{ f.ty }}</code>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Widgets -->
-                  <div v-if="activeExtensionView.info?.widget_list?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '控件 Widgets' : 'Widgets' }} ({{ activeExtensionView.info.widget_list.length }})
-                    </div>
-                    <div v-for="w in activeExtensionView.info.widget_list" :key="w.name" class="mv-mrapi-card">
-                      <div class="mv-mrapi-card-head">
-                        <code>widget {{ w.name }}</code>
-                      </div>
-                      <div v-if="w.props?.length" class="mv-mrapi-list">
-                        <div v-for="p in w.props" :key="p.name" class="mv-mrapi-row">
-                          <code>{{ p.name }}: {{ p.ty }}</code>
-                          <span v-if="p.reactive" class="mv-mrapi-tag">reactive</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Composes -->
-                  <div v-if="activeExtensionView.info?.composes?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '组件 Composes' : 'Composes' }} ({{ activeExtensionView.info.composes.length }})
-                    </div>
-                    <div class="mv-mrapi-card">
-                      <div v-for="c in activeExtensionView.info.composes" :key="c.name" class="mv-mrapi-row">
-                        <code class="mv-mrapi-sig">{{ c.signature }}</code>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Free Functions & Constants -->
-                  <div v-if="activeExtensionView.info?.function_list?.length || activeExtensionView.info?.consts?.length" class="mv-mrapi-section">
-                    <div class="mv-mrapi-sec-title">
-                      {{ zh ? '函数与常量 Functions & Consts' : 'Functions & Consts' }}
-                    </div>
-                    <div class="mv-mrapi-card">
-                      <div v-for="fnItem in (activeExtensionView.info.function_list || [])" :key="fnItem.path + '::' + fnItem.name" class="mv-mrapi-row">
-                        <code class="mv-mrapi-sig">{{ fnItem.path ? fnItem.signature.replace(/^((?:pub\s+)?fn\s+)/, `$1${fnItem.path}::`) : fnItem.signature }}</code>
-                      </div>
-                      <div v-for="c in (activeExtensionView.info.consts || [])" :key="c.path + '::' + c.name" class="mv-mrapi-row">
-                        <code>const {{ c.path ? `${c.path}::` : '' }}{{ c.name }}: {{ c.ty }}</code>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              <div v-show="activeTab === 'mrapi' && activeExtensionView" class="mv-mrapi-host">
+                <MirvmMrapiInspector
+                  v-if="activeExtensionView"
+                  :ext="activeExtensionView"
+                  :zh="zh"
+                  :has-manifest="files['mirvm.toml'] !== undefined"
+                  :fetching-device-ext="fetchingDeviceExt"
+                  @sync-device="fetchAndImportDeviceExtension(activeExtensionView, $event)"
+                  @download="downloadExtensionApi(activeExtensionView)"
+                  @open-manifest="selectFile('mirvm.toml')"
+                  @copied="(label) => showStudioToast(zh ? `已复制 ${label}` : `Copied ${label}`, 'ok', 1800)"
+                />
               </div>
 
               <div v-show="activeTab === 'diff'" class="mv-diff-wrap">
@@ -5735,7 +5579,7 @@ html.mv-lock-scroll {
 .mv-studio-toast {
   position: absolute;
   left: 50%;
-  top: 54px;
+  top: 88px;
   bottom: auto;
   transform: translateX(-50%);
   z-index: 98;
@@ -5832,111 +5676,13 @@ html.mv-lock-scroll {
 .mv-pin-pop-status.ok { color: #22c55e; background: rgba(34, 197, 94, 0.12); }
 .mv-pin-pop-status.err { color: #f87171; background: rgba(239, 68, 68, 0.12); }
 
-/* Read-only .mrapi Extension API Inspector Tab */
-.mv-mrapi-wrap { align-items: flex-start; overflow-y: auto; }
-.mv-mrapi-inspector {
-  width: 100%;
+/* Read-only .mrapi Extension API Inspector Host */
+.mv-mrapi-host {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 4px 2px 18px;
-}
-.mv-mrapi-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.mv-mrapi-title { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.mv-mrapi-title strong { font: 700 14px/1.2 var(--font-mono); color: var(--site-ink); }
-.mv-mrapi-pill {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--site-panel-2);
-  border: 1px solid var(--site-rule-strong);
-  font: 600 10px/1.2 var(--font-mono);
-  color: var(--site-muted);
-}
-.mv-mrapi-pill.ok { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.12); }
-.mv-mrapi-pill.warn { color: #f59e0b; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); }
-.mv-mrapi-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mv-mrapi-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  font: 500 11px/1.3 var(--font-mono);
-  color: var(--site-muted);
-}
-.mv-mrapi-use {
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel-2);
-  font: 550 11.5px/1.4 var(--font-mono);
-  color: var(--site-blue-ink);
-  overflow-x: auto;
-}
-.mv-mrapi-section { display: flex; flex-direction: column; gap: 7px; }
-.mv-mrapi-sec-title {
-  font: 700 10.5px/1.2 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--site-muted);
-}
-.mv-mrapi-card {
-  border-radius: 9px;
-  border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel-2);
-  padding: 9px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.mv-mrapi-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.mv-mrapi-card-head code { font: 650 12px/1.3 var(--font-mono); color: var(--site-ink); }
-.mv-mrapi-count { margin-left: auto; font: 500 10px/1.2 var(--font-mono); color: var(--site-muted); }
-.mv-mrapi-tag {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(128, 128, 128, 0.15);
-  font: 600 9.5px/1.3 var(--font-mono);
-  color: var(--site-muted);
-}
-.mv-mrapi-tag.singleton { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
-.mv-mrapi-list { display: flex; flex-direction: column; gap: 3px; }
-.mv-mrapi-list.methods { padding-top: 5px; border-top: 1px dashed var(--site-rule-strong); }
-.mv-mrapi-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font: 500 11px/1.45 var(--font-mono);
-  color: var(--site-ink);
-}
-.mv-mrapi-row-code { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.mv-mrapi-attr {
-  padding: 0 4px;
-  border-radius: 3px;
-  background: rgba(167, 139, 250, 0.16);
-  color: #a78bfa;
-  font: 600 9.5px/1.4 var(--font-mono);
-}
-.mv-mrapi-attr.owned { background: rgba(52, 211, 153, 0.16); color: #34d399; }
-.mv-mrapi-sig { color: var(--site-blue-ink); word-break: break-word; }
-.mv-mrapi-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.mv-mrapi-chip {
-  padding: 2px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel);
-  font: 500 10.5px/1.3 var(--font-mono);
-  color: var(--site-ink);
+  overflow: hidden;
 }
 
 /* Stage Main + Docked Right 3-Column Studio Inspector */
