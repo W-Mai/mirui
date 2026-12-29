@@ -1,6 +1,6 @@
 use crate::core::i18n::Phrase;
 use crate::gallery::play::shell_town::{
-    Build, Command, GEAR, Gear, Hud, Menu, Notice, Page, Port, REST_COST, Route,
+    Build, Command, GEAR, GUIDE_PAGES, Gear, Hud, Menu, Notice, Page, Port, REST_COST, Route,
 };
 use crate::tr;
 use core::fmt::{self, Display};
@@ -94,9 +94,10 @@ pub(super) fn title(m: Menu) -> Phrase {
         Page::Guide => [
             tr!(en:"Low tide",zh:"退潮赶海"),
             tr!(en:"Brace",zh:"缩壳反击"),
+            tr!(en:"Reefs",zh:"绕开岛礁"),
             tr!(en:"The lantern",zh:"夺回灯塔"),
             tr!(en:"Coming home",zh:"归航与筑港"),
-        ][m.selection as usize % 4],
+        ][(m.selection % GUIDE_PAGES) as usize],
         Page::Landfall if m.trip.leg == 2 => tr!(en:"A new home",zh:"灯塔重燃"),
         Page::Landfall => tr!(en:"Safe ashore",zh:"平安过潮"),
         Page::Wreck => tr!(en:"Washed ashore",zh:"随浪归来"),
@@ -112,6 +113,9 @@ pub(super) fn hint(h: Hud) -> Label {
             tr!(en:"Drag to collect 2 logs",zh:"拖动小蟹，捡两捆漂木")
         }
         Notice::Steering => tr!(en:"Hold to explore",zh:"按住拖动，探索新海岸"),
+        Notice::Island => tr!(en:"Steer around this island",zh:"小岛挡路，贴边绕过去"),
+        Notice::Shoal => tr!(en:"Sail dash skips shoals",zh:"装帆后，冲刺越过浅礁"),
+        Notice::Cracked => tr!(en:"Counter to break the rock",zh:"缩壳反击能撞碎裂岩"),
         Notice::Equip => tr!(en:"Hold to explore the coast",zh:"装好了，按住拖动去远处看看"),
         Notice::High => tr!(en:"High tide! Keep moving",zh:"涨潮了，躲开冲撞"),
         Notice::Parry => tr!(en:"Release to block",zh:"快撞上时松手格挡"),
@@ -165,7 +169,7 @@ pub(super) fn action(m: Menu, c: Command) -> Label {
         Other => tr!(en:"Retreat",zh:"提前返航"),
         Next if m.page == Page::Forge && m.selection >= 3 => tr!(en:"Basics",zh:"基础"),
         Next if m.page == Page::Forge => tr!(en:"Rare",zh:"图纸"),
-        Next if m.selection == 3 => tr!(en:"Done",zh:"知道了"),
+        Next if m.selection + 1 == GUIDE_PAGES => tr!(en:"Done",zh:"知道了"),
         Next => tr!(en:"Next",zh:"下一页"),
         Claim if m.home.claimable() > 0 => {
             return Label::Count(tr!(en:"Take",zh:"收取"), m.home.claimable().into());
@@ -181,7 +185,7 @@ pub(super) fn action(m: Menu, c: Command) -> Label {
                 Label::Count(tr!(en:"Upgrade",zh:"升级"), price.into())
             };
         }
-        Rest if m.trip.hearts >= m.home.max_hearts() => tr!(en:"Full",zh:"已满"),
+        Rest if m.trip.hearts >= m.home.max_hearts() => tr!(en:"Full HP",zh:"生命已满"),
         Rest if !m.home.can_rest(&m.trip) => tr!(en:"Low",zh:"木材少"),
         Rest => return Label::Count(tr!(en:"Heal",zh:"补心"), REST_COST.into()),
         Claim => tr!(en:"To sea",zh:"去赶海"),
@@ -224,7 +228,7 @@ pub(super) fn detail(m: Menu, second: bool) -> Label {
             match gear {
                 Gear::Cannon => tr!(en:"Auto-fires three spikes",zh:"自动发射三根尖刺"),
                 Gear::Net => tr!(en:"Pulls in distant loot",zh:"把远处的漂木拉到身边"),
-                Gear::Sail => tr!(en:"Dash farther over reefs",zh:"延长冲刺，越过浅礁"),
+                Gear::Sail => tr!(en:"Swim faster, dash over shoals",zh:"水中加速，冲刺越过浅礁"),
                 Gear::Lamp if !available(m) && m.home.plans & gear.bit() == 0 => {
                     tr!(en:"Block a jelly bolt",zh:"挡住水母的电球解锁")
                 }
@@ -294,8 +298,10 @@ pub(super) fn detail(m: Menu, second: bool) -> Label {
             (0, true) => tr!(en:"Pick up logs to build gear",zh:"攒够二十根漂木造装备"),
             (1, false) => tr!(en:"Release before a hit",zh:"快撞上时松手，缩进壳里"),
             (1, true) => tr!(en:"Swipe when the shell glows",zh:"螺纹亮起时划动反击"),
-            (2, false) => tr!(en:"Catch fireballs in your shell",zh:"第三潮挡住章鱼的火球"),
-            (2, true) => tr!(en:"Swipe to break three locks",zh:"划动弹回，击开三把锁"),
+            (2, false) => tr!(en:"Counter to smash cracked rock",zh:"反击能撞碎紫色裂岩"),
+            (2, true) => tr!(en:"Sail dash skips blue shoals",zh:"装帆冲刺，越过蓝色浅礁"),
+            (3, false) => tr!(en:"Catch fireballs in your shell",zh:"第三潮挡住章鱼的火球"),
+            (3, true) => tr!(en:"Swipe to break three locks",zh:"划动弹回，击开三把锁"),
             (_, false) => tr!(en:"A new port every three tides",zh:"每过三潮，留下旧壳筑港"),
             (_, true) => tr!(en:"Rescue four for a heart",zh:"每救四人，多一颗心"),
         },

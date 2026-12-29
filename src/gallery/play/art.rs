@@ -173,6 +173,51 @@ impl Tiles {
         }
     }
 
+    /// Keep the texel scale fixed across a horizontal cut. Cropping the
+    /// source twice would round differently on the two sides of the cut.
+    pub(crate) fn split(
+        &self,
+        p: &mut PlayPainter<'_, '_>,
+        slot: u8,
+        area: Rect,
+        line: Fixed,
+        opacity: [u8; 2],
+    ) {
+        use crate::render::command::{CompositeMode, DrawCommand};
+        if line >= area.y + area.h || line <= area.y || opacity[0] == opacity[1] {
+            self.overlay(p, slot, area, opacity[usize::from(line <= area.y)]);
+            return;
+        }
+        if !p.visible(area) {
+            return;
+        }
+        let (paint, transform) = p.surface();
+        let regions = [
+            Rect::new(area.x, area.y, area.w, line - area.y),
+            Rect::new(area.x, line, area.w, area.y + area.h - line),
+        ];
+        for (rect, opa) in regions.into_iter().zip(opacity) {
+            if opa == 0 {
+                continue;
+            }
+            let clip = transform.apply_rect_bbox(rect);
+            paint.draw_clipped(
+                &DrawCommand::Blit {
+                    pos: Point::new(area.x, area.y),
+                    size: Point::new(area.w, area.h),
+                    transform,
+                    quad: None,
+                    texture: &self.image,
+                    src_rect: Some(self.source(slot)),
+                    opa,
+                    radius: Fixed::ZERO,
+                    composite: CompositeMode::SourceOver,
+                },
+                clip,
+            );
+        }
+    }
+
     /// Draw an indexed pose with a borrowed color ramp, sharing every sample.
     pub(crate) fn recolored(
         &self,

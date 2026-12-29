@@ -137,8 +137,10 @@ fn a_real_touch_crossing_keeps_the_selected_sail_through_rotation_and_language_c
     tap(&mut app, "town_pause");
     let time = model.hud().seconds;
     tap(&mut app, "town_book");
-    for _ in 0..4 {
+    for i in 0..crate::gallery::play::shell_town::GUIDE_PAGES {
         assert_eq!(model.page(), Page::Guide);
+        assert_eq!(model.selection(), i);
+        fits(&app);
         tap(&mut app, "town_primary");
     }
     assert_eq!(model.hud().seconds, time);
@@ -371,4 +373,72 @@ fn a_rescue_outside_the_frame_has_one_bearing_below_the_counters() {
     assert!((47..=192).contains(&y));
     g.sea.high = true;
     assert!(shoreline::distress(&g).is_none());
+}
+
+#[test]
+fn bearings_move_along_the_edge_clear_of_the_thumb_and_pause_after_a_rescue() {
+    use crate::gallery::play::plane::Vec2;
+    use crate::gallery::play::shell_town::{Notice, Prize};
+    for (x, y) in [(-6, 140), (265, 140), (112, 5), (112, 270)] {
+        let mut g = Town::new((256, 256));
+        g.awake = true;
+        g.home.built = 1;
+        let mut boat = g.sea.loot[0].unwrap();
+        boat.kind = Prize::Sailor;
+        boat.pos = Vec2::new(x.into(), y.into());
+        g.sea.loot[0] = Some(boat);
+        let (u, v, dx, dy) = shoreline::distress(&g).unwrap();
+        let pad = Vec2::new(u.into(), v.into());
+        g.touch(pad, pad);
+        let (a, b, i, j) = shoreline::distress(&g).unwrap();
+        assert_eq!((dx, dy), (i, j));
+        assert!((a - u).abs().max((b - v).abs()) >= 48);
+        assert!((18..=238).contains(&a) && (47..=192).contains(&b));
+        g.notice = Notice::Safe;
+        assert!(shoreline::distress(&g).is_none());
+    }
+}
+
+#[cfg(feature = "persistence")]
+#[test]
+fn a_second_tap_after_healing_cannot_turn_into_a_dock_or_departure() {
+    use crate::core::storage::{MemoryStorage, Storage};
+    use crate::gallery::play::shell_town::{PERIOD, SAVE_LEN};
+
+    let mut last = Town::new((240, 240));
+    last.awake = true;
+    last.trip.hearts = 2;
+    last.sea.high = true;
+    last.sea.elapsed = PERIOD - 1;
+    last.advance_ms(20);
+    assert_eq!(last.page, Page::Landfall);
+    let mut saved = [0; SAVE_LEN];
+    last.encode_into(&mut saved).unwrap();
+
+    for locale in [Locale::EnUs, Locale::ZhCn] {
+        let mut app = board(240, 240, locale);
+        let root = app.spawn_root().id();
+        let mut store = MemoryStorage::new();
+        store.write("shell_town/crossing", &saved).unwrap();
+        setup_app_with_storage(&mut app, root, store.into_handle());
+        let model = game(&mut app);
+        tick(&mut app, 2);
+        let key = target(&app, "town_rest");
+        let next = target(&app, "town_primary");
+        let dock = target(&app, "town_secondary");
+        tap(&mut app, "town_rest");
+        let after = model.hud().timber;
+        assert_eq!(model.menu().trip.hearts, 3);
+        assert_eq!(target(&app, "town_primary"), next);
+        assert_eq!(target(&app, "town_secondary"), dock);
+        assert_eq!(target(&app, "town_rest"), key);
+        touch(
+            &mut app,
+            key.x + key.w / 2 - Fixed::from_int(3),
+            key.y + key.h / 2,
+        );
+        assert_eq!(model.page(), Page::Landfall);
+        assert_eq!(model.hud().timber, after);
+        fits(&app);
+    }
 }

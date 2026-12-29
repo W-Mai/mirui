@@ -5,17 +5,24 @@ use super::{Arena, Prize, Route, Sea, Town, Vec2};
 use crate::types::Fixed;
 
 pub(crate) const TILE: i32 = 64;
-const REACH: i32 = TILE * 2;
+pub(crate) const REACH: i32 = TILE * 2;
 const SITES: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Sector(i16, i16);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReefKind {
+    Island(u8),
+    Shoal,
+    Cracked,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reef {
     pub(crate) sector: Sector,
     pub(crate) base: Vec2,
-    pub(crate) sprite: u8,
+    pub(crate) kind: ReefKind,
     pub(crate) side: i32,
     pub(crate) cache: Option<(Prize, Vec2)>,
 }
@@ -82,7 +89,7 @@ impl Coast {
         variation(self.seed ^ 0x4472, x, y)
     }
 
-    fn reef(&self, a: i32, b: i32) -> Option<Reef> {
+    fn reef(&self, a: i32, b: i32, loot: bool) -> Option<Reef> {
         let sector = Sector(a as i16, b as i16);
         let r = variation(self.seed ^ 0x842a, a, b);
         let local = |x, y| pos(x - self.x, y - self.y);
@@ -96,18 +103,45 @@ impl Coast {
             return Some(Reef {
                 sector,
                 base: local(x, y),
-                sprite,
+                kind: ReefKind::Island(sprite),
                 side,
                 cache: None,
             });
         }
-        if r & 7 == 0 {
-            return None;
-        }
-        let x = a * REACH + 29 + ((r >> 4) % 70) as i32;
-        let y = b * REACH + 40 + ((r >> 12) % 60) as i32;
+        // Leave a channel between the widest neighbouring footprints, even
+        // when both centres jitter towards their shared edge.
+        let x = a * REACH + 43 + ((r >> 4) % 42) as i32;
+        let y = b * REACH + 40 + ((r >> 12) % 56) as i32;
         if (x - 111).abs() < 50 && (y - 140).abs() < 60 {
             return None;
+        }
+        if self.first
+            && [(21, 57), (241, 99), (12, 199), (251, 252)]
+                .iter()
+                .any(|&(u, v)| (x - u).abs() < 84 && (y - v).abs() < 54)
+        {
+            return None;
+        }
+        let base = local(x, y);
+        let taken = || {
+            self.count as usize == SITES || self.claimed[..self.count as usize].contains(&sector)
+        };
+        if r & 7 == 0 {
+            let low = r & 8 != 0 && self.lagoon(base);
+            if !low && taken() {
+                return None;
+            }
+            return Some(Reef {
+                sector,
+                base,
+                kind: if low {
+                    ReefKind::Shoal
+                } else {
+                    ReefKind::Cracked
+                },
+                side: if low { 36 } else { 27 },
+                cache: None,
+            });
         }
         let options = match self.route {
             Route::Shoal => [0, 1, 2, 3, 0, 1, 14, 2],
@@ -121,10 +155,7 @@ impl Coast {
         };
         let sprite = options[(r >> 21) as usize % 8];
         let side = 40 + ((r >> 24) % 31) as i32;
-        let cache = if (a == 0 || a == 1) && (b == 0 || b == 1)
-            || self.count as usize == SITES
-            || self.claimed[..self.count as usize].contains(&sector)
-        {
+        let cache = if !loot || ((a == 0 || a == 1) && (b == 0 || b == 1)) || taken() {
             None
         } else {
             let prize = match r >> 28 {
@@ -135,12 +166,25 @@ impl Coast {
                 _ => None,
             };
             let offset = if r & 8 == 0 { -22 } else { 22 };
-            prize.map(|kind| (kind, local(x + offset, y + 24)))
+            prize.map(|kind| {
+                // A signal belongs in a pool. A dry beach can hold salvage instead.
+                let at = local(x + offset, y + 24);
+                if kind == Prize::Sailor && !self.lagoon(at) {
+                    let other = local(x - offset, y + 24);
+                    if self.lagoon(other) {
+                        (kind, other)
+                    } else {
+                        (Prize::Chest, at)
+                    }
+                } else {
+                    (kind, at)
+                }
+            })
         };
         Some(Reef {
             sector,
-            base: local(x, y),
-            sprite,
+            base,
+            kind: ReefKind::Island(sprite),
             side,
             cache,
         })
@@ -153,16 +197,27 @@ impl Coast {
         right: i32,
         bottom: i32,
     ) -> impl Iterator<Item = Reef> + '_ {
+        self.sites(left, top, right, bottom, true)
+    }
+
+    pub(super) fn sites(
+        &self,
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        loot: bool,
+    ) -> impl Iterator<Item = Reef> + '_ {
         let x0 = (self.x + left).div_euclid(REACH);
         let y0 = (self.y + top).div_euclid(REACH);
         let x1 = (self.x + right).div_euclid(REACH);
         let y1 = (self.y + bottom).div_euclid(REACH);
-        (y0..=y1).flat_map(move |j| (x0..=x1).filter_map(move |i| self.reef(i, j)))
+        (y0..=y1).flat_map(move |j| (x0..=x1).filter_map(move |i| self.reef(i, j, loot)))
     }
 
     pub(super) fn crowded(&self, p: Vec2) -> bool {
-        self.nearby(p, 56).any(|r| {
-            within(p - r.base, r.side / 3 + 14) || r.cache.is_some_and(|(_, at)| within(at - p, 26))
+        self.nearby(p, 62).any(|r| {
+            r.footprint().contains(p, 14) || r.cache.is_some_and(|(_, at)| within(at - p, 26))
         })
     }
 
@@ -217,6 +272,9 @@ impl Arena {
                 }
             }
         }
+        for boat in self.escorts.iter_mut().flatten() {
+            *boat += shift;
+        }
         for rock in self.rocks.iter_mut().flatten() {
             *rock += shift
         }
@@ -263,7 +321,7 @@ impl Town {
         let p = self.sea.player.pos;
         let (id, kind, pos) = self.sea.coast.nearby(p, reach + 26).find_map(|reef| {
             let (kind, at) = reef.cache?;
-            within(p - at, reach).then_some((reef.sector, kind, at))
+            (within(p - at, reach) && self.sea.clear_path(p, at)).then_some((reef.sector, kind, at))
         })?;
         self.sea.coast.claim(id);
         Some(super::Pickup {

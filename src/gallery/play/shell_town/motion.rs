@@ -1,20 +1,9 @@
-use super::sea::{pos, unit, within};
+use super::sea::{unit, within};
 use super::{Cue, Effect, Gear, Notice, Port, Prize, Route, Town, Vec2, Weather};
 use crate::types::Fixed;
 
-// Deflect a head-on drag to one side, so a continuous heading can take
-// the crab past a whole chain of reefs without pinning it to the first one.
-fn slide_around(point: Vec2, centre: Vec2, radius: i32, velocity: Vec2) -> Vec2 {
-    let d = point - centre;
-    let outward = if within(d, 0) { pos(0, 1) } else { unit(d) };
-    let tangent = Vec2::new(-outward.y, outward.x);
-    let drift = if tangent.dot(velocity) < 0 {
-        -tangent
-    } else {
-        tangent
-    };
-    centre + outward * Fixed::from_int(radius + 1) + drift * velocity.length()
-}
+use super::DEEP;
+use super::obstacles::Barrier;
 
 impl Town {
     pub(super) fn depth_limit(&self) -> i32 {
@@ -42,10 +31,14 @@ impl Town {
         let step = self.sea.elapsed;
         let top = self.depth_limit();
         let roaming = self.roaming();
+        let water = self.sea.depth(crab);
         let p = &mut self.sea.player;
+        p.impact = p.impact.saturating_sub(1);
+        p.skim = p.skim.saturating_sub(1);
         p.guard = p.guard.saturating_sub(1);
         p.pinch = p.pinch.saturating_sub(1);
-        p.hurt = p.hurt.saturating_sub(1);
+        p.protection = p.protection.saturating_sub(1);
+        p.flash = p.flash.saturating_sub(1);
         p.recoil = p.recoil.saturating_sub(1);
         p.ready = p.ready.saturating_sub(1);
         p.charged = p.charged.saturating_sub(1);
@@ -56,12 +49,13 @@ impl Town {
         if swinging {
             p.dash -= 1;
         } else {
-            let speed = Fixed::from_ratio(168 + 20 * i32::from(sail) + 16 * i32::from(gust), 100);
+            let pull = if sail { 25 } else { -18 };
+            let speed = Fixed::from_ratio(168 + (pull + 16 * i32::from(gust)) * water / DEEP, 100);
             let turn = if self.trip.route == Route::Fjord {
                 5
             } else {
                 3
-            };
+            } + water / 6;
             p.velocity += (dir * speed - p.velocity) / turn.into();
             if within(p.velocity, 0) {
                 p.velocity = Vec2::default();
@@ -72,82 +66,159 @@ impl Town {
         }
         p.sway += (p.facing - p.sway) / Fixed::from_int(5);
         let mut drift = Vec2::default();
-        if self.sea.weather == Weather::Current && p.guard == 0 && !swinging {
+        if water > 0 && self.sea.weather == Weather::Current && p.guard == 0 && !swinging {
             let sign = if step % 500 < 250 { 1 } else { -1 };
-            drift.x =
-                Fixed::from_ratio(i32::from(self.sea.current) * sign, if sail { 8 } else { 3 });
+            drift.x = Fixed::from_ratio(
+                i32::from(self.sea.current) * sign * water,
+                DEEP * if sail { 8 } else { 3 },
+            );
         }
-        p.pos += p.velocity + drift;
+        let mut at = p.pos + p.velocity + drift;
         if !roaming {
-            p.pos = self.sea.size.edge(p.pos, top, 18);
+            at = self.sea.size.edge(at, top, 18);
+        } else {
+            at = self.navigate_reefs(crab, at, swinging, sail, !within(dir, 0));
         }
-        if roaming && !swinging && !sail {
-            for reef in self.sea.coast.nearby(p.pos, 28) {
-                let delta = p.pos - reef.base;
-                let r = reef.side / 4 + 4;
-                if within(delta, r) {
-                    p.pos = slide_around(p.pos, reef.base, r, p.velocity);
-                    if self
-                        .steering
-                        .target
-                        .is_some_and(|at| within(at - reef.base, r))
-                    {
-                        self.steering.target = None;
-                        self.steering.direction = Vec2::default();
-                    }
+        if swinging
+            && self
+                .steering
+                .target
+                .is_some_and(|goal| (goal - at).dot(self.sea.player.velocity) <= Fixed::ZERO)
+        {
+            self.steering.target = None;
+            self.steering.direction = Vec2::default();
+        }
+        self.sea.player.pos = at;
+        if swinging && self.sea.player.dash == 0 {
+            self.sea.player.velocity = self.sea.player.velocity * Fixed::from_ratio(1, 4);
+        }
+        self.leave_trail(crab, water, swinging, dir);
+        self.follow();
+    }
+
+    fn navigate_reefs(
+        &mut self,
+        from: Vec2,
+        mut at: Vec2,
+        dash: bool,
+        sail: bool,
+        steering: bool,
+    ) -> Vec2 {
+        const RADIUS: i32 = 14;
+        for _ in 0..3 {
+            let Some(wall) = self.sea.obstruction(at, RADIUS) else {
+                return at;
+            };
+            if dash && wall.cracked() {
+                self.sea.shatter(wall);
+                // Keep a reward even if every loose pickup slot is occupied.
+                if !self.sea.drop_at(Prize::Chest, wall.at) {
+                    self.award(super::Pickup {
+                        kind: Prize::Chest,
+                        pos: wall.at,
+                        ..Default::default()
+                    });
+                }
+                self.sound(Cue::Knock);
+                continue;
+            }
+            if wall.kind == Barrier::Shoal && sail && dash {
+                if self.sea.player.skim > 0 {
+                    return at;
+                }
+                if let Some(airborne) = self.sea.crossing(wall, at, RADIUS) {
+                    let player = &mut self.sea.player;
+                    player.skim = airborne;
+                    player.airtime = airborne + 1;
+                    player.dash = player.dash.max(airborne);
+                    self.spray_at(from, self.sea.depth(from));
+                    return at;
                 }
             }
-        }
-        let mut smashed = None;
-        if !sail || swinging {
-            for rock in &mut self.sea.rocks {
-                let Some(at) = *rock else { continue };
-                let d = p.pos - at;
-                if within(d, 19) {
-                    if swinging {
-                        *rock = None;
-                        smashed = Some(at);
-                    } else {
-                        p.pos = slide_around(p.pos, at, 19, p.velocity);
-                        if !roaming {
-                            p.pos = self.sea.size.edge(p.pos, top, 18);
-                        }
-                        if self
-                            .steering
-                            .target
-                            .is_some_and(|goal| within(goal - at, 19))
-                        {
-                            self.steering.target = None;
-                            self.steering.direction = Vec2::default();
-                            p.velocity = Vec2::default();
-                        }
-                    }
-                }
+            let aimed = self
+                .steering
+                .target
+                .is_some_and(|aim| wall.contains(aim, RADIUS));
+            if aimed {
+                self.steering.target = None;
+                self.steering.direction = Vec2::default();
             }
+            if self.sea.player.impact == 0 || dash {
+                self.sea.player.impact = 19;
+                if (aimed || dash) && matches!(self.notice, Notice::None | Notice::Equip) {
+                    self.inform(
+                        match wall.kind {
+                            Barrier::Island => Notice::Island,
+                            Barrier::Shoal => Notice::Shoal,
+                            _ => Notice::Cracked,
+                        },
+                        85,
+                    );
+                }
+                let contact = wall.at + (from - wall.at) * Fixed::from_ratio(1, 2);
+                self.sea.burst(Effect::Chip, contact);
+                self.sound(Cue::Knock);
+            }
+            let p = &mut self.sea.player;
+            // One contact makes one sound, even on a long slide.
+            p.impact = p.impact.max(6);
+            if dash || aimed {
+                p.velocity = Vec2::default();
+                p.dash = 0;
+                return from;
+            }
+            at = wall.slide(from, at, RADIUS, steering);
         }
-        let moved = (p.pos - crab).length();
-        if !swinging && !within(dir, 0) {
+        if self.sea.obstruction(at, RADIUS).is_some() {
+            from
+        } else {
+            at
+        }
+    }
+
+    fn spray_at(&mut self, at: Vec2, depth: i32) {
+        let effect = if depth >= 4 {
+            Effect::Ripple
+        } else {
+            Effect::Scuff
+        };
+        self.sea.burst(effect, at);
+    }
+
+    fn leave_trail(&mut self, old: Vec2, water: i32, dash: bool, dir: Vec2) {
+        let at = self.sea.player.pos;
+        let depth = self.sea.depth(at);
+        let moved = (at - old).length();
+        let p = &mut self.sea.player;
+        let was = i32::from(p.draft);
+        p.draft = depth.clamp(was - 2, was + 2) as u8;
+        if !dash && !within(dir, 0) {
             p.distance = (p.distance + moved).min(Fixed::from_int(12));
         }
-        if moved > Fixed::from_ratio(1, 8) {
-            p.feet = p.feet.wrapping_add((moved * 4).round().to_int() as u16);
-            if swinging || step % 7 == 0 {
-                self.sea.burst(
-                    if swinging {
-                        Effect::Dodge
-                    } else {
-                        Effect::Spray
-                    },
-                    crab,
-                );
-            }
+        if p.skim > 0 {
+            return;
         }
-        if let Some(at) = smashed {
-            self.sea.burst(Effect::Break, at);
-            self.sea.drop_at(Prize::Chest, at);
-            self.sound(Cue::Knock);
+        if p.airtime > 0 {
+            p.airtime = 0;
+            self.spray_at(at, depth);
+            return;
         }
-        self.follow();
+        if moved <= Fixed::from_ratio(1, 8) {
+            return;
+        }
+        let feet = p.feet;
+        p.feet = feet.wrapping_add((moved * 4).round().to_int() as u16);
+        let stride = p.feet / 36;
+        let step = feet / 36 != stride;
+        if (water >= 5) != (depth >= 5) {
+            self.sea.burst(Effect::Ripple, at);
+        } else if depth < 4 && step {
+            let side = if stride & 1 == 0 { 1 } else { -1 };
+            let paw = old + Vec2::new(-p.facing.y, p.facing.x) * Fixed::from_int(5 * side);
+            self.sea.burst(Effect::Scuff, paw);
+        } else if depth >= 4 && (step || dash) {
+            self.sea.wake(old, at - old);
+        }
     }
 
     pub(super) fn gather(&mut self) {
@@ -182,6 +253,11 @@ impl Town {
             }
             let delta = player - item.pos;
             if item.towed || within(delta, reach) {
+                if self.roaming() && !self.sea.clear_path(player, item.pos) {
+                    item.towed = false;
+                    self.sea.loot[i] = Some(item);
+                    continue;
+                }
                 if net && !sweep && !within(delta, 18) {
                     item.towed = true;
                     item.pos += unit(delta) * Fixed::from_int(4);
@@ -241,28 +317,22 @@ impl Town {
                     open = true;
                 }
                 if item.kind != Prize::Logs {
-                    Effect::Gold
+                    if item.kind == Prize::Chest {
+                        Effect::Treasure
+                    } else {
+                        Effect::Gold
+                    }
                 } else {
                     Effect::Plank
                 }
             }
         };
-        self.sound(if effect == Effect::Gold {
+        self.sound(if matches!(effect, Effect::Gold | Effect::Treasure) {
             Cue::Star
         } else {
             Cue::Pick
         });
         self.sea.burst(effect, item.pos);
         open
-    }
-
-    pub(crate) fn boat(&self, index: usize) -> Vec2 {
-        let parity = if index == 0 { 1 } else { -1 };
-        let sway = Fixed::sin_deg(Fixed::from_int(i32::from(self.sea.elapsed) * 2));
-        let lead = Vec2::new(
-            Fixed::from_int(-46 * parity) + sway * 9,
-            Fixed::from_int(19) + sway * 11,
-        );
-        self.sea.size.edge(self.sea.player.pos + lead, 64, 17)
     }
 }

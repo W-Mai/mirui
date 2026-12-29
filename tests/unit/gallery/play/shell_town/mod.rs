@@ -276,12 +276,15 @@ fn loot_spreads_out_without_burying_the_stranded_sailor() {
     g.sea.loot.fill(None);
     g.sea.rocks[0] = Some(pos(57, 82));
     g.sea.drop_at(Prize::Sailor, beach);
+    let rescue = g.sea.loot[0].unwrap();
+    assert_eq!(rescue.kind, Prize::Sailor);
+    assert!(g.sea.depth(rescue.pos) >= 7);
     for _ in 0..8 {
         g.sea.drop_at(Prize::Logs, beach);
     }
     assert_eq!(g.sea.loot.iter().flatten().count(), 9);
     for entry in g.sea.loot.iter().flatten().skip(1) {
-        assert!(!within(entry.pos - beach, 26));
+        assert!(!within(entry.pos - rescue.pos, 26));
         assert!(!within(entry.pos - g.sea.rocks[0].unwrap(), 26));
     }
 }
@@ -523,7 +526,7 @@ fn generated_coasts_share_edges_in_every_quadrant_and_remember_looted_sites() {
         .find(|r| r.sector == reef.sector)
         .unwrap();
     assert_eq!(again.base, reef.base);
-    assert_eq!(again.sprite, reef.sprite);
+    assert_eq!(again.kind, reef.kind);
     assert_eq!(again.cache, None);
     assert!(g.sea.loot.iter().flatten().count() <= count);
     assert_eq!(g.sea.coast.tile(-5, 7), here);
@@ -615,3 +618,5 @@ fn steering_looks_ahead_but_rising_water_does_not_recenter_the_world() {
         assert!((end - start).dot(heading) > 510);
     }
 }
+
+mod interaction;

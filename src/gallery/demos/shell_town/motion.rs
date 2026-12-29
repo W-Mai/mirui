@@ -3,7 +3,7 @@
 use super::art::xy;
 use super::layout::layout;
 use super::scene::Scene;
-use crate::gallery::play::shell_town::{Ammo, Hull, Move, Page, Prize, Town, Weather};
+use crate::gallery::play::shell_town::{Ammo, Move, Page, Prize, RISE, ReefKind, Town, Weather};
 use crate::prelude::*;
 use crate::ui::ComputedRect;
 use crate::ui::dirty::{EXACT_DIRTY_REGION_CAPACITY, RegionSet};
@@ -66,25 +66,45 @@ impl Coverage {
         // On busy tides the current and spray can reach every strip.
         // Avoid paying for many small clips on top of a full-screen transfer.
         if sea.weather == Weather::Current
+            || (sea.high && sea.elapsed <= RISE)
             || sea.foes.iter().flatten().count() + sea.shots.iter().flatten().count() > 9
         {
             mark(0, 0, w, h);
             return now;
         }
         let (x, y) = xy(sea.player.pos);
-        mark(x - 45, y - 75, 90, 108);
+        mark(x - 46, y - 99, 92, 134);
         if let Some((pad, _)) = g.pad() {
             let (x, y) = xy(pad);
             mark(x - 30, y - 30, 60, 60);
         }
-        if g.home.towns() > 0 {
-            for i in 0..if g.home.hull() == Hull::Fleet { 2 } else { 1 } {
-                let (x, y) = xy(g.boat(i));
-                mark(x - 16, y - 29, 32, 40);
-            }
+        for at in sea.escorts.iter().flatten() {
+            let (x, y) = xy(*at);
+            mark(x - 21, y - 32, 42, 48);
         }
         if g.roaming() {
-            for reef in sea.coast.reefs(-42, -42, w + 42, h + 70) {
+            // Most of an outcrop never moves. Invalidate its little band of
+            // spray, plus the canopy only while it fades above the shell.
+            let terrain = |x: i32,
+                           y: i32,
+                           s: i32,
+                           kind: ReefKind,
+                           mark: &mut dyn FnMut(i32, i32, i32, i32)| {
+                if kind == ReefKind::Shoal {
+                    mark(x - 21, y - 14, 42, 30);
+                } else if super::layers::cover(g, x, y, s) < 255 {
+                    mark(x - s / 2 - 2, y - s, s + 4, s + s / 4 + 2);
+                } else {
+                    mark(x - s / 2 - 2, y - s / 10 - 5, s + 4, s / 5 + 12);
+                }
+            };
+            for at in sea.rocks.iter().flatten() {
+                let (x, y) = xy(*at);
+                terrain(x, y, 27, ReefKind::Cracked, &mut mark);
+            }
+            for reef in sea.coast.reefs(-44, -76, w + 44, h + 76) {
+                let (x, y) = xy(reef.base);
+                terrain(x, y, reef.side, reef.kind, &mut mark);
                 if let Some((_, at)) = reef.cache {
                     let (x, y) = xy(at);
                     mark(x - 20, y - 36, 40, 52);
@@ -154,7 +174,7 @@ impl Coverage {
         for puff in &sea.sparks {
             if puff.ttl > 0 {
                 let (x, y) = xy(puff.pos);
-                mark(x - 33, y - 51, 66, 83);
+                mark(x - 42, y - 51, 84, 83);
             }
         }
         now

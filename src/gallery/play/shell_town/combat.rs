@@ -56,6 +56,36 @@ impl Town {
         if within(at - self.sea.player.pos, 82) {
             at = self.sea.size.at(256 - x, (268 - y).clamp(55, 226));
         }
+        if self.roaming() {
+            let clear = |spot| {
+                !within(spot - self.sea.player.pos, 72)
+                    && (kind == Foe::Urchin || self.sea.depth(spot) >= 5)
+                    && self.sea.obstruction(spot, 11).is_none()
+                    && self
+                        .sea
+                        .foes
+                        .iter()
+                        .flatten()
+                        .all(|other| !within(other.pos - spot, 26))
+            };
+            if !clear(at) {
+                let Some(q) = [
+                    pos(0, 38),
+                    pos(0, -38),
+                    pos(42, 0),
+                    pos(-42, 0),
+                    pos(44, 36),
+                    pos(-44, -36),
+                ]
+                .into_iter()
+                .map(|shift| self.sea.size.edge(at + shift, 46, 17))
+                .find(|&p| clear(p)) else {
+                    self.sea.spawn = 12;
+                    return;
+                };
+                at = q;
+            }
+        }
         let elite = level >= 3 && self.sea.roll(5) == 0;
         self.sea.foes[slot] = Some(Enemy {
             kind,
@@ -81,7 +111,7 @@ impl Town {
             }
             let d = origin - enemy.pos;
             let distance = d.dot(d);
-            if distance < best {
+            if distance < best && (!self.roaming() || self.sea.clear_path(origin, enemy.pos)) {
                 best = distance;
                 target = Some(i);
             }
@@ -178,9 +208,17 @@ impl Town {
         if p.ready != 0
             || p.guard != 0
             || p.dash != 0
-            || p.hurt != 0
+            || p.protection != 0
             || (!fire && (self.home.befriended >= 3 || self.sea.boss.locks > 0))
-            || !matches!(self.notice, Notice::None | Notice::High | Notice::Locks)
+            || !matches!(
+                self.notice,
+                Notice::None
+                    | Notice::High
+                    | Notice::Locks
+                    | Notice::Cracked
+                    | Notice::Island
+                    | Notice::Shoal
+            )
         {
             return;
         }
@@ -197,7 +235,8 @@ impl Town {
         if p.guard > 0 {
             p.guard = 0;
             p.ready = if self.home.assist { 78 } else { 50 };
-            p.hurt = 22;
+            p.protection = 22;
+            p.flash = 0;
             p.fire = shot == Some(Ammo::Fire);
             p.thrown = foe;
             if self.home.hull() == Hull::Vault {
@@ -232,8 +271,9 @@ impl Town {
             }
             return true;
         }
-        if p.hurt == 0 && p.dash == 0 && p.ready == 0 {
-            p.hurt = if self.home.assist { 125 } else { 88 };
+        if p.protection == 0 && p.dash == 0 && p.ready == 0 {
+            p.flash = 38;
+            p.protection = if self.home.assist { 125 } else { 88 };
             self.trip.hearts = self.trip.hearts.saturating_sub(1);
             self.sea.burst(Effect::Hit, at);
             self.sound(Cue::Splash);
@@ -261,7 +301,7 @@ impl Town {
         if echo {
             let aim = unit(self.sea.kraken() - at);
             self.shoot(Ammo::Return, at, aim * Fixed::from_int(6));
-            self.sea.player.hurt = 40;
+            self.sea.player.protection = 40;
         } else {
             if let Some(enemy) = thrown.and_then(|slot| self.sea.foes[slot].as_mut()) {
                 enemy.mode = Move::Thrown;
@@ -278,7 +318,7 @@ impl Town {
             p.dash = DASH;
             p.velocity = dir * Fixed::from_int(if self.home.has(Gear::Sail) { 8 } else { 6 });
             p.facing = dir;
-            p.hurt = 24;
+            p.protection = 24;
         }
         if matches!(self.notice, Notice::Reflect | Notice::Swipe) {
             self.inform(Notice::None, 0)
@@ -304,11 +344,17 @@ impl Town {
             }
             if hammer && self.home.has(Gear::Sail) && self.sea.player.dash == 1 {
                 self.sea.burst(Effect::Shield, at);
-                for foe in self.sea.foes.iter_mut().flatten() {
-                    if within(foe.pos - at, 49) {
+                for i in 0..self.sea.foes.len() {
+                    let Some(mut foe) = self.sea.foes[i] else {
+                        continue;
+                    };
+                    if within(foe.pos - at, 49)
+                        && (!self.roaming() || self.sea.clear_path(at, foe.pos))
+                    {
                         foe.aim = unit(foe.pos - at);
                         foe.mode = Move::Thrown;
                         foe.time = 12;
+                        self.sea.foes[i] = Some(foe);
                     }
                 }
             }
@@ -322,13 +368,12 @@ impl Town {
             self.fire_at(at, 127, false);
         }
         if self.home.towns() != 0 && self.sea.elapsed % self.home.escort_interval() == 0 {
-            self.fire_at(self.boat(0), 165, true);
-            if self.home.hull() == Hull::Fleet {
-                self.fire_at(self.boat(1), 165, true);
+            for origin in self.sea.escorts.into_iter().flatten() {
+                self.fire_at(origin, 165, true);
             }
         }
         if self.home.befriended >= 3 && self.sea.elapsed % 77 == 0 {
-            self.fire_at(at, 116, true);
+            self.fire_at(self.pet(), 116, true);
         }
     }
 
@@ -343,7 +388,7 @@ impl Town {
         if self.sea.boss.locks == 0 {
             self.sea.shots.fill(None);
             self.sea.foes.fill(None);
-            self.sea.player.hurt = 50;
+            self.sea.player.protection = 50;
             self.inform(Notice::Split, 45);
         }
     }
@@ -357,17 +402,27 @@ impl Town {
             if shot.kind == Ammo::Return {
                 shot.velocity = unit(self.sea.kraken() - shot.pos) * Fixed::from_int(6)
             }
+            let prev = shot.pos;
             shot.pos += shot.velocity;
             if shot.ttl == 0 || !self.sea.size.inside(shot.pos) {
+                continue;
+            }
+            if self.roaming() && !self.sea.clear_path(prev, shot.pos) {
+                self.sea.burst(Effect::Chip, prev);
                 continue;
             }
             match shot.kind {
                 Ammo::Fire | Ammo::Spark => {
                     let remaining = self.sea.player.pos - shot.pos;
-                    if within(remaining, 68) && shot.velocity.dot(remaining) > Fixed::ZERO {
+                    if within(remaining, 68)
+                        && shot.velocity.dot(remaining) > Fixed::ZERO
+                        && (!self.roaming() || self.sea.clear_path(shot.pos, self.sea.player.pos))
+                    {
                         self.cue_guard(shot.kind == Ammo::Fire);
                     }
-                    if within(self.sea.player.pos - shot.pos, 18) {
+                    if within(self.sea.player.pos - shot.pos, 18)
+                        && (!self.roaming() || self.sea.clear_path(shot.pos, self.sea.player.pos))
+                    {
                         self.contact(None, Some(shot.kind));
                         continue;
                     }
@@ -396,6 +451,7 @@ impl Town {
     }
 
     fn move_foe(&mut self, i: usize, mut foe: Enemy) {
+        let before = foe.pos;
         let delta = self.sea.player.pos - foe.pos;
         let reach = if foe.kind == Foe::Jelly { 143 } else { 81 };
         foe.hurt = foe.hurt.saturating_sub(1);
@@ -404,7 +460,10 @@ impl Town {
         match foe.mode {
             Move::Swim => {
                 foe.aim = unit(delta);
-                if foe.time == 0 && within(delta, reach) {
+                if foe.time == 0
+                    && within(delta, reach)
+                    && (!self.roaming() || self.sea.clear_path(foe.pos, self.sea.player.pos))
+                {
                     foe.mode = Move::Warn;
                     foe.time = if foe.kind == Foe::Ray { 26 } else { 38 };
                 } else {
@@ -436,10 +495,22 @@ impl Town {
             Move::Charge => {
                 let speed = if foe.kind == Foe::Ray { 360 } else { 252 };
                 foe.pos += foe.aim * Fixed::from_ratio(speed + quick * 3, 100);
-                if within(self.sea.player.pos - foe.pos, 82) && delta.dot(foe.aim) > Fixed::ZERO {
+                let blocked = self.roaming() && self.sea.obstruction(foe.pos, 10).is_some();
+                if !blocked
+                    && within(self.sea.player.pos - foe.pos, 82)
+                    && delta.dot(foe.aim) > Fixed::ZERO
+                    && (!self.roaming() || self.sea.clear_path(foe.pos, self.sea.player.pos))
+                {
                     self.cue_guard(false);
                 }
-                if within(self.sea.player.pos - foe.pos, 18) {
+                if blocked {
+                    foe.mode = Move::Stun;
+                    foe.pos = before;
+                    foe.time = 44;
+                    foe.aim = -foe.aim;
+                    self.sea.burst(Effect::Chip, before);
+                    self.sound(Cue::Knock);
+                } else if within(self.sea.player.pos - foe.pos, 18) {
                     let caught = self.contact(Some(i), None);
                     foe.mode = Move::Stun;
                     foe.time = if caught { 85 } else { 51 };
@@ -464,13 +535,14 @@ impl Town {
             Move::Thrown => {
                 foe.pos += foe.aim * Fixed::from_int(6);
                 let wall = if self.roaming() {
-                    self.sea
-                        .coast
-                        .nearby(foe.pos, 22)
-                        .any(|reef| within(foe.pos - reef.base, reef.side / 4 + 4))
+                    self.sea.obstruction(foe.pos, 10).is_some()
                 } else {
                     self.sea.size.edge(foe.pos, 40, 12) != foe.pos
                 };
+                if wall {
+                    foe.pos = before;
+                    self.sea.burst(Effect::Chip, before);
+                }
                 let hit = self.nearest(foe.pos, 24, Some(i));
                 if let Some(j) = hit {
                     self.strike(j, 5)
@@ -488,20 +560,23 @@ impl Town {
             && foe.kind != Foe::Puffer
             && within(delta, 88)
             && foe.mode == Move::Swim
+            && (!self.roaming() || self.sea.clear_path(foe.pos, self.sea.player.pos))
         {
             foe.pos += unit(delta) * Fixed::ONE;
         }
-        for rock in self.sea.rocks.iter().flatten() {
-            let d = foe.pos - *rock;
-            if within(d, 17) {
-                foe.pos = *rock + unit(d) * Fixed::from_int(18);
-                if foe.mode == Move::Charge {
-                    foe.mode = Move::Stun;
-                    foe.time = 44;
-                }
-            }
-        }
         if self.roaming() {
+            if let Some(wall) = self.sea.obstruction(foe.pos, 10) {
+                let next = wall.slide(before, foe.pos, 10, foe.mode == Move::Swim);
+                foe.pos = if self.sea.obstruction(next, 10).is_none() {
+                    next
+                } else {
+                    before
+                };
+            }
+            if foe.kind != Foe::Urchin && self.sea.front().is_some() && self.sea.depth(foe.pos) < 5
+            {
+                foe.pos = before;
+            }
             if self.sea.size.distant(foe.pos, 56) && self.sea.player.thrown != Some(i) {
                 self.sea.foes[i] = None;
                 return;

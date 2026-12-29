@@ -3,7 +3,10 @@
 mod coast;
 mod combat;
 mod control;
+mod depth;
+mod escort;
 mod motion;
+mod obstacles;
 mod progress;
 #[cfg(any(test, feature = "persistence"))]
 mod save;
@@ -15,12 +18,15 @@ use super::clock::BoundedClock;
 use super::plane::Vec2;
 use crate::prelude::model;
 use crate::types::Fixed;
-pub(crate) use coast::{Coast, TILE};
+pub(crate) use coast::{Coast, REACH, ReefKind, TILE};
 use control::Steering;
+pub(crate) use depth::{DEEP, RIPPLE, RISE, SWELL};
 pub(crate) use progress::{Build, GEAR, Gear, Home, Hull, Port, REST_COST, Trip};
 #[cfg(feature = "persistence")]
 pub(crate) use save::{Checkpoint, SAVE_LEN};
 pub(crate) use sea::*;
+
+pub(crate) const GUIDE_PAGES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Page {
@@ -42,6 +48,9 @@ pub(crate) enum Notice {
     #[default]
     None,
     Steering,
+    Island,
+    Shoal,
+    Cracked,
     Equip,
     High,
     Parry,

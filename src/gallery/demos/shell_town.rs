@@ -9,6 +9,7 @@ mod controls;
 mod crab;
 mod finish;
 mod input;
+mod layers;
 mod layout;
 mod motion;
 mod pages;
@@ -16,6 +17,7 @@ mod pages;
 mod persistence;
 mod scene;
 mod shoreline;
+mod surf;
 mod words;
 
 use crate::ecs::DeltaTimeMs;

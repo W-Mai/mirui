@@ -739,6 +739,8 @@ split_demo_sources! {
             "art.rs",
             "scene.rs",
             "shoreline.rs",
+            "layers.rs",
+            "surf.rs",
             "crab.rs",
             "motion.rs",
             "battle.rs",

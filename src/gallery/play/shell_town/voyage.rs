@@ -33,7 +33,9 @@ impl Town {
                 self.from_port = self.page == Page::Haven;
                 self.show(Page::Guide);
             }
-            (Page::Guide, Next | Confirm) if self.selection < 3 => self.selection += 1,
+            (Page::Guide, Next | Confirm) if self.selection + 1 < super::GUIDE_PAGES => {
+                self.selection += 1
+            }
             (Page::Guide, Next | Back | Confirm) => self.close_menu(),
             (Page::Retreat, Back) => self.show(Page::Pause),
             (Page::Retreat, Confirm) => self.dock(false),
@@ -216,7 +218,13 @@ impl Town {
             self.sea.player.pos = self.sea.size.at(128, 194);
             self.sea.player.velocity = Default::default();
             self.sea.player.dash = 0;
+            self.sea.player.skim = 0;
+            self.sea.player.airtime = 0;
+            self.sea.player.impact = 0;
+            self.sea.sparks.fill(Default::default());
             self.sea.rocks.fill(None);
+            self.sea.escorts.fill(None);
+            self.sea.player.draft = super::DEEP as u8;
             self.sea.loot.fill(None);
             self.steering = Default::default();
             self.inform(Notice::Locks, 116);
@@ -236,6 +244,7 @@ impl Town {
             spark.ttl = spark.ttl.saturating_sub(1)
         }
         self.scuttle();
+        self.sail_escorts();
         self.gather();
         if self.page != Page::Sea {
             return;

@@ -1,18 +1,17 @@
 use super::art::*;
-use crate::gallery::play::shell_town::{
-    Ammo, Effect, Foe, Hull, Move, Prize, Route, Town, Weather,
-};
+use crate::gallery::play::shell_town::{Ammo, Effect, Foe, Move, Prize, Route, Town, Weather};
 use crate::prelude::{Color, Rect};
 
 impl Frame<'_, '_, '_> {
     pub(super) fn paint_tide_pool(&mut self, g: &Town) {
         self.scenery(g);
         self.steering_pad(g);
-        self.driftwood(g);
-        self.escorts(g);
-        self.foes(g);
-        let (x, y) = xy(g.sea.player.pos);
-        self.crab(g, x, y, 64);
+        for b in &g.sea.sparks {
+            if b.ttl > 0 && (b.effect != Effect::Scuff || g.sea.depth(b.pos) < 4) {
+                self.tracks(b);
+            }
+        }
+        self.ground(g);
         self.volley(g);
         self.signal(g);
         self.bursts(g);
@@ -21,37 +20,35 @@ impl Frame<'_, '_, '_> {
     fn scenery(&mut self, g: &Town) {
         let sea = &g.sea;
         let boss = !g.roaming();
-        let plate = if boss {
-            2
-        } else if sea.high {
-            match g.trip.route {
+        if boss {
+            self.sea(2);
+            self.sparkle(true);
+        } else {
+            let high = match g.trip.route {
                 Route::Cove => 9,
                 Route::Fjord => 10,
                 Route::Caldera => 11,
                 Route::Wreck | Route::Mangrove => 12,
                 _ if sea.weather == Weather::Moon => 9,
                 _ => 1,
-            }
-        } else {
-            match g.trip.route {
+            };
+            let low = match g.trip.route {
                 Route::Shoal | Route::Mill => 0,
                 Route::Temple | Route::Cove => 5,
                 Route::Fjord => 6,
                 Route::Caldera => 7,
                 Route::Wreck | Route::Mangrove => 8,
-            }
-        };
-        if boss {
-            self.sea(plate);
-            self.sparkle(true);
-        } else {
-            self.shoreline(g, plate);
+            };
+            self.shoreline(g, low, high);
         }
         if sea.weather == Weather::Current {
             let dir = i32::from(sea.current) * if sea.elapsed % 500 < 250 { 1 } else { -1 };
             for i in 0..5 {
                 let y = 60 + (i * 61) % (self.h - 73);
                 let x = (i * 83 + dir * (self.t % 4096) as i32).rem_euclid(self.w);
+                if sea.depth(crate::gallery::play::plane::Vec2::new(x.into(), y.into())) < 5 {
+                    continue;
+                }
                 self.fill(x, y, 11, 1, WHITE.scale_alpha(191));
                 self.fill(x + dir * 5, y + 3, 6, 1, WHITE.scale_alpha(145));
             }
@@ -67,119 +64,121 @@ impl Frame<'_, '_, '_> {
         }
     }
 
-    fn driftwood(&mut self, g: &Town) {
+    pub(super) fn cargo(
+        &mut self,
+        g: &Town,
+        at: crate::gallery::play::plane::Vec2,
+        kind: Prize,
+        age: u16,
+        frame: u32,
+    ) {
         let sea = &g.sea;
-        for &p in sea.rocks.iter().flatten() {
-            let (x, y) = xy(p);
-            if x < -24 || y < -24 || x > self.w + 24 || y > self.h + 24 {
-                continue;
-            }
-            self.shade(x, y + 4, 28, 11, 123);
-            self.actor(ROCK, x, y - 6, 27);
-        }
-        for (i, item) in sea.loot.iter().enumerate() {
-            let Some(item) = item else { continue };
-            let (x, y) = xy(item.pos);
-            let frame = self.t.wrapping_add(i as u32 * 23);
-            let bob = wobble(frame, 75, if sea.high { 2 } else { 1 });
-            let (icon, s) = match item.kind {
-                Prize::Pearl => {
-                    if item.age < 250 || frame % 12 < 8 {
-                        let y = y - 3 + bob;
-                        self.shade(x, y + 7, 19, 6, 145);
-                        self.dot(x, y, 21 + wobble(frame, 65, 3), CYAN.scale_alpha(70));
-                        self.dot(x, y, 15, INK);
-                        self.dot(x, y, 13, CYAN);
-                        self.dot(x, y - 1, 10, WHITE);
-                        self.dot(x + 2, y + 1, 6, Color::rgb(195, 161, 255));
-                        self.glint(x - 4, y - 5, 3, GOLD);
-                    }
-                    continue;
+        let (x, y) = xy(at);
+        let water = sea.depth(at);
+        let bob = if water <= 2 {
+            0
+        } else {
+            wobble(frame, 75, if water > 10 { 2 } else { 1 })
+        };
+        let (icon, s) = match kind {
+            Prize::Pearl => {
+                if age < 250 || frame % 12 < 8 {
+                    let y = y - 3 + bob;
+                    self.shade(x, y + 7, 19, 6, 145);
+                    self.dot(x, y, 21 + wobble(frame, 65, 3), CYAN.scale_alpha(70));
+                    self.dot(x, y, 15, INK);
+                    self.dot(x, y, 13, CYAN);
+                    self.dot(x, y - 1, 10, WHITE);
+                    self.dot(x + 2, y + 1, 6, Color::rgb(195, 161, 255));
+                    self.glint(x - 4, y - 5, 3, GOLD);
                 }
-                Prize::Heart => (HEART, 18),
-                Prize::Logs => (WOOD, if i == 0 { 21 } else { 29 }),
-                Prize::Chest => (CHEST, 26),
-                Prize::Sailor => (BOAT, 29),
-            };
+                return;
+            }
+            Prize::Heart => (HEART, 18),
+            Prize::Logs => (WOOD, 24),
+            Prize::Chest => (CHEST, 26),
+            Prize::Sailor => (BOAT, 29),
+        };
+        if water > 3 {
+            let surface = y + 5 - water / 6;
+            let rect = self.center(x, y - 3 + bob, s, s);
+            self.immersed(icon, rect, surface, 255);
+            self.foam(x, surface, s * 3 / 8, 145);
+        } else {
             self.shade(x, y + 4, s - 2, 7, 117);
-            self.actor(icon, x, y - 3 + bob, s);
-            if item.kind == Prize::Sailor {
-                self.dot(x, y - 26 + bob, 12, RED);
-                self.fill(x - 1, y - 30 + bob, 2, 5, WHITE);
-                self.fill(x - 1, y - 24 + bob, 2, 2, WHITE);
-            } else if frame % 65 < 37 {
-                self.glint(x + 3, y - s / 2 - 4 + bob, 3 + wobble(frame, 37, 1), GOLD);
-            }
+            self.actor(icon, x, y - 3, s);
+        }
+        if kind == Prize::Sailor {
+            self.dot(x, y - 26 + bob, 12, RED);
+            self.fill(x - 1, y - 30 + bob, 2, 5, WHITE);
+            self.fill(x - 1, y - 24 + bob, 2, 2, WHITE);
+        } else if frame % 65 < 37 {
+            self.glint(x + 3, y - s / 2 - 4 + bob, 3 + wobble(frame, 37, 1), GOLD);
         }
     }
 
-    fn escorts(&mut self, g: &Town) {
+    pub(super) fn foe(&mut self, g: &Town, i: usize) {
         let sea = &g.sea;
-        if g.home.towns() > 0 {
-            for i in 0..if g.home.hull() == Hull::Fleet { 2 } else { 1 } {
-                let (x, y) = xy(g.boat(i));
-                self.shade(x, y + 2, 27, 6, 89);
-                self.actor(BOAT + 32 * i as u8, x, y - 10 + wobble(self.t, 88, 2), 30);
-            }
-        }
-        if g.home.befriended >= 3 {
-            let (x, y) = xy(sea.player.pos);
-            let a = x + wobble(self.t, 181, 34);
-            let b = y - 3 + wobble(self.t.wrapping_add(45), 181, 18);
-            self.dot(a, b, 19, CYAN.scale_alpha(150));
-            self.actor(URCHIN, a, b, 16);
-            self.glint(a + 6, b - 6, 2, CYAN);
-        }
-    }
-
-    fn foes(&mut self, g: &Town) {
-        let sea = &g.sea;
-        for (i, e) in sea.foes.iter().enumerate() {
-            let Some(e) = e else { continue };
-            let (x, y) = xy(e.pos);
-            let t = self.t.wrapping_add(i as u32 * 15);
-            let warn = e.mode == Move::Warn;
-            let size = match e.kind {
-                Foe::Urchin => 27,
-                Foe::Jelly => 30,
-                Foe::Puffer => 33,
-                Foe::Ray => 32,
-            } + if e.elite { 6 } else { 0 };
-            let bob = wobble(t, if e.kind == Foe::Ray { 27 } else { 70 }, 2);
-            let pose = if e.kind == Foe::Ray {
-                t % 26 >= 13
-            } else {
-                warn || (e.kind == Foe::Jelly && t % 40 < 15)
-            };
-            let tile =
-                URCHIN + (e.kind as u8) * 2 + u8::from(pose) + if e.aim.x < 0 { 32 } else { 0 };
+        let Some(e) = sea.foes[i] else {
+            return;
+        };
+        let (x, y) = xy(e.pos);
+        let water = sea.depth(e.pos);
+        let t = self.t.wrapping_add(i as u32 * 15);
+        let warn = e.mode == Move::Warn;
+        let size = match e.kind {
+            Foe::Urchin => 27,
+            Foe::Jelly => 30,
+            Foe::Puffer => 33,
+            Foe::Ray => 32,
+        } + if e.elite { 6 } else { 0 };
+        let bob = wobble(t, if e.kind == Foe::Ray { 27 } else { 70 }, 2);
+        let pose = if e.kind == Foe::Ray {
+            t % 26 >= 13
+        } else {
+            warn || (e.kind == Foe::Jelly && t % 40 < 15)
+        };
+        let tile = URCHIN + (e.kind as u8) * 2 + u8::from(pose) + if e.aim.x < 0 { 32 } else { 0 };
+        if water < 5 {
             self.shade(x, y + 4, size - 3, 7, 118);
-            if e.elite {
-                self.ring(x, y - 4, size / 2 + 1, GOLD);
-            }
-            if warn {
-                let c = if e.time > 16 { GOLD } else { RED };
-                self.ring(x, y - 3, size / 2 + 2 + i32::from(e.time) / 5, c);
-                for d in 1..=5 {
-                    let r = 14 + d * 7;
-                    self.dot(x + (e.aim.x * r).to_int(), y + (e.aim.y * r).to_int(), 3, c);
+        }
+        if e.elite {
+            self.ring(x, y - 4, size / 2 + 1, GOLD);
+        }
+        if warn {
+            let c = if e.time > 16 { GOLD } else { RED };
+            self.ring(x, y - 3, size / 2 + 2 + i32::from(e.time) / 5, c);
+            for d in 1..=5 {
+                let r = 14 + d * 7;
+                let next = e.pos + e.aim * r.into();
+                if g.roaming() && !sea.clear_path(e.pos, next) {
+                    break;
                 }
+                let (u, v) = xy(next);
+                self.dot(u, v, 3, c);
             }
-            let squish = if warn {
-                wobble(t, 8, 2)
-            } else if e.mode == Move::Charge {
-                3
-            } else {
-                bob
-            };
-            let float = if e.kind == Foe::Jelly { 7 } else { 4 };
-            self.sprite(
-                tile,
+        }
+        let squish = if warn {
+            wobble(t, 8, 2)
+        } else if e.mode == Move::Charge {
+            3
+        } else {
+            bob
+        };
+        let float = if e.kind == Foe::Jelly { 7 } else { 4 };
+        let area = self.center(x, y - float + bob, size + squish, size - squish);
+        let line = if water > 4 {
+            y + 6 - water / 4
+        } else {
+            y + size
+        };
+        self.immersed(tile, area, line, if e.hurt > 0 { 163 } else { 255 });
+        if water > 4 {
+            self.foam(
                 x,
-                y - float + bob,
-                size + squish,
-                size - squish,
-                if e.hurt > 0 { 163 } else { 255 },
+                line,
+                size * 3 / 8,
+                if e.mode == Move::Charge { 220 } else { 137 },
             );
         }
     }
@@ -218,11 +217,14 @@ impl Frame<'_, '_, '_> {
 
     fn signal(&mut self, g: &Town) {
         if let Some((x, y, dx, dy)) = super::shoreline::distress(g) {
-            self.dot(x, y, 25, INK.scale_alpha(213));
-            self.actor(BOAT, x, y, 21);
-            self.dot(x + 7, y - 8, 9, RED);
-            self.fill(x + 6, y - 11, 2, 3, WHITE);
-            self.fill(x + 6, y - 7, 2, 2, WHITE);
+            // A life ring reads as a bearing even over land. The actual
+            // rescue boat retains its own flag and contact shadow.
+            self.dot(x, y, 23, INK.scale_alpha(220));
+            self.dot(x, y, 18, RED);
+            self.fill(x - 2, y - 9, 4, 18, WHITE);
+            self.fill(x - 9, y - 2, 18, 4, WHITE);
+            self.dot(x, y, 9, INK);
+            self.dot(x, y, 5, CYAN.scale_alpha(112));
             let n = 12 + wobble(self.t, 52, 1);
             for (size, ink) in [(5, INK), (3, WHITE)] {
                 for i in 0..=size {
@@ -259,6 +261,62 @@ impl Frame<'_, '_, '_> {
             let (x, y) = xy(b.pos);
             let rise = 22 - i32::from(b.ttl);
             match b.effect {
+                Effect::Scuff | Effect::Ripple | Effect::Wake => continue,
+                Effect::Shatter => {
+                    // Fragments fly on separate arcs and fall back into the
+                    // water. Keep the shell and the aiming cue readable.
+                    let a = b.ttl * 11;
+                    let violet = Color::rgb(130, 84, 213);
+                    let ice = Color::rgb(238, 202, 255);
+                    if rise < 6 {
+                        self.glint(x, y - 6, 10 - rise, ice);
+                    }
+                    for i in [-1, 1] {
+                        for k in 0..3 {
+                            let u = x + i * (5 + rise * (5 + k) / 5 + k * 3);
+                            let v = y - 3 + rise / 2 - rise * (22 - rise) / (4 + 2 * k) + k * 3;
+                            let side = if k == 0 { 6 } else { 4 };
+                            self.fill(u - side / 2, v - side / 2, side, side, INK.scale_alpha(a));
+                            self.fill(
+                                u - side / 2 + 1,
+                                v - side / 2,
+                                side - 1,
+                                side - 1,
+                                violet.scale_alpha(a),
+                            );
+                            self.fill(
+                                u - side / 2 + 1,
+                                v - side / 2,
+                                side - 2,
+                                1,
+                                ice.scale_alpha(a),
+                            );
+                        }
+                    }
+                }
+                Effect::Treasure => {
+                    let h = rise * (36 - rise) / 8;
+                    let opacity = b.ttl.saturating_mul(20);
+                    self.sprite(CHEST, x, y - h, 17, 17, opacity);
+                    for i in [-1, 1] {
+                        self.glint(
+                            x + i * (10 + rise / 3),
+                            y - h + 3 * i,
+                            1 + i32::from(b.ttl / 7),
+                            GOLD,
+                        );
+                    }
+                }
+                Effect::Chip => {
+                    let age = 12 - i32::from(b.ttl);
+                    for i in [-1, 1] {
+                        let u = x + i * (4 + age);
+                        let v = y - age * (12 - age) / 4;
+                        self.fill(u - 2, v - 2, 4, 4, INK.scale_alpha(b.ttl * 17));
+                        self.fill(u - 2, v - 2, 3, 2, WHITE.scale_alpha(b.ttl * 20));
+                        self.fill(u + 3 * i, v - 4, 2, 2, GOLD.scale_alpha(b.ttl * 20));
+                    }
+                }
                 Effect::Spray => {
                     let r = 14 - i32::from(b.ttl);
                     for side in [-1, 1] {

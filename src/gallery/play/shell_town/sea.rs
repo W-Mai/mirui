@@ -197,11 +197,18 @@ pub(crate) enum Effect {
     Hit,
     Heart,
     Dodge,
+    Scuff,
+    Ripple,
+    Wake,
+    Chip,
+    Shatter,
+    Treasure,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Burst {
     pub(crate) effect: Effect,
+    pub(crate) heading: [i8; 2],
     pub(crate) pos: Vec2,
     pub(crate) ttl: u8,
 }
@@ -217,10 +224,15 @@ pub(crate) struct Crab {
     pub(crate) ready: u8,
     pub(crate) stored: u8,
     pub(crate) fire: bool,
-    pub(crate) hurt: u8,
+    pub(super) protection: u8,
+    pub(crate) flash: u8,
     pub(crate) pinch: u8,
     pub(crate) recoil: u8,
     pub(crate) feet: u16,
+    pub(crate) draft: u8,
+    pub(crate) skim: u8,
+    pub(crate) airtime: u8,
+    pub(crate) impact: u8,
     pub(crate) charged: u8,
     pub(super) distance: Fixed,
     pub(super) thrown: Option<usize>,
@@ -249,6 +261,7 @@ pub(crate) struct Arena {
     pub(crate) shots: [Option<Shot>; MAX_SHOTS],
     pub(crate) sparks: [Burst; MAX_SPARKS],
     pub(crate) rocks: [Option<Vec2>; 4],
+    pub(crate) escorts: [Option<Vec2>; 2],
     pub(crate) boss: Kraken,
     pub(crate) caught: u16,
     pub(crate) kills: u16,
@@ -296,6 +309,7 @@ impl Arena {
             loot: [None; MAX_PICKUPS],
             sparks: [Burst::default(); MAX_SPARKS],
             rocks: [None; 4],
+            escorts: [None; 2],
             boss: Kraken::default(),
             caught: 0,
             kills: 0,
@@ -304,6 +318,7 @@ impl Arena {
             next_burst: 0,
             rng: trip.seed,
         };
+        sea.player.draft = sea.depth(player) as u8;
         // Two log bundles along the diagonal teach relative steering.
         sea.drop_at(Prize::Logs, size.at(154, 161));
         sea.drop_at(Prize::Logs, size.at(191, 183));
@@ -360,16 +375,32 @@ impl Arena {
     pub(super) fn burst(&mut self, effect: Effect, pos: Vec2) {
         self.sparks[self.next_burst] = Burst {
             effect,
+            heading: [0; 2],
             pos,
-            ttl: if effect == Effect::Spray { 12 } else { 22 },
+            ttl: match effect {
+                Effect::Spray | Effect::Chip => 12,
+                Effect::Scuff => 42,
+                Effect::Wake => 27,
+                _ => 22,
+            },
         };
         self.next_burst = (self.next_burst + 1) % MAX_SPARKS;
     }
 
+    // Two signed components fit the padding in a particle. A wake stays
+    // aligned with the step which made it when the player turns around.
+    pub(super) fn wake(&mut self, at: Vec2, step: Vec2) {
+        let id = self.next_burst;
+        self.burst(Effect::Wake, at);
+        let n = unit(step);
+        self.sparks[id].heading =
+            [n.x, n.y].map(|v| (v * 32).round().to_int().clamp(-32, 32) as i8);
+    }
+
     // Keep a landing spot for each reward. The small fan also works on
     // narrow screens, where shooting from a corner can pile up drops.
-    fn landing(&self, origin: Vec2, replaced: usize) -> Vec2 {
-        let mut best = origin;
+    fn landing(&self, origin: Vec2, replaced: usize, kind: Prize) -> Option<Vec2> {
+        let mut best = None;
         let mut clearance = -Fixed::ONE;
         for ring in 0_i32..=4 {
             for y in -ring..=ring {
@@ -378,6 +409,15 @@ impl Arena {
                         continue;
                     }
                     let point = self.size.edge(origin + pos(x * 30, y * 30), 60, 19);
+                    if self.boss.locks == 0
+                        && (self.coast.crowded(point)
+                            || (kind == Prize::Sailor && self.depth(point) < 7))
+                    {
+                        continue;
+                    }
+                    if self.rocks.iter().flatten().any(|r| within(*r - point, 25)) {
+                        continue;
+                    }
                     let distance = |p: Vec2| {
                         let d = p - point;
                         if d.x.abs() > 1024 || d.y.abs() > 1024 {
@@ -395,12 +435,12 @@ impl Arena {
                         .chain(self.rocks.iter().flatten().map(|&r| distance(r)))
                         .min()
                         .unwrap_or(Fixed::MAX);
-                    if nearest >= 27 * 27 && !self.coast.crowded(point) {
-                        return point;
+                    if nearest >= 27 * 27 {
+                        return Some(point);
                     }
                     if nearest > clearance {
                         clearance = nearest;
-                        best = point;
+                        best = Some(point);
                     }
                 }
             }
@@ -408,7 +448,7 @@ impl Arena {
         best
     }
 
-    pub(super) fn drop_at(&mut self, kind: Prize, pos: Vec2) {
+    pub(super) fn drop_at(&mut self, kind: Prize, pos: Vec2) -> bool {
         let slot = self.loot.iter().position(Option::is_none).or_else(|| {
             (kind != Prize::Logs)
                 .then(|| {
@@ -419,13 +459,18 @@ impl Arena {
                 .flatten()
         });
         if let Some(i) = slot {
+            let Some(pos) = self.landing(pos, i, kind) else {
+                return false;
+            };
             self.loot[i] = Some(Pickup {
                 kind,
-                pos: self.landing(pos, i),
+                pos,
                 towed: false,
                 age: 0,
             });
+            return true;
         }
+        false
     }
 
     pub(super) fn wash_up(&mut self, kind: Prize) {
@@ -443,8 +488,9 @@ impl Arena {
             {
                 continue;
             }
-            self.drop_at(kind, p);
-            break;
+            if self.drop_at(kind, p) {
+                break;
+            }
         }
     }
 
@@ -472,6 +518,9 @@ impl Arena {
             v.y = v.y * to.height / from.height;
         };
         map(&mut self.player.pos);
+        for boat in self.escorts.iter_mut().flatten() {
+            map(boat);
+        }
         map(&mut self.boss.sweep);
         for foe in self.foes.iter_mut().flatten() {
             map(&mut foe.pos);

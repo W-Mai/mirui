@@ -49,7 +49,7 @@ fn commands(model: model!(Town)) -> Entity {
             if ${ Action::Secondary.resolve(model.menu()).is_some() } {
                 key (model, Action::Secondary, "town_secondary")
             }
-            if ${ model.page() == Page::Landfall && model.menu().home.can_rest(&model.menu().trip) } {
+            if ${ model.page() == Page::Landfall && model.menu().trip.leg < 2 } {
                 key (model, ButtonFor(Command::Rest), "town_rest")
             }
             key (model, Action::Primary, "town_primary")

@@ -1,13 +1,14 @@
 //! The land mask comes from the world lattice. A shared rounded pixel
 //! boundary on either side of each tile also keeps fractional scales watertight.
 use super::art::*;
-use crate::gallery::play::shell_town::{Coast, Prize, TILE, Town};
+use crate::gallery::play::shell_town::{Notice, Prize, RIPPLE, SWELL, TILE, Town};
 use crate::prelude::Rect;
 
 impl Frame<'_, '_, '_> {
-    pub(super) fn shoreline(&mut self, g: &Town, plate: usize) {
+    pub(super) fn shoreline(&mut self, g: &Town, low: usize, flooded: usize) {
         let chart = &g.sea.coast;
         let high = g.sea.high;
+        let front = g.sea.front();
         for row in chart.y.div_euclid(TILE)..=(chart.y + self.h - 1).div_euclid(TILE) {
             let y = row * TILE - chart.y;
             for column in chart.x.div_euclid(TILE)..=(chart.x + self.w - 1).div_euclid(TILE) {
@@ -17,11 +18,43 @@ impl Frame<'_, '_, '_> {
                     continue;
                 }
                 let index = i32::from(chart.tile(column, row));
-                let src = Rect::new(index % 4 * TILE, index / 4 * TILE, TILE, TILE);
-                self.art.water[plate].region(&mut self.p, src, area);
+                let mut paint = |col: i32, width: i32, cut: i32| {
+                    for (plate, start, height) in [(low, 0, cut), (flooded, cut, TILE - cut)] {
+                        if height == 0 {
+                            continue;
+                        }
+                        let src = Rect::new(
+                            index % 4 * TILE + col,
+                            index / 4 * TILE + start,
+                            width,
+                            height,
+                        );
+                        let dst = self.bounds(x + col, y + start, width, height);
+                        self.art.water[plate].region(&mut self.p, src, dst);
+                    }
+                };
+                if let Some(line) = front.filter(|&v| v > y - SWELL && v < y + TILE + SWELL) {
+                    // Coalesce strips that share a height, especially at the top
+                    // and bottom of the row. Unaffected tiles still cost one blit.
+                    let cut = |u| (g.sea.crest(x + u, line) - y).clamp(0, TILE);
+                    let mut start = 0;
+                    let mut previous = cut(0);
+                    for u in (RIPPLE..TILE).step_by(RIPPLE as usize) {
+                        let next = cut(u);
+                        if next != previous {
+                            paint(start, u - start, previous);
+                            previous = next;
+                            start = u;
+                        }
+                    }
+                    paint(start, TILE - start, previous);
+                } else {
+                    let wet = high && front.is_none_or(|line| y >= line);
+                    paint(0, TILE, if wet { 0 } else { TILE });
+                }
             }
         }
-        self.seabed(chart, high);
+        self.seabed(g);
         drift(g, |sprite, x, y, side, alpha| {
             if let Some(slot) = sprite {
                 if slot >= 14 {
@@ -33,43 +66,13 @@ impl Frame<'_, '_, '_> {
                 self.glint(x, y, side, if high { CYAN } else { WHITE });
             }
         });
-        for reef in chart.reefs(-42, -42, self.w + 42, self.h + 70) {
-            let (x, y) = xy(reef.base);
-            let s = reef.side;
-            let area = self.center(x, y - s / 3, s, s);
-            if self.p.visible(area) {
-                self.shade(x, y + 1, s * 4 / 5, s / 4, 84);
-                self.art.outcrops.overlay(
-                    &mut self.p,
-                    reef.sprite,
-                    area,
-                    if high { 158 } else { 255 },
-                );
-            }
-            if let Some((prize, p)) = reef.cache {
-                let (x, y) = xy(p);
-                let (id, s) = match prize {
-                    Prize::Chest => (CHEST, 27),
-                    Prize::Heart => (HEART, 18),
-                    Prize::Sailor => (BOAT, 28),
-                    _ => (WOOD, 24),
-                };
-                let t = self.t.wrapping_add(17 * u32::from(reef.sprite));
-                let y1 = y - 3 + wobble(t, 80, 2);
-                self.shade(x, y + 4, s - 2, 7, 116);
-                self.actor(id, x, y1, s);
-                if prize == Prize::Sailor {
-                    self.dot(x, y1 - 19, 10, RED);
-                    self.fill(x - 1, y1 - 22, 2, 4, WHITE);
-                    self.fill(x - 1, y1 - 17, 2, 2, WHITE);
-                } else {
-                    self.glint(x + 6, y1 - s / 2, 2 + wobble(t, 58, 2), GOLD);
-                }
-            }
+        if let Some(line) = front {
+            self.breaker(&g.sea, line);
         }
     }
 
-    fn seabed(&mut self, chart: &Coast, high: bool) {
+    fn seabed(&mut self, g: &Town) {
+        let chart = &g.sea.coast;
         for j in (chart.y - 15).div_euclid(TILE)..=(chart.y + self.h + 15).div_euclid(TILE) {
             for i in (chart.x - 15).div_euclid(TILE)..=(chart.x + self.w + 15).div_euclid(TILE) {
                 let r = chart.variant(i, j);
@@ -78,8 +81,18 @@ impl Frame<'_, '_, '_> {
                 }
                 let x = i * TILE - chart.x + 4 + (r >> 18) as i32 % 24;
                 let y = j * TILE - chart.y + 4 + (r >> 10) as i32 % 24;
-                let dry = chart.tile(i, j) & 1 != 0;
-                let id = if dry && !high { 0 } else { 4 } + ((r >> 5) % 4) as u8;
+                let high = g.sea.flooded(x, y);
+                let level = chart.height(x, y);
+                let dry = !high && level > 0;
+                if !high && level.abs() < 136 {
+                    continue;
+                }
+                // Reserve rock silhouettes for solid, interactive relief.
+                let id = if dry {
+                    ((r >> 5) % 3) as u8
+                } else {
+                    6 + ((r >> 5) & 1) as u8
+                };
                 let s = if dry { 10 } else { 16 } + ((r >> 8) % 9) as i32;
                 let area = self.center(x, y, s, s);
                 let a = if high {
@@ -108,6 +121,7 @@ pub(super) fn drift(g: &Town, mut draw: impl FnMut(Option<u8>, i32, i32, i32, u8
             let clock = t.wrapping_add(seed >> 5);
             let x = col * TILE - chart.x;
             let y = row * TILE - chart.y;
+            let high = g.sea.flooded(x, y);
             let flash = (clock % 143) as i32;
             let phase = (clock % 202) as i32;
             if flash >= 23 && (high || phase >= 91) {
@@ -126,14 +140,19 @@ pub(super) fn drift(g: &Town, mut draw: impl FnMut(Option<u8>, i32, i32, i32, u8
                     let x = x - 21 + phase / 2;
                     let y = y - 7 + wobble(clock, 70, 3);
                     let length = if fish == 11 { 19 } else { 14 };
-                    draw(Some(fish), x, y, length, fade as u8);
+                    if chart.height(x, y) < -134 {
+                        draw(Some(fish), x, y, length, fade as u8);
+                    }
                 }
             }
             // Whitecaps travel a few pixels along the edge of the wet sand.
             if !high && phase < 68 && (mask == 1 || mask == 14) {
                 let rise = phase / 12;
                 let alpha = (phase.min(67 - phase) * 5) as u8;
-                draw(Some(13), x + 22 + rise, y + 21 + rise, 26, alpha);
+                let (x, y) = (x + 22 + rise, y + 21 + rise);
+                if chart.height(x, y) < 16 {
+                    draw(Some(13), x, y, 26, alpha);
+                }
             }
         }
     }
@@ -158,11 +177,15 @@ pub(super) fn drift(g: &Town, mut draw: impl FnMut(Option<u8>, i32, i32, i32, u8
     }
 }
 
-// Keep just one rescue in sight on a small display. The signal stays on
-// the ray to the boat, inside the space between the HUD and the action strip.
+// Project the nearest rescue onto the inner edge of the playable area.
+// A thumb covering that point moves the beacon along the same edge.
 pub(super) fn distress(g: &Town) -> Option<(i32, i32, i32, i32)> {
     let sea = &g.sea;
-    if !g.awake || sea.high || g.home.built == 0 {
+    if !g.awake
+        || sea.high
+        || g.home.built == 0
+        || matches!(g.notice, Notice::Safe | Notice::Rescue | Notice::Vitality)
+    {
         return None;
     }
     let (w, h) = (sea.size.width, sea.size.height);
@@ -191,12 +214,29 @@ pub(super) fn distress(g: &Town) -> Option<(i32, i32, i32, i32)> {
     let sx = scale(dx, if dx < 0 { cx - 18 } else { w - 18 - cx });
     let sy = scale(dy, if dy < 0 { cy - 47 } else { h - 64 - cy });
     let k = sx.min(sy);
-    let px = (cx + dx * k / 1024).clamp(18, w - 18);
-    let py = (cy + dy * k / 1024).clamp(47, h - 64);
+    let mut px = (cx + dx * k / 1024).clamp(18, w - 18);
+    let mut py = (cy + dy * k / 1024).clamp(47, h - 64);
     let (ax, ay) = if sx < sy {
         (dx.signum(), 0)
     } else {
         (0, dy.signum())
     };
+    if let Some((pad, _)) = g.pad() {
+        let (u, v) = xy(pad);
+        if (u - px).abs() < 48 && (v - py).abs() < 48 {
+            let avoid = |at, thumb, low, high| {
+                if thumb + 48 > high || (at < thumb && thumb - 48 >= low) {
+                    thumb - 48
+                } else {
+                    thumb + 48
+                }
+            };
+            if sx < sy {
+                py = avoid(py, v, 47, h - 64)
+            } else {
+                px = avoid(px, u, 18, w - 18)
+            }
+        }
+    }
     Some((px, py, ax, ay))
 }

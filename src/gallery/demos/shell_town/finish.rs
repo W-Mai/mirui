@@ -5,7 +5,7 @@ use super::scene::port_id;
 use super::words;
 use crate::gallery::play::art::inset;
 use crate::gallery::play::paint::PlayPainter;
-use crate::gallery::play::shell_town::{Command, GEAR, Menu, Page, Port, Town};
+use crate::gallery::play::shell_town::{Command, GEAR, GUIDE_PAGES, Menu, Page, Port, Town};
 use crate::prelude::*;
 use crate::ui::theme::WidgetState;
 
@@ -319,7 +319,8 @@ pub(super) fn finish_render(
                 }
                 Page::Landfall => art.actors.draw(&mut p, CHEST, badge),
                 Page::Guide => {
-                    let icon = [WOOD, URCHIN, FIRE, BOAT][m.selection as usize % 4];
+                    let icon =
+                        [WOOD, URCHIN, ROCK, FIRE, BOAT][(m.selection % GUIDE_PAGES) as usize];
                     art.actors.draw(&mut p, icon, badge);
                 }
                 _ => art.actors.draw(&mut p, BOAT, badge),
