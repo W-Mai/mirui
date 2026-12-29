@@ -413,7 +413,8 @@ fn host_singleton_models_mirror_bidirectionally_and_respect_opt_in() {
     );
     live.link_mut().tx.clear();
 
-    // 7. Read-only field (no setter) returns Unsupported and preserves value.
+    // 7. Read-only field (no setter) returns Unsupported, preserves value,
+    //    and emits a corrective ModelDelta so Studio snaps back to the live value.
     live.link_mut().send_msg(
         35,
         &SetModelField {
@@ -429,7 +430,8 @@ fn host_singleton_models_mirror_bidirectionally_and_respect_opt_in() {
         StatusCode::Unsupported
     );
     assert_eq!(dev_handle.display().label(), "rev-b");
-    live.link_mut().tx.clear();
+    let rollback = collect_deltas(&mut live.link_mut().tx);
+    assert_eq!(rollback, vec![(display_slot, 3, String::from("str:rev-b"))]);
 
     // 8. Local device mutation emits exactly one periodic ModelDelta, then stays silent.
     dev_handle.display().set_brightness(90);

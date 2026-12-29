@@ -1628,9 +1628,8 @@ fn build_guest(
         for ext_path in extensions {
             let loaded = load_stubbed_extension(ext_path)?;
             if seen_ns.insert(loaded.namespace.clone()) {
-                let stub = super::stub::stub_extension_from_description(loaded.description);
-                stubbed_names.push(stub.namespace.clone());
-                stubbed_exts.push(stub);
+                stubbed_names.push(loaded.namespace.clone());
+                stubbed_exts.push(loaded);
             }
         }
     }
@@ -1775,8 +1774,7 @@ fn build_matrix_runner(
         for ext_path in extensions {
             let loaded = load_stubbed_extension(ext_path)?;
             if seen_ns.insert(loaded.namespace.clone()) {
-                let stub = super::stub::stub_extension_from_description(loaded.description);
-                stubbed_exts.push(stub);
+                stubbed_exts.push(loaded);
             }
         }
     }

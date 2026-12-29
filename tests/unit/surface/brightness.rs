@@ -82,8 +82,15 @@ fn brightness_ramp_eases_monotonically_retargets_smoothly_and_handles_large_time
     assert_eq!(ramp.current(), 14);
     assert!(!ramp.is_active());
 
-    // Explicit snap cancels active ramps cleanly.
+    // Explicit zero-duration retarget snaps an active ramp to the same target immediately.
     ramp.set_target_with_duration(255, 2100, 300);
+    assert!(ramp.is_active());
+    ramp.set_target_with_duration(255, 2120, 0);
+    assert_eq!(ramp.current(), 255);
+    assert!(!ramp.is_active());
+
+    // Explicit snap cancels active ramps cleanly.
+    ramp.set_target_with_duration(10, 2200, 300);
     assert!(ramp.is_active());
     ramp.snap(0);
     assert_eq!(ramp.current(), 0);

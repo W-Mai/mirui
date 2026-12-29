@@ -170,11 +170,11 @@ impl BrightnessRamp {
     /// Smoothly retarget from the current perceptual lightness toward `target_l`
     /// over an explicit `duration_ms` (`0` snaps immediately).
     pub fn set_target_with_duration(&mut self, target_l: u8, now_ms: u64, duration_ms: u32) {
-        if target_l == self.target_l && (self.active || self.current_l == target_l) {
+        if duration_ms == 0 || target_l == self.current_l {
+            self.snap(target_l);
             return;
         }
-        if target_l == self.current_l || duration_ms == 0 {
-            self.snap(target_l);
+        if target_l == self.target_l && self.active {
             return;
         }
         self.start_l = self.current_l;

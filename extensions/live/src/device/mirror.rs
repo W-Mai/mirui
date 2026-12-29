@@ -231,7 +231,12 @@ impl MirrorService {
                         report.force_full_render = true;
                     }
                     tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
-                    if status == StatusCode::Ok && is_host {
+                    if is_host
+                        && matches!(
+                            status,
+                            StatusCode::Ok | StatusCode::Unsupported | StatusCode::InvalidPayload
+                        )
+                    {
                         self.reconcile_host_field_after_edit(
                             &app.world,
                             tx,

@@ -2781,7 +2781,12 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     /// Edit a top-level field (addressed by physical `slot_offset`) on a live VM or host model slot.
     pub fn set_model_field(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
-        let changed = self.apply_model_field_no_step(slot, field_idx, raw_value);
+        let Some(module_id) = self.active_module_id else {
+            return false;
+        };
+        let roots = self.app.inspect_models(module_id);
+        let changed =
+            self.apply_model_field_with_roots(module_id, &roots, slot, field_idx, raw_value);
         if changed {
             self.app.step();
             let _ = self.app.render_dirty();
@@ -2789,17 +2794,31 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         changed
     }
 
-    /// Apply a batch of coalesced `ModelDelta` edits and step/render the app once.
+    /// Apply a batch of coalesced `ModelDelta` edits using a single model-tree
+    /// snapshot and step/render the app once.
     pub fn set_model_fields_batch(
         &mut self,
         slots: &[u32],
         field_indices: &[u16],
         values: &[String],
     ) -> u32 {
+        let Some(module_id) = self.active_module_id else {
+            return 0;
+        };
         let count = slots.len().min(field_indices.len()).min(values.len());
+        if count == 0 {
+            return 0;
+        }
+        let roots = self.app.inspect_models(module_id);
         let mut applied = 0u32;
         for i in 0..count {
-            if self.apply_model_field_no_step(slots[i], field_indices[i], &values[i]) {
+            if self.apply_model_field_with_roots(
+                module_id,
+                &roots,
+                slots[i],
+                field_indices[i],
+                &values[i],
+            ) {
                 applied += 1;
             }
         }
@@ -2810,12 +2829,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         applied
     }
 
-    fn apply_model_field_no_step(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
-        let Some(module_id) = self.active_module_id else {
-            return false;
-        };
-        let roots = self.app.inspect_models(module_id);
-        let Some(node) = model_json::find_node_by_slot(&roots, ModelSlotId(slot)) else {
+    fn apply_model_field_with_roots(
+        &mut self,
+        module_id: ModuleId,
+        roots: &[mirvm::inspect::ModelNodeSnapshot],
+        slot: u32,
+        field_idx: u16,
+        raw_value: &str,
+    ) -> bool {
+        let Some(node) = model_json::find_node_by_slot(roots, ModelSlotId(slot)) else {
             return false;
         };
         let Some(field) = node.fields.iter().find(|f| f.slot_offset == field_idx) else {
