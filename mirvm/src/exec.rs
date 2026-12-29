@@ -2172,7 +2172,7 @@ fn exec_cold(
         Op::NativeCall => op_native_call(rt, world, at, frame, inst, fuel, pc),
         Op::Trap => op_trap(rt, at, frame, inst, pc),
         Op::ModelLoadFieldUntracked => op_model_load_field_untracked(rt, at, frame, inst),
-        Op::ModelStoreField => op_model_store_field(rt, at, frame, inst),
+        Op::ModelStoreField => op_model_store_field(rt, world, at, frame, inst),
         // Marks a mutating method; its call runs the update.
         Op::ModelCommit => Ok(()),
         Op::MountBlueprint => op_mount_blueprint(rt, world, at, frame, inst, fuel),
@@ -3540,16 +3540,13 @@ fn reclaim_overwritten_field(
     sp: usize,
     old: Val,
 ) {
-    let inner_str = (old.tag == ValTag::EnumPayload as u8 && old.aux == ValTag::Handle as u8)
-        .then_some(Val::string_slot(old.data));
-    let live_on_stack = rt.vstack[..sp].contains(&old)
-        || inner_str.is_some_and(|inner| rt.vstack[..sp].contains(&inner));
+    let live_on_stack = rt.vstack[..sp]
+        .iter()
+        .any(|&v| VmRuntime::vals_share_owned(v, old));
     if !live_on_stack {
         rt.drop_value(module_id, old);
     } else if scoped
-        && let Some(entry) = inner_str
-            .and_then(VmRuntime::scope_entry)
-            .or_else(|| VmRuntime::scope_entry(old))
+        && let Some(entry) = VmRuntime::scope_entry(old)
         && !rt.string_scope.contains(&entry)
     {
         rt.string_scope.push(entry);
@@ -3559,6 +3556,7 @@ fn reclaim_overwritten_field(
 #[inline(never)]
 fn op_model_store_field(
     rt: &mut VmRuntime,
+    world: &WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3588,17 +3586,22 @@ fn op_model_store_field(
                     .mark_dirty(inst.imm)?;
             }
             // `val` was copied into `dst_str_slot` rather than moved into the
-            // model field. When `val` is a frame-scoped temporary no longer
-            // referenced on the stack (e.g. `self.text = format!(...)`), drop
-            // it immediately so tight loops and repeated events never exhaust
-            // the string slot pool.
+            // model field. Reclaim it immediately only when it is frame-scoped,
+            // no longer referenced anywhere on the active value stack (including
+            // locals and caller frames), and unreferenced elsewhere in the module.
+            // Otherwise leave it in `string_scope` so `close_string_scope` frees
+            // it safely when its owning frame returns.
             if val.as_string_slot().is_ok()
-                && !rt.vstack[frame.stack_base..frame.sp].contains(&val)
+                && !rt.vstack[..frame.sp]
+                    .iter()
+                    .any(|&v| VmRuntime::vals_share_owned(v, val))
+                && !rt.value_referenced_in_module(world.get().ok(), module_id, val)
                 && rt.take_scoped_value(val)
             {
                 rt.drop_value(module_id, val);
             }
         } else {
+            note_string_moved(rt, val);
             rt.get_model_slot_mut(slot_id)
                 .ok_or(VmError::ModelSlotNotFound)?
                 .mark_dirty(inst.imm)?;
@@ -3606,27 +3609,25 @@ fn op_model_store_field(
     } else if val.tag == ValTag::ScratchStr as u8 {
         let new_slot = alloc_string_from(rt, module_id, view, val)?;
         let stored = Val::string_slot(new_slot);
-        let still_in_model = {
-            let slot = rt
-                .get_model_slot_mut(slot_id)
-                .ok_or(VmError::ModelSlotNotFound)?;
-            slot.store(inst.imm, stored)?;
-            slot.fields.iter().any(|f| f.value == existing)
-        };
-        if existing != stored && VmRuntime::needs_drop(existing) && !still_in_model {
+        rt.get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .store(inst.imm, stored)?;
+        if !VmRuntime::vals_share_owned(existing, stored)
+            && VmRuntime::needs_drop(existing)
+            && !rt.value_referenced_in_module(world.get().ok(), module_id, existing)
+        {
             reclaim_overwritten_field(rt, module_id, at.scoped, frame.sp, existing);
         }
     } else {
-        let still_in_model = {
-            let slot = rt
-                .get_model_slot_mut(slot_id)
-                .ok_or(VmError::ModelSlotNotFound)?;
-            slot.store(inst.imm, val)?;
-            slot.fields.iter().any(|f| f.value == existing)
-        };
+        rt.get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .store(inst.imm, val)?;
         note_string_moved(rt, val);
         rt.native_handles.keep_created(val);
-        if existing != val && VmRuntime::needs_drop(existing) && !still_in_model {
+        if !VmRuntime::vals_share_owned(existing, val)
+            && VmRuntime::needs_drop(existing)
+            && !rt.value_referenced_in_module(world.get().ok(), module_id, existing)
+        {
             reclaim_overwritten_field(rt, module_id, at.scoped, frame.sp, existing);
         }
     }

@@ -3011,10 +3011,13 @@ impl VmRuntime {
         false
     }
 
-    /// The scope entry naming an owned string, heap vector or native handle.
+    /// The scope entry naming an owned string (plain or inside an enum payload),
+    /// heap vector, or native handle.
     pub(crate) fn scope_entry(value: Val) -> Option<u32> {
         if let Ok(slot) = value.as_string_slot() {
             Some(slot)
+        } else if value.tag == ValTag::EnumPayload as u8 && value.aux == ValTag::Handle as u8 {
+            Some(value.data)
         } else if let Some((id, _)) = crate::handles::decode(value) {
             (id < crate::handles::HANDLE_SCOPE_BIT).then_some(crate::handles::HANDLE_SCOPE_BIT | id)
         } else {
@@ -3022,6 +3025,52 @@ impl VmRuntime {
                 .as_vec_handle()
                 .map(|(idx, _)| HEAP_SCOPE_BIT | u32::from(idx))
         }
+    }
+
+    /// Whether two values refer to the same VM-owned resource (including a
+    /// string slot wrapped inside `ValTag::EnumPayload` vs unwrapped).
+    #[inline]
+    pub(crate) fn vals_share_owned(a: Val, b: Val) -> bool {
+        if a == b {
+            return true;
+        }
+        Self::scope_entry(a).is_some_and(|ea| Self::scope_entry(b) == Some(ea))
+    }
+
+    /// Whether `target`'s owned resource is still referenced by any model slot,
+    /// owning heap vector, staged command value, or local component of `module_id`.
+    pub(crate) fn value_referenced_in_module(
+        &self,
+        world: Option<&World>,
+        module_id: ModuleId,
+        target: Val,
+    ) -> bool {
+        let entry = Self::scope_entry(target);
+        if self.model_slots.iter().any(|slot| {
+            slot.owner_module == Some(module_id)
+                && slot
+                    .fields
+                    .iter()
+                    .any(|f| Self::vals_share_owned(f.value, target))
+        }) {
+            return true;
+        }
+        if self
+            .staged_values
+            .iter()
+            .any(|&v| Self::vals_share_owned(v, target))
+        {
+            return true;
+        }
+        if let Some(e) = entry {
+            if self.heap.contains_scope_entry(module_id, e) {
+                return true;
+            }
+            if world.is_some_and(|w| local_components::has_module_scope_entry(w, module_id, e)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether `value` owns VM-tracked resources (a pooled string, a string

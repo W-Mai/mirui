@@ -453,6 +453,20 @@ impl Heap {
         Some((idx, &self.objects[idx].data))
     }
 
+    /// Whether any live owning vector of `owner` currently holds a value whose
+    /// scope entry equals `entry`.
+    pub fn contains_scope_entry(&self, owner: ModuleId, entry: u32) -> bool {
+        self.objects.iter().any(|obj| {
+            obj.live
+                && obj.owner == owner
+                && obj.owns
+                && obj
+                    .data
+                    .iter()
+                    .any(|&v| crate::runtime::VmRuntime::scope_entry(v) == Some(entry))
+        })
+    }
+
     /// Free object `idx` directly if `owner` still holds it live (used for reload snapshot cleanup).
     pub fn free_by_idx(&mut self, owner: ModuleId, idx: usize) {
         if let Some(object) = self.objects.get_mut(idx)

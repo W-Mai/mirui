@@ -728,11 +728,15 @@ fn model_store_field_and_event_wrappers_reclaim_strings_and_vecs() {
                 self.volume = (self.volume + 1) % 101;
             }
 
+            pub fn update_once(&mut self, i: i32) {
+                self.last_note = format!("N{}", i);
+                self.opt_tag = Some(format!("O{}", i));
+            }
+
             pub fn churn_in_loop(&mut self, count: i32) {
                 let mut i = 0;
                 while i < count {
-                    self.last_note = format!("N{}", i);
-                    self.opt_tag = Some(format!("O{}", i));
+                    self.update_once(i);
                     i += 1;
                 }
             }

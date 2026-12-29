@@ -137,6 +137,28 @@ pub(super) fn for_each_module_instance(
     }
 }
 
+/// Whether any live local component instance of `module_id` holds a field whose
+/// owned resource matches `entry` (zero allocations).
+pub(crate) fn has_module_scope_entry(world: &World, module_id: ModuleId, entry: u32) -> bool {
+    let Some(keys) = world.resource::<VmComponentKeys>() else {
+        return false;
+    };
+    for &key in keys.module(module_id) {
+        for &entity in world.component_entities(key) {
+            if let Some(instance) = world.get_dynamic::<VmComponentInstance>(entity, key)
+                && instance
+                    .fields
+                    .as_slice()
+                    .iter()
+                    .any(|&v| VmRuntime::scope_entry(v) == Some(entry))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn on_local_component_despawn(world: &mut World, entity: Entity, id: DynComponentId) {
     let (module_id, inline, inline_len, spilled) = {
         let Some(instance) = world.get_dynamic::<VmComponentInstance>(entity, id) else {

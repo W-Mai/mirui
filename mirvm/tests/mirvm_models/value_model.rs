@@ -1173,3 +1173,209 @@ fn vectors_own_their_strings() {
     let error = call(&mut app.world, module, len, &[handle], &mut out).unwrap_err();
     assert_eq!(trap_code(error), TrapCode::BadReference);
 }
+
+#[test]
+fn model_store_field_preserves_live_locals_cross_model_moves_and_enum_payload_strings() {
+    let mut b = ModuleBuilder::new().with_capabilities(mirvm::format::CapabilityMask::MODELS);
+    let observed = ModelFieldSchema::FLAG_OBSERVED;
+    b.add_model(
+        "ModelA",
+        false,
+        &[
+            ("text", observed, Val::UNIT),
+            ("opt", observed, Val::NONE),
+            ("items", observed, Val::UNIT),
+        ],
+    );
+    b.add_model(
+        "ModelB",
+        false,
+        &[
+            ("text", observed, Val::UNIT),
+            ("opt", observed, Val::NONE),
+            ("items", observed, Val::UNIT),
+        ],
+    );
+    let mut add_cstr = |s: &str| {
+        let idx = b.add_str(s);
+        b.add_const(Val::const_str(idx))
+    };
+    let s_init = add_cstr("init");
+    let s_local = add_cstr("hello_local");
+    let s_other = add_cstr("overwrite_slot");
+    let s_opt = add_cstr("opt_payload");
+    let s_opt2 = add_cstr("opt_second");
+    let s_elem = add_cstr("elem");
+
+    // 0: init ModelA.text to a DynamicStringSlot ("init")
+    let init_a = b.add_function_slots(
+        "init_a",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 0, 2),
+        vec![
+            Inst::new(Op::PushConst, 0, s_init),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::ModelStoreField, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 1 (P0-2 regression): store a scoped local string into ModelA.text (which
+    // already holds a DynamicStringSlot), allocate another string, then STILL
+    // read the local via StrLen — must NOT use-after-free or alias the recycled slot!
+    let store_and_keep_local = b.add_function_slots(
+        "store_and_keep_local",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 2, 3),
+        vec![
+            Inst::new(Op::PushConst, 0, s_local),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::StoreLocal, 0, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::ModelStoreField, 0, 0),
+            // Allocate a second string: if local 0 had been prematurely freed,
+            // this would reuse local 0's slot and corrupt its length from 11 to 14!
+            Inst::new(Op::PushConst, 0, s_other),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::op(Op::StrLen),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 2 (P0-3a regression): populate ModelA.opt = Some("opt_payload") and
+    // ModelA.items = vec!["elem"], move both to ModelB, then overwrite ModelA
+    // with None / empty vec — ModelB's values MUST stay intact!
+    let cross_model_move = b.add_function_slots(
+        "cross_model_move",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 1, 4),
+        vec![
+            // ModelA.opt = Some("opt_payload")
+            Inst::new(Op::PushConst, 0, s_opt),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::MakeEnumPayload, 0, 1),
+            Inst::new(Op::ModelStoreField, 0, 1),
+            // ModelA.items = vec!["elem"]
+            Inst::new(Op::VecNew, 1, 1),
+            Inst::new(Op::StoreSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushConst, 0, s_elem),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::VecPush, 0, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::ModelStoreField, 0, 2),
+            // Move ModelA.opt -> ModelB.opt and ModelA.items -> ModelB.items
+            Inst::new(Op::ModelLoadField, 0, 1),
+            Inst::new(Op::ModelStoreField, 1, 1),
+            Inst::new(Op::ModelLoadField, 0, 2),
+            Inst::new(Op::ModelStoreField, 1, 2),
+            // Overwrite ModelA.opt = None and ModelA.items = empty vec
+            Inst::op(Op::PushNone),
+            Inst::new(Op::ModelStoreField, 0, 1),
+            Inst::new(Op::VecNew, 1, 1),
+            Inst::new(Op::ModelStoreField, 0, 2),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 3 (P0-3c regression): load ModelB.opt into local 0, overwrite ModelB.opt
+    // with Some("opt_second") (so the old EnumPayload is still live on the stack
+    // and gets re-adopted into `string_scope`), then RETURN local 0 from a scoped
+    // frame — `close_string_scope` MUST recognize `EnumPayload(Handle)` as returned!
+    let swap_and_return_opt = b.add_function_slots(
+        "swap_and_return_opt",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 1, 3),
+        vec![
+            Inst::new(Op::ModelLoadField, 1, 1),
+            Inst::new(Op::StoreLocal, 0, 0),
+            Inst::new(Op::PushConst, 0, s_opt2),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::MakeEnumPayload, 0, 1),
+            Inst::new(Op::ModelStoreField, 1, 1),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 4 (P0-3d regression): re-store ModelA.text's own slot back into ModelA.text
+    let store_same_slot = b.add_function_slots(
+        "store_same_slot",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 0, 2),
+        vec![
+            Inst::new(Op::ModelLoadField, 0, 0),
+            Inst::new(Op::ModelStoreField, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT];
+
+    call(&mut app.world, module, init_a, &[], &mut []).unwrap();
+    let base_slots = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .string_slots_used(module);
+    assert_eq!(base_slots, 1);
+
+    // P0-2 check: local 0 must still read "hello_local" (len 11), and both
+    // frame temporaries must be reclaimed once `store_and_keep_local` returns.
+    call(&mut app.world, module, store_and_keep_local, &[], &mut out).unwrap();
+    assert_eq!(
+        out[0],
+        Val::u32(11),
+        "local string must stay intact across ModelStoreField"
+    );
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(rt.string_slots_used(module), 1);
+    }
+
+    // P0-3d check: storing same slot must keep ModelA.text valid.
+    call(&mut app.world, module, store_same_slot, &[], &mut []).unwrap();
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        let slot_a = rt.find_model_slot(module, "ModelA").unwrap();
+        let sid = rt.get_model_slot(slot_a).unwrap().fields[0]
+            .value
+            .as_string_slot()
+            .unwrap();
+        assert_eq!(rt.read_string_slot(sid), Some("hello_local"));
+    }
+
+    // P0-3a check: after moving from ModelA to ModelB and overwriting ModelA,
+    // ModelB.opt ("opt_payload") and ModelB.items (["elem"]) MUST remain live!
+    call(&mut app.world, module, cross_model_move, &[], &mut []).unwrap();
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        let slot_b = rt.find_model_slot(module, "ModelB").unwrap();
+        let opt_val = rt.get_model_slot(slot_b).unwrap().fields[1].value;
+        assert_eq!(rt.read_string_slot(opt_val.data), Some("opt_payload"));
+        let items_val = rt.get_model_slot(slot_b).unwrap().fields[2].value;
+        let elem_sid = rt.vec_slots(module, items_val).unwrap()[0]
+            .as_string_slot()
+            .unwrap();
+        assert_eq!(rt.read_string_slot(elem_sid), Some("elem"));
+    }
+
+    // P0-3c check: returned EnumPayload(Handle) from a scoped frame MUST survive
+    // `close_string_scope` AND ModelB.opt must hold "opt_second".
+    call(&mut app.world, module, swap_and_return_opt, &[], &mut out).unwrap();
+    let returned_opt = out[0];
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(
+            rt.read_string_slot(returned_opt.data),
+            Some("opt_payload"),
+            "returned EnumPayload(Handle) must not be freed by close_string_scope"
+        );
+        let slot_b = rt.find_model_slot(module, "ModelB").unwrap();
+        let new_opt = rt.get_model_slot(slot_b).unwrap().fields[1].value;
+        assert_eq!(rt.read_string_slot(new_opt.data), Some("opt_second"));
+    }
+}
