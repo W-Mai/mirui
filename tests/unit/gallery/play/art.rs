@@ -257,3 +257,28 @@ fn book_and_key_cuts_meet_on_the_same_device_pixel() {
         }
     }
 }
+
+#[test]
+fn snapping_inner_cuts_never_extends_a_key_beyond_its_damage_pixels() {
+    let cuts = NineSlice::px(6);
+    let key = Rect::new(390, 39, 78, 24);
+    for scale in [5, 6, 7, 8, 9, 11, 13, 15] {
+        let dpi = Fixed::from_ratio(scale, 4);
+        let output = Transform::scale(dpi, dpi);
+        for offset in 0..4 {
+            let rect = Rect::new(
+                key.x + Fixed::from_int(offset),
+                key.y + Fixed::from_int(offset),
+                key.w,
+                key.h,
+            );
+            let (l, t, r, b) = output.apply_rect_bbox(rect).pixel_bounds();
+            let snapped = snap_cuts(rect, Transform::IDENTITY, dpi, cuts);
+            let bounds = output.apply_rect_bbox(snapped).pixel_bounds();
+            assert!(
+                bounds.0 >= l && bounds.1 >= t && bounds.2 <= r && bounds.3 <= b,
+                "painted {bounds:?} outside ({l}, {t}, {r}, {b}) at {scale}/4"
+            );
+        }
+    }
+}

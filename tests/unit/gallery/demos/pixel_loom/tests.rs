@@ -477,3 +477,49 @@ fn embroidery_controls_share_the_editors_selection_and_never_cover_the_frame() {
     assert_eq!(model.modal(), PixelModal::None);
     assert_eq!(model.selected_frame(), frame);
 }
+
+#[test]
+fn pressing_play_only_paints_inside_the_damaged_button_at_fractional_scale() {
+    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
+    use crate::surface::framebuf::FramebufSurface;
+    let surface = FramebufSurface::builder(600, 400, |_, _| {})
+        .scale(Fixed::from_ratio(5, 4))
+        .build();
+    let mut app = App::new(surface);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.advance_ms(120);
+    app.render().unwrap();
+
+    let x = Fixed::from_int(423);
+    let y = Fixed::from_int(50);
+    let mut partial = app.backend.pixels().to_vec();
+    for event in [
+        InputEvent::PointerDown {
+            kind: PointerKind::Touch,
+            id: 0,
+            button: PointerButton::Primary,
+            x,
+            y,
+        },
+        InputEvent::PointerUp {
+            kind: PointerKind::Touch,
+            id: 0,
+            button: PointerButton::Primary,
+            x,
+            y,
+        },
+    ] {
+        app.send_input(event);
+        app.advance_ms(16);
+        app.render_dirty().unwrap();
+        assert!(app.backend.pixels() != partial);
+        partial.copy_from_slice(app.backend.pixels());
+        app.render().unwrap();
+        assert!(
+            app.backend.pixels() == partial,
+            "stale thread at the edge of the play key"
+        );
+    }
+    assert!(with_model(&app.world, PixelModel::playing));
+}

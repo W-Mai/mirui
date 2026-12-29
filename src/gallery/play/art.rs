@@ -27,16 +27,26 @@ pub(crate) fn snap_cuts(mut area: Rect, transform: Transform, dpi: Fixed, cuts: 
         if factor <= Fixed::ZERO || *size <= before + after {
             return;
         }
-        let delta = |cut: Fixed| {
+        // The button invalidates its own bounds. If rounding a seam to
+        // the nearest pixel would add a row or column outside those
+        // bounds, use the adjacent integer seam on the inside instead.
+        let delta = |cut: Fixed, edge: Fixed, leading: bool| {
             let pixel = (cut * scale + shift) * dpi;
-            if pixel.fract().is_zero() {
-                Fixed::ZERO
-            } else {
-                (pixel.round() - pixel) / factor
+            let mut movement = pixel.round() - pixel;
+            if movement.is_zero() {
+                return Fixed::ZERO;
             }
+            let outer = (edge * scale + shift) * dpi;
+            if leading && outer + movement < outer.floor() {
+                movement += Fixed::ONE;
+            } else if !leading && outer + movement > outer.ceil() {
+                movement -= Fixed::ONE;
+            }
+            movement / factor
         };
-        let head = delta(*start + before);
-        let tail = delta(*start + *size - after);
+        let end = *start + *size;
+        let head = delta(*start + before, *start, true);
+        let tail = delta(end - after, end, false);
         *start += head;
         *size += tail - head;
     };
