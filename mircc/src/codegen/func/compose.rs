@@ -1655,7 +1655,12 @@ fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId, record: Option<&[u16]>
     }
     cx.emit(Inst::new(Op::CallN, 0, target), pushed, u32::from(rets))?;
     cx.ret()?;
-    let f = cx.finish(name, id, FunctionFlags::EVENT.0, param_slots)?;
+    let f = cx.finish(
+        name,
+        id,
+        FunctionFlags::EVENT.0 | SCOPED_STRINGS,
+        param_slots,
+    )?;
     push(m, f)
 }
 

@@ -3533,6 +3533,30 @@ fn op_model_load_field_untracked(
 }
 
 #[inline(never)]
+fn reclaim_overwritten_field(
+    rt: &mut VmRuntime,
+    module_id: ModuleId,
+    scoped: bool,
+    sp: usize,
+    old: Val,
+) {
+    let inner_str = (old.tag == ValTag::EnumPayload as u8 && old.aux == ValTag::Handle as u8)
+        .then_some(Val::string_slot(old.data));
+    let live_on_stack = rt.vstack[..sp].contains(&old)
+        || inner_str.is_some_and(|inner| rt.vstack[..sp].contains(&inner));
+    if !live_on_stack {
+        rt.drop_value(module_id, old);
+    } else if scoped
+        && let Some(entry) = inner_str
+            .and_then(VmRuntime::scope_entry)
+            .or_else(|| VmRuntime::scope_entry(old))
+        && !rt.string_scope.contains(&entry)
+    {
+        rt.string_scope.push(entry);
+    }
+}
+
+#[inline(never)]
 fn op_model_store_field(
     rt: &mut VmRuntime,
     at: &At<'_>,
@@ -3563,6 +3587,17 @@ fn op_model_store_field(
                     .ok_or(VmError::ModelSlotNotFound)?
                     .mark_dirty(inst.imm)?;
             }
+            // `val` was copied into `dst_str_slot` rather than moved into the
+            // model field. When `val` is a frame-scoped temporary no longer
+            // referenced on the stack (e.g. `self.text = format!(...)`), drop
+            // it immediately so tight loops and repeated events never exhaust
+            // the string slot pool.
+            if val.as_string_slot().is_ok()
+                && !rt.vstack[frame.stack_base..frame.sp].contains(&val)
+                && rt.take_scoped_value(val)
+            {
+                rt.drop_value(module_id, val);
+            }
         } else {
             rt.get_model_slot_mut(slot_id)
                 .ok_or(VmError::ModelSlotNotFound)?
@@ -3570,13 +3605,30 @@ fn op_model_store_field(
         }
     } else if val.tag == ValTag::ScratchStr as u8 {
         let new_slot = alloc_string_from(rt, module_id, view, val)?;
-        rt.get_model_slot_mut(slot_id)
-            .ok_or(VmError::ModelSlotNotFound)?
-            .store(inst.imm, Val::string_slot(new_slot))?;
+        let stored = Val::string_slot(new_slot);
+        let still_in_model = {
+            let slot = rt
+                .get_model_slot_mut(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?;
+            slot.store(inst.imm, stored)?;
+            slot.fields.iter().any(|f| f.value == existing)
+        };
+        if existing != stored && VmRuntime::needs_drop(existing) && !still_in_model {
+            reclaim_overwritten_field(rt, module_id, at.scoped, frame.sp, existing);
+        }
     } else {
-        rt.get_model_slot_mut(slot_id)
-            .ok_or(VmError::ModelSlotNotFound)?
-            .store(inst.imm, val)?;
+        let still_in_model = {
+            let slot = rt
+                .get_model_slot_mut(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?;
+            slot.store(inst.imm, val)?;
+            slot.fields.iter().any(|f| f.value == existing)
+        };
+        note_string_moved(rt, val);
+        rt.native_handles.keep_created(val);
+        if existing != val && VmRuntime::needs_drop(existing) && !still_in_model {
+            reclaim_overwritten_field(rt, module_id, at.scoped, frame.sp, existing);
+        }
     }
     Ok(())
 }
@@ -4504,11 +4556,7 @@ fn adopt_owned(rt: &mut VmRuntime, values: core::ops::Range<usize>) {
 fn moves_operands(op: Op) -> bool {
     matches!(
         op,
-        Op::ModelStoreField
-            | Op::SetupAddSystem
-            | Op::SetupAddTimer
-            | Op::MakeEnumPayload
-            | Op::WrapErr
+        Op::SetupAddSystem | Op::SetupAddTimer | Op::MakeEnumPayload | Op::WrapErr
     )
 }
 

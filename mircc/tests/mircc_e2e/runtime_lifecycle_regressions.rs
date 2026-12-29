@@ -669,3 +669,183 @@ fn zero_child_native_compose_props_do_not_accumulate_on_surviving_parent() {
     );
     ext_zero_child::LAST_PROP.with(|slot| *slot.borrow_mut() = None);
 }
+
+// ---------------------------------------------------------------------------
+// 4. ModelStoreField string/Option<String>/Vec reclamation & scoped event wrappers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn model_store_field_and_event_wrappers_reclaim_strings_and_vecs() {
+    const SRC: &str = r#"
+        extern crate alloc;
+        use alloc::format;
+        use alloc::string::String;
+        use alloc::vec::Vec;
+        use mirui::prelude::*;
+        use mirui::ui::widgets::Button;
+
+        #[model]
+        pub struct PianoModel {
+            #[observe]
+            pub last_note: String,
+            #[observe]
+            pub opt_tag: Option<String>,
+            #[observe]
+            pub history: Vec<String>,
+            #[observe]
+            pub volume: i32,
+        }
+
+        impl Default for PianoModel {
+            fn default() -> Self {
+                Self {
+                    last_note: String::from("READY"),
+                    opt_tag: None,
+                    history: Vec::new(),
+                    volume: 80,
+                }
+            }
+        }
+
+        #[model]
+        impl PianoModel {
+            pub fn set_note(&mut self, semitone: i32, oct: i32) {
+                let name = match semitone {
+                    0 => "C",
+                    2 => "D",
+                    4 => "E",
+                    _ => "A",
+                };
+                self.last_note = format!("{}{}", name, oct);
+                self.opt_tag = if (semitone & 1) == 0 {
+                    Some(format!("tag:{}{}", name, oct))
+                } else {
+                    None
+                };
+                let mut next: Vec<String> = Vec::new();
+                next.push(format!("hist:{}{}", name, oct));
+                self.history = next;
+                self.volume = (self.volume + 1) % 101;
+            }
+
+            pub fn churn_in_loop(&mut self, count: i32) {
+                let mut i = 0;
+                while i < count {
+                    self.last_note = format!("N{}", i);
+                    self.opt_tag = Some(format!("O{}", i));
+                    i += 1;
+                }
+            }
+        }
+
+        #[event]
+        fn on_tap(semitone: i32, state: model!(PianoModel)) {
+            state.set_note(semitone, 4);
+        }
+
+        #[compose(export)]
+        pub fn panel(state: model!(PianoModel)) -> Entity {
+            ui! {
+                Column (width: Dimension::FULL, height: Dimension::FULL) {
+                    Text (text: $ state.last_note())
+                    Text (text: $ format!("{:3}%", state.volume()))
+                    Button ("Tap") on Tap(on_tap::callback(2, state))
+                }
+            }
+        }
+    "#;
+
+    let out = Compiler::new()
+        .with_module_name("piano_leak")
+        .compile_str(SRC)
+        .unwrap_or_else(|e| panic!("compile failed: {e}"));
+    let module = Module::from_mrvm(out.mrvm_bytes).expect("verify module");
+
+    let mut app = App::headless(120, 80);
+    // Tight budgets: 300 calls would blow both `max_string_slots_per_module` (128)
+    // and `string_bytes` (512 B) / `heap_bytes` (2048 B) if ModelStoreField leaked!
+    let limits = VmLimits {
+        fuel_per_callback: 2_000_000,
+        heap_bytes: 2048,
+        string_bytes: 512,
+        ..Default::default()
+    };
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(limits));
+    let root = app.spawn_root().id();
+    let handle = app.load_module(&module).expect("load");
+    let mod_id = handle.id();
+    let _mid = VmRuntime::mount(&mut app.world, root, mod_id, "panel", &[]).expect("mount");
+    app.step();
+
+    // First call populates `last_note`, `opt_tag`, and `history` (3 live string slots, 1 live vec).
+    VmRuntime::call_named(
+        &mut app.world,
+        mod_id,
+        "PianoModel::set_note",
+        &[Val::i32(0), Val::i32(4)],
+    )
+    .expect("initial set_note");
+    app.step();
+
+    let (base_strings, base_vecs) = {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        (rt.string_slots_used(mod_id), rt.heap_live_count(mod_id))
+    };
+    assert_eq!(
+        base_strings, 3,
+        "expected 3 live strings (last_note, opt_tag, history[0])"
+    );
+    assert_eq!(base_vecs, 1, "expected 1 live vec (history)");
+
+    // 1. 300 repeated calls + reactive text `$ format!(...)` steps must leak ZERO strings/vecs.
+    for i in 0..300i32 {
+        let semi = if i % 2 == 0 { 2 } else { 4 };
+        VmRuntime::call_named(
+            &mut app.world,
+            mod_id,
+            "PianoModel::set_note",
+            &[Val::i32(semi), Val::i32(4 + (i % 3))],
+        )
+        .unwrap_or_else(|e| panic!("set_note #{i} failed: {e:?}"));
+        app.step();
+    }
+
+    // 2. 250 overwrites inside a SINGLE function call (well above 128 max_string_slots)
+    //    must reclaim overwritten temporaries immediately instead of exhausting the pool.
+    VmRuntime::call_named(
+        &mut app.world,
+        mod_id,
+        "PianoModel::churn_in_loop",
+        &[Val::i32(250)],
+    )
+    .expect("churn_in_loop must reclaim strings immediately inside a loop");
+    app.step();
+
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(
+            rt.string_slots_used(mod_id),
+            base_strings,
+            "zero leaked strings after 300 steps + 250-iteration loop"
+        );
+        assert_eq!(
+            rt.heap_live_count(mod_id),
+            base_vecs,
+            "zero leaked vecs after 300 overwrites"
+        );
+    }
+
+    // 3. Verify generated `panel#on` event wrapper carries `SCOPED_STRINGS`.
+    let view = module.view().expect("module view");
+    let on_idx = view
+        .find_function("panel#on")
+        .expect("panel#on event wrapper");
+    let on_fn = view.get_function(on_idx).expect("panel#on header");
+    assert!(
+        on_fn
+            .flags
+            .contains(mirvm::format::FunctionFlags::SCOPED_STRINGS),
+        "generated event wrapper must carry SCOPED_STRINGS"
+    );
+}
