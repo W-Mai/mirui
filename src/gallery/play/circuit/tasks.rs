@@ -126,8 +126,8 @@ pub(crate) static TASKS: [Task; TASK_COUNT] = [
         code: A_AND_B,
         goal: A_AND_B_GOAL,
         hint: tr!(
-            en: "Wrong gate kind: tap the gate and pick AND.",
-            zh: "门的类型不对：点这个门，换成与门"
+            en: "AND lights up only when both inputs are on. Tap a gate to change it.",
+            zh: "与门需要两个输入都为 1 才亮。点选中的门可更换类型。"
         ),
         inputs: 2,
         gates: GateSet::ALL,
@@ -150,8 +150,8 @@ pub(crate) static TASKS: [Task; TASK_COUNT] = [
             zh: "A 为 1、B 为 0 时，Y 才为 1。"
         ),
         hint: tr!(
-            en: "Add a NOT between B and the AND.",
-            zh: "加一个非门，接在 B 和与门之间"
+            en: "Feed A and the inverse of B into the AND.",
+            zh: "把 A 和取反后的 B 接入与门。"
         ),
         inputs: 2,
         gates: GateSet::ALL,
@@ -253,8 +253,8 @@ pub(crate) static TASKS: [Task; TASK_COUNT] = [
         code: tr!(en: "Y = A XOR B", zh: "Y = A 异或 B"),
         goal: tr!(en: "Y is 1 when A and B differ.", zh: "A 与 B 不同时，Y 为 1。"),
         hint: tr!(
-            en: "Four NANDs do it. The first one is in place.",
-            zh: "4 个与非门可以完成，第一个已经放好"
+            en: "Four NANDs can do it. Feed A NAND B into two more NANDs.",
+            zh: "4 个与非门就能完成。把 A 与非 B 的结果接到两个与非门。"
         ),
         inputs: 2,
         gates: GateSet::only(GateKind::Nand),
@@ -306,8 +306,8 @@ pub(crate) static TASKS: [Task; TASK_COUNT] = [
             zh: "A 为 0 选 B，A 为 1 选 C。"
         ),
         hint: tr!(
-            en: "A = 1 picking C is wired. Now wire A = 0 picking B.",
-            zh: "A 为 1 选 C 已经接好，再接 A 为 0 选 B"
+            en: "Use A to select C and its inverse to select B. Join the two with OR.",
+            zh: "用 A 选 C，用取反后的 A 选 B，把两路接入或门。"
         ),
         inputs: 3,
         gates: GateSet::ALL,
@@ -365,8 +365,8 @@ pub(crate) static TASKS: [Task; TASK_COUNT] = [
             zh: "A B C 中只有一个为 1 时，Y 为 1。"
         ),
         hint: tr!(
-            en: "The circuit here is wrong in one row only.",
-            zh: "现在的电路只错一行"
+            en: "Remember to check the row where all three inputs are 1.",
+            zh: "检查 A、B、C 都为 1 时的输出。"
         ),
         inputs: 3,
         gates: GateSet::ALL,

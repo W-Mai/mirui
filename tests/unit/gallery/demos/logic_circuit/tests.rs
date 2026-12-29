@@ -797,3 +797,77 @@ fn leads_clear_the_intervening_case_on_the_one_hot_board_and_a_straight_span() {
         }
     }
 }
+
+#[test]
+fn wire_tutorial_follows_live_connections_and_does_not_award_stars() {
+    use crate::gallery::play::circuit::SignalSource;
+    let mut world = fixture();
+    let model = model_handle(&world);
+    model.verify();
+    model.select_source(SignalSource::input(0));
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Tap the left dot of NOT to connect A.",
+    );
+    model.connect_from_tap(Some(1), 0);
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Tap the right dot of NOT, then the left dot of Y.",
+    );
+    model.select_source(SignalSource::gate(1));
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Tap the left dot of Y to finish the wire.",
+    );
+    model.connect_from_tap(None, 0);
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Every row matches. Tap Check to finish the task.",
+    );
+    assert_eq!(model.solved_mask(), 0);
+    model.undo();
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Tap the right dot of NOT, then the left dot of Y.",
+    );
+    model.undo();
+    flush(&mut world);
+    assert_text(&world, "circuit_status", TASKS[0].hint.en);
+    model.select_source(SignalSource::gate(1));
+    model.connect_from_tap(None, 0);
+    flush(&mut world);
+    assert_text(
+        &world,
+        "circuit_status",
+        "Connect A to the left dot of NOT.",
+    );
+}
+
+#[test]
+fn complete_designs_always_offer_the_check_before_showing_a_result() {
+    let mut world = fixture();
+    let model = model_handle(&world);
+    for task in 0..TASK_COUNT as u8 {
+        model.load_task(task, true);
+        flush(&mut world);
+        assert_text(
+            &world,
+            "circuit_status",
+            "Every row matches. Tap Check to finish the task.",
+        );
+        assert_eq!(model.verify_result(), None);
+    }
+    world.resource::<I18n>().unwrap().set_locale(Locale::ZhCn);
+    flush(&mut world);
+    assert_text(&world, "circuit_status", "每一行都对了，点右下角完成验证。");
+}

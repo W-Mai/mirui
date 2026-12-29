@@ -245,6 +245,7 @@ impl CircuitModel {
         self.pending
     }
 
+    #[observe]
     pub(crate) fn output_source(&self) -> SignalSource {
         self.output
     }

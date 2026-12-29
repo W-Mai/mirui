@@ -315,6 +315,45 @@ impl fmt::Display for GatesLine {
     }
 }
 
+/// Reflect what remains after each connection, including leads plugged in reverse order.
+fn wiring_tip(
+    task: u8,
+    pending: SignalSource,
+    gates: [Option<CircuitGate>; MAX_GATES],
+    output: SignalSource,
+    rows: [Option<TruthRow>; 8],
+) -> Phrase {
+    let has_lead = pending != SignalSource::None;
+    if !has_lead && rows.iter().flatten().all(|row| row.passes()) {
+        return tr!(en: "Every row matches. Tap Check to finish the task.", zh: "每一行都对了，点右下角完成验证。");
+    }
+    if task == 0 {
+        if let Some(gate) = gates.iter().flatten().find(|g| g.kind == GateKind::Not) {
+            let source = SignalSource::Gate(gate.id);
+            if pending == source && output != source {
+                return tr!(en: "Tap the left dot of Y to finish the wire.", zh: "点 Y 左侧的圆点，接上非门的输出。");
+            }
+            if pending == SignalSource::Input(0) && gate.a != pending {
+                return tr!(en: "Tap the left dot of NOT to connect A.", zh: "点非门左侧的圆点，接入 A。");
+            }
+            if !has_lead {
+                if gate.a == SignalSource::Input(0) {
+                    return tr!(en: "Tap the right dot of NOT, then the left dot of Y.", zh: "点非门右侧的圆点，再点 Y 左侧的圆点。");
+                }
+                if output == source {
+                    return tr!(en: "Connect A to the left dot of NOT.", zh: "把 A 接到非门左侧的圆点。");
+                }
+            }
+        } else if !has_lead {
+            return tr!(en:"Add a NOT gate to invert A.",zh:"先加一个非门，把 A 取反。");
+        }
+    }
+    if has_lead {
+        return tr!(en: "Tap an input to finish the wire", zh: "点一个输入端完成接线");
+    }
+    TASKS[usize::from(task)].hint
+}
+
 struct StatusLine {
     page: CircuitPage,
     notice: Option<CircuitError>,
@@ -322,7 +361,7 @@ struct StatusLine {
     pending: bool,
     allowed: GateSet,
     count: u8,
-    task: u8,
+    tip: Phrase,
 }
 
 impl fmt::Display for StatusLine {
@@ -355,6 +394,9 @@ impl fmt::Display for StatusLine {
                 }
             };
             return write!(out, "{words}");
+        }
+        if self.pending {
+            return write!(out, "{}", self.tip);
         }
         if let Some(result) = self.verify {
             if result.won {
@@ -393,25 +435,17 @@ impl fmt::Display for StatusLine {
                 )
             };
         }
-        if self.pending {
-            write!(
-                out,
-                "{}",
-                tr!(en: "Tap an input to finish the wire", zh: "点一个输入端完成接线")
-            )
-        } else {
-            write!(
-                out,
-                "{}",
-                match self.page {
-                    CircuitPage::Wire => TASKS[usize::from(self.task)].hint,
-                    CircuitPage::Trace =>
-                        tr!(en: "Step through the rows or scan them in a loop. A dashed line means Y is open.",zh:"单步记录一行，扫描自动循环。虚线表示输出未接通。"),
-                    CircuitPage::Truth =>
-                        tr!(en: "Tap a row or flip a switch to check the output.",zh:"点一行或点右侧开关，检查不同输入的输出。"),
-                }
-            )
-        }
+        write!(
+            out,
+            "{}",
+            match self.page {
+                CircuitPage::Wire => self.tip,
+                CircuitPage::Trace =>
+                    tr!(en: "Step through the rows or scan them in a loop. A dashed line means Y is open.",zh:"单步记录一行，扫描自动循环。虚线表示输出未接通。"),
+                CircuitPage::Truth =>
+                    tr!(en: "Tap a row or flip a switch to check the output.",zh:"点一行或点右侧开关，检查不同输入的输出。"),
+            }
+        )
     }
 }
 
@@ -1508,7 +1542,13 @@ fn compose_footer(model: model!(CircuitModel)) -> Entity {
                     pending: model.pending() != SignalSource::None,
                     allowed: model.allowed(),
                     count: model.input_count(),
-                    task: model.task(),
+                    tip: wiring_tip(
+                        model.task(),
+                        model.pending(),
+                        model.gates(),
+                        model.output_source(),
+                        model.truth_rows(),
+                    ),
                 }
             },
             capacity: 128,
