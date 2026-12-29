@@ -737,6 +737,7 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
                     status: model.status(),
                     notice: model.notice(),
                     brief: model.mission().description,
+                    route: model.route(),
                     wip: model.wip(),
                     blocked: model.blocked(),
                     rejected: model.rejected(),

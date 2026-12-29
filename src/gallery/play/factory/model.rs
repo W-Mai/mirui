@@ -1,9 +1,9 @@
 use super::missions::MISSIONS;
 use super::types::{
     Arrival, CELL_COUNT, FactoryCell, FactoryError, FactoryItem, FactoryLayout, FactoryMission,
-    FactoryModal, FactoryPage, FactoryStatus, FactoryTelemetry, FactoryTool, GRID_HEIGHT,
-    GRID_WIDTH, MAX_ARRIVALS, MAX_TELEMETRY, MAX_UNDO, MISSION_COUNT, MaterialStage, ModuleKind,
-    stars_for,
+    FactoryModal, FactoryPage, FactoryRoute, FactoryStatus, FactoryTelemetry, FactoryTool,
+    GRID_HEIGHT, GRID_WIDTH, MAX_ARRIVALS, MAX_TELEMETRY, MAX_UNDO, MISSION_COUNT, MaterialStage,
+    ModuleKind, stars_for,
 };
 use crate::anim::{Easing, Motion, PlayMode, SNAPPY, Spring, Tween, ease};
 use crate::gallery::play::change::ChangeSet;
@@ -67,15 +67,53 @@ pub(super) fn neighbor(index: usize, direction: u8) -> Option<usize> {
     Some(y as usize * GRID_WIDTH + x as usize)
 }
 
-/// Whether the module at `index` hands its items to nothing: the grid edge,
-/// an empty cell, a wall or a source.
+/// An outlet may target an empty tile while the player is laying the line.
+fn outlet(cells: &FactoryLayout, index: usize, direction: u8) -> Option<usize> {
+    neighbor(index, direction).filter(|&next| {
+        cells[next].is_none_or(|cell| !matches!(cell.kind, ModuleKind::Wall | ModuleKind::Source))
+    })
+}
+
 fn output_is_dead(cells: &FactoryLayout, index: usize) -> bool {
-    let Some(cell) = cells[index] else {
-        return false;
-    };
-    neighbor(index, cell.direction)
-        .and_then(|target| cells[target])
-        .is_none_or(|target| matches!(target.kind, ModuleKind::Wall | ModuleKind::Source))
+    cells[index].is_some_and(|cell| {
+        outlet(cells, index, cell.direction)
+            .and_then(|next| cells[next])
+            .is_none()
+    })
+}
+
+/// Follow one item without advancing time. Throughput still depends on the trial run.
+fn trace(cells: &FactoryLayout, mut index: usize, target: MaterialStage) -> FactoryRoute {
+    const { assert!(CELL_COUNT <= u64::BITS as usize) };
+    let mut seen = 0u64;
+    let mut stage = MaterialStage::Ore;
+    loop {
+        let Some(cell) = cells[index] else {
+            return FactoryRoute::Gap(index);
+        };
+        let bit = 1u64 << index;
+        if seen & bit != 0 {
+            return FactoryRoute::Loop(index);
+        }
+        seen |= bit;
+        if cell.kind == ModuleKind::Dock {
+            return if stage == target {
+                FactoryRoute::Connected
+            } else {
+                FactoryRoute::Needs(index, target)
+            };
+        }
+        if let Some((input, output, _)) = cell.kind.process() {
+            if stage != input {
+                return FactoryRoute::Needs(index, input);
+            }
+            stage = output;
+        }
+        let Some(next) = outlet(cells, index, cell.direction) else {
+            return FactoryRoute::Blocked(index);
+        };
+        index = next;
+    }
 }
 
 fn feeds(cells: &FactoryLayout, from: usize, to: usize) -> bool {
@@ -213,6 +251,23 @@ impl FactoryModel {
     #[observe]
     pub(crate) fn tool(&self) -> FactoryTool {
         self.tool
+    }
+
+    #[observe]
+    pub(crate) fn route(&self) -> FactoryRoute {
+        let order = self.mission();
+        if self.status != FactoryStatus::Ready || &self.cells == order.start {
+            return FactoryRoute::Brief;
+        }
+        for (index, cell) in self.cells.iter().enumerate() {
+            if cell.is_some_and(|cell| cell.kind == ModuleKind::Source) {
+                let route = trace(&self.cells, index, order.target);
+                if route != FactoryRoute::Connected {
+                    return route;
+                }
+            }
+        }
+        FactoryRoute::Connected
     }
 
     #[observe]

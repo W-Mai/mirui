@@ -49,6 +49,7 @@ fn reference_lines_finish_and_conserve_every_item() {
     for mission in 0..MISSION_COUNT as u8 {
         let mut model = FactoryModel::default();
         model.load_mission_state(mission, true);
+        assert_eq!(model.route(), super::FactoryRoute::Connected);
         run_to_end(&mut model);
         let order = model.mission();
         assert_eq!(model.status, FactoryStatus::Won, "{}", order.name);
@@ -664,4 +665,42 @@ fn arrows_move_the_highlight_within_the_grid() {
     model.move_selection(0);
     model.move_selection(1);
     assert_eq!(model.selected(), at(1, 1));
+}
+
+#[test]
+fn route_reports_first_break_from_each_inlet_and_follows_undo() {
+    use super::FactoryRoute::*;
+    let mut model = FactoryModel::default();
+    model.load_mission_state(1, false);
+    assert_eq!(model.route(), Brief);
+    model.rotate_selected().unwrap();
+    assert_eq!(model.route(), Gap(at(6, 4)));
+    model.place(at(6, 4), ModuleKind::Belt).unwrap();
+    assert_eq!(model.route(), Connected);
+    model.undo();
+    assert_eq!(model.route(), Gap(at(6, 4)));
+    model.undo();
+    assert_eq!(model.route(), Brief);
+    model.load_mission_state(6, true);
+    model.edit(at(5, 4), None, 0).unwrap();
+    assert_eq!(model.route(), Gap(at(5, 4)));
+    model.load_mission_state(7, true);
+    assert_eq!(model.route(), Connected);
+}
+
+#[test]
+fn route_distinguishes_a_loop_from_a_closed_exit_and_a_wrong_material() {
+    use super::{FactoryRoute::*, MaterialStage};
+    let mut model = FactoryModel::default();
+    model.load_mission_state(0, true);
+    model.edit(at(5, 2), Some(ModuleKind::Belt), 2).unwrap();
+    assert_eq!(model.route(), Loop(at(4, 2)));
+    model.edit(at(1, 2), Some(ModuleKind::Belt), 2).unwrap();
+    assert_eq!(model.route(), Blocked(at(1, 2)));
+    model.undo();
+    model.undo();
+    model.edit(at(2, 2), Some(ModuleKind::Belt), 0).unwrap();
+    assert_eq!(model.route(), Needs(at(4, 2), MaterialStage::Plate));
+    model.edit(at(4, 2), Some(ModuleKind::Belt), 0).unwrap();
+    assert_eq!(model.route(), Needs(at(8, 2), MaterialStage::Gear));
 }

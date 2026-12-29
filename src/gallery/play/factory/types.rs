@@ -189,6 +189,16 @@ pub(crate) enum FactoryModal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FactoryRoute {
+    Brief,
+    Gap(usize),
+    Blocked(usize),
+    Loop(usize),
+    Needs(usize, MaterialStage),
+    Connected,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FactoryStatus {
     Ready,
     Running,

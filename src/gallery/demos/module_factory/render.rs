@@ -6,8 +6,8 @@ use super::style::{
 use crate::gallery::fit_logical_canvas;
 use crate::gallery::play::art::{Backdrop, PanelArt, Tiles, centered, inset};
 use crate::gallery::play::factory::{
-    CELL_COUNT, FactoryModal, FactoryModel, FactoryPage, GRID_WIDTH, MAX_ARRIVALS, MISSIONS,
-    MaterialStage, ModuleKind,
+    CELL_COUNT, FactoryModal, FactoryModel, FactoryPage, FactoryRoute, GRID_WIDTH, MAX_ARRIVALS,
+    MISSIONS, MaterialStage, ModuleKind,
 };
 use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
@@ -84,13 +84,17 @@ pub(super) fn line_damage(
                 480,
                 320,
             );
+            // Chevrons cross the ports by up to four pixels, including the stroke.
+            // Allow for chimneys above and the one-pixel gutter omitted by cell_rect.
+            let tip = Fixed::from_int(4);
+            let top = Fixed::from_int(16);
             commands.invalidate_local_rect(
                 node,
                 fit.apply_rect_bbox(Rect::new(
-                    bounds.x - Fixed::from_int(2),
-                    bounds.y - Fixed::from_int(16),
-                    bounds.w + Fixed::from_int(5),
-                    bounds.h + Fixed::from_int(20),
+                    bounds.x - tip,
+                    bounds.y - top,
+                    bounds.w + tip + tip + Fixed::ONE,
+                    bounds.h + top + tip + Fixed::ONE,
                 )),
             );
         }
@@ -381,6 +385,34 @@ impl Shipment {
     }
 }
 
+/// Enamel rivets beside a bad outlet, or in the empty slot that needs a part.
+fn paint_fault(p: &mut PlayPainter<'_, '_>, model: &FactoryModel) {
+    let (index, gap) = match model.route() {
+        FactoryRoute::Blocked(i) | FactoryRoute::Loop(i) | FactoryRoute::Needs(i, _) => (i, false),
+        FactoryRoute::Gap(i) => (i, true),
+        FactoryRoute::Connected | FactoryRoute::Brief => return,
+    };
+    let rect = cell_rect(index);
+    let offset = if gap && index != model.selected() {
+        CELL / 2
+    } else {
+        9
+    };
+    let x = rect.x.to_int() + offset;
+    let y = rect.y.to_int() + offset;
+    let center = Point::new(x, y);
+    p.circle(Point::new(x, y + 1), Fixed::from_int(8), INK);
+    p.circle(center, Fixed::from_int(8), GILT);
+    p.circle(center, Fixed::from_int(6), if gap { INK } else { RED });
+    if gap {
+        p.fill(Rect::new(x - 4, y - 1, 8, 2), GILT, Fixed::ZERO);
+        p.fill(Rect::new(x - 1, y - 4, 2, 8), GILT, Fixed::ZERO);
+    } else {
+        p.fill(Rect::new(x - 1, y - 4, 2, 5), PANEL, Fixed::ZERO);
+        p.fill(Rect::new(x - 1, y + 2, 2, 2), PANEL, Fixed::ZERO);
+    }
+}
+
 fn paint_grid(
     painter: &mut PlayPainter<'_, '_>,
     model: &FactoryModel,
@@ -478,6 +510,7 @@ fn paint_grid(
             chevron(&mut ghost, i, Color::rgba(232, 244, 255, 178));
         }
     }
+    paint_fault(painter, model);
     painter.border(selected, GILT, Fixed::from_int(2), Fixed::from_int(4));
     painter.border(inset(selected, 2), PANEL, Fixed::ONE, Fixed::from_int(3));
 }

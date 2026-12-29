@@ -1,7 +1,7 @@
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::factory::{
-    FactoryCell, FactoryError, FactoryModal, FactoryStatus, FactoryTool, MISSION_COUNT, MISSIONS,
-    MaterialStage, ModuleKind,
+    FactoryCell, FactoryError, FactoryModal, FactoryRoute, FactoryStatus, FactoryTool, GRID_WIDTH,
+    MISSION_COUNT, MISSIONS, MaterialStage, ModuleKind,
 };
 use crate::tr;
 use core::fmt;
@@ -70,8 +70,9 @@ impl fmt::Display for Ticks {
 pub(super) struct StatusText {
     pub(super) status: FactoryStatus,
     pub(super) notice: Option<FactoryError>,
-    /// The order's task, shown until the first run.
+    /// The original task, shown with its starter layout.
     pub(super) brief: Phrase,
+    pub(super) route: FactoryRoute,
     pub(super) wip: u8,
     pub(super) blocked: u8,
     pub(super) rejected: u16,
@@ -82,6 +83,55 @@ pub(super) struct StatusText {
     pub(super) power: u8,
     pub(super) power_cap: u8,
     pub(super) completed: u8,
+}
+
+impl StatusText {
+    fn guidance(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let position = |out: &mut fmt::Formatter<'_>, i: usize| {
+            let col = i % GRID_WIDTH + 1;
+            let row = i / GRID_WIDTH + 1;
+            if chinese() {
+                write!(out, "C{col} 第 {row} 行")
+            } else {
+                write!(out, "C{col} on row {row} ")
+            }
+        };
+        let prompt = match self.route {
+            FactoryRoute::Brief => {
+                return self
+                    .brief
+                    .get()
+                    .split('\n')
+                    .try_for_each(|part| out.write_str(part));
+            }
+            FactoryRoute::Connected => tr!(
+                en: "Line connected. Run a trial to check the delivery time.",
+                zh: "产线已接通。点运行，检查交付时间。"
+            ),
+            FactoryRoute::Gap(i) => {
+                position(out, i)?;
+                tr!(en: "is empty. Add a module or turn the previous one.", zh: "是空位。补上模块或调整上一个出口。")
+            }
+            FactoryRoute::Loop(i) => {
+                position(out, i)?;
+                tr!(en: "leads back into a loop. Turn an outlet.", zh: "形成回路，调整出口方向。")
+            }
+            FactoryRoute::Blocked(i) => {
+                position(out, i)?;
+                tr!(en: "has a blocked outlet. Turn the module.", zh: "出口不通，请旋转模块。")
+            }
+            FactoryRoute::Needs(i, stage) => {
+                position(out, i)?;
+                let material = stage.label();
+                return if chinese() {
+                    write!(out, "需要{material}。")
+                } else {
+                    write!(out, "needs {material}.")
+                };
+            }
+        };
+        out.write_str(prompt.get())
+    }
 }
 
 impl fmt::Display for StatusText {
@@ -140,11 +190,7 @@ impl fmt::Display for StatusText {
                 self.goal,
                 self.target.plural()
             ),
-            FactoryStatus::Ready => self
-                .brief
-                .get()
-                .split('\n')
-                .try_for_each(|part| out.write_str(part)),
+            FactoryStatus::Ready => self.guidance(out),
             FactoryStatus::Running if zh => write!(
                 out,
                 "试产中 · 在制 {} · 堵塞 {} · 退回 {}",

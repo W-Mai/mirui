@@ -83,7 +83,7 @@ pub(crate) static MISSIONS: [FactoryMission; MISSION_COUNT] = [
         name: tr!(en: "Corner Line", zh: "转角产线"),
         description: tr!(
             en: "The corner belt points the wrong way, and one cell below is missing.",
-            zh: "转角的传送带朝向不对，\n下面还缺一格。"
+            zh: "转角朝向不对，\n下方还缺一格。"
         ),
         target: MaterialStage::Gear,
         goal: 8,
@@ -112,7 +112,7 @@ pub(crate) static MISSIONS: [FactoryMission; MISSION_COUNT] = [
         name: tr!(en: "Own Machines", zh: "自建机器"),
         description: tr!(
             en: "Fill the two gaps: a furnace first, then an assembler.",
-            zh: "两处空位：前面放熔炼炉，\n后面放装配机。"
+            zh: "第一处放熔炼炉，\n第二处放装配机。"
         ),
         target: MaterialStage::Gear,
         goal: 8,
@@ -141,7 +141,7 @@ pub(crate) static MISSIONS: [FactoryMission; MISSION_COUNT] = [
         name: tr!(en: "Inspection", zh: "质检上线"),
         description: tr!(
             en: "Gears count only once inspected. Make C7 an inspector.",
-            zh: "零件过了质检台才算合格品。\n把 C7 换成质检台。"
+            zh: "要交付合格品，\n把 C7 换成质检台。"
         ),
         target: MaterialStage::Certified,
         goal: 8,
@@ -170,7 +170,7 @@ pub(crate) static MISSIONS: [FactoryMission; MISSION_COUNT] = [
         name: tr!(en: "Wall Detour", zh: "隔墙绕行"),
         description: tr!(
             en: "A wall stands in the way. Go around it, above or below.",
-            zh: "隔墙挡在中间，\n从上面或下面绕过去。"
+            zh: "隔墙挡在中间，\n可从上或下绕行。"
         ),
         target: MaterialStage::Gear,
         goal: 8,
@@ -257,7 +257,7 @@ pub(crate) static MISSIONS: [FactoryMission; MISSION_COUNT] = [
         name: tr!(en: "Merge", zh: "两线合流"),
         description: tr!(
             en: "The power runs one inspector only, so merge the two lines first.",
-            zh: "功率只能带一台质检台，\n两条线要先合流。"
+            zh: "只能开一台质检台，\n两条线要先合流。"
         ),
         target: MaterialStage::Certified,
         goal: 20,

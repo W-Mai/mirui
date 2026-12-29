@@ -473,3 +473,66 @@ fn comparing_plans_keeps_the_order_in_place_until_the_player_accepts() {
     assert_eq!(model.mission_index(), 1);
     assert_eq!(model.history_len(), 0);
 }
+
+#[test]
+fn changing_a_belt_refreshes_the_instructions_even_without_a_price_change() {
+    let mut world = fixture();
+    let model = model_handle(&world);
+    model.request_mission(1, false);
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    let initial = label(&world, "factory_status");
+    assert!(initial.starts_with("The corner belt"));
+    model.rotate_active().unwrap();
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    assert!(label(&world, "factory_status").starts_with("C7"));
+    world.resource::<I18n>().unwrap().set_locale(Locale::ZhCn);
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    assert!(label(&world, "factory_status").starts_with("C7 第 5 行"));
+    model.place(42, ModuleKind::Belt).unwrap();
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    assert!(label(&world, "factory_status").contains("已接通"));
+    model.undo();
+    crate::core::reactive::flush_signal_dirty(&mut world);
+    assert!(label(&world, "factory_status").starts_with("C7"));
+}
+
+#[test]
+fn moving_chevrons_repaint_their_tips_beyond_the_end_of_the_belt() {
+    use crate::surface::framebuf::FramebufSurface;
+    let surface = FramebufSurface::builder(960, 640, |_, _| {})
+        .scale(Fixed::from_int(2))
+        .build();
+    let mut app = App::new(surface);
+    let root = app.spawn_root().id();
+    setup_app(&mut app, root);
+    app.render().unwrap();
+    let model = model_handle(&app.world);
+    model.place(23, ModuleKind::Belt).unwrap();
+    model.toggle_speed();
+    model.toggle_run().unwrap();
+    // Once the inlet is empty, its own cell no longer extends the damage region.
+    for _ in 0..3 {
+        app.advance_ms(125);
+        app.render_dirty().unwrap();
+    }
+    assert_eq!(model.tick(), 3);
+    // Sweep one whole arrow past the edge. Compare against a forced redraw
+    // even at subpixel positions where only the outer antialiasing changes.
+    let mut partial = app.backend.pixels().to_vec();
+    for step in 0..16 {
+        app.advance_ms(3);
+        app.render_dirty().unwrap();
+        partial.copy_from_slice(app.backend.pixels());
+        app.render().unwrap();
+        let offset = partial
+            .iter()
+            .zip(app.backend.pixels())
+            .position(|(a, b)| a != b);
+        assert_eq!(
+            offset,
+            None,
+            "stale arrow edge at step {step}, tick {}",
+            model.tick()
+        );
+    }
+}
