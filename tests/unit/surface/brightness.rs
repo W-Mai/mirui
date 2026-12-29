@@ -30,3 +30,62 @@ fn cie1931_clamped_and_pwm_duty_respect_bounds() {
     let mid_12bit = cie1931_lightness_to_duty(128, 4095);
     assert!((700..=860).contains(&mid_12bit), "mid_12bit={mid_12bit}");
 }
+
+#[test]
+fn brightness_ramp_eases_monotonically_retargets_smoothly_and_handles_large_timestamps() {
+    let mut ramp = BrightnessRamp::new(255, BrightnessRamp::DEFAULT_DURATION_MS);
+    assert!(!ramp.is_active());
+    assert_eq!(ramp.current(), 255);
+
+    // Dim from 255 -> 90 over 220 ms: strictly monotone downward with cubic ease-out
+    // (halfway in time should cover ~87.5% of the perceptual distance).
+    let t0 = u64::MAX - 500;
+    ramp.set_target(90, t0);
+    assert!(ramp.is_active());
+    let mut prev = 255u8;
+    let mut steps = 0usize;
+    for dt in (16u64..=240).step_by(16) {
+        if let Some(v) = ramp.advance(t0.saturating_add(dt)) {
+            assert!(
+                v < prev,
+                "ramp down must stay strictly monotone: {v} vs {prev}"
+            );
+            prev = v;
+            steps += 1;
+        }
+    }
+    assert!(
+        steps >= 6,
+        "expected multi-frame smooth transition, got {steps} steps"
+    );
+    assert_eq!(ramp.current(), 90);
+    assert!(!ramp.is_active());
+    assert_eq!(ramp.advance(t0.saturating_add(300)), None);
+
+    // Mid-flight retarget must start smoothly from current lightness without jumping.
+    ramp.set_target(255, 1000);
+    let mid = ramp.advance(1040).expect("mid-flight step");
+    assert!(mid > 90 && mid < 255);
+    ramp.set_target(12, 1040);
+    assert_eq!(ramp.current(), mid);
+    let next = ramp.advance(1060).expect("reversed step");
+    assert!(
+        next < mid,
+        "reversed ramp must move downward from {mid}, got {next}"
+    );
+    let _ = ramp.advance(1400);
+    assert_eq!(ramp.current(), 12);
+    assert!(!ramp.is_active());
+
+    // Tiny <= 2 unit nudges snap immediately for crisp 1-step spinbox feedback.
+    ramp.set_target(14, 2000);
+    assert_eq!(ramp.current(), 14);
+    assert!(!ramp.is_active());
+
+    // Explicit snap cancels active ramps cleanly.
+    ramp.set_target_with_duration(255, 2100, 300);
+    assert!(ramp.is_active());
+    ramp.snap(0);
+    assert_eq!(ramp.current(), 0);
+    assert!(!ramp.is_active());
+}

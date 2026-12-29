@@ -1,7 +1,6 @@
 //! Bidirectional mirroring service: X-Ray overlays, real ECS layout snapshots,
 //! live VM `Model` delta sync, and remote/device pointer bridging.
 
-mod host_models;
 mod layout;
 mod val;
 
@@ -14,13 +13,12 @@ use mirui::app::{App, RendererFactory};
 use mirui::ecs::World;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use mirui::types::Fixed;
-use mirui_schema::api::ApiDescription;
-use mirvm::inspect::{ModelEditOp, ModelEditTarget, is_host_model_slot};
-use mirvm::native::NativeThunk;
+use mirvm::inspect::{
+    HostEditError, HostFieldInput, HostFieldValue, ModelEditOp, ModelEditTarget, is_host_model_slot,
+};
 use mirvm::val::{HandleKind, ValTag};
 use mirvm::{ModelSlotId, ModuleId, Val, VmRuntime};
 
-use self::host_models::HostModelMirror;
 use self::layout::collect_layout_nodes;
 use self::val::{
     WireScratch, field_fingerprint, fnv1a64, is_wire_mirrorable, vm_val_to_wire, wire_val_to_vm,
@@ -33,16 +31,16 @@ use crate::wire::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct CachedField {
-    pub(super) slot: u32,
-    pub(super) field_idx: u16,
-    pub(super) val_bits: u64,
+struct CachedField {
+    slot: u32,
+    field_idx: u16,
+    val_bits: u64,
 }
 
 pub(crate) struct MirrorService {
     xray_shared: Rc<RefCell<XrayState>>,
     cached_models: Vec<CachedField>,
-    host_models: HostModelMirror,
+    host_str_scratch: String,
     last_model_sync_ms: u64,
     input_sync_until_ms: u64,
     local_input_pending: bool,
@@ -54,20 +52,12 @@ impl MirrorService {
         Self {
             xray_shared: Rc::new(RefCell::new(XrayState::empty())),
             cached_models: Vec::new(),
-            host_models: HostModelMirror::new(),
+            host_str_scratch: String::new(),
             last_model_sync_ms: 0,
             input_sync_until_ms: 0,
             local_input_pending: false,
             layout_scratch: Vec::new(),
         }
-    }
-
-    pub(crate) fn register_host_api(
-        &mut self,
-        desc: &'static ApiDescription,
-        thunks: &'static [NativeThunk],
-    ) {
-        self.host_models.register_api(desc, thunks);
     }
 
     pub(crate) fn mark_local_input_pending(&mut self) {
@@ -98,8 +88,23 @@ impl MirrorService {
         for (field, _) in model_fields(rt, mid) {
             self.cached_models.push(field);
         }
-        self.host_models
-            .seed_cache(world, rt, mid, &mut self.cached_models);
+        if rt.has_native_host_models() {
+            rt.visit_host_model_fields(
+                world,
+                mid,
+                &mut self.host_str_scratch,
+                |slot, field_idx, val_bits, _| {
+                    record_cached_field(
+                        &mut self.cached_models,
+                        CachedField {
+                            slot: slot.0,
+                            field_idx,
+                            val_bits,
+                        },
+                    );
+                },
+            );
+        }
     }
 
     pub(crate) fn maybe_sync_models<L: LiveLink>(
@@ -200,12 +205,13 @@ impl MirrorService {
             }
             SetModelField::ID => {
                 if let Some(msg) = SetModelField::decode_body(&mut r) {
-                    let is_host = is_host_model_slot(ModelSlotId(msg.slot));
+                    let slot_id = ModelSlotId(msg.slot);
+                    let is_host = is_host_model_slot(slot_id);
                     let status = if is_host {
-                        self.host_models.apply_edit(
+                        apply_remote_host_field_edit(
                             &mut app.world,
                             active_module,
-                            msg.slot,
+                            slot_id,
                             msg.field_idx,
                             msg.value,
                         )
@@ -226,11 +232,10 @@ impl MirrorService {
                     }
                     tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
                     if status == StatusCode::Ok && is_host {
-                        self.host_models.reconcile_after_edit(
+                        self.reconcile_host_field_after_edit(
                             &app.world,
                             tx,
-                            &mut self.cached_models,
-                            msg.slot,
+                            slot_id,
                             msg.field_idx,
                             msg.value,
                         );
@@ -290,22 +295,130 @@ impl MirrorService {
                 sent = sent.saturating_add(1);
             }
         }
-        if !self.host_models.is_empty() {
-            let host_sent = self.host_models.sync_deltas(
+        if rt.has_native_host_models() {
+            rt.visit_host_model_fields(
                 world,
-                rt,
                 mid,
-                tx,
-                &mut self.cached_models,
-                force_all,
+                &mut self.host_str_scratch,
+                |slot, field_idx, val_bits, host_val| {
+                    let cached = CachedField {
+                        slot: slot.0,
+                        field_idx,
+                        val_bits,
+                    };
+                    if (record_cached_field(&mut self.cached_models, cached) || force_all)
+                        && let Some(value) = host_val_to_wire(host_val, &mut scratch)
+                    {
+                        tx.send(
+                            0,
+                            &ModelDelta {
+                                slot: slot.0,
+                                field_idx,
+                                value,
+                            },
+                        );
+                        sent = sent.saturating_add(1);
+                    }
+                },
             );
-            sent = sent.saturating_add(host_sent);
         }
         sent
     }
+
+    fn reconcile_host_field_after_edit<L: LiveLink>(
+        &mut self,
+        world: &World,
+        tx: &mut DeviceTx<'_, L>,
+        slot: ModelSlotId,
+        field_idx: u16,
+        requested: WireVal<'_>,
+    ) {
+        let Some(rt) = world.resource::<VmRuntime>() else {
+            return;
+        };
+        let mut scratch = WireScratch::new();
+        rt.read_host_model_field(
+            world,
+            slot,
+            field_idx,
+            &mut self.host_str_scratch,
+            |val_bits, host_val| {
+                record_cached_field(
+                    &mut self.cached_models,
+                    CachedField {
+                        slot: slot.0,
+                        field_idx,
+                        val_bits,
+                    },
+                );
+                if let Some(actual) = host_val_to_wire(host_val, &mut scratch)
+                    && actual != requested
+                {
+                    tx.send(
+                        0,
+                        &ModelDelta {
+                            slot: slot.0,
+                            field_idx,
+                            value: actual,
+                        },
+                    );
+                }
+            },
+        );
+    }
 }
 
-pub(super) fn record_cached_field(cache: &mut Vec<CachedField>, field: CachedField) -> bool {
+fn apply_remote_host_field_edit(
+    world: &mut World,
+    active_module: Option<ModuleId>,
+    slot: ModelSlotId,
+    field_idx: u16,
+    wire_val: WireVal<'_>,
+) -> StatusCode {
+    let Some(mid) = active_module else {
+        return StatusCode::NotFound;
+    };
+    let input = match wire_val {
+        WireVal::Bool(b) => HostFieldInput::Bool(b),
+        WireVal::I32(n) => HostFieldInput::I32(n),
+        WireVal::FixedBits(bits) => HostFieldInput::Fixed(Fixed::from_bits(bits)),
+        WireVal::Str(s) => HostFieldInput::Str(s),
+    };
+    match VmRuntime::edit_host_model_field(world, mid, slot, field_idx, input) {
+        Ok(()) => StatusCode::Ok,
+        Err(HostEditError::NotFound) => StatusCode::NotFound,
+        Err(HostEditError::InvalidPayload) => StatusCode::InvalidPayload,
+        Err(HostEditError::ReadOnly) => StatusCode::Unsupported,
+        Err(HostEditError::VmError) => StatusCode::VmError,
+    }
+}
+
+fn host_val_to_wire<'a>(
+    val: HostFieldValue<'a>,
+    scratch: &'a mut WireScratch,
+) -> Option<WireVal<'a>> {
+    match val {
+        HostFieldValue::Bool(b) => Some(WireVal::Bool(b)),
+        HostFieldValue::I32(n) => Some(WireVal::I32(n)),
+        HostFieldValue::U32(u) => {
+            if let Ok(i) = i32::try_from(u) {
+                Some(WireVal::I32(i))
+            } else {
+                Some(WireVal::Str(scratch.fmt(format_args!("{u}"))?))
+            }
+        }
+        HostFieldValue::F32(f) => Some(WireVal::Str(scratch.fmt(format_args!("{f}"))?)),
+        HostFieldValue::Fixed(fx) => Some(WireVal::FixedBits(fx.to_bits())),
+        HostFieldValue::Color(c) => Some(WireVal::Str(scratch.fmt(format_args!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            c.r, c.g, c.b, c.a
+        ))?)),
+        HostFieldValue::Enum(tag) => Some(WireVal::Str(scratch.fmt(format_args!("#{tag}"))?)),
+        HostFieldValue::Str(s) => Some(WireVal::Str(s)),
+    }
+}
+
+fn record_cached_field(cache: &mut Vec<CachedField>, field: CachedField) -> bool {
     if let Some(entry) = cache
         .iter_mut()
         .find(|e| e.slot == field.slot && e.field_idx == field.field_idx)

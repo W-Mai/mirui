@@ -83,10 +83,7 @@ pub(super) fn field_fingerprint(rt: &VmRuntime, val: Val) -> u64 {
     val.to_bits()
 }
 
-pub(super) fn scalar_val_to_wire<'a>(
-    val: Val,
-    scratch: &'a mut WireScratch,
-) -> Option<WireVal<'a>> {
+fn scalar_val_to_wire<'a>(val: Val, scratch: &'a mut WireScratch) -> Option<WireVal<'a>> {
     match val.tag_enum()? {
         ValTag::Bool => Some(WireVal::Bool(val.as_bool().ok()?)),
         ValTag::I32 => Some(WireVal::I32(val.as_i32().ok()?)),

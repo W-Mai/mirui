@@ -1,6 +1,7 @@
 //! Unified per-`App` [`ModuleRegistry`] linker for cross-module compose exports
 //! and [`mirui::api::NativeApi`] descriptions/thunks.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -45,6 +46,7 @@ pub struct ModuleRegistry {
     /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
     module_composes: Vec<(String, String, ModuleId)>,
     natives: crate::native::NativeRegistry,
+    native_host_models: Vec<Rc<crate::inspect::native::NativeHostApi>>,
     module_assets: Vec<mirui::api::ModuleAssetVtable>,
 }
 
@@ -131,10 +133,37 @@ impl ModuleRegistry {
         &mut self,
     ) -> Result<(), crate::native::NativeLinkError> {
         self.natives.register::<N>()?;
+        self.register_native_host_models(
+            N::BINDING.description,
+            N::thunks::<crate::native::VmAbi>(),
+        );
         for &vtable in N::module_assets() {
             self.register_asset_vtable(vtable);
         }
         Ok(())
+    }
+
+    fn register_native_host_models(
+        &mut self,
+        desc: &'static mirui::api::ApiDescription,
+        thunks: &[crate::native::NativeThunk],
+    ) {
+        let Some(plan) = crate::inspect::native::NativeHostApi::build(desc, thunks) else {
+            return;
+        };
+        if let Some(slot) = self
+            .native_host_models
+            .iter_mut()
+            .find(|existing| existing.namespace() == plan.namespace())
+        {
+            *slot = plan;
+        } else {
+            self.native_host_models.push(plan);
+        }
+    }
+
+    pub(crate) fn native_host_models(&self) -> &[Rc<crate::inspect::native::NativeHostApi>] {
+        &self.native_host_models
     }
 
     /// Register one [`mirui::api::ModuleAsset`] decoder/lifecycle vtable.
@@ -169,7 +198,20 @@ impl ModuleRegistry {
         desc: &'static mirui::api::ApiDescription,
         thunks: alloc::vec::Vec<crate::native::NativeThunk>,
     ) -> Result<(), crate::native::NativeLinkError> {
-        self.natives.register_parts(desc, thunks)
+        let host_plan = crate::inspect::native::NativeHostApi::build(desc, &thunks);
+        self.natives.register_parts(desc, thunks)?;
+        if let Some(plan) = host_plan {
+            if let Some(slot) = self
+                .native_host_models
+                .iter_mut()
+                .find(|existing| existing.namespace() == plan.namespace())
+            {
+                *slot = plan;
+            } else {
+                self.native_host_models.push(plan);
+            }
+        }
+        Ok(())
     }
 
     /// Register a runtime-loaded [`mirui::api::ApiDescription`] backed by a

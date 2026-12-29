@@ -3796,13 +3796,91 @@ impl VmRuntime {
         module_id: ModuleId,
     ) -> Vec<crate::inspect::ModelNodeSnapshot> {
         let mut roots = crate::inspect::inspect_models(self, module_id);
-        if !self.host_reflectors.is_empty() {
+        let native_apis = self.registry.native_host_models();
+        if !native_apis.is_empty() || !self.host_reflectors.is_empty() {
             let active = self.active_native_imports(module_id);
+            for api in native_apis {
+                roots.extend(api.snapshot_models(world, &active));
+            }
             for reflector in &self.host_reflectors {
                 roots.extend(reflector.snapshot_host_models(world, &active));
             }
         }
         roots
+    }
+
+    /// Returns `true` when at least one registered native API declares a
+    /// `HOST_SINGLETON` model eligible for zero-snapshot-alloc live mirroring.
+    pub fn has_native_host_models(&self) -> bool {
+        !self.registry.native_host_models().is_empty()
+    }
+
+    /// Zero-snapshot-alloc scan of every mirrorable field on active native
+    /// `HOST_SINGLETON` models referenced by `module_id`.
+    pub fn visit_host_model_fields(
+        &self,
+        world: &World,
+        module_id: ModuleId,
+        str_buf: &mut String,
+        mut visitor: impl FnMut(ModelSlotId, u16, u64, crate::inspect::HostFieldValue<'_>),
+    ) {
+        let native_apis = self.registry.native_host_models();
+        if native_apis.is_empty() {
+            return;
+        }
+        let Some(view) = self
+            .get_module(module_id)
+            .and_then(|loaded| loaded.module.view())
+        else {
+            return;
+        };
+        for api in native_apis {
+            api.visit_fields(world, view, str_buf, &mut visitor);
+        }
+    }
+
+    /// Read a single mirrorable field on a registered native host singleton
+    /// model without allocating a snapshot tree.
+    pub fn read_host_model_field<R>(
+        &self,
+        world: &World,
+        slot: ModelSlotId,
+        field_idx: u16,
+        str_buf: &mut String,
+        reader: impl FnOnce(u64, crate::inspect::HostFieldValue<'_>) -> R,
+    ) -> Option<R> {
+        for api in self.registry.native_host_models() {
+            if let Some(inst_idx) = api.find_instance(slot) {
+                return api.read_field(world, inst_idx, field_idx, str_buf, reader);
+            }
+        }
+        None
+    }
+
+    /// Invoke a native host singleton model field setter (`set_<field>` or
+    /// boolean `toggle_<field>`) for a model imported by `module_id`.
+    pub fn edit_host_model_field(
+        world: &mut World,
+        module_id: ModuleId,
+        slot: ModelSlotId,
+        field_idx: u16,
+        input: crate::inspect::HostFieldInput<'_>,
+    ) -> Result<(), crate::inspect::HostEditError> {
+        let found = world.resource::<VmRuntime>().and_then(|rt| {
+            for api in rt.registry.native_host_models() {
+                if let Some(inst_idx) = api.find_instance(slot) {
+                    let imported = api
+                        .root_model_name_for(inst_idx)
+                        .is_some_and(|root| rt.module_imports_model(module_id, api.desc(), root));
+                    return Some((Rc::clone(api), inst_idx, imported));
+                }
+            }
+            None
+        });
+        let Some((api, inst_idx, imported)) = found else {
+            return Err(crate::inspect::HostEditError::NotFound);
+        };
+        api.edit_field(world, inst_idx, imported, field_idx, input)
     }
 
     /// Decode a single boxed `Val` belonging to `module_id` into `(type_name, InspectedValue, editable)`.
@@ -3826,6 +3904,20 @@ impl VmRuntime {
         op: crate::inspect::ModelEditOp,
     ) -> Result<bool, VmError> {
         if target.slot.0 & crate::inspect::HOST_MODEL_SLOT_BIT != 0 {
+            let native_hit = world.resource::<VmRuntime>().and_then(|rt| {
+                for api in rt.registry.native_host_models() {
+                    if let Some(inst_idx) = api.find_instance(target.slot) {
+                        let imported = api.root_model_name_for(inst_idx).is_some_and(|root| {
+                            rt.module_imports_model(module_id, api.desc(), root)
+                        });
+                        return Some((Rc::clone(api), inst_idx, imported));
+                    }
+                }
+                None
+            });
+            if let Some((api, inst_idx, imported)) = native_hit {
+                return Ok(api.edit_model_op(world, inst_idx, imported, target, &op));
+            }
             let reflectors: Vec<Rc<dyn crate::inspect::HostModelReflector>> = world
                 .resource::<VmRuntime>()
                 .map(|rt| rt.host_reflectors.clone())

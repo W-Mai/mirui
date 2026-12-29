@@ -95,6 +95,148 @@ pub const fn cie1931_lightness_to_u8_clamped(perceptual: u8, min_nonzero: u8) ->
     (min_nonzero as u32 + (y * span + 32_767) / 65_535) as u8
 }
 
+/// Pure-integer, `#![no_std]` perceptual lightness ($L^*$) ease-out transition
+/// ramp for smooth OLED, AMOLED, and PWM LCD brightness changes.
+///
+/// Interpolates in CIE 1931 $L^*$ perceptual space (`0..=255`) with a cubic
+/// ease-out curve (`1 - (1 - t)^3`), then callers map each stepped lightness
+/// value through [`cie1931_lightness_to_u8_clamped`] or
+/// [`cie1931_lightness_to_duty`]. Zero floating point and zero heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BrightnessRamp {
+    start_l: u8,
+    current_l: u8,
+    target_l: u8,
+    start_ms: u64,
+    base_duration_ms: u32,
+    active_duration_ms: u32,
+    active: bool,
+}
+
+impl BrightnessRamp {
+    /// Default perceptual brightness transition duration (`220 ms`).
+    pub const DEFAULT_DURATION_MS: u32 = 220;
+
+    /// Create a settled ramp at `initial_l` (`0..=255`) with base transition
+    /// duration `duration_ms`.
+    #[inline]
+    pub const fn new(initial_l: u8, duration_ms: u32) -> Self {
+        Self {
+            start_l: initial_l,
+            current_l: initial_l,
+            target_l: initial_l,
+            start_ms: 0,
+            base_duration_ms: duration_ms,
+            active_duration_ms: 0,
+            active: false,
+        }
+    }
+
+    /// Current perceptual lightness (`0..=255`).
+    #[inline]
+    pub const fn current(&self) -> u8 {
+        self.current_l
+    }
+
+    /// Target perceptual lightness (`0..=255`).
+    #[inline]
+    pub const fn target(&self) -> u8 {
+        self.target_l
+    }
+
+    /// Whether a brightness transition is currently running.
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Immediately snap current and target lightness without animation.
+    #[inline]
+    pub fn snap(&mut self, level_l: u8) {
+        self.start_l = level_l;
+        self.current_l = level_l;
+        self.target_l = level_l;
+        self.active_duration_ms = 0;
+        self.active = false;
+    }
+
+    /// Smoothly retarget from the current perceptual lightness toward `target_l`
+    /// using an adaptive duration proportional to the lightness delta.
+    pub fn set_target(&mut self, target_l: u8, now_ms: u64) {
+        let dur = self.adaptive_duration_ms(self.current_l.abs_diff(target_l));
+        self.set_target_with_duration(target_l, now_ms, dur);
+    }
+
+    /// Smoothly retarget from the current perceptual lightness toward `target_l`
+    /// over an explicit `duration_ms` (`0` snaps immediately).
+    pub fn set_target_with_duration(&mut self, target_l: u8, now_ms: u64, duration_ms: u32) {
+        if target_l == self.target_l && (self.active || self.current_l == target_l) {
+            return;
+        }
+        if target_l == self.current_l || duration_ms == 0 {
+            self.snap(target_l);
+            return;
+        }
+        self.start_l = self.current_l;
+        self.target_l = target_l;
+        self.start_ms = now_ms;
+        self.active_duration_ms = duration_ms;
+        self.active = true;
+    }
+
+    /// Advance the transition to `now_ms`. Returns `Some(new_perceptual_l)`
+    /// whenever the stepped perceptual lightness changed.
+    pub fn advance(&mut self, now_ms: u64) -> Option<u8> {
+        if !self.active {
+            return None;
+        }
+        let elapsed = now_ms.saturating_sub(self.start_ms);
+        let dur = u64::from(self.active_duration_ms);
+        let next = if dur == 0 || elapsed >= dur {
+            self.active = false;
+            self.target_l
+        } else {
+            // Cubic ease-out in Q10 fixed point: `1 - (1 - t)^3`.
+            // `elapsed < dur <= u32::MAX`, so `elapsed * 1024` and `inv^3 <= 2^30` never overflow.
+            let t_q10 = ((elapsed * 1024) / dur).min(1024);
+            let inv = 1024 - t_q10;
+            let inv_cubed_q10 = (inv * inv * inv) >> 20;
+            let eased_q10 = 1024 - inv_cubed_q10;
+            let s = i32::from(self.start_l);
+            let d = i32::from(self.target_l) - s;
+            let delta = if d >= 0 {
+                ((i64::from(d) * eased_q10 as i64 + 512) / 1024) as i32
+            } else {
+                ((i64::from(d) * eased_q10 as i64 - 512) / 1024) as i32
+            };
+            (s + delta).clamp(0, 255) as u8
+        };
+        if next != self.current_l {
+            self.current_l = next;
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    const fn adaptive_duration_ms(&self, delta: u8) -> u32 {
+        if self.base_duration_ms == 0 || delta <= 2 {
+            return 0;
+        }
+        let d = delta as u32;
+        if d >= 96 {
+            return self.base_duration_ms;
+        }
+        let min_dur = if self.base_duration_ms < 50 {
+            self.base_duration_ms
+        } else {
+            50
+        };
+        let scaled = (self.base_duration_ms as u64 * d as u64 / 96) as u32;
+        if scaled < min_dur { min_dur } else { scaled }
+    }
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/surface/brightness.rs"]
 mod tests;

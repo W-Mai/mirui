@@ -379,16 +379,12 @@ impl<L: LiveLink> LiveHost<L> {
     }
 
     /// Advertise and stream the `.mrapi` schema for a native extension over
-    /// `QueryApiDesc`, and enable generic bidirectional `ModelDelta` /
-    /// `SetModelField` live sync for any `#[model(export, singleton)]` models
-    /// declared in that API.
+    /// `QueryApiDesc` without allocating heap memory on the device.
     ///
     /// Built-in namespaces (`mirui`, `mirx`, etc.) do not need to be exported
     /// unless a custom extension should be auto-discoverable from Studio.
     pub fn export_api<N: mirui::api::NativeApi>(mut self) -> Self {
         self.session.export_api_description(N::BINDING.description);
-        self.mirror
-            .register_host_api(N::BINDING.description, N::thunks::<mirvm::native::VmAbi>());
         self
     }
 

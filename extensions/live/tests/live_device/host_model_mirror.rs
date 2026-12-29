@@ -9,8 +9,8 @@ use mirui_live::wire::{
     PROTOCOL_VERSION, QueryModels, SetModelField, StatusCode, TransferId, WireMessage, WireVal,
     crc32, decode_message, encode_message,
 };
-use mirvm::VmRuntime;
 use mirvm::inspect::host_model_slot_id;
+use mirvm::{MirvmAppExt, VmRuntime};
 
 #[mirui::native(namespace = "bench_ext")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -307,6 +307,38 @@ fn host_singleton_models_mirror_bidirectionally_and_respect_opt_in() {
         deltas.contains(&(display_slot, 3, String::from("str:rev-b"))),
         "missing label delta: {deltas:?}"
     );
+
+    // 2b. Verify the exact same built-in mirvm NativeHostApi powers `App::inspect_models`
+    // and `VmRuntime::edit_model` directly (zero duplicate reflection layer in mirui-live).
+    let active_id = live.active_module_id().expect("active bound module");
+    let inspected_roots = app.inspect_models(active_id);
+    assert_eq!(inspected_roots.len(), 1);
+    assert_eq!(inspected_roots[0].name, "BenchDevice");
+    let inspected_display = match &inspected_roots[0].children[0] {
+        mirvm::inspect::InspectedChild::Model { node, .. } => node,
+        other => panic!("expected owned child model, got {other:?}"),
+    };
+    assert_eq!(inspected_display.slot.0, display_slot);
+    assert!(
+        inspected_display.fields[0].editable,
+        "brightness has setter"
+    );
+    assert!(
+        inspected_display.fields[1].editable,
+        "awake has toggle fallback"
+    );
+    assert!(!inspected_display.fields[3].editable, "label is read-only");
+    assert!(
+        VmRuntime::edit_model(
+            &mut app.world,
+            active_id,
+            &mirvm::inspect::ModelEditTarget::field(mirvm::ModelSlotId(display_slot), Some(1), 0),
+            mirvm::inspect::ModelEditOp::SetScalar(mirvm::inspect::ScalarInput::Unsigned(188)),
+        )
+        .expect("native edit_model"),
+    );
+    assert_eq!(dev_handle.display().brightness(), 188);
+    dev_handle.display().set_brightness(200);
 
     // 3. Remote SetModelField calls set_brightness(140) without redundant echo.
     live.link_mut().send_msg(

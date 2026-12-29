@@ -10,7 +10,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mirui::ecs::World;
-use mirui_schema::api::{ApiDescription, CallableRef};
+use mirui::types::{Color, Fixed};
+use mirui_schema::api::{ApiDescription, CallableRef, TyRef, TypeKind, VariantDesc};
 
 use super::types::{ModelEditOp, ModelEditTarget, ModelNodeSnapshot};
 use crate::format::ModuleView;
@@ -29,6 +30,78 @@ pub const HOST_MODEL_INSTANCE_MASK: u32 = (1 << HOST_MODEL_INSTANCE_BITS) - 1;
 
 /// Maximum nesting depth traversed for `OWNED_CHILD` host singleton models.
 pub const MAX_HOST_MODEL_DEPTH: usize = 16;
+
+/// Compact borrowed field value returned by zero-snapshot-alloc host model
+/// reflection queries (such as `mirui-live` delta sync).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HostFieldValue<'a> {
+    Bool(bool),
+    I32(i32),
+    U32(u32),
+    F32(f32),
+    Fixed(Fixed),
+    Color(Color),
+    Enum(u32),
+    Str(&'a str),
+}
+
+/// Compact borrowed field edit input accepted by [`crate::VmRuntime::edit_host_model_field`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HostFieldInput<'a> {
+    Bool(bool),
+    I32(i32),
+    Fixed(Fixed),
+    Str(&'a str),
+}
+
+/// Error returned when editing a live host singleton model field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostEditError {
+    /// No active imported host singleton model matches the target slot.
+    NotFound,
+    /// The field does not exist or the input value cannot be coerced into its setter type.
+    InvalidPayload,
+    /// The field exists on the host model but exposes no mutable `set_<field>` / `toggle_<field>` setter.
+    ReadOnly,
+    /// The native setter or handle resolution trapped at runtime.
+    VmError,
+}
+
+/// Returns `true` when `param` of a `set_<field>` method accepts values of `field`.
+pub fn ty_compatible_for_setter(param: &TyRef, field: &TyRef) -> bool {
+    let p = match param {
+        TyRef::Into(inner) => inner,
+        other => other,
+    };
+    if p == field {
+        return true;
+    }
+    matches!(
+        (p, field),
+        (TyRef::Str, TyRef::String) | (TyRef::String, TyRef::Str)
+    )
+}
+
+/// Return the variants of a unit-only native enum type declared in `desc`, or `None`.
+pub fn unit_enum_variants(
+    desc: &'static ApiDescription,
+    ty: &TyRef,
+) -> Option<&'static [VariantDesc]> {
+    let TyRef::Named(path) = ty else {
+        return None;
+    };
+    if !path.namespace.is_empty() && path.namespace != desc.namespace {
+        return None;
+    }
+    let type_desc = desc.find_type(path.name)?;
+    let TypeKind::Enum { variants } = type_desc.kind else {
+        return None;
+    };
+    if variants.is_empty() || variants.iter().any(|v| !v.fields.is_empty()) {
+        return None;
+    }
+    Some(variants)
+}
 
 /// Compute the deterministic 20-bit namespace tag embedded into host model slot IDs.
 pub const fn host_model_namespace_tag(namespace: &str) -> u32 {

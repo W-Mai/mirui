@@ -23,7 +23,7 @@ use mirvm::inspect::{
     ActiveNativeImports, FieldPathSeg, FloatWidth, HOST_MODEL_INSTANCE_MASK, HOST_MODEL_SLOT_BIT,
     HostModelReflector, InspectedChild, InspectedEnumVariant, InspectedField, InspectedNamedValue,
     InspectedValue, IntWidth, MAX_HOST_MODEL_DEPTH, ModelEditOp, ModelEditTarget,
-    ModelNodeSnapshot, ScalarInput, host_model_slot_id,
+    ModelNodeSnapshot, ScalarInput, host_model_slot_id, ty_compatible_for_setter,
 };
 use mirvm::native::{DynamicNativeHandler, NativeCx, Trap};
 use mirvm::reflect::ReflectVariantStyle;
@@ -518,20 +518,6 @@ fn write_none(out: &mut [Val]) {
             *slot = Val::UNIT;
         }
     }
-}
-
-fn ty_compatible_for_setter(param: &TyRef, field: &TyRef) -> bool {
-    let p = match param {
-        TyRef::Into(inner) => inner,
-        other => other,
-    };
-    if p == field {
-        return true;
-    }
-    matches!(
-        (p, field),
-        (TyRef::Str, TyRef::String) | (TyRef::String, TyRef::Str)
-    )
 }
 
 fn ty_slots(desc: &ApiDescription, ty: &TyRef, depth: usize) -> usize {
