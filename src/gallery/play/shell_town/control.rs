@@ -1,4 +1,4 @@
-use super::sea::{GUARD, pos, unit, within};
+use super::sea::{pos, unit, within};
 use super::{Command, Notice, Page, Port, Town, Vec2};
 use crate::types::Fixed;
 
@@ -19,6 +19,13 @@ impl Town {
     fn steer_to(&mut self, input: Vec2) {
         if !within(input, 0) {
             if !self.awake {
+                if self.ledger.ready != 0 {
+                    self.ledger.embark();
+                    self.mark();
+                } else if self.order.job.is_some() {
+                    self.mark();
+                }
+                self.sea.buddy = self.ledger.buddy;
                 self.awake = true;
                 self.inform(Notice::None, 0);
             }
@@ -73,11 +80,13 @@ impl Town {
 
     pub(super) fn lift(&mut self, cancel: bool) {
         self.steering = Steering::default();
+        let extra = self.skill(super::Companion::Seahorse) * 5;
         let p = &mut self.sea.player;
         // Neither tapping in place nor cancelling a pointer can extend a block.
         if !cancel && p.distance >= 6 && p.dash == 0 && p.ready == 0 {
-            let timing = if self.home.assist { 38 } else { GUARD };
-            p.guard = timing + 2 * self.home.bonus(Port::Beacon);
+            p.guard = self.home.guard_ticks(self.home.bonus(Port::Beacon))
+                + extra
+                + 10 * u8::from(self.ledger.loaded(super::Game::Beacon));
             p.velocity = Vec2::default();
         }
         p.distance = Fixed::ZERO;
@@ -89,7 +98,11 @@ impl Town {
     pub(super) fn key(&mut self, bit: u8, pressed: bool) {
         if self.page != Page::Sea {
             if pressed {
-                self.navigate(bit);
+                if matches!(self.page, Page::Album | Page::Pastime) {
+                    self.pier_key(bit);
+                } else {
+                    self.navigate(bit);
+                }
             }
             return;
         }
@@ -116,8 +129,9 @@ impl Town {
         let horizontal = bit == LEFT || bit == RIGHT;
         let plus = bit == RIGHT || bit == DOWN;
         let choices = match self.page {
+            Page::Atlas => 8,
             Page::Forge if self.from_port => 5,
-            Page::Forge | Page::Chart | Page::Found | Page::Fleet => 3,
+            Page::Forge | Page::Chart | Page::Found | Page::Fleet | Page::Pier => 3,
             _ => 0,
         };
         if horizontal && choices > 0 {
@@ -127,24 +141,30 @@ impl Town {
             return;
         }
         let items: &[Command] = match self.page {
-            Page::Haven if self.home.towns() == 0 => &[Confirm, Claim, Forge, Book],
-            Page::Haven if self.viewport.0 < 310 => &[Confirm, Claim, Forge, Fleet],
-            Page::Haven => &[Confirm, Claim, Forge, Fleet, Book],
-            Page::Pause => &[Confirm, Book, Aid, Sound, Other],
+            Page::Chart => &[Confirm, Atlas, Back],
+            Page::Atlas => &[Confirm, Back],
+            Page::Pier => &[Confirm, Journal, Back],
+            Page::Prize if self.pier.chosen == super::Game::Fishing => &[Confirm, Back, Journal],
+            Page::Prize => &[Confirm, Back],
+            Page::Haven if self.home.towns() == 0 => &[Confirm, Claim, Forge, Book, Pier],
+            Page::Haven if self.viewport.0 < 310 => &[Confirm, Claim, Forge, Fleet, Pier],
+            Page::Haven => &[Confirm, Claim, Forge, Fleet, Book, Pier],
+            Page::Pause => &[Confirm, Book, Aid, Sound, Other, Pier],
             Page::Guide => &[Next, Back],
             Page::Fleet
                 if self
                     .home
                     .upgrade_price(Port::ALL[self.selection as usize])
-                    .is_some() =>
+                    .is_some_and(|cost| self.home.timber >= cost) =>
             {
                 &[Confirm, Upgrade, Back]
             }
             Page::Forge if self.from_port => &[Confirm, Next, Back],
-            Page::Landfall if self.home.can_rest(&self.trip) => &[Confirm, Rest, Back],
-            Page::Landfall | Page::Retreat | Page::Chart | Page::Fleet | Page::Forge => {
-                &[Confirm, Back]
+            Page::Landfall if self.trip.leg == 2 && self.ledger.trainee().is_some() => {
+                &[Confirm, Train, Back]
             }
+            Page::Landfall if self.home.can_rest(&self.trip) => &[Confirm, Rest, Back],
+            Page::Landfall | Page::Retreat | Page::Fleet | Page::Forge => &[Confirm, Back],
             _ => &[Confirm],
         };
         let i = items

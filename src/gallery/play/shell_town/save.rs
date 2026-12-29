@@ -5,14 +5,21 @@ use crate::gallery::play::expeditions::{
     ExpeditionSaveError as Error, finish_packet, validate_packet,
 };
 
-const PAYLOAD: usize = 49;
+use super::{Job, Ledger, Order};
+
+// The first 49 bytes hold the expedition. The pier record is persisted
+// even when a side trip starts from a paused, unbanked crossing.
+const CROSSING: usize = 49;
+const PAYLOAD: usize = CROSSING + 31;
 pub(crate) const SAVE_LEN: usize = PAYLOAD + 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Checkpoint {
-    pub(super) home: Home,
+    pub(crate) home: Home,
     trip: Trip,
     anchor: Page,
+    pub(crate) ledger: Ledger,
+    order: Order,
 }
 
 impl Checkpoint {
@@ -21,6 +28,8 @@ impl Checkpoint {
             home,
             trip,
             anchor: Page::Sea,
+            ledger: Ledger::default(),
+            order: Order::default(),
         }
     }
 
@@ -33,12 +42,15 @@ impl Checkpoint {
             home: model.home,
             trip: model.trip,
             anchor,
+            ledger: model.ledger,
+            order: model.order,
         }
     }
 
     pub(crate) fn decode(buf: &[u8]) -> Result<Self, Error> {
-        validate_packet(buf, PAYLOAD)?;
-        if &buf[..4] != b"SHT1" {
+        let previous = buf.starts_with(b"SHT1");
+        validate_packet(buf, if previous { CROSSING } else { PAYLOAD })?;
+        if !previous && &buf[..4] != b"SHT2" {
             return Err(Error::InvalidMagic);
         }
         let word = |n: usize| u16::from_le_bytes([buf[n], buf[n + 1]]);
@@ -95,9 +107,12 @@ impl Checkpoint {
             }
             home.deck[i] = Some(gear);
         }
-        let (anchor, leg) = match buf[37] {
-            0..=2 => (Page::Sea, buf[37]),
-            3..=5 => (Page::Landfall, buf[37] - 3),
+        // The upper nibble is zero or one plus the fish index. The
+        // original crossing format used the whole byte for the anchor.
+        let place = if previous { buf[37] } else { buf[37] & 15 };
+        let (anchor, leg) = match place {
+            0..=2 => (Page::Sea, place),
+            3..=5 => (Page::Landfall, place - 3),
             6 => (Page::Found, 2),
             7 => (Page::Haven, 0),
             _ => return Err(Error::InvalidState),
@@ -121,7 +136,63 @@ impl Checkpoint {
         {
             return Err(Error::InvalidState);
         }
-        Ok(Self { home, trip, anchor })
+        let mut ledger = Ledger::default();
+        let mut order = Order::default();
+        if !previous {
+            ledger.wins = [word(49), word(51), word(53)];
+            ledger.stars.copy_from_slice(&buf[55..58]);
+            ledger.fish.copy_from_slice(&buf[58..67]);
+            ledger.best = word(67);
+            if let Some(i) = (buf[37] >> 4).checked_sub(1) {
+                ledger.buddy = Some(ledger.companion(i).ok_or(Error::InvalidState)?);
+            }
+            // The supply bytes keep their low three bits. The remaining
+            // bits hold the nine training marks in catch-log order.
+            ledger.ready = buf[69] & 7;
+            ledger.active = buf[70] & 7;
+            ledger.trained = u16::from(buf[69] >> 3) | u16::from(buf[70] >> 3) << 5;
+            ledger.seed = long(71);
+            ledger.stamps = long(75);
+            let job = buf[79] >> 4;
+            order.progress = buf[79] & 15;
+            if job != 0 {
+                let item = *Job::ALL
+                    .get(usize::from(job - 1))
+                    .ok_or(Error::InvalidState)?;
+                order.job = Some(item);
+                if order.progress > item.quota()
+                    || anchor == Page::Haven
+                    || (anchor == Page::Sea && order.progress != 0)
+                    || (order.complete() && ledger.sealed(route) & item.bit() == 0)
+                {
+                    return Err(Error::InvalidState);
+                }
+            } else if order.progress != 0 {
+                return Err(Error::InvalidState);
+            }
+            if ledger.trained & !ledger.caught() != 0
+                || (ledger.trained != 0 && home.towns() == 0)
+                || (anchor != Page::Sea && ledger.active != 0)
+                || ledger
+                    .stars
+                    .iter()
+                    .zip(ledger.wins)
+                    .any(|(&s, w)| s > 3 || (s == 0) != (w == 0))
+                || ledger.caught().count_ones() > u32::from(ledger.wins[1])
+                || ledger.fish.iter().any(|&cm| cm > 170)
+                || (0..3)
+                    .any(|i| (ledger.active | ledger.ready) & (1 << i) != 0 && ledger.wins[i] == 0)
+            {
+                return Err(Error::InvalidState);
+            }
+        }
+        Ok(Self {
+            home,
+            trip,
+            anchor,
+            ledger,
+            order,
+        })
     }
 }
 
@@ -130,8 +201,14 @@ impl Town {
         if buf.len() < SAVE_LEN {
             return Err(Error::BufferTooSmall);
         }
-        let Checkpoint { home, trip, anchor } = self.checkpoint;
-        buf[..4].copy_from_slice(b"SHT1");
+        let Checkpoint {
+            home,
+            trip,
+            anchor,
+            ledger,
+            order,
+        } = self.checkpoint;
+        buf[..4].copy_from_slice(b"SHT2");
         buf[4..6].copy_from_slice(&home.timber.to_le_bytes());
         buf[6] = home.plans;
         buf[7] = home.built;
@@ -159,10 +236,24 @@ impl Town {
             Page::Found => 6,
             _ => 7,
         };
+        buf[37] |= ledger.buddy.map_or(0, |fish| (fish as u8 + 1) << 4);
         buf[38] = (trip.route as u8) << 4 | trip.hearts;
         buf[39..41].copy_from_slice(&trip.catch.to_le_bytes());
         buf[41..45].copy_from_slice(&trip.cleared.to_le_bytes());
         buf[45..49].copy_from_slice(&trip.seed.to_le_bytes());
+        for (dest, n) in buf[49..55].chunks_exact_mut(2).zip(ledger.wins) {
+            dest.copy_from_slice(&n.to_le_bytes());
+        }
+        buf[55..58].copy_from_slice(&ledger.stars);
+        buf[58..67].copy_from_slice(&ledger.fish);
+        buf[67..69].copy_from_slice(&ledger.best.to_le_bytes());
+        buf[69] = ledger.ready | (ledger.trained as u8) << 3;
+        buf[70] = ledger.active | ((ledger.trained >> 5) as u8) << 3;
+        buf[71..75].copy_from_slice(&ledger.seed.to_le_bytes());
+        buf[75..79].copy_from_slice(&ledger.stamps.to_le_bytes());
+        buf[79] = order
+            .job
+            .map_or(0, |j| ((j as u8 + 1) << 4) | order.progress);
         finish_packet(buf, PAYLOAD);
         Ok(())
     }
@@ -170,12 +261,16 @@ impl Town {
     pub(crate) fn restore(&mut self, checkpoint: Checkpoint) {
         self.checkpoint = checkpoint;
         self.home = checkpoint.home;
+        self.ledger = checkpoint.ledger;
+        self.order = checkpoint.order;
+        self.pier = Default::default();
         self.trip = checkpoint.trip;
         self.show(checkpoint.anchor);
         self.awake = false;
         self.from_port = self.page == Page::Haven;
         self.sea = Arena::new(Sea::new(self.viewport), &self.home, &self.trip);
         self.clock.reset();
+        self.pier_clock.reset();
         self.sounds.fill(None);
         if self.page == Page::Sea {
             self.inform(Notice::Steering, 0);

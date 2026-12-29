@@ -1,5 +1,5 @@
 use super::art::{CYAN, DIM, INK, WHITE};
-use super::controls::{choices, header, island, key};
+use super::controls::{choices, header, icon_key, key, on_board};
 use super::finish::{Action, Action::Fixed as ButtonFor, Finish, Part};
 use super::input::pool;
 use super::layout::{dialog, layout, workshop};
@@ -17,9 +17,11 @@ fn commands(model: model!(Town)) -> Entity {
             width: ${
                 let l = layout(model.viewport());
                 let m = model.menu();
-                if m.page == Page::Sea {
+                if m.page == Page::Sea && !m.docked {
                     Dimension::px(l.wallet() + 22)
-                } else if workshop(m.page) && Action::Secondary.resolve(m).is_none() {
+                } else if workshop(m.page) && m.page != Page::Pier
+                    && Action::Secondary.resolve(m).is_none()
+                {
                     Dimension::px(l.controls() * 3 / 4)
                 } else {
                     Dimension::FULL
@@ -27,16 +29,24 @@ fn commands(model: model!(Town)) -> Entity {
             },
             column_gap: ${ layout(model.viewport()).gap }
         ) {
-            if ${ model.page() == Page::Chart } {
+            if ${ matches!(model.page(), Page::Chart | Page::Atlas) } {
                 Text (
                     text: ${
                         let m = model.menu();
-                        words::island(Route::chart(&m.home)[m.selection as usize % 3])
+                        if m.page == Page::Atlas {
+                            let r = Route::ALL[m.selection as usize];
+                            words::Label::Areas(words::island(r), m.ledger.sealed(r).count_ones() as u8)
+                        } else {
+                            words::island(Route::chart(&m.home)[m.selection as usize % 3]).into()
+                        }
                     },
                     capacity: 40,
                     grow: 1,
                     height: Dimension::FULL,
-                    font_size: ${ layout(model.viewport()).title },
+                    font_size: ${
+                        let l = layout(model.viewport());
+                        if model.page() == Page::Atlas { l.body } else { l.title }
+                    },
                     paragraph: ParagraphStyle::label(),
                     text_color: WHITE
                 ) [
@@ -49,10 +59,10 @@ fn commands(model: model!(Town)) -> Entity {
             if ${ Action::Secondary.resolve(model.menu()).is_some() } {
                 key (model, Action::Secondary, "town_secondary")
             }
-            if ${ model.page() == Page::Landfall && model.menu().trip.leg < 2 } {
-                key (model, ButtonFor(Command::Rest), "town_rest")
+            if ${ Action::Reward.resolve(model.menu()).is_some() } {
+                key (model, Action::Reward, "town_rest")
             }
-            key (model, Action::Primary, "town_primary")
+            icon_key (model, Action::Primary, "town_primary")
         }
     }
 }
@@ -66,6 +76,7 @@ fn panel(model: model!(Town)) -> Entity {
             width: ${ layout(model.viewport()).panel(model.page()).width },
             height: ${ layout(model.viewport()).panel(model.page()).height },
             padding: 4,
+            bg_color: ${ if model.page() == Page::Album { INK } else { crate::gallery::play::art::CLEAR } },
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween
         ) [
@@ -85,7 +96,10 @@ fn panel(model: model!(Town)) -> Entity {
                     text_color: WHITE
                 )
             }
-            if ${ dialog(model.page()) && model.page() != Page::Pause } {
+            if ${
+                model.page().postcard() || model.page() == Page::Sea
+                    || (model.page() == Page::Haven && model.hud().notice == Notice::None)
+            } {
                 View (width: Dimension::FULL, grow: 1) [
                     Finish {
                         model: model.clone(),
@@ -97,20 +111,17 @@ fn panel(model: model!(Town)) -> Entity {
                 choices (model)
             }
             if ${
-                model.page() == Page::Sea
-                    || (model.page() == Page::Haven && model.hud().notice == Notice::None)
-            } {
-                View (grow: 1)
-            }
-            if ${
                 !matches!(model.page(), Page::Sea | Page::Haven)
-                    || model.hud().notice != Notice::None
+                    || (model.hud().notice != Notice::None
+                        && !(model.page() == Page::Sea && model.hud().docked))
             } {
                 Text (
                     id: "town_description",
                     text: ${
                         if matches!(model.page(), Page::Sea | Page::Haven) {
                             words::hint(model.hud())
+                        } else if model.page() == Page::Album {
+                            words::album_note(model.menu())
                         } else {
                             words::detail(model.menu(), false)
                         }
@@ -119,12 +130,11 @@ fn panel(model: model!(Town)) -> Entity {
                     width: Dimension::FULL,
                     height: ${
                         let l = layout(model.viewport());
-                        l.line()
-                            + if matches!(model.page(), Page::Sea | Page::Haven | Page::Chart) {
-                                4
-                            } else {
-                                0
-                            }
+                        match model.page() {
+                            Page::Album => l.key - 8,
+                            Page::Sea | Page::Haven | Page::Chart => l.line() + 4,
+                            _ => l.line(),
+                        }
                     },
                     paragraph: ParagraphStyle::label(),
                     text_color: ${ if model.page() == Page::Chart { DIM } else { WHITE } },
@@ -136,7 +146,7 @@ fn panel(model: model!(Town)) -> Entity {
                     },
                 ]
             }
-            if ${ dialog(model.page()) } {
+            if ${ dialog(model.page()) || model.page() == Page::Fleet } {
                 Text (
                     text: ${ words::detail(model.menu(), true) },
                     capacity: 104,
@@ -162,10 +172,20 @@ fn panel(model: model!(Town)) -> Entity {
                     column_gap: ${ layout(model.viewport()).gap }
                 ) {
                     key (model, ButtonFor(Command::Book), "town_book")
+                    key (model, ButtonFor(Command::Pier), "town_arcade")
                     key (model, ButtonFor(Command::Other), "town_retreat")
                 }
             }
-            if ${ model.page() != Page::Sea || (model.hud().skip && model.hud().notice == Notice::None) } {
+            if ${
+                match model.page() {
+                    Page::Album => false,
+                    Page::Sea => {
+                        model.hud().docked
+                            || (model.hud().skip && model.hud().notice == Notice::None)
+                    }
+                    _ => true,
+                }
+            } {
                 commands (model)
             }
         }
@@ -184,15 +204,15 @@ pub(super) fn shell(model: model!(Town)) -> Entity {
             Scene { model: model.clone() },
             super::motion::Motion::default(),
         ] {
-            if ${ model.page() == Page::Sea } {
+            if ${
+                on_board(model.page())
+                    || matches!(model.page(), Page::Sea | Page::Chart | Page::Atlas)
+            } {
                 pool (model)
             }
             header (model)
-            panel (model)
-            if ${ model.page() == Page::Chart } {
-                island (model, 0, "town_isle_0")
-                island (model, 1, "town_isle_1")
-                island (model, 2, "town_isle_2")
+            if ${ model.page() != Page::Pastime } {
+                panel (model)
             }
         } on SizeChanged {
             model

@@ -399,15 +399,30 @@ impl Frame<'_, '_, '_> {
             self.ring(x, y + 19, 9 + i32::from(boss.volley / 4), GOLD);
         }
         if boss.wing > 0 {
-            let (a, b) = xy(boss.sweep);
-            self.ring(a, b, 24, RED);
-            if boss.wing <= 23 {
-                let r = self.center(a, b - 13, 50, 41);
-                self.art.boss.region(
-                    &mut self.p,
-                    Rect::new(if boss.wing > 12 { 0 } else { 84 }, 144, 84, 84),
-                    r,
-                );
+            for at in g.strikes() {
+                let (a, b) = xy(at);
+                self.ring(a, b, 24, RED);
+                if boss.wing > 12 {
+                    let countdown = i32::from(boss.wing - 12);
+                    self.ring(
+                        a,
+                        b,
+                        3 + countdown / 2,
+                        if countdown <= 12 { WHITE } else { GOLD },
+                    );
+                    for sign in [-1, 1] {
+                        self.fill(a + sign * 23 - 2, b - 1, 5, 3, WHITE);
+                        self.fill(a - 1, b + sign * 23 - 2, 3, 5, WHITE);
+                    }
+                }
+                if boss.wing <= 23 {
+                    let r = self.center(a, b - 13, 50, 41);
+                    self.art.boss.region(
+                        &mut self.p,
+                        Rect::new(if boss.wing > 12 { 0 } else { 84 }, 144, 84, 84),
+                        r,
+                    );
+                }
             }
         }
     }

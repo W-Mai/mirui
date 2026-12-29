@@ -3,8 +3,9 @@ use super::finish::{Action, Action::Fixed as ButtonFor, Finish, Part, key_ink, s
 use super::layout::{dialog, layout};
 use super::words::{self, Label};
 use crate::gallery::play::art::CLEAR;
-use crate::gallery::play::shell_town::{Command, Page, Town};
+use crate::gallery::play::shell_town::{Cast, Command, Game, Meter, Page, Town};
 use crate::prelude::*;
+use crate::ui::layout::Padding;
 use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 
 #[compose]
@@ -19,6 +20,13 @@ pub(super) fn key(model: model!(Town), action: Action, id: &'static str) -> Enti
             capacity: 64,
             size: ButtonSize::Custom,
             grow: 1,
+            width: ${
+                if matches!(action, Action::Secondary) && model.menu().docked {
+                    Dimension::px(layout(model.viewport()).wallet() + 3)
+                } else {
+                    Dimension::Auto
+                }
+            },
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center,
@@ -28,7 +36,6 @@ pub(super) fn key(model: model!(Town), action: Action, id: &'static str) -> Enti
                 let m = model.menu();
                 key_ink(m, action.resolve(m).unwrap_or_default())
             },
-            pressed_text_color: INK,
             font_size: ${ layout(model.viewport()).body }
         ) [
             Finish {
@@ -36,6 +43,71 @@ pub(super) fn key(model: model!(Town), action: Action, id: &'static str) -> Enti
                 part: Part::Key(action),
             },
         ] on Tap {
+            let active = action.resolve(model.menu());
+            if let Some(command) = active {
+                model.act(command);
+            }
+        }
+    }
+}
+
+#[compose]
+pub(super) fn icon_key(model: model!(Town), action: Action, id: &'static str) -> Entity {
+    ui! {
+        Button (
+            id: id,
+            size: ButtonSize::Custom,
+            grow: 1,
+            height: Dimension::FULL,
+            direction: FlexDirection::Row,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            column_gap: ${ if matches!(action, Action::Primary) { layout(model.viewport()).gap } else { 2 } },
+            normal_color: CLEAR,
+            pressed_color: CLEAR
+        ) [
+            Finish {
+                model: model.clone(),
+                part: Part::Key(action),
+            },
+        ] {
+            if ${ action.mark(model.menu()).is_some() } {
+                View (
+                    width: ${ layout(model.viewport()).mark() },
+                    height: ${ layout(model.viewport()).mark() }
+                ) [
+                    Finish {
+                        model: model.clone(),
+                        part: Part::Mark(action),
+                    },
+                ]
+            }
+            Text (
+                text: ${
+                    let m = model.menu();
+                    let command = action.resolve(m).unwrap_or_default();
+                    if m.docked && command == Command::Book {
+                        words::hint(model.hud())
+                    } else {
+                        words::action(m, command)
+                    }
+                },
+                capacity: 64,
+                font_size: ${
+                    let l = layout(model.viewport());
+                    if matches!(action, Action::Primary) && model.page() == Page::Pier {
+                        l.launch_font()
+                    } else {
+                        l.body
+                    }
+                },
+                text_color: ${
+                    let m = model.menu();
+                    key_ink(m, action.resolve(m).unwrap_or_default())
+                },
+                paragraph: ParagraphStyle::label()
+            )
+        } on Tap {
             let active = action.resolve(model.menu());
             if let Some(command) = active {
                 model.act(command);
@@ -95,6 +167,10 @@ fn counter(model: model!(Town), timer: bool, id: &'static str) -> Entity {
     }
 }
 
+pub(super) fn on_board(p: Page) -> bool {
+    matches!(p, Page::Pastime | Page::Album)
+}
+
 #[compose]
 pub(super) fn header(model: model!(Town)) -> Entity {
     ui! {
@@ -102,10 +178,16 @@ pub(super) fn header(model: model!(Town)) -> Entity {
             width: Dimension::FULL,
             height: ${ layout(model.viewport()).top },
             column_gap: ${ layout(model.viewport()).gap },
+            padding: Padding::hv_px(4, 0),
             bg_color: ${ if matches!(model.page(), Page::Sea | Page::Haven) { CLEAR } else { INK } },
             align: AlignItems::Center,
             visible: ${ !dialog(model.page()) }
-        ) {
+        ) [
+            Finish {
+                model: model.clone(),
+                part: Part::Rail,
+            },
+        ] {
             if ${ model.page() == Page::Sea } {
                 View (grow: 1, height: Dimension::FULL) [
                     Finish {
@@ -115,21 +197,27 @@ pub(super) fn header(model: model!(Town)) -> Entity {
                 ]
                 counter (model, true, "town_tide")
             }
-            if ${ model.page() == Page::Haven } {
-                Text (
-                    text: ${ words::title(model.menu()) },
-                    capacity: 36,
-                    width: ${ layout(model.viewport()).wallet() + 6 },
-                    height: ${ layout(model.viewport()).hud_size() + 4 },
-                    paragraph: ParagraphStyle::label(),
-                    text_color: WHITE,
-                    font_size: ${ layout(model.viewport()).body }
+            if ${
+                model.page() == Page::Sea && !model.hud().docked
+                    && (model.hud().order.job.is_some() || model.menu().ledger.active != 0)
+            } {
+                View (
+                    left: ${ layout(model.viewport()).gap },
+                    top: ${
+                        let l = layout(model.viewport());
+                        l.hud_size() + l.gap + 2
+                    },
+                    width: ${ layout(model.viewport()).hud_size() * 6 },
+                    height: ${ layout(model.viewport()).hud_size() }
                 ) [
                     Finish {
                         model: model.clone(),
-                        part: Part::Head,
+                        part: Part::Task,
                     },
                 ]
+            }
+            if ${ model.page() == Page::Haven } {
+                key (model, ButtonFor(Command::Pier), "town_dock")
                 key (model, ButtonFor(Command::Forge), "town_shop")
             }
             if ${ model.page() == Page::Haven && model.menu().home.towns() > 0 } {
@@ -142,22 +230,56 @@ pub(super) fn header(model: model!(Town)) -> Entity {
                 key (model, ButtonFor(Command::Book), "town_guide")
             }
             if ${ !matches!(model.page(), Page::Sea | Page::Haven) } {
-                Row (width: ${ layout(model.viewport()).wallet() - 8 }, height: Dimension::FULL) {
+                Row (
+                    width: ${ layout(model.viewport()).nav_slot(model.page()) },
+                    height: Dimension::FULL
+                ) {
                     if ${ model.page() != Page::Found } {
-                        key (model, ButtonFor(Command::Back), "town_back")
+                        icon_key (model, ButtonFor(Command::Back), "town_back")
                     }
                 }
                 Text (
-                    text: ${ words::title(model.menu()) },
-                    capacity: 48,
+                    text: ${
+                        if on_board(model.page()) {
+                            words::activity(model.menu(), model.meter())
+                        } else {
+                            words::title(model.menu()).into()
+                        }
+                    },
+                    capacity: 64,
                     grow: 1,
                     height: Dimension::FULL,
                     paragraph: ParagraphStyle::label(),
-                    text_color: WHITE,
-                    font_size: ${ layout(model.viewport()).title }
+                    text_color: ${
+                        match model.meter() {
+                            Meter::Rod(Cast::Bite, ..) => super::art::GOLD,
+                            Meter::Rod(Cast::Reeling, _, danger, tight) if danger || tight => super::art::RED,
+                            _ => WHITE,
+                        }
+                    },
+                    font_size: ${
+                        let l = layout(model.viewport());
+                        if on_board(model.page()) { l.body } else { l.title }
+                    }
                 )
             }
-            counter (model, false, "town_materials")
+            if ${ !on_board(model.page()) && !matches!(model.page(), Page::Pier | Page::Chart) } {
+                counter (model, false, "town_materials")
+            }
+            if ${ on_board(model.page()) || matches!(model.page(), Page::Pier | Page::Chart) } {
+                Row (
+                    width: ${ layout(model.viewport()).nav_slot(model.page()) },
+                    height: Dimension::FULL
+                ) {
+                    if ${
+                        Action::Context.resolve(model.menu()).is_some()
+                            && (model.page() != Page::Pastime || model.menu().game != Game::Fishing
+                                || matches!(model.meter(), Meter::Rod(Cast::Ready,..)))
+                    } {
+                        icon_key (model, Action::Context, "town_context")
+                    }
+                }
+            }
             if ${ model.page() == Page::Sea } {
                 Button (
                     id: "town_pause",
@@ -182,32 +304,33 @@ fn card(model: model!(Town), i: u8, id: &'static str) -> Entity {
     ui! {
         Button (
             id: id,
+            text: ${ words::card(model.menu(), slot(model.menu(), i)) },
+            capacity: 32,
             size: ButtonSize::Custom,
             grow: 1,
             height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            padding: @(id(shell_town).width, id(shell_town).height) {
+                let plan = layout((
+                    shell_town.width.round().to_int() as u16,
+                    shell_town.height.round().to_int() as u16,
+                ));
+                Padding {
+                    top: Dimension::px(plan.card - plan.line() - 6),
+                    ..Padding::ZERO
+                }
+            },
             normal_color: CLEAR,
-            pressed_color: CLEAR
+            pressed_color: CLEAR,
+            text_color: ${ key_ink(model.menu(), Command::Select(slot(model.menu(), i))) },
+            font_size: ${ layout(model.viewport()).body }
         ) [
             Finish {
                 model: model.clone(),
                 part: Part::Card(i),
             },
-        ] {
-            Text (
-                text: ${ words::card(model.menu(), slot(model.menu(), i)) },
-                capacity: 32,
-                left: 0,
-                top: ${
-                    let l = layout(model.viewport());
-                    l.card - l.line() - 3
-                },
-                width: Dimension::FULL,
-                height: ${ layout(model.viewport()).line() },
-                text_color: ${ key_ink(model.menu(), Command::Select(slot(model.menu(), i))) },
-                paragraph: ParagraphStyle::label(),
-                font_size: ${ layout(model.viewport()).body }
-            )
-        } on Tap {
+        ] on Tap {
             let chosen = slot(model.menu(), i);
             model.act(Command::Select(chosen));
         }
@@ -228,22 +351,5 @@ pub(super) fn choices(model: model!(Town)) -> Entity {
                 card (model, 2, "town_card_2")
             }
         }
-    }
-}
-
-#[compose]
-pub(super) fn island(model: model!(Town), i: usize, id: &'static str) -> Entity {
-    ui! {
-        Button (
-            id: id,
-            size: ButtonSize::Custom,
-            left: ${ layout(model.viewport()).chart(i).left },
-            top: ${ layout(model.viewport()).chart(i).top },
-            width: ${ layout(model.viewport()).chart(i).side },
-            height: ${ layout(model.viewport()).chart(i).side },
-            normal_color: CLEAR,
-            pressed_color: Color::rgba(255, 248, 202, 68),
-            border_radius: 22
-        ) on Tap { model.act(Command::Select(i as u8)); }
     }
 }

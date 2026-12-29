@@ -70,6 +70,27 @@ fn target(app: &Game, id: &str) -> Rect {
     r
 }
 
+#[track_caller]
+fn check_header(app: &Game, title: &str, trailing: &str) {
+    let left = target(app, "town_back");
+    let right = target(app, trailing);
+    let (w, _) = app.backend.viewport().logical_size();
+    let width = Fixed::from_int(i32::from(w));
+    assert_eq!((left.w, left.h, left.y), (right.w, right.h, right.y));
+    assert_eq!(left.x, width - right.x - right.w);
+    assert!(left.x >= 4);
+    let name = crate::gallery::demos::text_fits(&app.world)
+        .into_iter()
+        .find(|fit| fit.text == title)
+        .expect("a visible heading")
+        .lines;
+    assert!(
+        (name.x + name.w / 2 - width / 2).abs() <= 1,
+        "{title}: {name:?}"
+    );
+    assert!((name.y + name.h / 2 - left.y - left.h / 2).abs() <= 1);
+}
+
 fn touch(app: &mut Game, x: Fixed, y: Fixed) {
     let kind = PointerKind::Touch;
     let button = PointerButton::Primary;
@@ -149,11 +170,14 @@ fn a_real_touch_crossing_keeps_the_selected_sail_through_rotation_and_language_c
     tap(&mut app, "town_primary");
     assert_eq!(model.page(), Page::Haven);
     tap(&mut app, "town_primary");
-    for (i, id) in ["town_isle_0", "town_isle_1", "town_isle_2"]
-        .into_iter()
-        .enumerate()
-    {
-        tap(&mut app, id);
+    for i in 0..3 {
+        let island = layout::layout(model.viewport()).chart(i);
+        assert!(island.side >= 40);
+        touch(
+            &mut app,
+            (island.left + island.side / 2).into(),
+            (island.top + island.side / 2).into(),
+        );
         assert_eq!(model.selection(), i as u8);
     }
     tap(&mut app, "town_primary");
@@ -440,5 +464,75 @@ fn a_second_tap_after_healing_cannot_turn_into_a_dock_or_departure() {
         assert_eq!(model.page(), Page::Landfall);
         assert_eq!(model.hud().timber, after);
         fits(&app);
+    }
+}
+
+mod pier;
+
+#[cfg(feature = "persistence")]
+#[test]
+fn support_rates_follow_the_selected_card_and_maxing_out_does_not_move_the_buttons() {
+    use crate::core::storage::{MemoryStorage, Storage};
+    use crate::gallery::play::shell_town::{Command, Port, SAVE_LEN};
+    let mut history = Town::new((256, 256));
+    history.page = Page::Haven;
+    history.home.timber = 1000;
+    for port in Port::ALL {
+        history.home.found(port);
+    }
+    history.act(Command::Fleet);
+    history.act(Command::Confirm);
+    let mut saved = [0; SAVE_LEN];
+    history.encode_into(&mut saved).unwrap();
+    for size in [(240, 240), (320, 240), (336, 280), (426, 355), (480, 320)] {
+        let mut app = board(size.0, size.1, Locale::ZhCn);
+        let root = app.spawn_root().id();
+        let mut store = MemoryStorage::new();
+        store.write("shell_town/crossing", &saved).unwrap();
+        setup_app_with_storage(&mut app, root, store.into_handle());
+        let model = game(&mut app);
+        assert_eq!(model.page(), Page::Haven);
+        tap(&mut app, "town_fleet");
+        for (i, id, rates) in [
+            (0, "town_card_0", ["8", "10", "12", "14"]),
+            (1, "town_card_1", ["1.06", "0.98", "0.90", "0.82"]),
+            (2, "town_card_2", ["0.46", "0.50", "0.54", "0.58"]),
+        ] {
+            tap(&mut app, id);
+            let button = target(&app, "town_secondary");
+            for (rank, value) in rates.iter().enumerate() {
+                for locale in [Locale::ZhCn, Locale::EnUs] {
+                    app.set_locale(locale);
+                    tick(&mut app, 2);
+                    fits(&app);
+                    check_header(
+                        &app,
+                        words::title(model.menu()).pick(locale),
+                        "town_materials",
+                    );
+                    let entity = app.find_by_id("town_description").unwrap();
+                    let caption = crate::gallery::demos::text_fits(&app.world)
+                        .into_iter()
+                        .find(|s| s.entity == entity)
+                        .unwrap()
+                        .text;
+                    assert!(caption.contains(value), "{caption}");
+                    if let Some(next) = rates.get(rank + 1) {
+                        assert!(caption.contains("→") && caption.contains(next), "{caption}");
+                    } else {
+                        assert!(!caption.contains("→"), "{caption}");
+                    }
+                    assert_eq!(target(&app, "town_secondary"), button);
+                }
+                tap(&mut app, "town_secondary");
+                assert_eq!(model.page(), Page::Fleet);
+                assert_eq!(model.menu().home.rank[i], ((rank + 1) as u8).min(3));
+                assert_eq!(model.menu().home.partner, Port::Beacon);
+            }
+        }
+        assert_eq!(model.menu().home.timber, 70);
+        tap(&mut app, "town_card_1");
+        tap(&mut app, "town_primary");
+        assert_eq!(model.menu().home.partner, Port::Mill);
     }
 }

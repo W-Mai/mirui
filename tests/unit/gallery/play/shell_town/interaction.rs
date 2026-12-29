@@ -437,3 +437,54 @@ fn a_boulder_blocks_the_hammer_pulse_and_a_tangential_volley() {
     assert!(!g.sea.clear_path(pos(80, 139), pos(188, 139)));
     assert!(g.sea.clear_path(pos(80, 141), pos(188, 141)));
 }
+
+#[test]
+fn paired_sweeps_keep_an_escape_lane_and_commit_before_the_hammer_falls() {
+    let mut g = start();
+    g.trip.leg = 2;
+    g.sea.caught = 4;
+    g.act(Command::Tide);
+    g.sea.boss.locks = 1;
+    let warn = |g: &mut Town| {
+        g.sea.boss.volley = 57;
+        g.octopus();
+        assert_eq!(g.sea.boss.wing, 54);
+    };
+    warn(&mut g);
+    assert_eq!(g.strikes().count(), 1);
+    g.home.found(Port::Fishery);
+    g.home.assist = true;
+    warn(&mut g);
+    assert_eq!(g.strikes().count(), 1);
+    g.home.assist = false;
+    for route in Route::ALL {
+        g.trip.route = route;
+        for size in [(256, 256), (480, 240), (240, 480), (390, 844), (844, 390)] {
+            g.resize(size);
+            for (x, y) in [(0, 0), (256, 256), (128, 180), (0, 256), (256, 0)] {
+                let size = g.sea.size;
+                let at = size.edge(size.at(x, y), g.depth_limit(), 18);
+                g.sea.player.pos = at;
+                warn(&mut g);
+                let mut targets = g.strikes();
+                assert_eq!(targets.next(), Some(at));
+                let other = targets.next().unwrap();
+                assert!(!within(at - other, 52));
+                assert_eq!(size.edge(other, g.depth_limit(), 18), other);
+                assert!(targets.next().is_none());
+                g.sea.player.pos = other;
+                g.home.assist = true;
+                assert_eq!(g.strikes().nth(1), Some(other));
+                g.home.assist = false;
+            }
+        }
+    }
+    let hp = g.trip.hearts;
+    g.sea.player.protection = 0;
+    for _ in 0..41 {
+        g.octopus();
+    }
+    assert_eq!(g.trip.hearts, hp);
+    g.octopus();
+    assert_eq!(g.trip.hearts, hp - 1);
+}

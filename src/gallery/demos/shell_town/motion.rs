@@ -3,7 +3,9 @@
 use super::art::xy;
 use super::layout::layout;
 use super::scene::Scene;
-use crate::gallery::play::shell_town::{Ammo, Move, Page, Prize, RISE, ReefKind, Town, Weather};
+use crate::gallery::play::shell_town::{
+    Ammo, Board, Cast, Move, Page, Prize, RISE, ReefKind, Town, Weather,
+};
 use crate::prelude::*;
 use crate::ui::ComputedRect;
 use crate::ui::dirty::{EXACT_DIRTY_REGION_CAPACITY, RegionSet};
@@ -22,6 +24,7 @@ struct Coverage {
     page: Page,
     viewport: (u16, u16),
     high: bool,
+    fishing: Option<(u8, bool)>,
     origin: (i32, i32),
     width: i32,
     height: i32,
@@ -41,6 +44,10 @@ impl Coverage {
             page: g.page,
             viewport: g.viewport,
             high: sea.high,
+            fishing: match &g.pier.board {
+                Board::Rod(f) => Some((f.spot, f.stage == Cast::Ready)),
+                _ => None,
+            },
             origin: (sea.coast.x, sea.coast.y),
             width: w,
             height: h,
@@ -51,9 +58,27 @@ impl Coverage {
                 now.areas.insert(r);
             }
         };
+        if g.page.postcard() {
+            let frame = l.panel(g.page);
+            mark(
+                frame.x,
+                frame.y + l.line() + 8,
+                frame.width,
+                frame.height - l.line() * 3 - l.key - 8,
+            );
+            return now;
+        }
+        if let (Page::Pastime, Board::Rod(f)) = (g.page, &g.pier.board) {
+            super::angling::moving_water(g, l, f, mark);
+            return now;
+        }
+        if let (Page::Pastime, Board::Shells(board)) = (g.page, &g.pier.board) {
+            super::tray::moving_tiles(g, l, board, mark);
+            return now;
+        }
         match g.page {
-            Page::Forge | Page::Fleet | Page::Found => {
-                let (x, y, w, h) = l.preview();
+            Page::Forge | Page::Fleet | Page::Found | Page::Pier => {
+                let (x, y, w, h) = l.preview(g.page);
                 mark(x, y, w, h);
                 return now;
             }
@@ -140,9 +165,12 @@ impl Coverage {
             let (x, y) = xy(sea.kraken());
             mark(x - 106, y - 67, 212, 125);
         }
-        if sea.boss.wing > 0
-            || (sea.high && sea.weather == Weather::Squall && sea.elapsed % 291 >= 232)
-        {
+        if sea.boss.wing > 0 {
+            for at in g.strikes() {
+                let (x, y) = xy(at);
+                mark(x - 28, y - 37, 56, 66);
+            }
+        } else if sea.high && sea.weather == Weather::Squall && sea.elapsed % 291 >= 232 {
             let (x, y) = xy(sea.boss.sweep);
             mark(x - 28, y - 37, 56, 66);
         }
@@ -197,6 +225,7 @@ pub(super) fn repaint_sea(
             old.viewport == now.viewport
                 && old.page == now.page
                 && old.high == now.high
+                && old.fishing == now.fishing
                 && old.origin == now.origin
         }) {
             for &area in old.areas.as_slice().iter().chain(now.areas.as_slice()) {

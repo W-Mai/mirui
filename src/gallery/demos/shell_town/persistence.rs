@@ -6,6 +6,39 @@ use crate::prelude::*;
 #[derive(Default)]
 pub(super) struct Saved(u32);
 
+/// Progress shown by a host before loading a saved crossing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckpointSummary {
+    /// Best consecutive run, in tides.
+    pub best: u32,
+    /// Ports built from abandoned shells.
+    pub ports: u32,
+    /// Different species in the fishing log.
+    pub species: u8,
+    /// Route seals earned for completed orders.
+    pub seals: u8,
+    /// Best catch at the fish market, in items.
+    pub market_record: u16,
+    /// Ships successfully guided to port.
+    pub ships: u16,
+}
+
+impl CheckpointSummary {
+    /// Read the value of the `shell_town/crossing` storage entry without
+    /// mounting the game. Invalid or incomplete records return `None`.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let save = Checkpoint::decode(bytes).ok()?;
+        Some(Self {
+            best: save.home.record,
+            ports: save.home.towns(),
+            species: save.ledger.caught().count_ones() as u8,
+            seals: save.ledger.stamps.count_ones() as u8,
+            market_record: save.ledger.best,
+            ships: save.ledger.wins[2],
+        })
+    }
+}
+
 // Only publish at a safe point. Queueing the operation keeps it outside both
 // the input callback and the model's audio effect delivery.
 #[system(order=PreRender)]

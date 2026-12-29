@@ -13,6 +13,16 @@ pub(super) const GOLD: Color = Color::rgb(255, 203, 50);
 pub(super) const DIM: Color = Color::rgb(185, 215, 255);
 pub(super) const RED: Color = Color::rgb(255, 83, 100);
 
+pub(super) fn contract_icon(job: crate::gallery::play::shell_town::Job) -> u8 {
+    use crate::gallery::play::shell_town::Job;
+    match job {
+        Job::Timber => WOOD,
+        Job::Escort => URCHIN,
+        Job::Guard => BOLT,
+        Job::Rescue => BOAT,
+    }
+}
+
 pub(super) const MAST: u8 = 6;
 pub(super) const GEAR_BASE: u8 = 9;
 pub(super) const WOOD: u8 = 14;
@@ -27,12 +37,49 @@ pub(super) const BOLT: u8 = 29;
 pub(super) const INCOMING: u8 = 30;
 const SHADOW: u8 = 31;
 
+// Atlas order, four nine-slice caps per row followed by the small marks.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub(super) enum Face {
+    Inset,
+    Blue,
+    Launch,
+    Muted,
+    Selected,
+    Panel,
+    Gold,
+    Violet,
+    Coral,
+    Navigation,
+    Counter,
+    Rail,
+    BlueDown,
+    LaunchDown,
+    GoldDown,
+    NavigationDown,
+}
+
+impl Face {
+    pub(super) fn pressed(self) -> Self {
+        match self {
+            Self::Launch | Self::Selected => Self::LaunchDown,
+            Self::Gold => Self::GoldDown,
+            Self::Blue | Self::Violet => Self::BlueDown,
+            Self::Navigation => Self::NavigationDown,
+            _ => self,
+        }
+    }
+}
+
 pub(super) struct Artwork {
     pub(super) actors: Tiles,
+    pub(super) pier: Tiles,
+    pub(super) school: Tiles,
     pub(super) coasts: Tiles,
     pub(super) outcrops: Tiles,
     pub(super) strand: Tiles,
     pub(super) faces: Tiles,
+    pub(super) marks: Tiles,
     pub(super) water: [Backdrop; 13],
     pub(super) boss: Backdrop,
     pub(super) haven: Backdrop,
@@ -46,11 +93,14 @@ impl Artwork {
             };
         }
         Self {
+            pier: Tiles::open(texture!("pier"), 48),
+            school: Tiles::open(texture!("pier"), 24),
             actors: Tiles::open(texture!("actors"), 64),
             coasts: Tiles::open(texture!("coasts"), 96),
             outcrops: Tiles::open(texture!("outcrops"), 64),
             strand: Tiles::open(texture!("strand"), 32),
             faces: Tiles::open(texture!("faces"), 32),
+            marks: Tiles::open(texture!("faces"), 16),
             water: [
                 Backdrop::open(texture!("water0")),
                 Backdrop::open(texture!("water1")),

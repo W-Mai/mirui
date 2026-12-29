@@ -1,20 +1,29 @@
 //! A hermit crab builds a chain of ports. Drag to move, release to block
 //! and flick after a catch to send the attack back. Tap to walk to a point.
 //! Arrow keys or WASD steer, Enter confirms, Esc goes back and E opens the forge.
+//! Press P at launch, in port or while paused to visit the pier. H gives
+//! a hint at the pier and R cycles the order before leaving shore.
 extern crate alloc;
 
+mod angling;
 mod art;
 mod battle;
 mod controls;
 mod crab;
 mod finish;
 mod input;
+mod lantern;
 mod layers;
 mod layout;
 mod motion;
 mod pages;
 #[cfg(feature = "persistence")]
 mod persistence;
+mod postcard;
+mod quay;
+mod tray;
+#[cfg(feature = "persistence")]
+pub use persistence::CheckpointSummary;
 mod scene;
 mod shoreline;
 mod surf;
@@ -52,8 +61,8 @@ const TEXT_LAYOUT_CAPACITY: TextLayoutCapacity = TextLayoutCapacity {
     measurements: 20,
     lines: 20,
     runs: 24,
-    glyphs: 210,
-    carets: 232,
+    glyphs: 196,
+    carets: 216,
     workspace: WorkspaceCapacity {
         runs: 12,
         glyphs: 32,
@@ -86,6 +95,11 @@ fn sound(output: &crate::audio::AudioHandle, cue: &crate::gallery::play::shell_t
         Star => AudioTone::new(86, Sine, 220, 48),
         Splash => AudioTone::new(58, Noise, 64, 9),
         Sail => AudioTone::new(77, Triangle, 86, 37),
+        Slide => AudioTone::new(64, Noise, 40, 8),
+        Pop => AudioTone::new(73, Triangle, 87, 46),
+        Chain => AudioTone::new(92, Sine, 122, 47),
+        Turn => AudioTone::new(67, Square, 23, 12),
+        Bite => AudioTone::new(94, Sine, 118, 37),
     };
     let _ = output.tone(tone);
 }
@@ -128,6 +142,14 @@ fn mount<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, parent: Entity)
     app.add_system(tide_system::system(model.clone()));
     app.add_system(motion::repaint_sea::system());
     app.on_event(Key::EVENT, input::keyboard::callback(model.clone()));
+    app.on_event(
+        HostFocusChanged::EVENT,
+        input::focus::callback(model.clone()),
+    );
+    app.on_event(
+        HostVisibilityChanged::EVENT,
+        input::visibility::callback(model.clone()),
+    );
     #[cfg(feature = "audio")]
     if let Some(output) = app.audio().clone() {
         model

@@ -1,5 +1,5 @@
 use super::sea::{unit, within};
-use super::{Cue, Effect, Gear, Notice, Port, Prize, Route, Town, Vec2, Weather};
+use super::{Companion, Cue, Effect, Gear, Notice, Port, Prize, Route, Town, Vec2, Weather};
 use crate::types::Fixed;
 
 use super::DEEP;
@@ -26,6 +26,7 @@ impl Town {
             }
         }
         let gust = self.home.aided_by(Port::Mill);
+        let fin = 18 * i32::from(self.skill(Companion::Flying));
         let sail = self.home.has(Gear::Sail);
         let swinging = self.sea.player.dash != 0;
         let step = self.sea.elapsed;
@@ -50,7 +51,10 @@ impl Town {
             p.dash -= 1;
         } else {
             let pull = if sail { 25 } else { -18 };
-            let speed = Fixed::from_ratio(168 + (pull + 16 * i32::from(gust)) * water / DEEP, 100);
+            let speed = Fixed::from_ratio(
+                168 + (pull + fin + 16 * i32::from(gust)) * water / DEEP,
+                100,
+            );
             let turn = if self.trip.route == Route::Fjord {
                 5
             } else {
@@ -65,6 +69,17 @@ impl Town {
             }
         }
         p.sway += (p.facing - p.sway) / Fixed::from_int(5);
+        // Change sides behind the shell, keeping the bow and pickups in
+        // front of the crab clear. The offset survives a scrolling origin.
+        if self.sea.buddy.is_some() {
+            let side = &mut self.sea.wake_side;
+            let turns_left = if p.sway.x.abs() < Fixed::from_ratio(1, 4) {
+                *side > 0
+            } else {
+                p.sway.x < Fixed::ZERO
+            };
+            *side = (*side + if turns_left { 3 } else { -3 }).clamp(-31, 31);
+        }
         let mut drift = Vec2::default();
         if water > 0 && self.sea.weather == Weather::Current && p.guard == 0 && !swinging {
             let sign = if step % 500 < 250 { 1 } else { -1 };
@@ -222,6 +237,7 @@ impl Town {
     }
 
     pub(super) fn gather(&mut self) {
+        let lure = 14 * i32::from(self.skill(Companion::Angler));
         let net = self.home.has(Gear::Net);
         let sweep = net && self.home.has(Gear::Sail) && self.sea.player.dash > 0;
         let reach = if sweep {
@@ -230,11 +246,12 @@ impl Town {
             55
         } else {
             19
-        };
+        } + lure;
+        let tow_range = (net || lure != 0) && !sweep;
         let player = self.sea.player.pos;
         let mut open = false;
         if let Some(pickup) = self.take_cache(reach) {
-            let tow = net && !sweep && !within(player - pickup.pos, 18);
+            let tow = tow_range && !within(player - pickup.pos, 18);
             if let Some(slot) = self.sea.loot.iter_mut().find(|p| tow && p.is_none()) {
                 *slot = Some(pickup);
             } else {
@@ -258,7 +275,7 @@ impl Town {
                     self.sea.loot[i] = Some(item);
                     continue;
                 }
-                if net && !sweep && !within(delta, 18) {
+                if tow_range && !within(delta, 18) {
                     item.towed = true;
                     item.pos += unit(delta) * Fixed::from_int(4);
                 } else {
@@ -278,6 +295,11 @@ impl Town {
         let mut open = false;
         let effect = match item.kind {
             Prize::Sailor => {
+                self.fulfil(super::Job::Rescue, 1);
+                self.trip.catch = self
+                    .trip
+                    .catch
+                    .saturating_add(4 * u16::from(self.skill(Companion::Butterfly)));
                 let limit = self.home.max_hearts();
                 self.home.rescues = self.home.rescues.saturating_add(1);
                 self.inform(
@@ -304,10 +326,15 @@ impl Town {
             }
             Prize::Logs | Prize::Chest | Prize::Pearl => {
                 let bonus = match item.kind {
+                    // Keep the two-bundle opening lesson intact.
+                    Prize::Logs if self.home.built != 0 => {
+                        1 + u16::from(self.skill(Companion::Clown))
+                    }
                     Prize::Logs => 1,
                     Prize::Pearl => 8,
                     _ => 5,
                 };
+                self.fulfil(super::Job::Timber, bonus as u8);
                 self.sea.caught = self.sea.caught.saturating_add(bonus);
                 self.trip.catch = self.trip.catch.saturating_add(bonus);
                 if !self.sea.high

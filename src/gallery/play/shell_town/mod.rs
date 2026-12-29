@@ -1,7 +1,15 @@
 //! Shell Town. An expedition is made of short low and high tides. The port
 //! ledger survives a wreck and the next coast is drawn only on departure.
+mod beacon;
+mod fishing;
+mod market;
+mod orders;
+mod pier;
+pub(crate) use orders::{FREIGHT, Job, Order};
 mod coast;
 mod combat;
+mod companion;
+pub(crate) use companion::{Companion, TRAIN_COST};
 mod control;
 mod depth;
 mod escort;
@@ -18,15 +26,19 @@ use super::clock::BoundedClock;
 use super::plane::Vec2;
 use crate::prelude::model;
 use crate::types::Fixed;
+pub(crate) use beacon::Beacon;
 pub(crate) use coast::{Coast, REACH, ReefKind, TILE};
 use control::Steering;
 pub(crate) use depth::{DEEP, RIPPLE, RISE, SWELL};
+pub(crate) use fishing::{Cast, Fishing};
+pub(crate) use market::{Market, PEARL, Phase};
+pub(crate) use pier::{Board, Game, Ledger, Meter, Pier, Receipt};
 pub(crate) use progress::{Build, GEAR, Gear, Home, Hull, Port, REST_COST, Trip};
 #[cfg(feature = "persistence")]
 pub(crate) use save::{Checkpoint, SAVE_LEN};
 pub(crate) use sea::*;
 
-pub(crate) const GUIDE_PAGES: u8 = 5;
+pub(crate) const GUIDE_PAGES: u8 = 6;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Page {
@@ -39,8 +51,22 @@ pub(crate) enum Page {
     Wreck,
     Haven,
     Chart,
+    Atlas,
     Found,
     Fleet,
+    Pier,
+    Pastime,
+    Album,
+    Prize,
+}
+
+impl Page {
+    pub(crate) fn postcard(self) -> bool {
+        matches!(
+            self,
+            Self::Guide | Self::Retreat | Self::Landfall | Self::Wreck | Self::Prize
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -88,6 +114,13 @@ pub(crate) enum Command {
     Fleet,
     Forge,
     Tide,
+    Pier,
+    Journal,
+    Partner,
+    Train,
+    Order,
+    Atlas,
+    Hint,
     Select(u8),
 }
 
@@ -101,6 +134,11 @@ pub(crate) enum Cue {
     Star,
     Splash,
     Sail,
+    Slide,
+    Turn,
+    Pop,
+    Chain,
+    Bite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,16 +153,26 @@ pub(crate) struct Hud {
     pub(crate) wave: u8,
     pub(crate) skip: bool,
     pub(crate) locks: u8,
+    pub(crate) docked: bool,
+    pub(crate) order: Order,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Menu {
     pub(crate) page: Page,
+    pub(crate) collecting: bool,
+    pub(crate) sailing_with: Option<Companion>,
+    pub(crate) docked: bool,
     pub(crate) selection: u8,
     pub(crate) home: Home,
     pub(crate) trip: Trip,
     pub(crate) landed: u16,
     pub(crate) from_port: bool,
+    pub(crate) ledger: Ledger,
+    pub(crate) receipt: Receipt,
+    pub(crate) order: Order,
+    pub(crate) game: Game,
+    pub(crate) spot: u8,
 }
 
 #[model(
@@ -145,8 +193,13 @@ pub(crate) struct Town {
     pub(crate) home: Home,
     pub(crate) trip: Trip,
     pub(crate) sea: Arena,
+    pub(crate) pier: Pier,
+    pub(crate) order: Order,
+    pub(crate) ledger: Ledger,
     time: u32,
+    card_ms: u16,
     pub(crate) changed: u8,
+    guide_from: Page,
     pub(crate) awake: bool,
     pub(crate) wrecked: u16,
     pub(crate) from_port: bool,
@@ -154,6 +207,9 @@ pub(crate) struct Town {
     amount: u16,
     notice_ticks: u16,
     clock: BoundedClock,
+    pier_clock: BoundedClock,
+    hidden: bool,
+    resuming: bool,
     steering: Steering,
     sounds: [Option<Cue>; 4],
     #[cfg(feature = "persistence")]
@@ -175,7 +231,12 @@ impl Town {
             trip,
             sea: Arena::new(Sea::new(viewport), &home, &trip),
             time: 0,
+            card_ms: 0,
+            pier: Pier::default(),
+            order: Order::default(),
+            ledger: Ledger::default(),
             changed: 0,
+            guide_from: Page::Sea,
             awake: false,
             wrecked: 0,
             from_port: false,
@@ -183,6 +244,9 @@ impl Town {
             amount: 0,
             notice_ticks: 0,
             clock: BoundedClock::new(HZ, 160, 8),
+            pier_clock: BoundedClock::new(HZ, 160, 8),
+            hidden: false,
+            resuming: false,
             steering: Steering::default(),
             sounds: [None; 4],
             #[cfg(feature = "persistence")]
@@ -194,7 +258,19 @@ impl Town {
 
     // The frame sampled for drawing also drives damage. A forced redraw
     // between two idle updates must reproduce exactly the visible pose.
+    pub(crate) fn postcard_time(&self) -> u32 {
+        let t = u32::from(self.card_ms);
+        if self.page == Page::Guide || t < 880 {
+            t / 40 * 2
+        } else {
+            t / 100 * 5
+        }
+    }
+
     pub(crate) fn frame_time(&self) -> u32 {
+        if self.page.at_pier() {
+            return self.pier.frame_time();
+        }
         if self.page == Page::Sea && self.awake {
             self.time
         } else {
@@ -220,6 +296,7 @@ impl Town {
     fn show(&mut self, page: Page) {
         self.selection = 0;
         self.page = page;
+        self.card_ms = 0;
         self.focus = None;
         self.changed = 12;
         self.steering = Steering::default();
@@ -257,6 +334,8 @@ impl Town {
             wave: self.trip.round(),
             skip: self.can_call_tide(),
             locks: self.sea.boss.locks,
+            docked: !self.awake,
+            order: self.order,
         }
     }
 
@@ -264,12 +343,91 @@ impl Town {
     pub(crate) fn menu(&self) -> Menu {
         Menu {
             page: self.page,
+            collecting: self.page == Page::Haven && self.notice == Notice::Cargo,
+            sailing_with: self.sailing_with(),
+            docked: self.page == Page::Sea && !self.awake,
             selection: self.selection,
             home: self.home,
             trip: self.trip,
             landed: self.wrecked,
             from_port: self.from_port,
+            ledger: self.ledger,
+            receipt: self.pier.receipt,
+            order: self.order,
+            game: self.pier.chosen,
+            spot: self.pier.spot,
         }
+    }
+
+    #[observe]
+    pub(crate) fn meter(&self) -> Meter {
+        self.pier.meter()
+    }
+
+    pub(crate) fn reel(&mut self, held: bool) -> ChangeSet {
+        if self.page != Page::Pastime {
+            return ChangeSet::NONE;
+        }
+        let Board::Rod(fish) = &mut self.pier.board else {
+            return ChangeSet::NONE;
+        };
+        if let Some(cue) = fish.press(held) {
+            self.sound(cue);
+        }
+        ChangeSet::MODEL | ChangeSet::VISUAL
+    }
+
+    pub(crate) fn point_at(&mut self, slot: u8) -> ChangeSet {
+        if !matches!(self.page, Page::Album | Page::Pastime) {
+            return ChangeSet::NONE;
+        }
+        self.pier.keys = false;
+        self.pier_command(Command::Select(slot));
+        ChangeSet::MODEL | ChangeSet::VISUAL
+    }
+
+    pub(crate) fn swap(&mut self, a: u8, b: u8) -> ChangeSet {
+        if self.page != Page::Pastime || self.pier.grabbed {
+            return ChangeSet::NONE;
+        }
+        if let Board::Shells(tray) = &mut self.pier.board
+            && tray.phase == Phase::Waiting
+            && a < 25
+            && b < 25
+            && market::adjacent(a, b)
+        {
+            self.pier.grabbed = true;
+            tray.picked = Some(a);
+            self.pier.keys = false;
+            self.pier_command(Command::Select(b));
+            return ChangeSet::VISUAL;
+        }
+        ChangeSet::NONE
+    }
+
+    pub(crate) fn blur(&mut self) -> ChangeSet {
+        // A window can lose the release event. Clear both the direction
+        // latch and the fishing spool without staging a defensive block.
+        self.steering = Steering::default();
+        self.sea.player.distance = Fixed::ZERO;
+        self.pier.cancel();
+        ChangeSet::VISUAL
+    }
+
+    pub(crate) fn visibility(&mut self, visible: bool) -> ChangeSet {
+        if visible {
+            self.resuming |= self.hidden;
+            self.hidden = false;
+            ChangeSet::VISUAL
+        } else {
+            self.hidden = true;
+            self.blur()
+        }
+    }
+
+    pub(crate) fn end_drag(&mut self) -> ChangeSet {
+        self.pier.cancel();
+        ChangeSet::VISUAL
     }
 
     pub(crate) fn pad(&self) -> Option<(Vec2, Vec2)> {
@@ -284,15 +442,16 @@ impl Town {
         if size == self.viewport || size.0 == 0 || size.1 == 0 {
             return ChangeSet::NONE;
         }
+        self.blur();
         self.viewport = size;
         let new_size = Sea::new(size);
-        if !self.awake && self.page == Page::Sea {
+        // Before departure the two starter bundles must stay in the same
+        // positions as a fresh launch at this size, even behind a menu.
+        if !self.awake {
             self.sea = Arena::new(new_size, &self.home, &self.trip);
         } else {
             self.sea.reflow(new_size, self.roaming());
         }
-        self.steering = Steering::default();
-        self.sea.player.distance = Fixed::ZERO;
         ChangeSet::LAYOUT | ChangeSet::VISUAL
     }
 
@@ -333,13 +492,31 @@ impl Town {
     }
 
     pub(crate) fn advance_ms(&mut self, dt: u16) -> ChangeSet {
-        if matches!(
-            self.page,
-            Page::Pause | Page::Guide | Page::Retreat | Page::Landfall | Page::Wreck
-        ) {
+        // Ignore the first wall-clock delta after restoring a hidden app.
+        if self.hidden || core::mem::take(&mut self.resuming) || self.page == Page::Pause {
             return ChangeSet::NONE;
         }
-        let steps = self.clock.steps(dt, true);
+        // The little stage has its own clock. Reading a lesson cannot even
+        // consume a fractional tick from a paused block or boss wind-up.
+        if self.page.postcard() {
+            let old = self.postcard_time();
+            let next = u32::from(self.card_ms) + u32::from(dt);
+            self.card_ms = if self.page == Page::Guide {
+                (next % 9_600) as u16
+            } else {
+                next.min(4_000) as u16
+            };
+            return if self.postcard_time() != old {
+                ChangeSet::VISUAL
+            } else {
+                ChangeSet::NONE
+            };
+        }
+        let steps = if self.page.at_pier() {
+            self.pier_clock.steps(dt, true)
+        } else {
+            self.clock.steps(dt, true)
+        };
         if steps == 0 {
             return ChangeSet::NONE;
         }
@@ -347,6 +524,21 @@ impl Town {
         let animating = self.changed > 0;
         let old_notice = self.notice;
         let previous_frame = self.frame_time();
+        if self.page.at_pier() {
+            let moving = self.pier.moving();
+            for _ in 0..steps {
+                self.changed = self.changed.saturating_sub(1);
+                self.step_pier();
+                if self.page != before {
+                    return ChangeSet::LAYOUT | ChangeSet::VISUAL | ChangeSet::PERSISTENCE;
+                }
+            }
+            return if moving || animating || previous_frame != self.frame_time() {
+                ChangeSet::VISUAL
+            } else {
+                ChangeSet::NONE
+            };
+        }
         for _ in 0..steps {
             self.time = self.time.wrapping_add(1);
             self.changed = self.changed.saturating_sub(1);

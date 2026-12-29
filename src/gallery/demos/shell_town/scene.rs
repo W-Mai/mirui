@@ -28,8 +28,16 @@ pub(super) fn scene_render(
     let mut canvas = Frame::new(paint, &art, w, h, model.frame_time());
     match model.page {
         Page::Sea => canvas.paint_tide_pool(model),
+        Page::Pier => canvas.pier_view(model, plan),
+        Page::Pastime => canvas.play(model, plan),
+        Page::Album => canvas.album(model, plan),
+        Page::Prize => {
+            canvas.pier_view(model, plan);
+            canvas.fill(0, 0, w, h, INK.scale_alpha(132));
+        }
         Page::Haven => canvas.haven(model, plan),
         Page::Chart => canvas.chart(model, plan),
+        Page::Atlas => canvas.atlas(model, plan),
         Page::Found | Page::Fleet | Page::Forge => canvas.workshop(model, plan),
         _ => {
             if water {
@@ -52,6 +60,65 @@ pub(super) fn port_id(i: u8) -> u8 {
 }
 
 impl Frame<'_, '_, '_> {
+    fn atlas(&mut self, g: &Town, l: Layout) {
+        use crate::gallery::play::shell_town::Job;
+        self.sea(3);
+        self.fill(0, l.top, l.w, l.h - l.top, INK.scale_alpha(161));
+        self.sparkle(false);
+        let chart = Route::chart(&g.home);
+        for (i, route) in Route::ALL.into_iter().enumerate() {
+            let a = l.atlas(i);
+            let (w, h) = (a.width, a.height);
+            let x = a.x + w / 2;
+            let current = i == usize::from(g.selection);
+            let can_sail = chart.contains(&route) || g.ledger.surveyed(route);
+            let ring = if current {
+                GOLD
+            } else if can_sail {
+                CYAN
+            } else {
+                DIM.scale_alpha(66)
+            };
+            let area = self.bounds(a.x, a.y, w, h);
+            let r = Fixed::from_int(6);
+            self.p.fill(
+                area,
+                if current {
+                    Color::rgb(35, 104, 156)
+                } else {
+                    INK.scale_alpha(191)
+                },
+                r,
+            );
+            self.p
+                .border(area, ring, Fixed::from_int(if current { 2 } else { 1 }), r);
+            let s = ((w - 5) / 4).min(h / 4).min(24);
+            let side = (h - s - 6).min(w - 6).min(125);
+            let y = a.y + (h - s) / 2 + if current { wobble(self.t, 98, 1) } else { 0 };
+            let to = self.center(x, y, side, side);
+            self.art.coasts.overlay(
+                &mut self.p,
+                coast_id(route),
+                to,
+                if can_sail { 255 } else { 144 },
+            );
+            let bits = g.ledger.sealed(route);
+            for job in Job::ALL {
+                let locked = bits & job.bit() == 0;
+                let to = self.bounds(x - 2 * s + job as i32 * s, a.y + h - s - 3, s, s);
+                self.art.actors.overlay(
+                    &mut self.p,
+                    contract_icon(job),
+                    to,
+                    if locked { 80 } else { 255 },
+                );
+            }
+            if g.ledger.surveyed(route) {
+                self.item(0, a.x + w - 10, a.y + 10, 18, 255);
+            }
+        }
+    }
+
     fn chart(&mut self, g: &Town, l: Layout) {
         self.sea(3);
         self.sparkle(false);
@@ -85,6 +152,19 @@ impl Frame<'_, '_, '_> {
                 y + bob,
                 if selected == i { side } else { side * 9 / 10 },
             );
+            let seals = g.ledger.sealed(choices[i]);
+            if seals != 0 {
+                let d = (side / 5).clamp(10, 21);
+                for n in 0..4 {
+                    self.item(
+                        0,
+                        x + (2 * n - 3) * d / 2,
+                        y + side / 3,
+                        d,
+                        if seals & (1 << n) != 0 { 255 } else { 95 },
+                    );
+                }
+            }
             if selected == i {
                 let reach = side / 2 - 2 + wobble(self.t, 84, 1);
                 for dx in [-1, 1] {
@@ -145,7 +225,7 @@ impl Frame<'_, '_, '_> {
     }
 
     fn workshop(&mut self, g: &Town, l: Layout) {
-        let (x, y, w, h) = l.preview();
+        let (x, y, w, h) = l.preview(g.page);
         let deck = self.bounds(x, y, w, h);
         let cx = x + w / 2;
         let cy = y + h / 2;
@@ -190,10 +270,10 @@ impl Frame<'_, '_, '_> {
         }
         if l.wide {
             let area = self.bounds(w, y, l.controls(), h);
-            self.art.faces.case(&mut self.p, 5, area);
+            self.art.faces.case(&mut self.p, Face::Panel as u8, area);
         } else {
-            let area = self.bounds(0, y + h, self.w, l.band());
-            self.art.faces.case(&mut self.p, 5, area);
+            let area = self.bounds(0, y + h, self.w, l.band(g.page));
+            self.art.faces.case(&mut self.p, Face::Panel as u8, area);
         }
     }
 }

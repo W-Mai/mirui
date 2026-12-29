@@ -246,6 +246,7 @@ pub(crate) struct Kraken {
     pub(crate) hurt: u8,
     pub(crate) wing: u8,
     pub(crate) sweep: Vec2,
+    pub(super) paired: bool,
 }
 
 #[derive(Debug)]
@@ -256,6 +257,8 @@ pub(crate) struct Arena {
     pub(crate) high: bool,
     pub(crate) elapsed: u16,
     pub(crate) player: Crab,
+    pub(super) buddy: Option<super::Companion>,
+    pub(crate) wake_side: i8,
     pub(crate) foes: [Option<Enemy>; MAX_FOES],
     pub(crate) loot: [Option<Pickup>; MAX_PICKUPS],
     pub(crate) shots: [Option<Shot>; MAX_SHOTS],
@@ -298,6 +301,8 @@ impl Arena {
             weather,
             high: false,
             elapsed: 0,
+            buddy: None,
+            wake_side: -31,
             player: Crab {
                 pos: player,
                 facing: pos(1, 0),

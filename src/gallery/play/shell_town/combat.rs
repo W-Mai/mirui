@@ -2,8 +2,8 @@
 //! next stroke. The reflected path aims for the moving lantern on its own.
 use super::sea::{pos, unit, within};
 use super::{
-    Ammo, Cue, DASH, Effect, Enemy, Foe, Gear, Hull, Move, Notice, Prize, Route, Shot, Town, Vec2,
-    Weather,
+    Ammo, Companion, Cue, DASH, Effect, Enemy, Foe, Gear, Hull, Move, Notice, Prize, Route, Shot,
+    Town, Vec2, Weather,
 };
 use crate::types::Fixed;
 
@@ -134,6 +134,7 @@ impl Town {
             } else {
                 Prize::Logs
             };
+            self.fulfil(super::Job::Escort, 1);
             self.sea.kills = self.sea.kills.saturating_add(1);
             self.sea.foes[slot] = None;
             self.sea.burst(Effect::Gold, at);
@@ -183,7 +184,7 @@ impl Town {
             for velocity in [forward - side, forward, forward + side] {
                 self.shoot(Ammo::Spine, origin, velocity);
             }
-            self.sea.player.recoil = 38;
+            self.sea.player.recoil = 38 - 7 * self.skill(Companion::Jelly);
         }
     }
 
@@ -227,6 +228,7 @@ impl Town {
 
     // Guard consumes the first contact, even when several attacks overlap.
     fn contact(&mut self, foe: Option<usize>, shot: Option<Ammo>) -> bool {
+        let grace = 25 * self.skill(Companion::Puffer);
         if self.notice == Notice::Parry {
             self.inform(Notice::None, 0);
         }
@@ -245,6 +247,7 @@ impl Town {
             if self.home.has(Gear::Lamp) {
                 p.charged = 125;
             }
+            self.fulfil(super::Job::Guard, 1);
             self.sea.burst(Effect::Shield, at);
             self.sound(Cue::Brace);
             self.inform(
@@ -272,8 +275,15 @@ impl Town {
             return true;
         }
         if p.protection == 0 && p.dash == 0 && p.ready == 0 {
+            if self.ledger.loaded(super::Game::Fishing) {
+                self.ledger.active &= !super::Game::Fishing.bit();
+                p.protection = 90;
+                self.sea.burst(Effect::Shield, at);
+                self.sound(Cue::Brace);
+                return false;
+            }
             p.flash = 38;
-            p.protection = if self.home.assist { 125 } else { 88 };
+            p.protection = grace + if self.home.assist { 125 } else { 88 };
             self.trip.hearts = self.trip.hearts.saturating_sub(1);
             self.sea.burst(Effect::Hit, at);
             self.sound(Cue::Splash);
@@ -361,7 +371,7 @@ impl Town {
         } else if p.pinch == 0 {
             if let Some(i) = self.nearest(at, 30, None) {
                 self.sea.player.pinch = 26;
-                self.strike(i, 1);
+                self.strike(i, 1 + self.skill(Companion::Lion));
             }
         }
         if self.home.has(Gear::Cannon) && self.sea.player.recoil == 0 {
@@ -371,6 +381,10 @@ impl Town {
             for origin in self.sea.escorts.into_iter().flatten() {
                 self.fire_at(origin, 165, true);
             }
+        }
+        let ray = self.skill(Companion::Ray);
+        if ray > 0 && self.sea.elapsed % (125 - u16::from(ray) * 25) == 0 {
+            self.fire_at(at, 124, true);
         }
         if self.home.befriended >= 3 && self.sea.elapsed % 77 == 0 {
             self.fire_at(self.pet(), 116, true);
@@ -386,6 +400,7 @@ impl Town {
         self.sea.burst(Effect::Break, self.sea.kraken());
         self.sound(Cue::Knock);
         if self.sea.boss.locks == 0 {
+            self.sea.boss.wing = 0;
             self.sea.shots.fill(None);
             self.sea.foes.fill(None);
             self.sea.player.protection = 50;
@@ -620,6 +635,33 @@ impl Town {
         }
     }
 
+    // The rings and the hit test share these exact centres. Lock the
+    // formation at the start of the tell, even if a lock breaks or the
+    // player changes assist mode before the arms land.
+    pub(crate) fn strikes(&self) -> impl Iterator<Item = Vec2> + use<> {
+        let sea = &self.sea;
+        let first = sea.size.edge(sea.boss.sweep, self.depth_limit(), 18);
+        let flank = sea.boss.paired.then(|| {
+            let right = if first.x.to_int() < sea.size.width / 2 {
+                1
+            } else {
+                -1
+            };
+            let down = if first.y.to_int() < (self.depth_limit() + sea.size.height - 18) / 2 {
+                1
+            } else {
+                -1
+            };
+            let offset = match self.trip.route {
+                Route::Shoal | Route::Mill | Route::Wreck => pos(right * 64, 0),
+                Route::Cove | Route::Fjord => pos(0, down * 54),
+                Route::Mangrove | Route::Caldera | Route::Temple => pos(right * 46, down * 40),
+            };
+            first + offset
+        });
+        core::iter::once(first).chain(flank)
+    }
+
     pub(super) fn octopus(&mut self) {
         self.sea.boss.hurt = self.sea.boss.hurt.saturating_sub(1);
         if self.sea.boss.locks == 0 {
@@ -639,12 +681,19 @@ impl Town {
         if self.sea.boss.volley == 56 && self.sea.boss.locks < 3 {
             self.sea.boss.sweep = self.sea.player.pos;
             self.sea.boss.wing = 54;
+            let towns = self.home.towns();
+            self.sea.boss.paired =
+                !self.home.assist && (towns >= 3 || (towns > 0 && self.sea.boss.locks == 1));
+            if self.sea.boss.paired {
+                self.sound(Cue::Wave);
+            }
         }
         if self.sea.boss.wing == 12 {
-            let at = self.sea.boss.sweep;
-            self.sea.burst(Effect::Shield, at);
-            if within(at - self.sea.player.pos, 24) {
-                self.contact(None, None);
+            for at in self.strikes() {
+                self.sea.burst(Effect::Shield, at);
+                if within(at - self.sea.player.pos, 24) {
+                    self.contact(None, None);
+                }
             }
         }
     }

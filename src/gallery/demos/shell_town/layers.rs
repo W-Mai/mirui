@@ -2,7 +2,9 @@
 //! the surface. A tall palm can hide the crab, but its leaves can't stop it.
 use super::art::*;
 use crate::gallery::play::plane::Vec2;
-use crate::gallery::play::shell_town::{MAX_FOES, MAX_PICKUPS, Prize, REACH, ReefKind, Town};
+use crate::gallery::play::shell_town::{
+    Companion, MAX_FOES, MAX_PICKUPS, Prize, REACH, ReefKind, Town,
+};
 
 #[derive(Clone, Copy)]
 enum Object {
@@ -12,6 +14,7 @@ enum Object {
     Enemy(u8),
     Escort(u8),
     Pet,
+    Buddy(Companion),
     Crab,
 }
 
@@ -24,7 +27,7 @@ struct Contact {
 
 // Across 1024 logical units plus the overscan there are at most eleven
 // sectors. A sector contributes its landmark and at most one cache.
-const CAPACITY: usize = 2 * 11 + MAX_FOES + MAX_PICKUPS + 4 + 2 + 2;
+const CAPACITY: usize = 2 * 11 + MAX_FOES + MAX_PICKUPS + 4 + 2 + 3;
 const EMPTY: Contact = Contact {
     x: 0,
     y: 0,
@@ -112,6 +115,14 @@ impl Frame<'_, '_, '_> {
                 let (x, y) = xy(pet);
                 add(x, y, Object::Pet);
             }
+            if let Some(fish) = g.sailing_with() {
+                // Friends face the shell. Their water bubble keeps them
+                // aloft on sand and dips beneath the waves in deep water.
+                let side = i32::from(sea.wake_side);
+                let x = (px + side + wobble(self.t, 124, 2)).clamp(11, width - 11);
+                let y = py + 4 + wobble(self.t, 156, 5) - (31 - side.abs());
+                add(x, y, Object::Buddy(fish));
+            }
             if sea.player.skim == 0 {
                 add(px, py, Object::Crab);
             }
@@ -123,6 +134,9 @@ impl Frame<'_, '_, '_> {
                 match c.item {
                     Object::Crab => self.crab(g, x, y, 64),
                     Object::Enemy(i) => self.foe(g, i as usize),
+                    Object::Buddy(fish) => {
+                        self.bubble(g, fish, x, y);
+                    }
                     Object::Pet => {
                         self.dot(x, y, 19, CYAN.scale_alpha(120));
                         let wet = sea.depth(Vec2::new(x.into(), y.into())) >= 5;
@@ -159,6 +173,32 @@ impl Frame<'_, '_, '_> {
         // takeoff and landing straddle two sector rows.
         if sea.player.skim > 0 {
             self.crab(g, px, py, 64);
+        }
+    }
+
+    fn bubble(&mut self, g: &Town, fish: Companion, x: i32, y: i32) {
+        let trained = g.ledger.trained & fish.bit() != 0;
+        let age = self.t.wrapping_add(31 * fish as u32);
+        let at = Vec2::new(x.into(), y.into());
+        let water = g.can_dive(at);
+        let height = if water { 2 } else { 11 };
+        let mid = y - height + wobble(age, 63, 2);
+        self.shade(x, y, 21, 6, 78);
+        self.item(3, x, mid, 24, if water { 118 } else { 184 });
+        let icon = self.center(x, mid, 19, 19);
+        let line = self.bounds(x, y + 1, 1, 1).y;
+        // Half-size left/right poses start after eighteen full tiles.
+        let pose = 72 + (fish as u8) * 2 + u8::from(g.sea.wake_side < 0);
+        self.art
+            .school
+            .split(&mut self.p, pose, icon, line, [255, 123]);
+        if water {
+            self.foam(x, y + 1, 10, 186);
+        } else {
+            self.fill(x - 6, mid - 8, 4, 1, WHITE);
+        }
+        if trained || age % 113 < 10 {
+            self.glint(x - 7, mid - 6, 2, if trained { GOLD } else { CYAN });
         }
     }
 

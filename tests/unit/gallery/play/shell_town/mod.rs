@@ -3,6 +3,9 @@ use super::sea::{pos, within};
 use super::*;
 use crate::gallery::play::expeditions::finish_packet;
 
+mod companion;
+mod pier;
+
 fn game() -> Town {
     Town::new((256, 256))
 }
@@ -173,6 +176,12 @@ fn a_stolen_lantern_requires_three_live_reflections_then_becomes_a_town() {
     assert_eq!(after, wood + 8);
     g.act(Command::Claim);
     assert_eq!(g.home.timber, after);
+    assert_eq!(g.page, Page::Haven);
+    assert!(g.menu().collecting);
+    advance(&mut g, HZ.into());
+    assert!(!g.menu().collecting);
+    g.act(Command::Claim);
+    assert_eq!(g.page, Page::Sea);
 }
 
 #[test]
@@ -620,3 +629,40 @@ fn steering_looks_ahead_but_rising_water_does_not_recenter_the_world() {
 }
 
 mod interaction;
+
+mod orders;
+
+#[test]
+fn harbour_effects_use_the_active_rank_and_only_pay_one_boat_when_founding() {
+    for rank in 0..=3 {
+        let mut g = start();
+        let wood = 8 + 2 * u16::from(rank);
+        g.home.rank = [rank; 3];
+        g.home.found(Port::Fishery);
+        g.trip.cleared = 3;
+        g.trip.leg = 2;
+        g.home.settle(&g.trip, true);
+        assert_eq!(g.home.collect(), wood);
+        g.trip.leg = 0;
+        g.home.settle(&g.trip, true);
+        assert_eq!(g.home.collect(), wood);
+        g.trip.cleared = 0;
+        g.home.settle(&g.trip, false);
+        assert_eq!(g.home.claimable(), 0);
+        assert_eq!(g.home.escort_interval(), 53);
+        g.home.found(Port::Mill);
+        assert_eq!(g.home.escort_interval(), 53 - 4 * u16::from(rank));
+        assert_eq!(g.home.collect(), 8);
+        g.trip.cleared = 1;
+        g.home.settle(&g.trip, true);
+        assert_eq!(g.home.collect(), 4);
+        g.home.found(Port::Beacon);
+        for assist in [false, true] {
+            g.home.assist = assist;
+            g.sea.player.distance = Fixed::from_int(7);
+            g.lift(false);
+            let base = if assist { 38 } else { GUARD };
+            assert_eq!(g.sea.player.guard, base + 2 * rank);
+        }
+    }
+}

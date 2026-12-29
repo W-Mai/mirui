@@ -2,6 +2,7 @@
 use super::Route;
 
 pub(crate) const REST_COST: u16 = 8;
+const FIRST_BOAT: u16 = 8;
 const UPGRADES: [u16; 3] = [40, 90, 180];
 pub(crate) const GEAR: [Gear; 5] = [
     Gear::Cannon,
@@ -151,7 +152,7 @@ impl Home {
         }
     }
 
-    fn spend(&mut self, price: u16, catch: &mut u16) {
+    pub(super) fn spend(&mut self, price: u16, catch: &mut u16) {
         let fresh = price.min(*catch);
         *catch -= fresh;
         self.timber -= price - fresh;
@@ -230,8 +231,23 @@ impl Home {
         }
     }
 
+    // The harbour preview uses the same rates as a live voyage, even when
+    // the player is inspecting a port that is not their current partner.
+    pub(crate) fn fishery_supply(rank: u8) -> u16 {
+        FIRST_BOAT + 2 * u16::from(rank)
+    }
+
+    pub(crate) fn reload_ticks(rank: u8) -> u16 {
+        53 - 4 * u16::from(rank)
+    }
+
+    pub(crate) fn guard_ticks(&self, rank: u8) -> u8 {
+        let base = if self.assist { 38 } else { super::GUARD };
+        base + 2 * rank
+    }
+
     pub(super) fn escort_interval(&self) -> u16 {
-        53 - 4 * u16::from(self.bonus(Port::Mill))
+        Self::reload_ticks(self.bonus(Port::Mill))
     }
 
     pub(crate) fn max_hearts(&self) -> u8 {
@@ -243,7 +259,7 @@ impl Home {
         *count = count.saturating_add(1);
         self.berth = site;
         self.partner = site;
-        self.salvage = self.salvage.saturating_add(8);
+        self.salvage = self.salvage.saturating_add(FIRST_BOAT);
     }
 
     pub(crate) fn claimable(&self) -> u16 {
@@ -264,15 +280,17 @@ impl Home {
             self.record = self.record.max(trip.cleared);
             // Founding has already supplied this crossing’s first boat.
             if self.towns() != 0 {
-                let base = if safe && trip.leg == 2 {
-                    0
-                } else if self.aided_by(Port::Fishery) {
-                    8
+                let supply = if self.aided_by(Port::Fishery) {
+                    Self::fishery_supply(self.bonus(Port::Fishery))
                 } else {
                     4
                 };
-                let bonus = 2 * u16::from(self.bonus(Port::Fishery));
-                self.salvage = self.salvage.saturating_add(base + bonus);
+                let due = if safe && trip.leg == 2 {
+                    supply.saturating_sub(FIRST_BOAT)
+                } else {
+                    supply
+                };
+                self.salvage = self.salvage.saturating_add(due);
             }
         }
         self.voyages = self.voyages.saturating_add(1);

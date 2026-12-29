@@ -54,21 +54,28 @@ impl Layout {
     }
     pub fn controls(self) -> i32 {
         if self.wide {
-            (self.w / 2).clamp(188, 500)
+            // Leave room for a three-digit price and its unit on either key.
+            let pair = i32::from(self.body) * 15 + 8;
+            (self.w / 2).clamp(pair, 500)
         } else {
             self.w.min(580)
         }
     }
-    pub fn band(self) -> i32 {
-        self.card + self.line() + self.key + 4 * self.gap
+    pub fn band(self, page: Page) -> i32 {
+        let benefit = if page == Page::Fleet {
+            self.line() - self.gap
+        } else {
+            0
+        };
+        self.card + self.line() + self.key + 4 * self.gap + benefit
     }
-    pub fn preview(self) -> (i32, i32, i32, i32) {
+    pub fn preview(self, page: Page) -> (i32, i32, i32, i32) {
         let w = if self.wide {
             self.w - self.controls()
         } else {
             self.w
         };
-        let h = self.h - self.top - if self.wide { 0 } else { self.band() };
+        let h = self.h - self.top - if self.wide { 0 } else { self.band(page) };
         (0, self.top, w, h.max(1))
     }
     pub fn chart(self, i: usize) -> Spot {
@@ -91,8 +98,70 @@ impl Layout {
             side,
         }
     }
+    pub fn route_at(self, page: Page, x: i32, y: i32) -> Option<u8> {
+        let count = if page == Page::Chart { 3 } else { 8 };
+        (0..count)
+            .find(|&i| {
+                let b = if page == Page::Chart {
+                    let s = self.chart(i);
+                    Panel {
+                        x: s.left,
+                        y: s.top,
+                        width: s.side,
+                        height: s.side,
+                    }
+                } else {
+                    self.atlas(i)
+                };
+                (b.x..b.x + b.width).contains(&x) && (b.y..b.y + b.height).contains(&y)
+            })
+            .map(|i| i as u8)
+    }
+
+    pub fn atlas(self, index: usize) -> Panel {
+        let h = self.h - self.top - self.key - self.line() - self.margin() - self.gap - 8;
+        let portrait = h > self.w;
+        let (cols, rows) = if portrait { (2, 4) } else { (4, 2) };
+        let w = (self.w / cols).min(200);
+        let hcell = (h / rows).min(184);
+        let col = index as i32 % cols;
+        let row = index as i32 / cols;
+        Panel {
+            x: (self.w - w * cols) / 2 + col * w + 2,
+            y: self.top + (h - hcell * rows) / 2 + row * hcell + 2,
+            width: w - 4,
+            height: hcell - 4,
+        }
+    }
     pub fn hud_size(self) -> i32 {
         (self.w.min(self.h) / 11).clamp(22, 46)
+    }
+    pub fn nav_slot(self, page: Page) -> i32 {
+        self.wallet()
+            - if matches!(page, Page::Pastime | Page::Album) {
+                12
+            } else {
+                0
+            }
+    }
+    pub fn rail_gap(self) -> i32 {
+        (self.top / 9).max(4)
+    }
+    pub fn mark(self) -> i32 {
+        i32::from(self.body) + 4
+    }
+    pub fn launch_font(self) -> u16 {
+        if self.body == 20 && self.controls() >= 360 {
+            self.title
+        } else {
+            (self.body + 2).min(20)
+        }
+    }
+    // Both ends carry a sprite. Reserve seven em for the longest translation
+    // and a clear gap on each side of the play arrow / label group.
+    pub fn launch_trim(self, width: i32) -> i32 {
+        let center = self.mark() + self.gap + i32::from(self.launch_font()) * 7;
+        ((width - center) / 2 - self.gap).clamp(0, self.key * 4 / 5)
     }
     pub fn wallet(self) -> i32 {
         (self.body as i32 * 5 + 4).max(64)
@@ -117,13 +186,13 @@ impl Layout {
 use crate::gallery::play::shell_town::Page;
 
 pub(super) fn workshop(page: Page) -> bool {
-    matches!(page, Page::Forge | Page::Found | Page::Fleet)
+    matches!(page, Page::Forge | Page::Found | Page::Fleet | Page::Pier)
 }
 
 pub(super) fn dialog(page: Page) -> bool {
     matches!(
         page,
-        Page::Pause | Page::Guide | Page::Retreat | Page::Wreck | Page::Landfall
+        Page::Pause | Page::Guide | Page::Retreat | Page::Wreck | Page::Landfall | Page::Prize
     )
 }
 
@@ -138,13 +207,21 @@ pub(super) struct Panel {
 
 impl Layout {
     pub fn panel(self, page: Page) -> Panel {
+        if page == Page::Album {
+            return Panel {
+                x: 0,
+                y: self.h - self.key,
+                width: self.w,
+                height: self.key,
+            };
+        }
         let (width, height) = if page == Page::Sea {
             (
                 (self.w - 32).min(366) + 8,
                 self.key.max(self.line() + 4) + 8,
             )
         } else if workshop(page) {
-            (self.controls(), self.band())
+            (self.controls(), self.band(page))
         } else if dialog(page) {
             (self.modal_width(), self.modal_height(page == Page::Pause))
         } else {
@@ -169,5 +246,71 @@ impl Layout {
             width,
             height,
         }
+    }
+}
+
+// Board coordinates are also the input contract. A square watch has 40px
+// per cell in the market. On wide screens the skiff and beacon sit outside
+// the board, leaving the whole mirror face available for touch.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Grid {
+    pub x: i32,
+    pub y: i32,
+    pub step: i32,
+    pub cells: i32,
+}
+
+impl Layout {
+    /// The pier uses larger live areas than the islands on the water.
+    pub fn fishing_spot(self, spot: i32) -> Spot {
+        let short = self.w.min(self.h);
+        let side = (short / 5).clamp(43, 85);
+        Spot {
+            left: self.w / 2 + (spot - 1) * (side + 4) - side / 2,
+            top: self.h - short / 7 - side / 2,
+            side,
+        }
+    }
+
+    pub fn spot_at(self, x: i32, y: i32) -> Option<u8> {
+        (0..3).find(|&i| {
+            let spot = self.fishing_spot(i32::from(i));
+            (0..spot.side).contains(&(x - spot.left)) && (0..spot.side).contains(&(y - spot.top))
+        })
+    }
+
+    pub fn grid(self, n: i32) -> Grid {
+        let room = self.h - self.top - if n == 3 { self.key } else { 0 };
+        let border = if n == 4 {
+            (self.w / 4).clamp(54, 138)
+        } else {
+            self.margin() * 2
+        };
+        let inset = if n == 3 { 2 } else { 5 };
+        let step = (room - 2 * inset).min(self.w - border).min(540) / n;
+        let side = step * n;
+        Grid {
+            x: (self.w - side) / 2,
+            y: self.top + (room - side) / 2,
+            step,
+            cells: n,
+        }
+    }
+}
+impl Grid {
+    pub fn side(self) -> i32 {
+        self.step * self.cells
+    }
+    pub fn center(self, index: u8) -> (i32, i32) {
+        let i = i32::from(index);
+        (
+            self.x + i % self.cells * self.step + self.step / 2,
+            self.y + i / self.cells * self.step + self.step / 2,
+        )
+    }
+    pub fn hit(self, x: i32, y: i32) -> Option<u8> {
+        let (x, y) = (x - self.x, y - self.y);
+        ((0..self.side()).contains(&x) && (0..self.side()).contains(&y))
+            .then(|| (y / self.step * self.cells + x / self.step) as u8)
     }
 }

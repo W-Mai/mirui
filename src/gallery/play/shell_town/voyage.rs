@@ -12,8 +12,15 @@ impl Town {
 
     pub(super) fn choose(&mut self, action: Command) {
         use Command::*;
+        if self.page.at_pier() {
+            self.pier_command(action);
+            return;
+        }
         self.focus = None;
         match (self.page, action) {
+            (Page::Pause | Page::Haven, Pier) => self.visit(),
+            (Page::Sea, Order) if !self.awake => self.cycle_order(),
+            (Page::Sea, Pier) if !self.awake => self.visit(),
             (Page::Sea, Back | Confirm) => self.show(Page::Pause),
             (Page::Sea, Tide) if self.can_call_tide() => self.rise(),
             (Page::Sea, Forge) if self.home.built == 0 && !self.sea.high => self.workshop(false),
@@ -29,19 +36,24 @@ impl Town {
                 self.home.assist = !self.home.assist;
                 self.update_settings();
             }
-            (Page::Haven | Page::Pause, Book) => {
+            (Page::Haven | Page::Pause | Page::Sea, Book)
+                if self.page != Page::Sea || !self.awake =>
+            {
+                self.guide_from = self.page;
                 self.from_port = self.page == Page::Haven;
                 self.show(Page::Guide);
             }
             (Page::Guide, Next | Confirm) if self.selection + 1 < super::GUIDE_PAGES => {
+                self.card_ms = 0;
                 self.selection += 1
             }
-            (Page::Guide, Next | Back | Confirm) => self.close_menu(),
+            (Page::Guide, Next | Back | Confirm) => self.show(self.guide_from),
             (Page::Retreat, Back) => self.show(Page::Pause),
             (Page::Retreat, Confirm) => self.dock(false),
             (Page::Wreck, Back | Confirm) => self.show(Page::Haven),
             (Page::Landfall, Back | Other) => self.dock(true),
             (Page::Landfall, Confirm) => self.deeper(),
+            (Page::Landfall, Train) => self.train(),
             (Page::Landfall, Rest) => {
                 if self.home.rest(&mut self.trip) {
                     self.sound(Cue::Pick);
@@ -56,10 +68,12 @@ impl Town {
                 self.show(Page::Landfall);
                 self.mark();
             }
+            // A second tap on the receipt must not start the next trip.
+            (Page::Haven, Claim) if self.notice == Notice::Cargo => {}
             (Page::Haven, Claim) => {
                 let claimed = self.home.collect();
                 if claimed != 0 {
-                    self.inform(Notice::Cargo, 90);
+                    self.inform(Notice::Cargo, super::HZ);
                     self.amount = claimed;
                     self.sound(Cue::Pick);
                     self.mark();
@@ -91,6 +105,18 @@ impl Town {
             }
             (Page::Haven, Forge) => self.workshop(true),
             (Page::Haven, Confirm) => self.show(Page::Chart),
+            (Page::Chart, Atlas) => self.atlas(),
+            (Page::Atlas, Back) => self.leave_atlas(),
+            (Page::Atlas, Select(i)) if i < 8 => self.selection = i,
+            (Page::Atlas, Confirm) => {
+                let route = Route::ALL[self.selection as usize];
+                if self.ledger.surveyed(route) || Route::chart(&self.home).contains(&route) {
+                    self.trip = Trip::sail(&self.home, route);
+                    self.depart();
+                } else {
+                    self.sound(Cue::Knock);
+                }
+            }
             (Page::Chart, Select(i)) if i < 3 => self.selection = i,
             (Page::Chart, Confirm) => {
                 let route = Route::chart(&self.home)[self.selection as usize];
@@ -146,14 +172,13 @@ impl Town {
     fn close_menu(&mut self) {
         self.show(if self.from_port {
             Page::Haven
-        } else if self.page == Page::Guide {
-            Page::Pause
         } else {
             Page::Sea
         });
     }
 
     fn depart(&mut self) {
+        self.offer_order();
         self.sea = Arena::new(Sea::new(self.viewport), &self.home, &self.trip);
         self.show(Page::Sea);
         self.awake = false;
@@ -174,6 +199,8 @@ impl Town {
     }
 
     fn dock(&mut self, safe: bool) {
+        self.order = Default::default();
+        self.ledger.active = 0;
         self.wrecked = self.home.settle(&self.trip, safe);
         self.trip = Trip::sail(&self.home, Route::Shoal);
         self.show(if safe { Page::Haven } else { Page::Wreck });
@@ -188,6 +215,8 @@ impl Town {
     }
 
     fn finish_tide(&mut self) {
+        self.land_order();
+        self.ledger.active = 0;
         self.trip.cleared = self.trip.cleared.saturating_add(1);
         self.trip.catch = self.trip.catch.saturating_add(4 + self.sea.kills.min(12));
         self.home.record = self.home.record.max(self.trip.cleared);
@@ -201,6 +230,11 @@ impl Town {
     }
 
     fn rise(&mut self) {
+        if self.ledger.loaded(super::Game::Market) {
+            self.trip.catch = self.trip.catch.saturating_add(8);
+            self.ledger.active &= !super::Game::Market.bit();
+            self.sea.burst(super::Effect::Treasure, self.sea.player.pos);
+        }
         self.sea.high = true;
         self.sea.elapsed = 0;
         self.sea.spawn = 0;
