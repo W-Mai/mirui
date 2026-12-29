@@ -381,6 +381,9 @@ pub mod prop {
     pub struct IconColor;
     pub struct IconPath;
     pub struct ImageCompositeMode;
+    pub struct ImageMode;
+    pub struct ImageNineSlice;
+    pub struct ImageSrcRect;
     pub struct ScrollbarVisibility;
 
     macro_rules! component_field_property {
@@ -429,6 +432,31 @@ pub mod prop {
         composite,
         crate::render::command::CompositeMode
     );
+    component_field_property!(ImageMode, Image, mode, crate::render::command::ImageMode);
+
+    impl Property for ImageNineSlice {
+        type Value = crate::render::command::NineSlice;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            use crate::render::command::ImageMode as RenderImageMode;
+            use crate::ui::widgets::Image;
+
+            let next = RenderImageMode::NineSlice(value);
+            if world
+                .get::<Image>(entity)
+                .is_none_or(|component| component.mode == next)
+            {
+                return PropertyChange::Unchanged;
+            }
+            let Some(component) = world.get_mut::<Image>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            component.mode = next;
+            PropertyChange::Visual
+        }
+    }
+
+    component_field_property!(ImageSrcRect, Image, src_rect, Option<crate::types::Rect>);
 
     impl Property for ScrollbarVisibility {
         type Value = crate::ui::widgets::ScrollbarVisibility;
@@ -1147,6 +1175,9 @@ prop_set_commands!(
     SwitchOnColor,
     IconColor,
     ImageCompositeMode,
+    ImageMode,
+    ImageNineSlice,
+    ImageSrcRect,
     SliderMin,
     SliderMax,
     IconPath,
@@ -2138,6 +2169,30 @@ pub mod schema_dispatch {
         unsupported(PropId::TextSpans)
     }
 
+    fn apply_image_mode(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::ImageMode)
+    }
+
+    fn apply_image_nine_slice(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::ImageNineSlice)
+    }
+
+    fn apply_image_src_rect(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::ImageSrcRect)
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -2216,6 +2271,9 @@ pub mod schema_dispatch {
         apply_outline_width,
         apply_scrollbar_visibility,
         apply_text_spans,
+        apply_image_mode,
+        apply_image_nine_slice,
+        apply_image_src_rect,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

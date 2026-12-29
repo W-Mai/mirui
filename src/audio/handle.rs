@@ -92,6 +92,19 @@ impl AudioHandle {
         self.submit(AudioCommand::SetMasterGain(gain))
     }
 
+    /// Map a human-perceptual volume percentage (`0..=100`) onto linear mixer
+    /// gain (`0..=255`) using Stevens' Power Law (`50%` ≈ `-10 dB`, half perceived loudness).
+    pub fn perceptual_gain(percent: u8) -> u8 {
+        super::perceptual_volume_gain(percent)
+    }
+
+    /// Set master volume using a human-perceptual `0..=100` slider mapped via
+    /// Stevens' Power Law ([`super::perceptual_volume_gain`]) so `50%` sounds
+    /// half as loud as `100%`.
+    pub fn set_master_volume_percent(&self, percent: u8) -> bool {
+        self.set_master_gain(super::perceptual_volume_gain(percent))
+    }
+
     pub fn set_bus_gain(&self, bus: MixBus, gain: u8) -> bool {
         self.submit(AudioCommand::SetBusGain { bus, gain })
     }

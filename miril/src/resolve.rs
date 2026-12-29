@@ -540,7 +540,8 @@ fn classify<'a>(
     if binding == Binding::Static
         && (name == "scroll_offset"
             || (name == "transform" && desc.is_some())
-            || (name == "spans" && desc.is_some_and(WidgetDescriptor::is_content_widget)))
+            || (name == "spans" && desc.is_some_and(WidgetDescriptor::is_content_widget))
+            || (name == "nine_slice" && widget == "Image"))
     {
         return Ok(Class::Property(property(name)));
     }

@@ -75,6 +75,7 @@ impl CompositeMode {
 ///
 /// Fields follow CSS top / right / bottom / left order, matching
 /// [`crate::ui::layout::Padding`].
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NineSlice {
     pub top: Fixed,
@@ -83,6 +84,7 @@ pub struct NineSlice {
     pub left: Fixed,
 }
 
+#[mirui::native]
 impl NineSlice {
     /// Zero inset on every edge.
     pub const ZERO: Self = Self {
@@ -159,6 +161,7 @@ impl NineSlice {
 }
 
 /// How a raster texture fills its destination rectangle.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ImageMode {
     /// Stretch the source region directly to the destination bounds.
@@ -173,6 +176,7 @@ pub enum ImageMode {
     NineSlice(NineSlice),
 }
 
+#[mirui::native]
 impl ImageMode {
     /// Repeat using the source region's natural texel dimensions as the tile size.
     #[inline]

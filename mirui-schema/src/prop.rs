@@ -799,6 +799,33 @@ prop_table! {
         supports_reactive: true,
         supports_responsive: false,
     },
+    ImageMode => {
+        marker:true,
+        attr_name: "mode",
+        widgets: &["Image"],
+        value_kind: PropValueKind::Opaque,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    ImageNineSlice => {
+        marker:true,
+        attr_name: "nine_slice",
+        widgets: &["Image"],
+        value_kind: PropValueKind::Opaque,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    ImageSrcRect => {
+        marker:true,
+        attr_name: "src_rect",
+        widgets: &["Image"],
+        value_kind: PropValueKind::Opaque,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
 }
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {

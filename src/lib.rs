@@ -518,7 +518,7 @@ pub mod prelude {
     /// Custom widget / view authorship — emitting `DrawCommand`s.
     pub mod draw {
         pub use crate::render::path::Path;
-        pub use crate::render::{CompositeMode, DrawCommand, FillRule, NineSlice};
+        pub use crate::render::{CompositeMode, DrawCommand, FillRule, ImageMode, NineSlice};
         pub use crate::ui::view::{BlitOptions, PaintCtx, PaintPhase, ViewInvalidation};
     }
 }

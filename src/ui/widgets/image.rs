@@ -116,10 +116,8 @@ pub struct Image {
     pub viewbox: Fixed,
     pub scale: Fixed,
     /// Optional texel sub-rectangle for raster blits (e.g. a sprite atlas cell).
-    #[native(skip)]
     pub src_rect: Option<Rect>,
     /// How a raster texture fills its destination bounds (`Stretch`, `Repeat`, or `NineSlice`).
-    #[native(skip)]
     pub mode: ImageMode,
     resource: RefCell<Option<ResourceHandle<Texture<'static>>>>,
 }
@@ -192,14 +190,12 @@ impl Image {
     }
 
     /// Crop raster rendering to a texel sub-rectangle (e.g. a sprite atlas cell).
-    #[native(skip)]
     pub fn with_src_rect(mut self, rect: Rect) -> Self {
         self.src_rect = Some(rect);
         self
     }
 
     /// Set how a raster texture fills its bounds (`Stretch`, `Repeat`, or `NineSlice`).
-    #[native(skip)]
     pub fn with_mode(mut self, mode: ImageMode) -> Self {
         self.mode = mode;
         self
@@ -207,7 +203,6 @@ impl Image {
 
     /// Repeat the source texture (or `src_rect`) across the widget bounds at its
     /// natural source dimensions.
-    #[native(skip)]
     pub fn with_repeat(mut self) -> Self {
         self.mode = ImageMode::repeat();
         self
@@ -215,14 +210,12 @@ impl Image {
 
     /// Repeat the source texture (or `src_rect`) across the widget bounds with
     /// an explicit logical tile size.
-    #[native(skip)]
     pub fn with_repeat_sized(mut self, tile_size: Point) -> Self {
         self.mode = ImageMode::repeat_sized(tile_size);
         self
     }
 
     /// Render the texture (or `src_rect`) as a 9-slice panel with unstretched borders.
-    #[native(skip)]
     pub fn with_nine_slice(mut self, insets: NineSlice) -> Self {
         self.mode = ImageMode::NineSlice(insets);
         self

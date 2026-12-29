@@ -1,6 +1,11 @@
 #[cfg(any(test, all(feature = "web-canvas", target_arch = "wasm32")))]
 pub(crate) mod backbuffer_invalidation;
 pub mod band;
+pub mod brightness;
+pub use brightness::{
+    cie1931_lightness_to_duty, cie1931_lightness_to_u8, cie1931_lightness_to_u8_clamped,
+    cie1931_lightness_to_u16,
+};
 #[cfg(any(test, all(feature = "linux-drm", target_os = "linux")))]
 mod buffer_rotation;
 pub mod framebuf;
