@@ -7,90 +7,15 @@ import { miruiLiveLink } from './mirvm-live-link.js';
 const props = defineProps({
   zh: { type: Boolean, default: false },
   link: { type: Object, default: () => miruiLiveLink },
-  projectExtensions: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['toggle-sync', 'import-extension']);
+const emit = defineEmits(['toggle-sync']);
 
 const menuOpen = ref(false);
 const rootEl = ref(null);
-const fetchingExt = ref('');
-const extError = ref('');
-const pinBusy = ref(false);
-const pinStatus = ref('');
 const BAUD_RATES = [115200, 230400, 460800, 921600];
 
 const store = computed(() => props.link || miruiLiveLink);
-
-const extensionRows = computed(() => {
-  const remote = store.value.deviceExtensions?.value || [];
-  const local = Array.isArray(props.projectExtensions) ? props.projectExtensions : [];
-  return remote.map((ext) => {
-    const match = local.find((item) => item?.namespace === ext.namespace);
-    let state = 'missing';
-    if (match) {
-      const sameVer = Number(match.version) === Number(ext.version);
-      const sameFp = String(match.fingerprint || '').toLowerCase() === String(ext.fingerprint || '').toLowerCase();
-      state = sameVer && sameFp ? 'synced' : 'outdated';
-    }
-    return { ...ext, state, localPath: match?.path || null };
-  });
-});
-
-async function onImportExtension(ext) {
-  if (!ext?.namespace || fetchingExt.value) return;
-  fetchingExt.value = ext.namespace;
-  extError.value = '';
-  try {
-    const bytes = await store.value.queryApiDesc(ext.namespace);
-    emit('import-extension', {
-      namespace: ext.namespace,
-      version: ext.version,
-      fingerprint: ext.fingerprint,
-      bytes,
-    });
-  } catch (err) {
-    extError.value = String(err?.message || err);
-  } finally {
-    fetchingExt.value = '';
-  }
-}
-
-async function onDownloadExtension(ext) {
-  if (!ext?.namespace || fetchingExt.value) return;
-  fetchingExt.value = ext.namespace;
-  extError.value = '';
-  try {
-    const bytes = await store.value.queryApiDesc(ext.namespace);
-    const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${ext.namespace}.mrapi`;
-    a.click();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    extError.value = String(err?.message || err);
-  } finally {
-    fetchingExt.value = '';
-  }
-}
-
-async function onPinModule(pin) {
-  if (pinBusy.value || !store.value.canPinModule?.value) return;
-  pinBusy.value = true;
-  pinStatus.value = '';
-  try {
-    const res = await store.value.pinModule(pin);
-    pinStatus.value = pin
-      ? (props.zh ? `已固化到设备 (${res?.bytes || 0} B)` : `Pinned to device (${res?.bytes || 0} B)`)
-      : (props.zh ? '已清除设备固化模块' : 'Cleared pinned module');
-  } catch (err) {
-    pinStatus.value = String(err?.message || err);
-  } finally {
-    pinBusy.value = false;
-  }
-}
 
 const check = computed(() => store.value.preflight.value);
 const checkLabel = computed(() => deviceSummary(check.value, props.zh));
@@ -266,83 +191,18 @@ onBeforeUnmount(() => {
 
       <div v-if="store.connected.value" class="mv-live-check" :class="{ blocked }">
         <strong>{{ checkLabel }}</strong>
-        <span v-if="displayMetaLine">{{ displayMetaLine }}</span>
-        <span v-if="check.bytes && check.status !== 'too_large'">{{ check.bytes }} / {{ check.limit }} B</span>
-        <span v-for="api in check.apis?.filter(api => api.namespace !== 'lang')" :key="api.namespace">
-          {{ api.namespace }} v{{ api.version }} · {{ api.count }} {{ zh ? '项调用' : 'calls' }}
-        </span>
+        <span v-if="displayMetaLine" class="mv-live-check-sub">{{ displayMetaLine }}</span>
+        <span v-if="check.bytes && check.status !== 'too_large'" class="mv-live-check-sub">{{ check.bytes }} / {{ check.limit }} B</span>
         <span v-for="(issue, i) in check.issues?.slice(1, 4)" :key="i">{{ nativeIssueText(issue, zh) }}</span>
         <span v-if="check.error">{{ check.error }}</span>
         <button v-if="check.status === 'unsupported' && check.bytes && store.syncEnabled.value"
           type="button" class="mv-live-act" @click="store.tryUnverified()">
           {{ zh ? '仅校验大小并尝试发送一次' : 'Try once with only size checked' }}
         </button>
-        <button v-else-if="!['offline', 'querying', 'unsupported'].includes(check.status)"
+        <button v-else-if="!['ready', 'offline', 'querying', 'unsupported'].includes(check.status)"
           type="button" class="mv-live-act" @click="store.recheck()">
           {{ zh ? '重新检查' : 'Check again' }}
         </button>
-      </div>
-
-      <div v-if="store.connected.value && extensionRows.length" class="mv-live-exts">
-        <div class="mv-live-exts-head">
-          <span>{{ zh ? '设备扩展 API (.mrapi)' : 'Device Extensions (.mrapi)' }}</span>
-        </div>
-        <div v-for="ext in extensionRows" :key="ext.namespace" class="mv-live-ext-row">
-          <div class="mv-live-ext-info">
-            <strong>{{ ext.namespace }} <em>v{{ ext.version }}</em></strong>
-            <span class="mv-live-ext-state" :class="ext.state">
-              {{ ext.state === 'synced' ? (zh ? '已同步' : 'Synced') : ext.state === 'outdated' ? (zh ? '需更新' : 'Outdated') : (zh ? '未导入' : 'Missing') }}
-            </span>
-          </div>
-          <div class="mv-live-ext-actions">
-            <button
-              v-if="ext.state !== 'synced'"
-              type="button"
-              class="mv-live-ext-btn primary"
-              :disabled="Boolean(fetchingExt)"
-              @click="onImportExtension(ext)"
-            >
-              {{ fetchingExt === ext.namespace ? (zh ? '拉取中…' : 'Loading…') : (ext.state === 'outdated' ? (zh ? '同步' : 'Sync') : (zh ? '导入' : 'Import')) }}
-            </button>
-            <button
-              type="button"
-              class="mv-live-ext-btn"
-              :disabled="Boolean(fetchingExt)"
-              :title="zh ? `下载 ${ext.namespace}.mrapi` : `Download ${ext.namespace}.mrapi`"
-              @click="onDownloadExtension(ext)"
-            >
-              {{ zh ? '下载 .mrapi' : '.mrapi' }}
-            </button>
-          </div>
-        </div>
-        <div v-if="extError" class="mv-live-err">{{ extError }}</div>
-      </div>
-
-      <div v-if="store.connected.value && store.canPinModule?.value" class="mv-live-exts">
-        <div class="mv-live-exts-head">
-          <span>{{ zh ? '离线固化存储' : 'Standalone Storage' }}</span>
-        </div>
-        <div class="mv-live-ext-row">
-          <div class="mv-live-ext-actions">
-            <button
-              type="button"
-              class="mv-live-ext-btn primary"
-              :disabled="pinBusy"
-              @click="onPinModule(true)"
-            >
-              {{ pinBusy ? (zh ? '写入中…' : 'Saving…') : (zh ? '固化当前模块到设备' : 'Pin to Device') }}
-            </button>
-            <button
-              type="button"
-              class="mv-live-ext-btn"
-              :disabled="pinBusy"
-              @click="onPinModule(false)"
-            >
-              {{ zh ? '清除固化' : 'Clear Pinned' }}
-            </button>
-          </div>
-        </div>
-        <div v-if="pinStatus" class="mv-live-ext-state">{{ pinStatus }}</div>
       </div>
 
       <div class="mv-live-list">
@@ -505,82 +365,8 @@ onBeforeUnmount(() => {
   color: var(--site-ink);
 }
 .mv-live-check.blocked strong { color: #d9534f; }
+.mv-live-check-sub { font: 500 10.5px/1.35 var(--font-mono); color: var(--site-muted); }
 .mv-live-check .mv-live-act { justify-self: start; padding-inline: 10px; }
-.mv-live-exts {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 7px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel-2);
-}
-.mv-live-exts-head {
-  font: 600 10.5px/1.2 var(--font-mono);
-  color: var(--site-muted);
-}
-.mv-live-ext-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.mv-live-ext-info {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  font: 600 11.5px/1.2 var(--font-mono);
-  color: var(--site-ink);
-}
-.mv-live-ext-info em {
-  font-style: normal;
-  font-weight: 500;
-  color: var(--site-muted);
-  font-size: 10px;
-}
-.mv-live-ext-state {
-  font: 600 9.5px/1 var(--font-mono);
-  padding: 2px 5px;
-  border-radius: 4px;
-}
-.mv-live-ext-state.synced {
-  color: #22c55e;
-  background: rgba(34, 197, 94, 0.14);
-}
-.mv-live-ext-state.outdated {
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.14);
-}
-.mv-live-ext-state.missing {
-  color: var(--site-muted);
-  background: rgba(128, 128, 128, 0.15);
-}
-.mv-live-ext-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-.mv-live-ext-btn {
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
-  border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel, #14171f);
-  color: var(--site-ink);
-  font: 600 10px/1 var(--font-ui, sans-serif);
-  cursor: pointer;
-}
-.mv-live-ext-btn.primary {
-  border-color: var(--vp-c-brand-1);
-  background: var(--vp-c-brand-1);
-  color: #fff;
-}
-.mv-live-ext-btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
 .mv-live-pop-head {
   display: flex;
   align-items: center;

@@ -3156,3 +3156,80 @@ fn bakers_reject_untrusted_utf8_svg_without_panic_and_inspect_host_sized_images(
     );
     assert_eq!(img_info.detected_kind.as_deref(), Some("image"));
 }
+
+#[test]
+fn inspect_extension_api_json_includes_rich_types_and_signatures() {
+    let raw = mirui::api::wire::encode(SpriteStackApi::description());
+    let json = inspect_extension_api_json(&raw);
+    assert!(json.contains("\"valid\":true"), "json={json}");
+    assert!(
+        json.contains("\"namespace\":\"mirui_sprite_stack\""),
+        "json={json}"
+    );
+    assert!(json.contains("\"callable_count\":"), "json={json}");
+    assert!(json.contains("\"types\":["), "json={json}");
+    assert!(json.contains("\"widget_list\":["), "json={json}");
+    assert!(json.contains("\"event_list\":["), "json={json}");
+    assert!(json.contains("\"function_list\":["), "json={json}");
+}
+
+#[test]
+fn nine_slice_image_prop_and_perceptual_audio_compile_and_render_in_mirvm() {
+    let mut rgba = vec![0u8; 16 * 16 * 4];
+    for y in 0..16usize {
+        for x in 0..16usize {
+            let border = x < 3 || x >= 13 || y < 3 || y >= 13;
+            let idx = (y * 16 + x) * 4;
+            if border {
+                rgba[idx..idx + 4].copy_from_slice(&[240, 220, 180, 255]);
+            } else {
+                rgba[idx..idx + 4].copy_from_slice(&[50, 90, 220, 255]);
+            }
+        }
+    }
+    let key_mirx = encode_image_mirx_bytes(&rgba, 16, 16, "rgba8888").expect("encode key");
+
+    let mut host = headless_host(120, 80, true).expect("headless host");
+    host.put_virtual_asset("assets/key.mirx", key_mirx)
+        .expect("put key.mirx");
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "mirvm.toml".to_string(),
+        "[module]\nname = \"ns_test\"\nentry = \"lib.rs\"\n\n[assets.images.key]\nmirx = \"assets/key.mirx\"\n"
+            .to_string(),
+    );
+    files.insert(
+        "lib.rs".to_string(),
+        r#"mod assets;
+use mirui::audio::AudioHandle;
+use mirui::prelude::*;
+use mirui::ui::widgets::Image;
+
+#[compose(export)]
+pub fn panel() -> Entity {
+    let _g = AudioHandle::perceptual_gain(50);
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL, bg_color: ColorToken::Surface) {
+            Image (
+                src: assets::images::KEY,
+                nine_slice: NineSlice::new_px(3, 3, 3, 3),
+                width: 96,
+                height: 48
+            )
+        }
+    }
+}
+
+#[preview(name = "NineSlice", size = (120, 80), theme = "dark")]
+pub fn p() -> Entity {
+    ui! { panel() }
+}
+"#
+        .to_string(),
+    );
+
+    let report = host.run_project(&files, BundleTheme::Minimal, 0.0, true);
+    assert!(report.ok, "compile/render failed: {:?}", report.error);
+    host.tick_with_dt(16.0, 0);
+}

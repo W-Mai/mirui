@@ -14,6 +14,10 @@ export const ACCEPTED_ASSET_EXTENSIONS = [
   '.jpeg',
   '.webp',
   '.bmp',
+  '.gif',
+  '.avif',
+  '.ico',
+  '.jfif',
   '.svg',
   '.wav',
   '.mp3',
@@ -27,11 +31,13 @@ export const ACCEPTED_ASSET_EXTENSIONS = [
 
 export const ACCEPTED_ASSET_INPUT_ATTR = ACCEPTED_ASSET_EXTENSIONS.join(',');
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp']);
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'avif', 'ico', 'jfif']);
 const AUDIO_EXTS = new Set(['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac']);
 const VECTOR_EXTS = new Set(['svg']);
 const FONT_EXTS = new Set(['ttf', 'otf']);
+const TEXT_EXTS = new Set(['rs', 'toml', 'txt', 'md']);
 
+export const MAX_IMAGE_EDGE = 2048;
 export const DEFAULT_AUDIO_TARGET_RATE = 24_000;
 export const DEFAULT_FONT_PX_SIZE = 16;
 
@@ -63,7 +69,7 @@ export function sanitizeAssetMod(kind) {
 
 /**
  * Classify a dropped or selected file by extension.
- * Returns one of: `'mrapi' | 'mirx' | 'image' | 'audio' | 'svg' | 'font' | 'text'`.
+ * Returns one of: `'mrapi' | 'mirx' | 'image' | 'audio' | 'svg' | 'font' | 'text' | 'unsupported'`.
  */
 export function classifyImportFile(fileName) {
   const raw = String(fileName || '').trim();
@@ -76,7 +82,8 @@ export function classifyImportFile(fileName) {
   if (AUDIO_EXTS.has(ext)) return 'audio';
   if (VECTOR_EXTS.has(ext)) return 'svg';
   if (FONT_EXTS.has(ext)) return 'font';
-  return 'text';
+  if (TEXT_EXTS.has(ext)) return 'text';
+  return 'unsupported';
 }
 
 /**
@@ -311,31 +318,79 @@ export function resampleFloatChannelsToPcm16(channels, srcRate, targetRate = DEF
   return { pcm, channels: outChannels, sampleRate: outRate };
 }
 
-async function decodeImageFileToRgba(file) {
+function clampImageDimensions(srcW, srcH, maxEdge = MAX_IMAGE_EDGE) {
+  const maxDim = Math.max(srcW, srcH);
+  if (maxDim <= maxEdge) {
+    return { width: srcW, height: srcH, resizedFrom: null };
+  }
+  const scale = maxEdge / maxDim;
+  return {
+    width: Math.max(1, Math.round(srcW * scale)),
+    height: Math.max(1, Math.round(srcH * scale)),
+    resizedFrom: { width: srcW, height: srcH },
+  };
+}
+
+function rasterizeSourceToRgba(source, srcW, srcH, maxEdge = MAX_IMAGE_EDGE) {
+  const { width, height, resizedFrom } = clampImageDimensions(srcW, srcH, maxEdge);
+  let ctx;
+  if (typeof OffscreenCanvas === 'function') {
+    const oc = new OffscreenCanvas(width, height);
+    ctx = oc.getContext('2d');
+  } else {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    ctx = canvas.getContext('2d');
+  }
+  if (!ctx) throw new Error('2D canvas context unavailable for image import');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, width, height);
+  const imgData = ctx.getImageData(0, 0, width, height);
+  return {
+    width,
+    height,
+    resizedFrom,
+    rgba: new Uint8Array(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength),
+  };
+}
+
+async function decodeImageViaHtmlImage(file, maxEdge = MAX_IMAGE_EDGE) {
+  if (typeof Image !== 'function' || typeof URL?.createObjectURL !== 'function') {
+    throw new Error('browser image decoding is unavailable');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`failed to decode image ${file?.name || ''}`));
+      el.src = url;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) throw new Error('decoded image has zero dimensions');
+    return rasterizeSourceToRgba(img, w, h, maxEdge);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function decodeImageFileToRgba(file, maxEdge = MAX_IMAGE_EDGE) {
   if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(file);
     try {
-      const w = bitmap.width;
-      const h = bitmap.height;
-      let ctx;
-      if (typeof OffscreenCanvas === 'function') {
-        const oc = new OffscreenCanvas(w, h);
-        ctx = oc.getContext('2d');
-      } else {
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        ctx = canvas.getContext('2d');
+      const bitmap = await createImageBitmap(file);
+      try {
+        return rasterizeSourceToRgba(bitmap, bitmap.width, bitmap.height, maxEdge);
+      } finally {
+        bitmap.close?.();
       }
-      if (!ctx) throw new Error('2D canvas context unavailable for image import');
-      ctx.drawImage(bitmap, 0, 0);
-      const imgData = ctx.getImageData(0, 0, w, h);
-      return { width: w, height: h, rgba: new Uint8Array(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength) };
-    } finally {
-      bitmap.close?.();
+    } catch {
+      return decodeImageViaHtmlImage(file, maxEdge);
     }
   }
-  throw new Error('browser image decoding (`createImageBitmap`) is unavailable');
+  return decodeImageViaHtmlImage(file, maxEdge);
 }
 
 async function decodeAudioFileToPcm16(file, targetRate = DEFAULT_AUDIO_TARGET_RATE) {
@@ -394,10 +449,19 @@ export async function importMediaFileToMirx(
     if (typeof wasmClass?.encode_image_mirx !== 'function') {
       throw new Error('WASM image encoder (`encode_image_mirx`) is not loaded');
     }
-    const { width, height, rgba } = await decodeImageFileToRgba(file);
+    const { width, height, rgba, resizedFrom } = await decodeImageFileToRgba(file);
     const fmt = targetImageFormatFromRenderMode(renderMode);
     const bytes = new Uint8Array(wasmClass.encode_image_mirx(rgba, width, height, fmt));
-    return { fileName: outFileName, stem, bytes, sourceKind: 'image', fontSize: null };
+    return {
+      fileName: outFileName,
+      stem,
+      bytes,
+      sourceKind: 'image',
+      fontSize: null,
+      width,
+      height,
+      resizedFrom,
+    };
   }
 
   if (kind === 'audio') {

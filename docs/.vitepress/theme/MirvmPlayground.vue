@@ -530,7 +530,7 @@ const placeholderHeight = ref(0);
 const split = ref(props.mode === 'studio' ? 42 : 52);
 const initialPresetObj = PRESETS.find(p => p.id === props.initialPreset) || PRESETS[0];
 const activePreset = ref(initialPresetObj.id);
-const activeTab = ref('code'); // 'code' | 'assets_rs' | 'bind' | 'asset' | 'diff'
+const activeTab = ref('code'); // 'code' | 'assets_rs' | 'bind' | 'asset' | 'mrapi' | 'diff'
 const files = ref(presetFilesOf(initialPresetObj));
 const activeFile = ref('lib.rs');
 const source = computed({
@@ -553,6 +553,14 @@ const newFileInput = ref(null);
 const assetFileInput = ref(null);
 const extensionFileInput = ref(null);
 const activeBinaryAsset = ref(null);
+const activeExtensionPath = ref(null);
+const fetchingDeviceExt = ref('');
+const pinMenuOpen = ref(false);
+const pinBusy = ref(false);
+const pinStatus = ref('');
+const pinStatusOk = ref(false);
+const studioToast = ref(null); // { tone: 'ok' | 'info' | 'err', text: string } | null
+let studioToastTimer;
 const uploadedAssets = ref({}); // Record<path, { path, bytes: Uint8Array, inspect, thumbUrl }>
 const uploadedExtensions = ref({}); // Record<path, { path, bytes: Uint8Array, info }>
 const assetInspectCache = ref({}); // Record<path, { inspect, thumbUrl }>
@@ -1162,6 +1170,7 @@ function followPreviewForFile(fileName) {
 function selectFile(fileName, opts = {}) {
   if (files.value[fileName] === undefined) return;
   activeBinaryAsset.value = null;
+  activeExtensionPath.value = null;
   activeTab.value = 'code';
   if (activeFile.value !== fileName) {
     activeFile.value = fileName;
@@ -1226,6 +1235,15 @@ function hydrateUploadedAssetsFromBase64Map(b64Map) {
   assetInspectCache.value = nextCache;
 }
 
+function showStudioToast(text, tone = 'info', durationMs = 3600) {
+  if (!text) return;
+  studioToast.value = { tone, text: String(text) };
+  clearTimeout(studioToastTimer);
+  studioToastTimer = setTimeout(() => {
+    studioToast.value = null;
+  }, durationMs);
+}
+
 const extensionApisList = computed(() =>
   Object.values(uploadedExtensions.value)
     .sort((a, b) => a.path.localeCompare(b.path)),
@@ -1241,6 +1259,174 @@ const projectExtensionSummaries = computed(() =>
       fingerprint: item.info.fingerprint,
     })),
 );
+
+// Unified list combining local .mrapi files with any live-device advertised extensions
+// so developers discover, sync, and inspect extensions in one clean File Explorer section.
+const mergedExtensionsList = computed(() => {
+  const remoteList = (isStudio.value && liveLink.value.connected.value)
+    ? (liveLink.value.deviceExtensions?.value || [])
+    : [];
+  const remoteByNs = new Map(remoteList.map(r => [r.namespace, r]));
+  const seenNs = new Set();
+  const rows = [];
+
+  for (const local of extensionApisList.value) {
+    const ns = local.info?.namespace || local.path.replace(/^extensions\//, '').replace(/\.mrapi$/i, '');
+    seenNs.add(ns);
+    const remote = remoteByNs.get(ns) || null;
+    let deviceState = null;
+    if (remote) {
+      const sameVer = Number(local.info?.version) === Number(remote.version);
+      const sameFp = String(local.info?.fingerprint || '').toLowerCase() === String(remote.fingerprint || '').toLowerCase();
+      deviceState = sameVer && sameFp ? 'synced' : 'outdated';
+    }
+    rows.push({
+      key: local.path,
+      path: local.path,
+      namespace: ns,
+      version: local.info?.version ?? remote?.version ?? null,
+      fingerprint: local.info?.fingerprint || remote?.fingerprint || '',
+      info: local.info,
+      bytes: local.bytes,
+      remoteOnly: false,
+      deviceState,
+      deviceExt: remote,
+    });
+  }
+
+  for (const remote of remoteList) {
+    if (!remote?.namespace || seenNs.has(remote.namespace)) continue;
+    rows.push({
+      key: `device:${remote.namespace}`,
+      path: `extensions/${remote.namespace}.mrapi`,
+      namespace: remote.namespace,
+      version: remote.version,
+      fingerprint: remote.fingerprint || '',
+      info: null,
+      bytes: null,
+      remoteOnly: true,
+      deviceState: 'missing',
+      deviceExt: remote,
+    });
+  }
+
+  return rows;
+});
+
+const hasPendingDeviceExtensions = computed(() =>
+  mergedExtensionsList.value.some(row => row.remoteOnly || row.deviceState === 'outdated'),
+);
+
+const activeExtensionView = computed(() => {
+  const path = activeExtensionPath.value;
+  if (!path) return null;
+  const rec = uploadedExtensions.value[path];
+  if (!rec) return null;
+  let info = rec.info || null;
+  // Upgrade any cached summary from older sessions so rich fields/methods/types render immediately.
+  if (
+    rec.bytes?.length
+    && wasmModule?.MirvmPlayground?.inspect_extension_api_json
+    && (!info || (Array.isArray(info.models) && info.models.some(m => !Array.isArray(m.field_list))) || !Array.isArray(info.types))
+  ) {
+    const rich = parseJsonSafe(wasmModule.MirvmPlayground.inspect_extension_api_json(rec.bytes), null);
+    if (rich?.valid) info = rich;
+  }
+  const ns = info?.namespace || path.replace(/^extensions\//, '').replace(/\.mrapi$/i, '');
+  const remote = (isStudio.value && liveLink.value.connected.value)
+    ? (liveLink.value.deviceExtensions?.value || []).find(r => r.namespace === ns) || null
+    : null;
+  let deviceState = null;
+  if (remote && info) {
+    const sameVer = Number(info.version) === Number(remote.version);
+    const sameFp = String(info.fingerprint || '').toLowerCase() === String(remote.fingerprint || '').toLowerCase();
+    deviceState = sameVer && sameFp ? 'synced' : 'outdated';
+  }
+  const importNames = [
+    ...(info?.models || []).map(m => m.name),
+    ...(info?.events || []),
+    ...(info?.widgets || []),
+  ].filter(Boolean).slice(0, 4);
+  const useLine = importNames.length
+    ? `use ${ns}::{${importNames.join(', ')}};`
+    : `use ${ns}::*;`;
+  return {
+    path,
+    bytes: rec.bytes,
+    info,
+    namespace: ns,
+    deviceState,
+    deviceExt: remote,
+    useLine,
+  };
+});
+
+function openExtensionApi(ext) {
+  const path = typeof ext === 'string' ? ext : ext?.path;
+  if (!path || !uploadedExtensions.value[path]) return;
+  pendingDeleteFile.value = null;
+  activeBinaryAsset.value = null;
+  activeExtensionPath.value = path;
+  activeTab.value = 'mrapi';
+}
+
+function downloadExtensionApi(ext) {
+  const bytes = ext?.bytes;
+  if (!(bytes instanceof Uint8Array) || !bytes.length) return;
+  const ns = ext?.namespace || ext?.info?.namespace || 'extension';
+  const blob = new Blob([bytes], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${ns}.mrapi`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function fetchAndImportDeviceExtension(ext, event) {
+  event?.stopPropagation();
+  const target = ext?.deviceExt || ext;
+  if (!target?.namespace || fetchingDeviceExt.value) return;
+  fetchingDeviceExt.value = target.namespace;
+  try {
+    const bytes = await liveLink.value.queryApiDesc(target.namespace);
+    const ok = await importExtensionApiBytes(`${target.namespace}.mrapi`, bytes, {
+      expectedNamespace: target.namespace,
+      expectedVersion: target.version,
+      expectedFingerprint: target.fingerprint,
+      openPreview: true,
+    });
+    if (ok) {
+      fileTreeOpen.value = true;
+    }
+  } catch (err) {
+    showStudioToast(String(err?.message || err), 'err', 4200);
+  } finally {
+    fetchingDeviceExt.value = '';
+  }
+}
+
+async function onPinDeviceModule(pin) {
+  if (pinBusy.value || !liveLink.value.canPinModule?.value) return;
+  pinBusy.value = true;
+  pinStatus.value = '';
+  try {
+    const res = await liveLink.value.pinModule(pin);
+    pinStatusOk.value = true;
+    const msg = pin
+      ? (zh.value ? `已固化当前模块到设备 (${res?.bytes || 0} B)` : `Pinned current module to device (${res?.bytes || 0} B)`)
+      : (zh.value ? '已清除设备离线固化模块' : 'Cleared pinned module on device');
+    pinStatus.value = msg;
+    showStudioToast(msg, 'ok', 3200);
+  } catch (err) {
+    pinStatusOk.value = false;
+    const msg = String(err?.message || err);
+    pinStatus.value = msg;
+    showStudioToast(msg, 'err', 4200);
+  } finally {
+    pinBusy.value = false;
+  }
+}
 
 function refreshActiveApiCatalog() {
   if (playground && typeof playground.active_api_catalog_json === 'function') {
@@ -1348,15 +1534,11 @@ async function importExtensionApiBytes(rawName, bytes, opts = {}) {
       info = parseJsonSafe(wasmModule.MirvmPlayground.inspect_extension_api_json(bytes), null);
     }
   } catch (err) {
-    shareToast.value = String(err?.message || err);
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3600);
+    showStudioToast(String(err?.message || err), 'err', 4200);
     return false;
   }
   if (!info?.namespace) {
-    shareToast.value = zh.value ? '无效的 .mrapi 扩展文件' : 'Invalid .mrapi extension file';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3600);
+    showStudioToast(zh.value ? '无效的 .mrapi 扩展文件' : 'Invalid .mrapi extension file', 'err', 3800);
     return false;
   }
   if (
@@ -1365,11 +1547,13 @@ async function importExtensionApiBytes(rawName, bytes, opts = {}) {
     || (opts.expectedFingerprint && String(info.fingerprint).toLowerCase() !== String(opts.expectedFingerprint).toLowerCase())
   ) {
     playground?.remove_extension_api?.(path);
-    shareToast.value = zh.value
-      ? `扩展 ${info.namespace} 指纹与设备清单不匹配`
-      : `Extension ${info.namespace} fingerprint does not match device manifest`;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { shareToast.value = ''; }, 4000);
+    showStudioToast(
+      zh.value
+        ? `扩展 ${info.namespace} 指纹与设备清单不匹配`
+        : `Extension ${info.namespace} fingerprint does not match device manifest`,
+      'err',
+      4200,
+    );
     return false;
   }
 
@@ -1400,13 +1584,20 @@ async function importExtensionApiBytes(rawName, bytes, opts = {}) {
 
   refreshActiveApiCatalog();
   fileTreeOpen.value = true;
+  if (opts.openPreview !== false) {
+    activeBinaryAsset.value = null;
+    activeExtensionPath.value = path;
+    activeTab.value = 'mrapi';
+  }
   scheduleStudioPersist();
   compileNow();
-  shareToast.value = zh.value
-    ? `已导入扩展 ${info.namespace} v${info.version}`
-    : `Imported extension ${info.namespace} v${info.version}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { shareToast.value = ''; }, 2600);
+  showStudioToast(
+    zh.value
+      ? `已导入扩展 API ${info.namespace} v${info.version}`
+      : `Imported extension API ${info.namespace} v${info.version}`,
+    'ok',
+    3000,
+  );
   return true;
 }
 
@@ -1523,6 +1714,7 @@ function openBinaryAsset(asset) {
   const path = typeof asset === 'string' ? asset : asset?.path;
   if (!path) return;
   pendingDeleteFile.value = null;
+  activeExtensionPath.value = null;
   activeBinaryAsset.value = path;
   activeTab.value = 'asset';
   inspectAndCacheAsset(path);
@@ -1541,22 +1733,24 @@ async function importMirxBinaryFile(file) {
       renderMode: effectiveRenderMode.value,
     });
   } catch (err) {
-    shareToast.value = String(err?.message || err);
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { shareToast.value = ''; }, 3200);
+    showStudioToast(
+      zh.value
+        ? `转换 ${file.name || '文件'} 失败：${err?.message || err}`
+        : `Failed to convert ${file.name || 'file'}: ${err?.message || err}`,
+      'err',
+      4600,
+    );
     return;
   }
 
-  const { fileName, stem, bytes, sourceKind, fontSize } = imported;
+  const { fileName, stem, bytes, sourceKind, fontSize, width, height, resizedFrom } = imported;
   const path = `assets/${fileName}`;
 
   if (playground && typeof playground.put_virtual_asset === 'function') {
     try {
       playground.put_virtual_asset(path, bytes);
     } catch (err) {
-      shareToast.value = String(err?.message || err);
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { shareToast.value = ''; }, 3000);
+      showStudioToast(String(err?.message || err), 'err', 4000);
       return;
     }
   }
@@ -1603,10 +1797,36 @@ async function importMirxBinaryFile(file) {
   }
 
   fileTreeOpen.value = true;
+  activeExtensionPath.value = null;
   activeBinaryAsset.value = path;
   activeTab.value = 'asset';
   scheduleStudioPersist();
   compileNow();
+
+  const kb = (bytes.length / 1024).toFixed(1);
+  if (resizedFrom) {
+    showStudioToast(
+      zh.value
+        ? `已缩放并转换 ${file.name} (${resizedFrom.width}×${resizedFrom.height} → ${width}×${height}) → ${path} (${kb} KB)`
+        : `Resized & converted ${file.name} (${resizedFrom.width}×${resizedFrom.height} → ${width}×${height}) → ${path} (${kb} KB)`,
+      'ok',
+      4200,
+    );
+  } else if (sourceKind && sourceKind !== 'mirx') {
+    showStudioToast(
+      zh.value
+        ? `已自动转换 ${file.name} → ${path} (${kb} KB)`
+        : `Converted ${file.name} → ${path} (${kb} KB)`,
+      'ok',
+      3400,
+    );
+  } else {
+    showStudioToast(
+      zh.value ? `已导入资产 ${path} (${kb} KB)` : `Imported asset ${path} (${kb} KB)`,
+      'ok',
+      3000,
+    );
+  }
 }
 
 async function onAssetInputChange(e) {
@@ -1729,6 +1949,10 @@ function confirmDeleteFile(event) {
         }
       }
     }
+    if (activeTab.value === 'mrapi' && activeExtensionPath.value === path) {
+      activeExtensionPath.value = null;
+      activeTab.value = 'code';
+    }
     refreshActiveApiCatalog();
     deletedUndo.value = {
       kind: 'extension',
@@ -1782,6 +2006,10 @@ function undoDeletedFile() {
       if (activeFile.value === 'mirvm.toml') {
         cmEditor?.setValue(rec.prevManifest);
       }
+    }
+    if (activeTab.value === 'mrapi' && activeExtensionPath.value === path) {
+      activeExtensionPath.value = null;
+      activeTab.value = 'code';
     }
     refreshActiveApiCatalog();
     scheduleStudioPersist();
@@ -1962,6 +2190,10 @@ function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs', nextBi
     }
   } else {
     pendingExtensionApisMap.value = {};
+    if (activeTab.value === 'mrapi' && activeExtensionPath.value === path) {
+      activeExtensionPath.value = null;
+      activeTab.value = 'code';
+    }
     refreshActiveApiCatalog();
   }
   pinnedPreviewIdx.value = null;
@@ -2066,23 +2298,33 @@ function downloadSourceRs() {
   URL.revokeObjectURL(url);
 }
 
+function hasDraggedFiles(e) {
+  const types = e?.dataTransfer?.types;
+  if (!types) return false;
+  return Array.from(types).includes('Files');
+}
+
 function onEditorDragEnter(e) {
   if (isCompact.value) return;
-  if (!e.dataTransfer?.types?.includes('Files')) return;
+  if (!hasDraggedFiles(e)) return;
   e.preventDefault();
+  e.stopPropagation();
   dragDepth += 1;
   dragOverFile.value = true;
 }
 
 function onEditorDragOver(e) {
   if (isCompact.value) return;
-  if (!e.dataTransfer?.types?.includes('Files')) return;
+  if (!hasDraggedFiles(e)) return;
   e.preventDefault();
+  e.stopPropagation();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   dragOverFile.value = true;
 }
 
 function onEditorDragLeave(e) {
   if (isCompact.value) return;
+  if (!dragOverFile.value) return;
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0 || !e.currentTarget?.contains?.(e.relatedTarget)) {
     dragDepth = 0;
@@ -2091,19 +2333,23 @@ function onEditorDragLeave(e) {
 }
 
 async function onEditorDrop(e) {
+  if (isCompact.value) return;
+  if (!hasDraggedFiles(e) && !(e.dataTransfer?.files?.length)) return;
   e.preventDefault();
+  e.stopPropagation();
   dragDepth = 0;
   dragOverFile.value = false;
-  if (isCompact.value) return;
   const dropped = Array.from(e.dataTransfer?.files || []);
   if (!dropped.length) return;
   const mrapiFiles = [];
   const mediaFiles = [];
   const textFiles = [];
+  const unsupportedFiles = [];
   for (const f of dropped) {
     const kind = classifyImportFile(f.name);
     if (kind === 'mrapi') mrapiFiles.push(f);
     else if (kind === 'text') textFiles.push(f);
+    else if (kind === 'unsupported') unsupportedFiles.push(f);
     else mediaFiles.push(f);
   }
   for (const ef of mrapiFiles) {
@@ -2111,6 +2357,16 @@ async function onEditorDrop(e) {
   }
   for (const mf of mediaFiles) {
     await importMirxBinaryFile(mf);
+  }
+  if (unsupportedFiles.length) {
+    const names = unsupportedFiles.map(f => f.name).join(', ');
+    showStudioToast(
+      zh.value
+        ? `暂不支持导入该文件类型：${names}（支持 PNG/JPG/WebP/GIF/SVG/WAV/MP3/TTF/OTF/.mirx/.mrapi/.rs）`
+        : `Unsupported file type: ${names} (supports PNG/JPG/WebP/GIF/SVG/WAV/MP3/TTF/OTF/.mirx/.mrapi/.rs)`,
+      'err',
+      4800,
+    );
   }
   if (!textFiles.length) return;
   if (fileTreeOpen.value || isMultiFile.value || !isStudio.value) {
@@ -3279,6 +3535,9 @@ function onGlobalPointerDown(e) {
   if (pendingDeleteFile.value && !e.target?.closest?.('.mv-tree-confirm')) {
     pendingDeleteFile.value = null;
   }
+  if (pinMenuOpen.value && !e.target?.closest?.('.mv-pin-wrap')) {
+    pinMenuOpen.value = false;
+  }
   if (colorPicker.value) {
     const insideColor = e.target?.closest?.('.mv-color-popover')
       || e.target?.closest?.('.cm-mv-swatch')
@@ -3294,6 +3553,10 @@ function onGlobalKeydown(e) {
     return;
   }
   if (e.key === 'Escape') {
+    if (pinMenuOpen.value) {
+      pinMenuOpen.value = false;
+      return;
+    }
     if (pendingDeleteFile.value) {
       pendingDeleteFile.value = null;
       return;
@@ -3629,6 +3892,7 @@ onBeforeUnmount(() => {
   expandAnim?.cancel();
   setExpanded(false, false);
   clearTimeout(toastTimer);
+  clearTimeout(studioToastTimer);
   clearTimeout(deletedUndoTimer);
   clearTimeout(autoSaveTimer);
   clearTimeout(saveBadgeTimer);
@@ -3665,9 +3929,29 @@ onBeforeUnmount(() => {
         'mv-expanded': expanded && !isStudio,
         'mv-mode-studio': isStudio,
         'mv-mode-compact': isCompact,
+        'mv-drop-active': dragOverFile,
       }"
       :aria-label="zh ? 'mircc + mirvm 交互式沙箱' : 'Interactive mircc + mirvm Playground'"
+      @dragenter.capture="onEditorDragEnter"
+      @dragover.capture="onEditorDragOver"
+      @dragleave.capture="onEditorDragLeave"
+      @drop.capture="onEditorDrop"
     >
+      <Transition name="mv-pop">
+        <div v-if="dragOverFile" class="mv-drop-overlay mv-drop-global" aria-hidden="true">
+          <div class="mv-drop-badge">
+            <strong>{{ zh ? '松开以自动转换并添加到项目' : 'Drop to convert & add to project' }}</strong>
+            <span>{{ zh ? '图片 (PNG/JPG/WebP/GIF)、音频 (WAV/MP3)、SVG、字体 (TTF/OTF) 自动烘焙为 .mirx；也支持 .mrapi / .rs' : 'Images, audio, SVG, and fonts auto-bake to .mirx; also accepts .mrapi / .rs' }}</span>
+          </div>
+        </div>
+      </Transition>
+      <Transition name="mv-pop">
+        <div v-if="studioToast" class="mv-studio-toast" :class="studioToast.tone" role="status">
+          <span class="mv-studio-toast-dot"></span>
+          <span class="mv-studio-toast-text">{{ studioToast.text }}</span>
+          <button type="button" class="mv-studio-toast-close" aria-label="Dismiss" @click="studioToast = null">×</button>
+        </div>
+      </Transition>
       <!-- Single clean top chrome bar -->
       <header class="mv-topbar">
         <div class="mv-topbar-left">
@@ -3714,8 +3998,10 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="mv-tree-toggle"
-              :class="{ active: fileTreeOpen }"
-              :title="fileTreeOpen ? (zh ? '隐藏文件树' : 'Hide file explorer') : (zh ? '展开文件树（多文件模块 / 资产）' : 'Show file explorer (multi-file / assets)')"
+              :class="{ active: fileTreeOpen, 'has-badge': hasPendingDeviceExtensions && !fileTreeOpen }"
+              :title="hasPendingDeviceExtensions
+                ? (zh ? '文件树（已发现设备扩展 API 可导入）' : 'File explorer (device extension API available)')
+                : (fileTreeOpen ? (zh ? '隐藏文件树' : 'Hide file explorer') : (zh ? '展开文件树（多文件模块 / 资产 / 扩展 API）' : 'Show file explorer (multi-file / assets / extensions)'))"
               :aria-pressed="fileTreeOpen"
               @click="fileTreeOpen = !fileTreeOpen"
             >
@@ -3723,6 +4009,7 @@ onBeforeUnmount(() => {
                 <rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="currentColor" stroke-width="1.35" />
                 <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.35" />
               </svg>
+              <span v-if="hasPendingDeviceExtensions && !fileTreeOpen" class="mv-tree-toggle-dot" aria-hidden="true"></span>
             </button>
 
             <!-- Project File Tabs + Generated Views -->
@@ -3811,9 +4098,7 @@ onBeforeUnmount(() => {
               v-if="isStudio"
               :zh="zh"
               :link="liveLink"
-              :project-extensions="projectExtensionSummaries"
               @toggle-sync="toggleLiveSync"
-              @import-extension="onLiveImportExtension"
             />
             <slot name="toolbar-extra" :dark="isDark" :zh="zh" />
             <button
@@ -3892,6 +4177,50 @@ onBeforeUnmount(() => {
                 <path v-else d="M2 9.5h12" stroke="currentColor" stroke-width="1.35" />
               </svg>
             </button>
+
+            <!-- Contextual On-Demand Device Pin Popover (only visible when connected & supported) -->
+            <div v-if="isStudio && liveLink.connected.value && liveLink.canPinModule?.value" class="mv-pin-wrap">
+              <button
+                type="button"
+                class="mv-btn subtle mv-icon-btn"
+                :class="{ active: pinMenuOpen || pinStatusOk }"
+                :title="zh ? '离线固化当前模块到设备（断电自启）' : 'Pin current module to device standalone storage'"
+                :aria-expanded="pinMenuOpen"
+                :aria-label="zh ? '固化到设备' : 'Pin to device'"
+                @click="pinMenuOpen = !pinMenuOpen"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M9.8 2.4l3.8 3.8-1.4 1.4-1.1-.4-2.5 2.5.4 2.1-1.2 1.2-2.2-2.2-2.9 2.9-.7-.7 2.9-2.9-2.2-2.2 1.2-1.2 2.1.4 2.5-2.5-.4-1.1 1.4-1.4z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <div v-if="pinMenuOpen" class="mv-pin-popover" role="dialog">
+                <div class="mv-pin-pop-head">
+                  <strong>{{ zh ? '离线固化到设备' : 'Pin to Device' }}</strong>
+                  <span>{{ zh ? '断电重启后自动运行当前模块' : 'Boot into this module offline' }}</span>
+                </div>
+                <div class="mv-pin-pop-actions">
+                  <button
+                    type="button"
+                    class="mv-btn primary"
+                    :disabled="pinBusy || status !== 'ready' || !report.ok"
+                    @click="onPinDeviceModule(true)"
+                  >
+                    {{ pinBusy ? (zh ? '写入中…' : 'Saving…') : (zh ? '固化当前模块' : 'Pin Current') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="mv-btn subtle"
+                    :disabled="pinBusy"
+                    @click="onPinDeviceModule(false)"
+                  >
+                    {{ zh ? '清除固化' : 'Clear' }}
+                  </button>
+                </div>
+                <div v-if="pinStatus" class="mv-pin-pop-status" :class="{ ok: pinStatusOk, err: !pinStatusOk }">
+                  {{ pinStatus }}
+                </div>
+              </div>
+            </div>
 
             <!-- SwiftUI-style Auto-Sync toggle + Instant Hot-Reload split control -->
             <div class="mv-reload-group" role="group">
@@ -3985,22 +4314,7 @@ onBeforeUnmount(() => {
 
       <div ref="panes" class="mv-panes" :style="{ '--mv-split': split + '%' }">
         <!-- LEFT PANE: Optional Animated File Explorer + CodeMirror Editor -->
-        <div
-          class="mv-left-pane"
-          :class="{ 'mv-drop-active': dragOverFile }"
-          @dragenter="onEditorDragEnter"
-          @dragover="onEditorDragOver"
-          @dragleave="onEditorDragLeave"
-          @drop="onEditorDrop"
-        >
-          <Transition name="mv-pop">
-            <div v-if="dragOverFile" class="mv-drop-overlay" aria-hidden="true">
-              <div class="mv-drop-badge">
-                <strong>{{ zh ? '松开以添加到当前项目' : 'Drop to add to project' }}</strong>
-                <span>{{ zh ? '支持 .mirx / 图片 / 音频 / SVG / 字体、.mrapi 扩展与 .rs / mirvm.toml' : 'Supports .mirx / images / audio / SVG / fonts, .mrapi extensions, and .rs / mirvm.toml' }}</span>
-              </div>
-            </div>
-          </Transition>
+        <div class="mv-left-pane">
           <div class="mv-editor-shell">
             <!-- Slim Animated Collapsible & Resizable Left File Explorer -->
             <div
@@ -4195,13 +4509,13 @@ onBeforeUnmount(() => {
                       @change="onExtensionInputChange"
                     />
                   </div>
-                  <template v-for="ext in extensionApisList" :key="ext.path">
+                  <template v-for="ext in mergedExtensionsList" :key="ext.key">
                     <div
-                      v-if="pendingDeleteFile?.kind === 'extension' && pendingDeleteFile?.path === ext.path"
+                      v-if="!ext.remoteOnly && pendingDeleteFile?.kind === 'extension' && pendingDeleteFile?.path === ext.path"
                       class="mv-tree-confirm"
                     >
                       <span class="mv-tree-confirm-label" :title="ext.path">
-                        {{ zh ? `移除 ${ext.info?.namespace || ext.path}？` : `Remove ${ext.info?.namespace || ext.path}?` }}
+                        {{ zh ? `移除 ${ext.namespace}？` : `Remove ${ext.namespace}?` }}
                       </span>
                       <div class="mv-tree-confirm-btns">
                         <button type="button" class="mv-tc-btn danger" @click="confirmDeleteFile($event)">
@@ -4212,10 +4526,42 @@ onBeforeUnmount(() => {
                         </button>
                       </div>
                     </div>
-                    <div v-else class="mv-tree-item ro" :title="`${ext.path} (${ext.info?.fingerprint || ''})`">
-                      <span class="mv-tree-dot toml"></span>
-                      <span class="mv-tree-name">{{ ext.info?.namespace || ext.path.replace(/^extensions\//, '') }}</span>
-                      <span v-if="ext.info?.version != null" class="mv-tree-meta">v{{ ext.info.version }}</span>
+                    <div
+                      v-else-if="ext.remoteOnly"
+                      class="mv-tree-item mv-tree-ext-remote"
+                      :title="zh ? `已连接设备提供 ${ext.namespace} v${ext.version}，点击导入并预览 API` : `Connected device exposes ${ext.namespace} v${ext.version}; click to import & inspect`"
+                    >
+                      <span class="mv-tree-dot ext-remote"></span>
+                      <span class="mv-tree-name">{{ ext.namespace }}</span>
+                      <span class="mv-tree-meta">v{{ ext.version }}</span>
+                      <button
+                        type="button"
+                        class="mv-tree-inline-act"
+                        :disabled="Boolean(fetchingDeviceExt)"
+                        @click="fetchAndImportDeviceExtension(ext, $event)"
+                      >
+                        {{ fetchingDeviceExt === ext.namespace ? '…' : (zh ? '导入' : 'Add') }}
+                      </button>
+                    </div>
+                    <button
+                      v-else
+                      type="button"
+                      class="mv-tree-item"
+                      :class="{ active: activeTab === 'mrapi' && activeExtensionPath === ext.path }"
+                      :title="`${ext.path} (${ext.fingerprint || ''}) — ${zh ? '点击预览扩展 API 详情' : 'Click to inspect extension API'}`"
+                      @click="openExtensionApi(ext)"
+                    >
+                      <span class="mv-tree-dot" :class="ext.deviceState === 'outdated' ? 'err' : 'toml'"></span>
+                      <span class="mv-tree-name">{{ ext.namespace }}</span>
+                      <span v-if="ext.version != null" class="mv-tree-meta">v{{ ext.version }}</span>
+                      <span
+                        v-if="ext.deviceState === 'outdated'"
+                        role="button"
+                        tabindex="-1"
+                        class="mv-tree-inline-act"
+                        :title="zh ? '同步设备上的新版本' : 'Sync newer version from device'"
+                        @click="fetchAndImportDeviceExtension(ext, $event)"
+                      >{{ fetchingDeviceExt === ext.namespace ? '…' : (zh ? '更新' : 'Sync') }}</span>
                       <span
                         role="button"
                         tabindex="-1"
@@ -4223,10 +4569,10 @@ onBeforeUnmount(() => {
                         :title="zh ? '移除扩展 API' : 'Remove extension API'"
                         @click="requestDeleteFile('extension', ext.path, $event)"
                       >×</span>
-                    </div>
+                    </button>
                   </template>
                   <button
-                    v-if="!extensionApisList.length"
+                    v-if="!mergedExtensionsList.length"
                     type="button"
                     class="mv-tree-dropzone"
                     @click="triggerExtensionUpload"
@@ -4365,6 +4711,168 @@ onBeforeUnmount(() => {
                     <button v-if="report.assets_rs" type="button" class="mv-btn subtle" @click="activeTab = 'assets_rs'">
                       {{ zh ? '查看 assets.rs' : 'Inspect assets.rs' }}
                     </button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-show="activeTab === 'mrapi' && activeExtensionView" class="mv-asset-card-wrap mv-mrapi-wrap">
+                <div v-if="activeExtensionView" class="mv-mrapi-inspector">
+                  <div class="mv-mrapi-head">
+                    <div class="mv-mrapi-title">
+                      <span class="mv-asset-badge">.mrapi</span>
+                      <strong>{{ activeExtensionView.namespace }}</strong>
+                      <span v-if="activeExtensionView.info?.version != null" class="mv-mrapi-pill">v{{ activeExtensionView.info.version }}</span>
+                      <span v-if="activeExtensionView.deviceState === 'synced'" class="mv-mrapi-pill ok">{{ zh ? '已与设备同步' : 'Device synced' }}</span>
+                      <span v-else-if="activeExtensionView.deviceState === 'outdated'" class="mv-mrapi-pill warn">{{ zh ? '设备有更新' : 'Outdated' }}</span>
+                    </div>
+                    <div class="mv-mrapi-head-actions">
+                      <button
+                        v-if="activeExtensionView.deviceState === 'outdated'"
+                        type="button"
+                        class="mv-btn primary"
+                        :disabled="Boolean(fetchingDeviceExt)"
+                        @click="fetchAndImportDeviceExtension(activeExtensionView, $event)"
+                      >
+                        {{ zh ? '同步设备版本' : 'Sync Device' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="mv-btn subtle"
+                        @click="downloadExtensionApi(activeExtensionView)"
+                      >
+                        {{ zh ? '下载 .mrapi' : 'Download .mrapi' }}
+                      </button>
+                      <button
+                        v-if="files['mirvm.toml'] !== undefined"
+                        type="button"
+                        class="mv-btn subtle"
+                        @click="selectFile('mirvm.toml')"
+                      >
+                        mirvm.toml
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="mv-mrapi-meta">
+                    <span>{{ activeExtensionView.path }}</span>
+                    <span v-if="activeExtensionView.info?.fingerprint">FP {{ activeExtensionView.info.fingerprint }}</span>
+                    <span v-if="activeExtensionView.info?.callable_count != null">
+                      {{ activeExtensionView.info.callable_count }} {{ zh ? '个可调用接口' : 'callables' }}
+                    </span>
+                    <span v-if="activeExtensionView.bytes?.length">
+                      {{ (activeExtensionView.bytes.length / 1024).toFixed(1) }} KB
+                    </span>
+                  </div>
+
+                  <div class="mv-mrapi-use">
+                    <code>{{ activeExtensionView.useLine }}</code>
+                  </div>
+
+                  <!-- Models -->
+                  <div v-if="activeExtensionView.info?.models?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '模型 Models' : 'Models' }} ({{ activeExtensionView.info.models.length }})
+                    </div>
+                    <div v-for="m in activeExtensionView.info.models" :key="m.name" class="mv-mrapi-card">
+                      <div class="mv-mrapi-card-head">
+                        <code>struct {{ m.name }}</code>
+                        <span v-if="m.singleton" class="mv-mrapi-tag singleton">host singleton</span>
+                        <span class="mv-mrapi-count">{{ m.fields }} fields / {{ m.methods }} methods</span>
+                      </div>
+                      <div v-if="m.field_list?.length" class="mv-mrapi-list">
+                        <div v-for="f in m.field_list" :key="f.name" class="mv-mrapi-row">
+                          <span class="mv-mrapi-row-code">
+                            <span v-if="f.observed" class="mv-mrapi-attr">#[observe]</span>
+                            <span v-if="f.owned_child" class="mv-mrapi-attr owned">owned</span>
+                            <code>{{ f.name }}: {{ f.ty }}</code>
+                          </span>
+                        </div>
+                      </div>
+                      <div v-if="m.method_list?.length" class="mv-mrapi-list methods">
+                        <div v-for="fnItem in m.method_list" :key="fnItem.name" class="mv-mrapi-row">
+                          <code class="mv-mrapi-sig">{{ fnItem.signature }}</code>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Events -->
+                  <div v-if="activeExtensionView.info?.event_list?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '事件 Events' : 'Events' }} ({{ activeExtensionView.info.event_list.length }})
+                    </div>
+                    <div class="mv-mrapi-card">
+                      <div v-for="ev in activeExtensionView.info.event_list" :key="ev.name" class="mv-mrapi-row">
+                        <code>event {{ ev.name }}({{ ev.payload }})</code>
+                        <span v-if="ev.emittable" class="mv-mrapi-tag">emittable</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Types / Enums -->
+                  <div v-if="activeExtensionView.info?.types?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '类型 Types' : 'Types' }} ({{ activeExtensionView.info.types.length }})
+                    </div>
+                    <div v-for="t in activeExtensionView.info.types" :key="t.name" class="mv-mrapi-card">
+                      <div class="mv-mrapi-card-head">
+                        <code>{{ t.kind === 'enum' ? 'enum' : t.kind === 'struct' ? 'struct' : 'type' }} {{ t.name }}</code>
+                        <span class="mv-mrapi-tag">{{ t.kind }}</span>
+                      </div>
+                      <div v-if="t.variants?.length" class="mv-mrapi-chips">
+                        <code v-for="v in t.variants" :key="v" class="mv-mrapi-chip">{{ v }}</code>
+                      </div>
+                      <div v-else-if="t.fields?.length" class="mv-mrapi-list">
+                        <div v-for="f in t.fields" :key="f.name" class="mv-mrapi-row">
+                          <code>{{ f.name }}: {{ f.ty }}</code>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Widgets -->
+                  <div v-if="activeExtensionView.info?.widget_list?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '控件 Widgets' : 'Widgets' }} ({{ activeExtensionView.info.widget_list.length }})
+                    </div>
+                    <div v-for="w in activeExtensionView.info.widget_list" :key="w.name" class="mv-mrapi-card">
+                      <div class="mv-mrapi-card-head">
+                        <code>widget {{ w.name }}</code>
+                      </div>
+                      <div v-if="w.props?.length" class="mv-mrapi-list">
+                        <div v-for="p in w.props" :key="p.name" class="mv-mrapi-row">
+                          <code>{{ p.name }}: {{ p.ty }}</code>
+                          <span v-if="p.reactive" class="mv-mrapi-tag">reactive</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Composes -->
+                  <div v-if="activeExtensionView.info?.composes?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '组件 Composes' : 'Composes' }} ({{ activeExtensionView.info.composes.length }})
+                    </div>
+                    <div class="mv-mrapi-card">
+                      <div v-for="c in activeExtensionView.info.composes" :key="c.name" class="mv-mrapi-row">
+                        <code class="mv-mrapi-sig">{{ c.signature }}</code>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Free Functions & Constants -->
+                  <div v-if="activeExtensionView.info?.function_list?.length || activeExtensionView.info?.consts?.length" class="mv-mrapi-section">
+                    <div class="mv-mrapi-sec-title">
+                      {{ zh ? '函数与常量 Functions & Consts' : 'Functions & Consts' }}
+                    </div>
+                    <div class="mv-mrapi-card">
+                      <div v-for="fnItem in (activeExtensionView.info.function_list || [])" :key="fnItem.path + '::' + fnItem.name" class="mv-mrapi-row">
+                        <code class="mv-mrapi-sig">{{ fnItem.path ? `${fnItem.path}::` : '' }}{{ fnItem.signature }}</code>
+                      </div>
+                      <div v-for="c in (activeExtensionView.info.consts || [])" :key="c.path + '::' + c.name" class="mv-mrapi-row">
+                        <code>const {{ c.path ? `${c.path}::` : '' }}{{ c.name }}: {{ c.ty }}</code>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -5232,7 +5740,215 @@ html.mv-lock-scroll {
   color: var(--site-ink);
 }
 .mv-shared-actions { display: flex; align-items: center; gap: 6px; }
-.mv-left-pane.mv-drop-active { outline: 2px dashed var(--vp-c-brand-1); outline-offset: -4px; }
+.mv-studio.mv-drop-active { outline: 2px dashed var(--vp-c-brand-1); outline-offset: -3px; }
+.mv-drop-overlay.mv-drop-global { position: absolute; inset: 0; z-index: 95; }
+
+/* Visible Studio Notification Toast (media conversion, .mrapi import, pin status, errors) */
+.mv-studio-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 98;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--vp-c-bg-elv, #181a20);
+  color: var(--site-ink);
+  font: 550 12px/1.35 var(--font-ui, sans-serif);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+}
+.mv-studio-toast.ok { border-color: rgba(34, 197, 94, 0.45); }
+.mv-studio-toast.err { border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+.mv-studio-toast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--vp-c-brand-1);
+}
+.mv-studio-toast.ok .mv-studio-toast-dot { background: #22c55e; }
+.mv-studio-toast.err .mv-studio-toast-dot { background: #ef4444; }
+.mv-studio-toast-text { overflow-wrap: anywhere; }
+.mv-studio-toast-close {
+  border: 0;
+  background: transparent;
+  color: var(--site-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.mv-studio-toast-close:hover { color: var(--site-ink); }
+
+/* File Explorer Toggle Pending-Extension Badge & Inline Sync Chip */
+.mv-tree-toggle { position: relative; }
+.mv-tree-toggle-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--vp-c-brand-1);
+  box-shadow: 0 0 0 1.5px var(--site-panel);
+}
+.mv-tree-dot.ext-remote { background: #22c55e; }
+.mv-tree-ext-remote { cursor: default; }
+.mv-tree-inline-act {
+  margin-left: auto;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 55%, var(--site-rule-strong));
+  background: color-mix(in srgb, var(--vp-c-brand-1) 16%, transparent);
+  color: var(--vp-c-brand-1);
+  font: 600 9.5px/16px var(--font-ui, sans-serif);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.mv-tree-inline-act:hover { background: var(--vp-c-brand-1); color: #fff; }
+
+/* Contextual Device Pin Popover (rendered only when connected & supported) */
+.mv-pin-wrap { position: relative; display: inline-flex; align-items: center; }
+.mv-pin-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 82;
+  width: 244px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel, #14171f);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mv-pin-pop-head { display: flex; flex-direction: column; gap: 2px; }
+.mv-pin-pop-head strong { font: 600 12px/1.25 var(--font-ui, sans-serif); color: var(--site-ink); }
+.mv-pin-pop-head span { font: 450 11px/1.35 var(--font-ui, sans-serif); color: var(--site-muted); }
+.mv-pin-pop-actions { display: flex; gap: 6px; }
+.mv-pin-pop-actions .mv-btn { flex: 1 1 0; justify-content: center; height: 27px; font-size: 11px; }
+.mv-pin-pop-status {
+  font: 500 10.5px/1.35 var(--font-mono);
+  padding: 5px 7px;
+  border-radius: 6px;
+}
+.mv-pin-pop-status.ok { color: #22c55e; background: rgba(34, 197, 94, 0.12); }
+.mv-pin-pop-status.err { color: #f87171; background: rgba(239, 68, 68, 0.12); }
+
+/* Read-only .mrapi Extension API Inspector Tab */
+.mv-mrapi-wrap { align-items: flex-start; overflow-y: auto; }
+.mv-mrapi-inspector {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 18px;
+}
+.mv-mrapi-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mv-mrapi-title { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.mv-mrapi-title strong { font: 700 14px/1.2 var(--font-mono); color: var(--site-ink); }
+.mv-mrapi-pill {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--site-panel-2);
+  border: 1px solid var(--site-rule-strong);
+  font: 600 10px/1.2 var(--font-mono);
+  color: var(--site-muted);
+}
+.mv-mrapi-pill.ok { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.12); }
+.mv-mrapi-pill.warn { color: #f59e0b; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); }
+.mv-mrapi-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mv-mrapi-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font: 500 11px/1.3 var(--font-mono);
+  color: var(--site-muted);
+}
+.mv-mrapi-use {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  font: 550 11.5px/1.4 var(--font-mono);
+  color: var(--site-blue-ink);
+  overflow-x: auto;
+}
+.mv-mrapi-section { display: flex; flex-direction: column; gap: 7px; }
+.mv-mrapi-sec-title {
+  font: 700 10.5px/1.2 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--site-muted);
+}
+.mv-mrapi-card {
+  border-radius: 9px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mv-mrapi-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mv-mrapi-card-head code { font: 650 12px/1.3 var(--font-mono); color: var(--site-ink); }
+.mv-mrapi-count { margin-left: auto; font: 500 10px/1.2 var(--font-mono); color: var(--site-muted); }
+.mv-mrapi-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.15);
+  font: 600 9.5px/1.3 var(--font-mono);
+  color: var(--site-muted);
+}
+.mv-mrapi-tag.singleton { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
+.mv-mrapi-list { display: flex; flex-direction: column; gap: 3px; }
+.mv-mrapi-list.methods { padding-top: 5px; border-top: 1px dashed var(--site-rule-strong); }
+.mv-mrapi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 11px/1.45 var(--font-mono);
+  color: var(--site-ink);
+}
+.mv-mrapi-row-code { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.mv-mrapi-attr {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(167, 139, 250, 0.16);
+  color: #a78bfa;
+  font: 600 9.5px/1.4 var(--font-mono);
+}
+.mv-mrapi-attr.owned { background: rgba(52, 211, 153, 0.16); color: #34d399; }
+.mv-mrapi-sig { color: var(--site-blue-ink); word-break: break-word; }
+.mv-mrapi-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.mv-mrapi-chip {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  font: 500 10.5px/1.3 var(--font-mono);
+  color: var(--site-ink);
+}
 
 /* Stage Main + Docked Right 3-Column Studio Inspector */
 .mv-stage-main {

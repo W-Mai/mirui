@@ -18,6 +18,8 @@ test('classifyImportFile routes every supported media, extension, and source typ
   assert.equal(classifyImportFile('sprite.mirx'), 'mirx');
   assert.equal(classifyImportFile('hero.PNG'), 'image');
   assert.equal(classifyImportFile('photo.webp'), 'image');
+  assert.equal(classifyImportFile('anim.gif'), 'image');
+  assert.equal(classifyImportFile('modern.avif'), 'image');
   assert.equal(classifyImportFile('chime.wav'), 'audio');
   assert.equal(classifyImportFile('bgm.mp3'), 'audio');
   assert.equal(classifyImportFile('icon.svg'), 'svg');
@@ -25,6 +27,7 @@ test('classifyImportFile routes every supported media, extension, and source typ
   assert.equal(classifyImportFile('JetBrains.otf'), 'font');
   assert.equal(classifyImportFile('panel.rs'), 'text');
   assert.equal(classifyImportFile('mirvm.toml'), 'text');
+  assert.equal(classifyImportFile('archive.zip'), 'unsupported');
 });
 
 test('canonicalAssetRoute and stanza formatting cover all canonical sections plus ext', () => {

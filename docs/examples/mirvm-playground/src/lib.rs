@@ -155,14 +155,170 @@ pub fn inspect_extension_api_json(bytes: &[u8]) -> String {
     }
 }
 
+fn format_ty_ref(ty: &mirui::api::TyRef, current_ns: &str) -> String {
+    use mirui::api::TyRef;
+    match ty {
+        TyRef::Unit => String::from("()"),
+        TyRef::Bool => String::from("bool"),
+        TyRef::Char => String::from("char"),
+        TyRef::I8 => String::from("i8"),
+        TyRef::I16 => String::from("i16"),
+        TyRef::I32 => String::from("i32"),
+        TyRef::I64 => String::from("i64"),
+        TyRef::Isize => String::from("isize"),
+        TyRef::U8 => String::from("u8"),
+        TyRef::U16 => String::from("u16"),
+        TyRef::U32 => String::from("u32"),
+        TyRef::U64 => String::from("u64"),
+        TyRef::Usize => String::from("usize"),
+        TyRef::F32 => String::from("f32"),
+        TyRef::F64 => String::from("f64"),
+        TyRef::Str => String::from("&str"),
+        TyRef::String => String::from("String"),
+        TyRef::Named(path) => {
+            let mut s = if path.namespace.is_empty()
+                || path.namespace == current_ns
+                || path.namespace == "mirui"
+            {
+                path.name.to_owned()
+            } else {
+                format!("{}::{}", path.namespace, path.name)
+            };
+            if !path.args.is_empty() {
+                s.push('<');
+                for (i, a) in path.args.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
+                    }
+                    s.push_str(&format_ty_ref(a, current_ns));
+                }
+                s.push('>');
+            }
+            s
+        }
+        TyRef::Option(inner) => format!("Option<{}>", format_ty_ref(inner, current_ns)),
+        TyRef::Result(ok, err) => format!(
+            "Result<{}, {}>",
+            format_ty_ref(ok, current_ns),
+            format_ty_ref(err, current_ns)
+        ),
+        TyRef::Tuple(items) => {
+            let mut s = String::from("(");
+            for (i, it) in items.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                s.push_str(&format_ty_ref(it, current_ns));
+            }
+            if items.len() == 1 {
+                s.push(',');
+            }
+            s.push(')');
+            s
+        }
+        TyRef::Array(inner, n) => format!("[{}; {n}]", format_ty_ref(inner, current_ns)),
+        TyRef::Slice(inner) => format!("[{}]", format_ty_ref(inner, current_ns)),
+        TyRef::Ref(inner) => format!("&{}", format_ty_ref(inner, current_ns)),
+        TyRef::RefMut(inner) => format!("&mut {}", format_ty_ref(inner, current_ns)),
+        TyRef::Vec(inner) => format!("Vec<{}>", format_ty_ref(inner, current_ns)),
+        TyRef::BoundedVec(inner, n) => {
+            format!("BoundedVec<{}, {n}>", format_ty_ref(inner, current_ns))
+        }
+        TyRef::FnPtr(args, ret) => {
+            let mut s = String::from("fn(");
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                s.push_str(&format_ty_ref(a, current_ns));
+            }
+            s.push(')');
+            if !matches!(ret, TyRef::Unit) {
+                s.push_str(" -> ");
+                s.push_str(&format_ty_ref(ret, current_ns));
+            }
+            s
+        }
+        TyRef::Closure(args, ret) => {
+            let mut s = String::from("impl FnMut(");
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                s.push_str(&format_ty_ref(a, current_ns));
+            }
+            s.push(')');
+            if !matches!(ret, TyRef::Unit) {
+                s.push_str(" -> ");
+                s.push_str(&format_ty_ref(ret, current_ns));
+            }
+            s
+        }
+        TyRef::Generic(idx) | TyRef::Param(idx) => format!("T{idx}"),
+        TyRef::Into(inner) => format!("impl Into<{}>", format_ty_ref(inner, current_ns)),
+        TyRef::IntoIter(inner) => {
+            format!(
+                "impl IntoIterator<Item = {}>",
+                format_ty_ref(inner, current_ns)
+            )
+        }
+        TyRef::Cow(inner) => format!("Cow<'static, [{}]>", format_ty_ref(inner, current_ns)),
+    }
+}
+
+fn format_fn_signature(f: &mirui::api::FnDesc, current_ns: &str) -> String {
+    let mut sig = String::from("fn ");
+    sig.push_str(f.name);
+    sig.push('(');
+    let mut need_comma = false;
+    match f.receiver {
+        mirui::api::Receiver::None => {}
+        mirui::api::Receiver::Value => {
+            sig.push_str("self");
+            need_comma = true;
+        }
+        mirui::api::Receiver::Ref => {
+            sig.push_str("&self");
+            need_comma = true;
+        }
+        mirui::api::Receiver::RefMut => {
+            sig.push_str("&mut self");
+            need_comma = true;
+        }
+    }
+    for p in f.params {
+        if need_comma {
+            sig.push_str(", ");
+        }
+        need_comma = true;
+        if !p.name.is_empty() {
+            sig.push_str(p.name);
+            sig.push_str(": ");
+        }
+        sig.push_str(&format_ty_ref(&p.ty, current_ns));
+    }
+    sig.push(')');
+    if !matches!(f.ret, mirui::api::TyRef::Unit) {
+        sig.push_str(" -> ");
+        sig.push_str(&format_ty_ref(&f.ret, current_ns));
+    }
+    sig
+}
+
 fn format_extension_summary_json(desc: &mirui::api::ApiDescription, byte_len: usize) -> String {
-    let mut out = String::with_capacity(256);
+    let ns = desc.namespace;
+    let mut out = String::with_capacity(1024);
     out.push_str("{\"valid\":true,\"error\":null,\"namespace\":");
-    push_json_str(&mut out, desc.namespace);
+    push_json_str(&mut out, ns);
+    out.push_str(",\"mount\":");
+    push_json_str(&mut out, desc.mount);
     let _ = write!(
         out,
-        ",\"version\":{},\"fingerprint\":\"0x{:016x}\",\"bytes\":{},\"models\":[",
-        desc.version, desc.fingerprint, byte_len
+        ",\"version\":{},\"fingerprint\":\"0x{:016x}\",\"bytes\":{},\"callable_count\":{},\"models\":[",
+        desc.version,
+        desc.fingerprint,
+        byte_len,
+        desc.callable_count()
     );
     for (i, m) in desc.models.iter().enumerate() {
         if i > 0 {
@@ -172,12 +328,113 @@ fn format_extension_summary_json(desc: &mirui::api::ApiDescription, byte_len: us
         push_json_str(&mut out, m.name);
         let _ = write!(
             out,
-            ",\"singleton\":{},\"fields\":{},\"methods\":{}}}",
+            ",\"singleton\":{},\"fields\":{},\"methods\":{},\"field_list\":[",
             m.is_host_singleton(),
             m.fields.len(),
             m.methods.len()
         );
+        for (fi, f) in m.fields.iter().enumerate() {
+            if fi > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, f.name);
+            out.push_str(",\"ty\":");
+            push_json_str(&mut out, &format_ty_ref(&f.ty, ns));
+            let _ = write!(
+                out,
+                ",\"observed\":{},\"owned_child\":{}}}",
+                f.flags.contains(mirui::api::FieldFlags::OBSERVED),
+                f.flags.contains(mirui::api::FieldFlags::OWNED_CHILD)
+            );
+        }
+        out.push_str("],\"method_list\":[");
+        for (mi, method) in m.methods.iter().enumerate() {
+            if mi > 0 {
+                out.push(',');
+            }
+            let sig = format_fn_signature(method, ns);
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, method.name);
+            out.push_str(",\"signature\":");
+            push_json_str(&mut out, &sig);
+            let _ = write!(
+                out,
+                ",\"mutates\":{}}}",
+                matches!(method.receiver, mirui::api::Receiver::RefMut)
+            );
+        }
+        out.push_str("]}");
     }
+
+    out.push_str("],\"types\":[");
+    for (i, t) in desc.types.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, t.name);
+        match t.kind {
+            mirui::api::TypeKind::Enum { variants } => {
+                out.push_str(",\"kind\":\"enum\",\"variants\":[");
+                for (vi, v) in variants.iter().enumerate() {
+                    if vi > 0 {
+                        out.push(',');
+                    }
+                    let mut label = String::from(v.name);
+                    if !v.fields.is_empty() {
+                        match v.shape {
+                            mirui::api::Shape::Tuple => {
+                                label.push('(');
+                                for (fi, f) in v.fields.iter().enumerate() {
+                                    if fi > 0 {
+                                        label.push_str(", ");
+                                    }
+                                    label.push_str(&format_ty_ref(&f.ty, ns));
+                                }
+                                label.push(')');
+                            }
+                            mirui::api::Shape::Named => {
+                                label.push_str(" { ");
+                                for (fi, f) in v.fields.iter().enumerate() {
+                                    if fi > 0 {
+                                        label.push_str(", ");
+                                    }
+                                    label.push_str(f.name);
+                                    label.push_str(": ");
+                                    label.push_str(&format_ty_ref(&f.ty, ns));
+                                }
+                                label.push_str(" }");
+                            }
+                            mirui::api::Shape::Unit => {}
+                        }
+                    }
+                    push_json_str(&mut out, &label);
+                }
+                out.push(']');
+            }
+            mirui::api::TypeKind::Struct { fields, .. }
+            | mirui::api::TypeKind::Packed { fields, .. } => {
+                out.push_str(",\"kind\":\"struct\",\"fields\":[");
+                for (fi, f) in fields.iter().enumerate() {
+                    if fi > 0 {
+                        out.push(',');
+                    }
+                    out.push_str("{\"name\":");
+                    push_json_str(&mut out, f.name);
+                    out.push_str(",\"ty\":");
+                    push_json_str(&mut out, &format_ty_ref(&f.ty, ns));
+                    out.push('}');
+                }
+                out.push(']');
+            }
+            mirui::api::TypeKind::Opaque { .. } => {
+                out.push_str(",\"kind\":\"opaque\"");
+            }
+        }
+        out.push('}');
+    }
+
     out.push_str("],\"widgets\":[");
     for (i, w) in desc.widgets.iter().enumerate() {
         if i > 0 {
@@ -185,6 +442,27 @@ fn format_extension_summary_json(desc: &mirui::api::ApiDescription, byte_len: us
         }
         push_json_str(&mut out, w.name);
     }
+    out.push_str("],\"widget_list\":[");
+    for (i, w) in desc.widgets.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, w.name);
+        out.push_str(",\"props\":[");
+        for (pi, p) in w.props.iter().enumerate() {
+            if pi > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, p.name);
+            out.push_str(",\"ty\":");
+            push_json_str(&mut out, &format_ty_ref(&p.ty, ns));
+            let _ = write!(out, ",\"reactive\":{}}}", p.reactive);
+        }
+        out.push_str("]}");
+    }
+
     out.push_str("],\"events\":[");
     for (i, e) in desc.events.iter().enumerate() {
         if i > 0 {
@@ -192,8 +470,78 @@ fn format_extension_summary_json(desc: &mirui::api::ApiDescription, byte_len: us
         }
         push_json_str(&mut out, e.name);
     }
+    out.push_str("],\"event_list\":[");
+    for (i, e) in desc.events.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, e.name);
+        out.push_str(",\"payload\":");
+        push_json_str(&mut out, &format_ty_ref(&e.payload, ns));
+        let _ = write!(out, ",\"emittable\":{}}}", e.emittable);
+    }
+
+    out.push_str("],\"composes\":[");
+    for (i, c) in desc.composes.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let mut sig = format!("fn {}(", c.name);
+        for (pi, p) in c.params.iter().enumerate() {
+            if pi > 0 {
+                sig.push_str(", ");
+            }
+            if !p.name.is_empty() {
+                sig.push_str(p.name);
+                sig.push_str(": ");
+            }
+            sig.push_str(&format_ty_ref(&p.ty, ns));
+        }
+        sig.push_str(") -> Entity");
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, c.name);
+        out.push_str(",\"signature\":");
+        push_json_str(&mut out, &sig);
+        out.push('}');
+    }
+
     let fn_count: usize = desc.modules.iter().map(|m| m.fns.len()).sum();
-    let _ = write!(out, "],\"functions\":{fn_count}}}");
+    let _ = write!(out, "],\"functions\":{fn_count},\"function_list\":[");
+    let mut first_fn = true;
+    for m in desc.modules {
+        for f in m.fns {
+            if !first_fn {
+                out.push(',');
+            }
+            first_fn = false;
+            out.push_str("{\"path\":");
+            push_json_str(&mut out, m.path);
+            out.push_str(",\"name\":");
+            push_json_str(&mut out, f.name);
+            out.push_str(",\"signature\":");
+            push_json_str(&mut out, &format_fn_signature(f, ns));
+            out.push('}');
+        }
+    }
+    out.push_str("],\"consts\":[");
+    let mut first_const = true;
+    for m in desc.modules {
+        for c in m.consts {
+            if !first_const {
+                out.push(',');
+            }
+            first_const = false;
+            out.push_str("{\"path\":");
+            push_json_str(&mut out, m.path);
+            out.push_str(",\"name\":");
+            push_json_str(&mut out, c.name);
+            out.push_str(",\"ty\":");
+            push_json_str(&mut out, &format_ty_ref(&c.ty, ns));
+            out.push('}');
+        }
+    }
+    out.push_str("]}");
     out
 }
 
