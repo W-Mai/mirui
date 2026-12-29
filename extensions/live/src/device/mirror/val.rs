@@ -23,7 +23,7 @@ impl WireScratch {
         }
     }
 
-    fn fmt(&mut self, args: fmt::Arguments<'_>) -> Option<&str> {
+    pub(super) fn fmt(&mut self, args: fmt::Arguments<'_>) -> Option<&str> {
         self.len = 0;
         fmt::write(self, args).ok()?;
         core::str::from_utf8(&self.buf[..self.len]).ok()
@@ -83,8 +83,7 @@ pub(super) fn field_fingerprint(rt: &VmRuntime, val: Val) -> u64 {
     val.to_bits()
 }
 
-pub(super) fn vm_val_to_wire<'a>(
-    rt: &'a VmRuntime,
+pub(super) fn scalar_val_to_wire<'a>(
     val: Val,
     scratch: &'a mut WireScratch,
 ) -> Option<WireVal<'a>> {
@@ -110,11 +109,19 @@ pub(super) fn vm_val_to_wire<'a>(
             ))
         }
         ValTag::Enum => Some(WireVal::Str(scratch.fmt(format_args!("#{}", val.data))?)),
-        ValTag::Handle if val.aux == HandleKind::StringSlot as u8 => {
-            Some(WireVal::Str(rt.read_string_slot(val.data)?))
-        }
         _ => None,
     }
+}
+
+pub(super) fn vm_val_to_wire<'a>(
+    rt: &'a VmRuntime,
+    val: Val,
+    scratch: &'a mut WireScratch,
+) -> Option<WireVal<'a>> {
+    if val.tag == ValTag::Handle as u8 && val.aux == HandleKind::StringSlot as u8 {
+        return Some(WireVal::Str(rt.read_string_slot(val.data)?));
+    }
+    scalar_val_to_wire(val, scratch)
 }
 
 pub(super) fn parse_hex_color(raw: &str) -> Option<Color> {

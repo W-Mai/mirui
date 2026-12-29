@@ -10,6 +10,7 @@ const props = defineProps({
   flashedFields: { type: Object, default: () => new Set() },
   zh: { type: Boolean, default: false },
   nested: { type: Boolean, default: false },
+  wireSync: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(['edit']);
@@ -124,7 +125,7 @@ function clearCollection(child) {
         :editable="field.editable"
         :observed="field.observed"
         :persisted="field.persisted"
-        :slot-offset="nested ? null : field.slot_offset"
+        :slot-offset="wireSync ? field.slot_offset : null"
         :flashed="flashedFields?.has?.(`${node.slot}:${field.slot_offset}`) || false"
         :color-tokens="colorTokens"
         :zh="zh"
@@ -151,6 +152,7 @@ function clearCollection(child) {
               :flashed-fields="flashedFields"
               :zh="zh"
               :nested="true"
+              :wire-sync="wireSync"
               @edit="forwardEdit"
             />
           </div>
@@ -198,6 +200,7 @@ function clearCollection(child) {
                 :flashed-fields="flashedFields"
                 :zh="zh"
                 :nested="true"
+                :wire-sync="false"
                 @edit="forwardEdit"
               />
             </div>
@@ -252,6 +255,7 @@ function clearCollection(child) {
                 :flashed-fields="flashedFields"
                 :zh="zh"
                 :nested="true"
+                :wire-sync="false"
                 @edit="forwardEdit"
               />
             </div>

@@ -276,6 +276,7 @@ export function createLiveLinkStore(providers, options = {}) {
         resetDeviceLayout();
         if (msg.type === 'module_status' && modules.installed(msg.preview_idx)) return;
         activeSession?.queryLayout();
+        activeSession?.queryModels?.();
         if (lastXrayArgs) syncXray(lastXrayArgs, true);
       } else {
         error.value = msg.msg || 'Device load error';

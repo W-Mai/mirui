@@ -2691,6 +2691,19 @@ impl VmRuntime {
             .unwrap_or_default()
     }
 
+    /// Zero-allocation check for whether `module_id` imports the singleton
+    /// lookup or any field/method callable of `model_name` in `desc`.
+    pub fn module_imports_model(
+        &self,
+        module_id: ModuleId,
+        desc: &mirui::api::ApiDescription,
+        model_name: &str,
+    ) -> bool {
+        self.get_module(module_id)
+            .and_then(|loaded| loaded.module.view())
+            .is_some_and(|view| crate::inspect::view_imports_model(view, desc, model_name))
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder for self-contained
     /// `.mirx` extension assets (`BundleAssetKind::Ext`).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {

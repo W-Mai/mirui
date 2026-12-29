@@ -171,16 +171,9 @@ impl MirvmPlayground {
         field_indices: &[u16],
         values: Vec<String>,
     ) -> u32 {
-        let count = slots.len().min(field_indices.len()).min(values.len());
-        let mut applied = 0u32;
-        for i in 0..count {
-            if self
-                .host
-                .set_model_field(slots[i], field_indices[i], &values[i])
-            {
-                applied += 1;
-            }
-        }
+        let applied = self
+            .host
+            .set_model_fields_batch(slots, field_indices, &values);
         if applied > 0 {
             let _ = self.host.app.prepare_text_layout();
         }

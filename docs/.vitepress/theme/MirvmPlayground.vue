@@ -3126,6 +3126,7 @@ function toggleLiveSync() {
   link.syncEnabled.value = !link.syncEnabled.value;
   if (link.syncEnabled.value && playground && report.value.ok) {
     link.resumeMirx();
+    link.queryModels();
     pushLiveXrayState(true);
   }
 }
@@ -3654,6 +3655,9 @@ function flushLiveModelDeltas() {
     for (const delta of batch) {
       playground.set_model_field(delta.slot, delta.field_idx, String(delta.value));
     }
+  }
+  if (drawerOpen.value && drawerTab.value === 'state') {
+    pollRuntimeTelemetry();
   }
   if (rafId === undefined && !document.hidden) draw();
 }

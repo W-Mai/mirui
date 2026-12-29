@@ -8,7 +8,11 @@ mod read;
 mod types;
 
 pub(crate) use edit::edit_model;
-pub use host::{ActiveNativeImports, HOST_MODEL_SLOT_BIT, HostModelReflector};
+pub use host::{
+    ActiveNativeImports, HOST_MODEL_INSTANCE_BITS, HOST_MODEL_INSTANCE_MASK, HOST_MODEL_SLOT_BIT,
+    HostModelReflector, MAX_HOST_MODEL_DEPTH, host_model_namespace_tag, host_model_slot_id,
+    is_host_model_slot, view_imports_model,
+};
 pub use read::decode_raw_val;
 pub(crate) use read::inspect_models;
 pub use types::{

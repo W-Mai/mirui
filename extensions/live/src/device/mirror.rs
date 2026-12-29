@@ -1,6 +1,7 @@
 //! Bidirectional mirroring service: X-Ray overlays, real ECS layout snapshots,
 //! live VM `Model` delta sync, and remote/device pointer bridging.
 
+mod host_models;
 mod layout;
 mod val;
 
@@ -13,10 +14,13 @@ use mirui::app::{App, RendererFactory};
 use mirui::ecs::World;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use mirui::types::Fixed;
-use mirvm::inspect::{ModelEditOp, ModelEditTarget};
+use mirui_schema::api::ApiDescription;
+use mirvm::inspect::{ModelEditOp, ModelEditTarget, is_host_model_slot};
+use mirvm::native::NativeThunk;
 use mirvm::val::{HandleKind, ValTag};
 use mirvm::{ModelSlotId, ModuleId, Val, VmRuntime};
 
+use self::host_models::HostModelMirror;
 use self::layout::collect_layout_nodes;
 use self::val::{
     WireScratch, field_fingerprint, fnv1a64, is_wire_mirrorable, vm_val_to_wire, wire_val_to_vm,
@@ -29,15 +33,16 @@ use crate::wire::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct CachedField {
-    slot: u32,
-    field_idx: u16,
-    val_bits: u64,
+pub(super) struct CachedField {
+    pub(super) slot: u32,
+    pub(super) field_idx: u16,
+    pub(super) val_bits: u64,
 }
 
 pub(crate) struct MirrorService {
     xray_shared: Rc<RefCell<XrayState>>,
     cached_models: Vec<CachedField>,
+    host_models: HostModelMirror,
     last_model_sync_ms: u64,
     input_sync_until_ms: u64,
     local_input_pending: bool,
@@ -49,11 +54,20 @@ impl MirrorService {
         Self {
             xray_shared: Rc::new(RefCell::new(XrayState::empty())),
             cached_models: Vec::new(),
+            host_models: HostModelMirror::new(),
             last_model_sync_ms: 0,
             input_sync_until_ms: 0,
             local_input_pending: false,
             layout_scratch: Vec::new(),
         }
+    }
+
+    pub(crate) fn register_host_api(
+        &mut self,
+        desc: &'static ApiDescription,
+        thunks: &'static [NativeThunk],
+    ) {
+        self.host_models.register_api(desc, thunks);
     }
 
     pub(crate) fn mark_local_input_pending(&mut self) {
@@ -84,6 +98,8 @@ impl MirrorService {
         for (field, _) in model_fields(rt, mid) {
             self.cached_models.push(field);
         }
+        self.host_models
+            .seed_cache(world, rt, mid, &mut self.cached_models);
     }
 
     pub(crate) fn maybe_sync_models<L: LiveLink>(
@@ -184,20 +200,41 @@ impl MirrorService {
             }
             SetModelField::ID => {
                 if let Some(msg) = SetModelField::decode_body(&mut r) {
-                    let status = apply_remote_field_edit(
-                        app,
-                        active_module,
-                        msg.slot,
-                        msg.field_idx,
-                        msg.value,
-                        self,
-                    );
+                    let is_host = is_host_model_slot(ModelSlotId(msg.slot));
+                    let status = if is_host {
+                        self.host_models.apply_edit(
+                            &mut app.world,
+                            active_module,
+                            msg.slot,
+                            msg.field_idx,
+                            msg.value,
+                        )
+                    } else {
+                        apply_remote_field_edit(
+                            app,
+                            active_module,
+                            msg.slot,
+                            msg.field_idx,
+                            msg.value,
+                            self,
+                        )
+                    };
                     if status == StatusCode::Ok {
                         let _ = app.prepare_text_layout();
                         app.update_tick();
                         report.force_full_render = true;
                     }
                     tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
+                    if status == StatusCode::Ok && is_host {
+                        self.host_models.reconcile_after_edit(
+                            &app.world,
+                            tx,
+                            &mut self.cached_models,
+                            msg.slot,
+                            msg.field_idx,
+                            msg.value,
+                        );
+                    }
                 }
                 true
             }
@@ -223,18 +260,7 @@ impl MirrorService {
     }
 
     fn record_cached_field(&mut self, field: CachedField) -> bool {
-        if let Some(entry) = self
-            .cached_models
-            .iter_mut()
-            .find(|e| e.slot == field.slot && e.field_idx == field.field_idx)
-        {
-            let changed = field.val_bits != entry.val_bits;
-            *entry = field;
-            changed
-        } else {
-            self.cached_models.push(field);
-            true
-        }
+        record_cached_field(&mut self.cached_models, field)
     }
 
     fn sync_model_deltas<L: LiveLink>(
@@ -250,7 +276,7 @@ impl MirrorService {
         let mut sent = 0u16;
         let mut scratch = WireScratch::new();
         for (field, raw_val) in model_fields(rt, mid) {
-            if (self.record_cached_field(field) || force_all)
+            if (record_cached_field(&mut self.cached_models, field) || force_all)
                 && let Some(value) = vm_val_to_wire(rt, raw_val, &mut scratch)
             {
                 tx.send(
@@ -264,7 +290,32 @@ impl MirrorService {
                 sent = sent.saturating_add(1);
             }
         }
+        if !self.host_models.is_empty() {
+            let host_sent = self.host_models.sync_deltas(
+                world,
+                rt,
+                mid,
+                tx,
+                &mut self.cached_models,
+                force_all,
+            );
+            sent = sent.saturating_add(host_sent);
+        }
         sent
+    }
+}
+
+pub(super) fn record_cached_field(cache: &mut Vec<CachedField>, field: CachedField) -> bool {
+    if let Some(entry) = cache
+        .iter_mut()
+        .find(|e| e.slot == field.slot && e.field_idx == field.field_idx)
+    {
+        let changed = field.val_bits != entry.val_bits;
+        *entry = field;
+        changed
+    } else {
+        cache.push(field);
+        true
     }
 }
 

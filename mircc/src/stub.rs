@@ -20,15 +20,15 @@ use mirui_schema::api::{
 };
 use mirvm::Val;
 use mirvm::inspect::{
-    ActiveNativeImports, FieldPathSeg, FloatWidth, HOST_MODEL_SLOT_BIT, HostModelReflector,
-    InspectedChild, InspectedEnumVariant, InspectedField, InspectedNamedValue, InspectedValue,
-    IntWidth, ModelEditOp, ModelEditTarget, ModelNodeSnapshot, ScalarInput,
+    ActiveNativeImports, FieldPathSeg, FloatWidth, HOST_MODEL_INSTANCE_MASK, HOST_MODEL_SLOT_BIT,
+    HostModelReflector, InspectedChild, InspectedEnumVariant, InspectedField, InspectedNamedValue,
+    InspectedValue, IntWidth, MAX_HOST_MODEL_DEPTH, ModelEditOp, ModelEditTarget,
+    ModelNodeSnapshot, ScalarInput, host_model_slot_id,
 };
-use mirvm::model::ModelSlotId;
 use mirvm::native::{DynamicNativeHandler, NativeCx, Trap};
 use mirvm::reflect::ReflectVariantStyle;
 
-const MAX_STUB_DEPTH: usize = 16;
+const MAX_STUB_DEPTH: usize = MAX_HOST_MODEL_DEPTH;
 
 /// Owned value stored inside a stubbed model field or resource `Signal`.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,24 +79,22 @@ struct StubModelInstance {
 /// compiled module's verified native imports reference it.
 pub struct StubModelStore {
     desc: &'static ApiDescription,
-    slot_base: u32,
     instances: Vec<StubModelInstance>,
     root_indices: Vec<usize>,
 }
 
 impl StubModelStore {
-    pub fn new(desc: &'static ApiDescription, slot_base: u32) -> Self {
+    pub fn new(desc: &'static ApiDescription) -> Self {
         let mut instances = Vec::new();
         let mut root_indices = Vec::new();
         for (idx, model) in desc.models.iter().enumerate() {
-            if model.is_host_singleton() {
+            if model.is_host_singleton() && instances.len() <= HOST_MODEL_INSTANCE_MASK as usize {
                 let root_id = instantiate_model(desc, idx as u16, model, &mut instances, 0);
                 root_indices.push(root_id);
             }
         }
         Self {
             desc,
-            slot_base,
             instances,
             root_indices,
         }
@@ -150,9 +148,7 @@ impl StubModelStore {
             });
         }
         ModelNodeSnapshot {
-            slot: ModelSlotId(
-                HOST_MODEL_SLOT_BIT | self.slot_base.saturating_add(instance_id as u32),
-            ),
+            slot: host_model_slot_id(self.desc.namespace, instance_id as u32),
             generation: 1,
             model_idx: inst.model_idx,
             name: inst.model.name.to_owned(),
@@ -189,10 +185,10 @@ impl HostModelReflector for StubModelStore {
         if target.slot.0 & HOST_MODEL_SLOT_BIT == 0 {
             return false;
         }
-        let raw_id = target.slot.0 & !HOST_MODEL_SLOT_BIT;
-        let Some(local_idx) = raw_id.checked_sub(self.slot_base) else {
+        let local_idx = target.slot.0 & HOST_MODEL_INSTANCE_MASK;
+        if target.slot != host_model_slot_id(self.desc.namespace, local_idx) {
             return false;
-        };
+        }
         let Some(inst) = self.instances.get(local_idx as usize) else {
             return false;
         };
@@ -436,17 +432,14 @@ pub fn load_stubbed_extension(path: &Path) -> Result<StubbedExtension, String> {
         mirui_schema::api::wire::DecodeLimits::EXTENSION,
     )
     .map_err(|err| format!("invalid extension `{}`: {err:?}", path.display()))?;
-    Ok(stub_extension_from_description(desc, 0))
+    Ok(stub_extension_from_description(desc))
 }
 
 /// Build a stateful stub handler and opt-in host model reflector from a decoded
-/// [`ApiDescription`] using `slot_base` to keep host slot IDs disjoint across
-/// multiple loaded extensions.
-pub fn stub_extension_from_description(
-    desc: &'static ApiDescription,
-    slot_base: u32,
-) -> StubbedExtension {
-    let store = Rc::new(StubModelStore::new(desc, slot_base));
+/// [`ApiDescription`], deriving canonical order-independent host slot IDs from
+/// `desc.namespace`.
+pub fn stub_extension_from_description(desc: &'static ApiDescription) -> StubbedExtension {
+    let store = Rc::new(StubModelStore::new(desc));
     let handler: Box<dyn DynamicNativeHandler> =
         Box::new(StubApiHandler::new(desc, Rc::clone(&store)));
     StubbedExtension {
@@ -478,7 +471,9 @@ fn instantiate_model(
     for field in model.fields {
         if field.flags.contains(FieldFlags::OWNED_CHILD)
             && depth < MAX_STUB_DEPTH
+            && instances.len() <= HOST_MODEL_INSTANCE_MASK as usize
             && let TyRef::Named(path) = field.ty
+            && (path.namespace.is_empty() || path.namespace == desc.namespace)
             && let Some((cidx, child_model)) = desc
                 .models
                 .iter()

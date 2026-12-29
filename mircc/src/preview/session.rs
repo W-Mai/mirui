@@ -1625,13 +1625,10 @@ fn build_guest(
     let mut stubbed_names = Vec::new();
     if !strict_extensions {
         let mut seen_ns = BTreeSet::new();
-        let mut slot_base = 0u32;
         for ext_path in extensions {
             let loaded = load_stubbed_extension(ext_path)?;
             if seen_ns.insert(loaded.namespace.clone()) {
-                let stub =
-                    super::stub::stub_extension_from_description(loaded.description, slot_base);
-                slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
+                let stub = super::stub::stub_extension_from_description(loaded.description);
                 stubbed_names.push(stub.namespace.clone());
                 stubbed_exts.push(stub);
             }
@@ -1775,13 +1772,10 @@ fn build_matrix_runner(
     let mut stubbed_exts: Vec<StubbedExtension> = Vec::new();
     if !strict_extensions {
         let mut seen_ns = BTreeSet::new();
-        let mut slot_base = 0u32;
         for ext_path in extensions {
             let loaded = load_stubbed_extension(ext_path)?;
             if seen_ns.insert(loaded.namespace.clone()) {
-                let stub =
-                    super::stub::stub_extension_from_description(loaded.description, slot_base);
-                slot_base = slot_base.saturating_add(stub.store.slot_count().max(1));
+                let stub = super::stub::stub_extension_from_description(loaded.description);
                 stubbed_exts.push(stub);
             }
         }

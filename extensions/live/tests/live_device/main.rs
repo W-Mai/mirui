@@ -12,4 +12,6 @@ mod device_display_sync;
 mod device_logs;
 #[cfg(feature = "device")]
 mod device_manifest;
+#[cfg(feature = "device")]
+mod host_model_mirror;
 mod wire_protocol;

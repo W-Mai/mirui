@@ -2170,16 +2170,13 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             if let Some(vm) = self.app.world.resource_mut::<VmRuntime>() {
                 vm.clear_dynamic_native_apis();
                 vm.clear_host_reflectors();
-                let mut slot_base = 0u32;
                 for &desc in &resolved_extensions {
-                    let stub = mircc::stub::stub_extension_from_description(desc, slot_base);
-                    let slots = stub.store.slot_count().max(1);
+                    let stub = mircc::stub::stub_extension_from_description(desc);
                     if vm
                         .register_dynamic_native_api(stub.description, stub.handler)
                         .is_ok()
                     {
                         vm.register_host_reflector(stub.store);
-                        slot_base = slot_base.saturating_add(slots);
                     }
                 }
             }
@@ -2782,8 +2779,38 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         out
     }
 
-    /// Edit a top-level field (addressed by physical `slot_offset`) on a live VM model slot.
+    /// Edit a top-level field (addressed by physical `slot_offset`) on a live VM or host model slot.
     pub fn set_model_field(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
+        let changed = self.apply_model_field_no_step(slot, field_idx, raw_value);
+        if changed {
+            self.app.step();
+            let _ = self.app.render_dirty();
+        }
+        changed
+    }
+
+    /// Apply a batch of coalesced `ModelDelta` edits and step/render the app once.
+    pub fn set_model_fields_batch(
+        &mut self,
+        slots: &[u32],
+        field_indices: &[u16],
+        values: &[String],
+    ) -> u32 {
+        let count = slots.len().min(field_indices.len()).min(values.len());
+        let mut applied = 0u32;
+        for i in 0..count {
+            if self.apply_model_field_no_step(slots[i], field_indices[i], &values[i]) {
+                applied += 1;
+            }
+        }
+        if applied > 0 {
+            self.app.step();
+            let _ = self.app.render_dirty();
+        }
+        applied
+    }
+
+    fn apply_model_field_no_step(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
         let Some(module_id) = self.active_module_id else {
             return false;
         };
@@ -2798,7 +2825,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             return false;
         };
         let path_spec = format!("f:{}", field.index);
-        self.edit_model(slot, i64::from(node.generation), &path_spec, op_kind, &arg)
+        model_json::parse_and_apply_edit(
+            &mut self.app,
+            module_id,
+            slot,
+            i64::from(node.generation),
+            &path_spec,
+            op_kind,
+            &arg,
+        )
     }
 
     fn sync_loaded_schedule(&mut self, id: ModuleId) -> Result<ScheduleCounts, String> {
@@ -3405,16 +3440,13 @@ pub fn render_preview_variant_rgba(
     let mut vm_runtime = VmRuntime::new()
         .with_native_api::<SpriteStackApi>()
         .map_err(|e| format!("{e:?}"))?;
-    let mut slot_base = 0u32;
     for &desc in extensions {
-        let stub = mircc::stub::stub_extension_from_description(desc, slot_base);
-        let slots = stub.store.slot_count().max(1);
+        let stub = mircc::stub::stub_extension_from_description(desc);
         if vm_runtime
             .register_dynamic_native_api(stub.description, stub.handler)
             .is_ok()
         {
             vm_runtime.register_host_reflector(stub.store);
-            slot_base = slot_base.saturating_add(slots);
         }
     }
     app.add_resource(vm_runtime);

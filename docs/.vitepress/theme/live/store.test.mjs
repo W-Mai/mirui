@@ -530,3 +530,19 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
   assert.equal(store.deviceDisplay.value, null);
   assert.equal(store.deviceShell.value, null);
 });
+
+test('module_status and preview_status ok query live device models automatically', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  let modelQueries = 0;
+  s.queryModels = () => { modelQueries += 1; };
+  s.emit(handshake);
+  s.emit({ type: 'module_status', ok: false, msg: 'trap' });
+  assert.equal(modelQueries, 0);
+  s.emit({ type: 'module_status', ok: true, preview_idx: 0 });
+  assert.equal(modelQueries, 1);
+  s.emit({ type: 'preview_status', ok: true, preview_idx: 1 });
+  assert.equal(modelQueries, 2);
+  await store.disconnect();
+});
