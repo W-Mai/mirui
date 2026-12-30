@@ -187,6 +187,8 @@ pub struct DeviceDisplay {
     pub safe_insets: [u16; 4],
     /// Physical screen glass corner radius in logical pixels (`0` = sharp rect, `w/2` = circle).
     pub screen_radius: u16,
+    /// Physical straight-edge screen glass occlusion insets `[top, right, bottom, left]`.
+    pub screen_insets: [u16; 4],
 }
 
 impl Default for DeviceDisplay {
@@ -199,6 +201,7 @@ impl Default for DeviceDisplay {
             rotation: 0,
             safe_insets: [0; 4],
             screen_radius: 0,
+            screen_insets: [0; 4],
         }
     }
 }
@@ -214,6 +217,7 @@ pub struct DisplayChanged {
     pub rotation: u8,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
 }
 
 impl DisplayChanged {
@@ -227,6 +231,7 @@ impl DisplayChanged {
             rotation: d.rotation,
             safe_insets: d.safe_insets,
             screen_radius: d.screen_radius,
+            screen_insets: d.screen_insets,
         }
     }
 
@@ -240,6 +245,7 @@ impl DisplayChanged {
             rotation: self.rotation,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
         }
     }
 }
@@ -259,7 +265,11 @@ impl WireMessage<'_> for DisplayChanged {
         for inset in self.safe_insets {
             w.u16(inset)?;
         }
-        w.u16(self.screen_radius)
+        w.u16(self.screen_radius)?;
+        for inset in self.screen_insets {
+            w.u16(inset)?;
+        }
+        Some(())
     }
 
     fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
@@ -276,6 +286,7 @@ impl WireMessage<'_> for DisplayChanged {
         }
         let safe_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
         let screen_radius = r.u16()?;
+        let screen_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
         if !r.remaining().is_empty() {
             return None;
         }
@@ -287,6 +298,7 @@ impl WireMessage<'_> for DisplayChanged {
             rotation,
             safe_insets,
             screen_radius,
+            screen_insets,
         })
     }
 }
@@ -382,6 +394,7 @@ pub struct Welcome<'a> {
     pub rotation: u8,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
     pub shell: Option<DeviceShell>,
 }
 
@@ -396,6 +409,7 @@ impl Welcome<'_> {
             rotation: self.rotation,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
         }
     }
 }
@@ -425,6 +439,9 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             w.u16(inset)?;
         }
         w.u16(self.screen_radius)?;
+        for inset in self.screen_insets {
+            w.u16(inset)?;
+        }
         match self.shell {
             None => w.u8(0),
             Some(shell) => {
@@ -465,6 +482,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
         }
         let safe_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
         let screen_radius = r.u16()?;
+        let screen_insets = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
         let shell = match r.u8()? {
             0 => None,
             1 => {
@@ -504,6 +522,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             rotation,
             safe_insets,
             screen_radius,
+            screen_insets,
             shell,
         })
     }

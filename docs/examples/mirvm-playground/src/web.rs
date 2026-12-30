@@ -207,6 +207,21 @@ impl MirvmPlayground {
         self.host.app.request_redraw();
     }
 
+    /// Inject simulated or connected-device physical straight-edge screen occlusion insets
+    /// (logical px) into `ScreenInsetsSignal`, `FollowContour`, and `ConcentricRadius`.
+    pub fn set_screen_insets(&mut self, top: u16, right: u16, bottom: u16, left: u16) {
+        self.host
+            .app
+            .backend
+            .set_screen_insets(mirui::surface::SafeAreaInsets {
+                top: mirui::types::Fixed::from_int(i32::from(top)),
+                right: mirui::types::Fixed::from_int(i32::from(right)),
+                bottom: mirui::types::Fixed::from_int(i32::from(bottom)),
+                left: mirui::types::Fixed::from_int(i32::from(left)),
+            });
+        self.host.app.request_redraw();
+    }
+
     /// Switch live between native HTML5 Canvas 2D (`"web"`) and genuine `mirui`
     /// CPU `SwRenderer` targeting a hardware `ColorFormat` (`"sw:rgba8888"`,
     /// `"sw:bgra8888"`, `"sw:rgb888"`, `"sw:rgb565"`, `"sw:rgb565_swapped"`).

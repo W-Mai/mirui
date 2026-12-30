@@ -98,6 +98,10 @@ impl<S: Surface> Surface for SlowSurface<S> {
         self.inner.screen_radius()
     }
 
+    fn screen_insets(&self) -> SafeAreaInsets {
+        self.inner.screen_insets()
+    }
+
     fn host_capabilities(&self) -> HostCapabilities {
         self.inner.host_capabilities()
     }

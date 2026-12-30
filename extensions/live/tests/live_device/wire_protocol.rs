@@ -253,6 +253,7 @@ fn all_domain_wire_messages_roundtrip() {
             rotation: 0,
             safe_insets: [0, 0, 0, 0],
             screen_radius: 0,
+            screen_insets: [0, 0, 0, 0],
             shell: None,
         },
         &mut buf,
@@ -276,6 +277,7 @@ fn all_domain_wire_messages_roundtrip() {
             rotation: 1,
             safe_insets: [10, 10, 10, 10],
             screen_radius: 36,
+            screen_insets: [1, 1, 1, 1],
             shell: Some(mirui_live::wire::DeviceShell {
                 kind: mirui_live::wire::ShellKind::Parametric,
                 bezel_insets: [14, 14, 14, 14],
@@ -966,6 +968,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         rotation: 2,
         safe_insets: [10, 10, 10, 10],
         screen_radius: 36,
+        screen_insets: [1, 2, 3, 4],
         shell: Some(DeviceShell {
             kind: ShellKind::Parametric,
             bezel_insets: [14, 14, 14, 14],
@@ -983,7 +986,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
     let scale_off = 3 + 26 + 1 + "SquareKit".len();
     let fmt_off = scale_off + 2;
     let rot_off = fmt_off + 1;
-    let has_shell_off = rot_off + 1 + 8 + 2;
+    let has_shell_off = rot_off + 1 + 8 + 2 + 8;
     let shell_kind_off = has_shell_off + 1;
 
     // scale_q8 == 0 rejected
@@ -1025,6 +1028,7 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         rotation: 3,
         safe_insets: [4, 8, 12, 16],
         screen_radius: 20,
+        screen_insets: [1, 2, 3, 4],
     };
     let dn = encode_message(14, &dc, &mut buf).unwrap();
     assert_eq!(decode_message::<DisplayChanged>(&buf[..dn]), Some((14, dc)));

@@ -716,6 +716,17 @@ function syncSafeAreaToPlayground() {
   if (typeof playground.set_screen_radius === 'function') {
     playground.set_screen_radius(screenRadius);
   }
+  if (typeof playground.set_screen_insets === 'function') {
+    const screenInsets = isLive && Array.isArray(liveDeviceFrame.value?.screenInsets)
+      ? liveDeviceFrame.value.screenInsets
+      : [0, 0, 0, 0];
+    playground.set_screen_insets(
+      screenInsets[0] || 0,
+      screenInsets[1] || 0,
+      screenInsets[2] || 0,
+      screenInsets[3] || 0,
+    );
+  }
 }
 
 function rotateStage90() {

@@ -422,7 +422,8 @@ pub mod prelude {
         DisplayRotationHost, DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
         HostCapabilities, InputDeviceKind, InputDeviceSignal, PowerControl, PowerError, PowerHost,
         PowerRequest, PowerState, PresentFilter, PresentationOptions, PresentationSurfaceBuilder,
-        SafeAreaInsets, SafeAreaSignal, ScalePolicy, ScreenRadiusSignal, Surface, VirtualFit,
+        SafeAreaInsets, SafeAreaSignal, ScalePolicy, ScreenInsetsSignal, ScreenRadiusSignal,
+        Surface, VirtualFit,
     };
     #[cfg(any(
         all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),

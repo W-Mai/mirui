@@ -148,6 +148,7 @@ pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     meta: SurfaceMeta,
     safe_area: Option<SafeAreaInsets>,
     screen_radius: Fixed,
+    screen_insets: SafeAreaInsets,
     rotation: DisplayRotation,
     flush: F,
     input: I,
@@ -195,6 +196,13 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
+    /// Declare physical straight-edge cover-glass or bezel overhang occluding the outer edges
+    /// of the pixel grid (in logical pixels, rotated automatically with [`Self::rotation`]).
+    pub const fn screen_insets(mut self, insets: SafeAreaInsets) -> Self {
+        self.screen_insets = insets;
+        self
+    }
+
     /// Set the initial clockwise display rotation.
     pub const fn rotation(mut self, rotation: DisplayRotation) -> Self {
         self.rotation = rotation;
@@ -208,6 +216,7 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
             meta: self.meta,
             safe_area: self.safe_area,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
             rotation: self.rotation,
             flush: self.flush,
             input,
@@ -227,6 +236,7 @@ impl<F: FlushHandler, I, S> FramebufSurfaceBuilder<F, I, S> {
             meta: self.meta,
             safe_area: self.safe_area,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
             rotation: self.rotation,
             flush: FallibleFlush(flush),
             input: self.input,
@@ -271,6 +281,7 @@ impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage>
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -297,6 +308,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -325,6 +337,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
             meta: self.meta.normalized(),
             safe_area: self.safe_area,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
             rotation: self.rotation,
             flush_cb: self.flush,
             input: self.input,
@@ -345,6 +358,7 @@ pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     meta: SurfaceMeta,
     safe_area: Option<SafeAreaInsets>,
     screen_radius: Fixed,
+    screen_insets: SafeAreaInsets,
     rotation: DisplayRotation,
     flush_cb: F,
     input: I,
@@ -381,6 +395,41 @@ impl<F, I, S> FramebufSurface<F, I, S> {
     pub fn set_screen_radius(&mut self, radius: Fixed) {
         self.screen_radius = radius.max(Fixed::ZERO);
     }
+
+    /// Update the physical straight-edge screen occlusion insets in logical pixels.
+    #[inline]
+    pub fn set_screen_insets(&mut self, insets: SafeAreaInsets) {
+        self.screen_insets = insets.clamp_non_negative();
+    }
+
+    #[inline]
+    fn derived_safe_area(&self) -> SafeAreaInsets {
+        match self.safe_area {
+            Some(insets) => self.rotation.rotate_safe_area(insets),
+            None => {
+                let bezel = self
+                    .rotation
+                    .rotate_safe_area(self.screen_insets)
+                    .clamp_non_negative();
+                let radius = self.screen_radius.max(Fixed::ZERO);
+                if !radius.is_positive() {
+                    return bezel;
+                }
+                let info = self.rotated_display_info();
+                let vis_w = (Fixed::from_int(i32::from(info.width)) - bezel.left - bezel.right)
+                    .max(Fixed::ZERO);
+                let vis_h = (Fixed::from_int(i32::from(info.height)) - bezel.top - bezel.bottom)
+                    .max(Fixed::ZERO);
+                let corner = super::DisplayContour::new(vis_w, vis_h, radius).inscribed_safe_area();
+                SafeAreaInsets {
+                    top: bezel.top + corner.top,
+                    right: bezel.right + corner.right,
+                    bottom: bezel.bottom + corner.bottom,
+                    left: bezel.left + corner.left,
+                }
+            }
+        }
+    }
 }
 
 impl FramebufSurface<fn(&[u8], PhysicalRect)> {
@@ -410,6 +459,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
             ),
             safe_area: None,
             screen_radius: Fixed::ZERO,
+            screen_insets: SafeAreaInsets::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
@@ -435,6 +485,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
             ),
             safe_area: None,
             screen_radius: Fixed::ZERO,
+            screen_insets: SafeAreaInsets::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
             input: NoInput,
@@ -466,6 +517,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
             ),
             safe_area: None,
             screen_radius: Fixed::ZERO,
+            screen_insets: SafeAreaInsets::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
@@ -499,6 +551,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
             ),
             safe_area: None,
             screen_radius: Fixed::ZERO,
+            screen_insets: SafeAreaInsets::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
             input: NoInput,
@@ -618,21 +671,17 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        match self.safe_area {
-            Some(insets) => self.rotation.rotate_safe_area(insets),
-            None => {
-                let radius = self.screen_radius();
-                if !radius.is_positive() {
-                    return SafeAreaInsets::ZERO;
-                }
-                super::DisplayContour::from_display(self.rotated_display_info(), radius)
-                    .inscribed_safe_area()
-            }
-        }
+        self.derived_safe_area()
     }
 
     fn screen_radius(&self) -> Fixed {
         self.screen_radius.max(Fixed::ZERO)
+    }
+
+    fn screen_insets(&self) -> SafeAreaInsets {
+        self.rotation
+            .rotate_safe_area(self.screen_insets)
+            .clamp_non_negative()
     }
 }
 
@@ -791,21 +840,17 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        match self.safe_area {
-            Some(insets) => self.rotation.rotate_safe_area(insets),
-            None => {
-                let radius = self.screen_radius();
-                if !radius.is_positive() {
-                    return SafeAreaInsets::ZERO;
-                }
-                super::DisplayContour::from_display(self.rotated_display_info(), radius)
-                    .inscribed_safe_area()
-            }
-        }
+        self.derived_safe_area()
     }
 
     fn screen_radius(&self) -> Fixed {
         self.screen_radius.max(Fixed::ZERO)
+    }
+
+    fn screen_insets(&self) -> SafeAreaInsets {
+        self.rotation
+            .rotate_safe_area(self.screen_insets)
+            .clamp_non_negative()
     }
 }
 

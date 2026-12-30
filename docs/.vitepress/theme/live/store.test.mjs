@@ -491,6 +491,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     color_format: 3,
     safe_insets: [10, 8, 12, 6],
     screen_radius: 36,
+    screen_insets: [1, 2, 3, 4],
     shell,
     device_name: 'HiDPI Square DevKit',
   });
@@ -507,6 +508,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     rotation: 0,
     safeInsets: [10, 8, 12, 6],
     screenRadius: 36,
+    screenInsets: [1, 2, 3, 4],
   });
   assert.deepEqual(store.deviceShell.value, shell);
 
@@ -520,6 +522,7 @@ test('Welcome populates deviceDisplay and deviceShell and clears them on disconn
     rotation: 1,
     safe_insets: [8, 12, 6, 10],
     screen_radius: 36,
+    screen_insets: [2, 3, 4, 1],
   });
   assert.deepEqual(store.viewport.value, { w: 240, h: 320 });
   assert.equal(store.deviceDisplay.value.rotation, 1);

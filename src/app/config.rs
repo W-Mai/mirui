@@ -597,6 +597,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             backend.display_info(),
             backend.safe_area_insets(),
             backend.screen_radius(),
+            backend.screen_insets(),
             backend.display_rotation(),
             backend.host_capabilities(),
             backend.viewport(),
@@ -684,11 +685,13 @@ fn init_world_input_resources(world: &mut World) {
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn init_world_surface_resources(
     world: &mut World,
     info: crate::surface::DisplayInfo,
     safe_area: crate::surface::SafeAreaInsets,
     screen_radius: crate::types::Fixed,
+    screen_insets: crate::surface::SafeAreaInsets,
     rotation: crate::surface::DisplayRotation,
     host_caps: crate::surface::HostCapabilities,
     viewport: crate::types::Viewport,
@@ -696,6 +699,7 @@ fn init_world_surface_resources(
     world.insert_resource(info);
     world.insert_resource(crate::surface::SafeAreaSignal::new(safe_area));
     world.insert_resource(crate::surface::ScreenRadiusSignal::new(screen_radius));
+    world.insert_resource(crate::surface::ScreenInsetsSignal::new(screen_insets));
     world.insert_resource(crate::surface::DisplayRotationSignal::new(rotation));
     world.insert_resource(host_caps);
     world.insert_resource(crate::surface::InputDeviceSignal::new(host_caps.last_input));

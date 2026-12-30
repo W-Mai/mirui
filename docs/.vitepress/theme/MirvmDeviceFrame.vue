@@ -30,7 +30,13 @@ const visualDevice = computed(() => {
   return props.device;
 });
 
-const hasScreenClip = computed(() => visualDevice.value === 'watch' || (activeFrame.value.screen || 0) > 0);
+const hasScreenInsets = computed(() => {
+  const s = activeFrame.value.screenInsets;
+  return Array.isArray(s) && s.length === 4 && s.some((n) => n > 0);
+});
+const hasScreenClip = computed(
+  () => visualDevice.value === 'watch' || (activeFrame.value.screen || 0) > 0 || hasScreenInsets.value,
+);
 const fittings = computed(() => Number(activeFrame.value.fittings) || 0);
 const hasSafeInsets = computed(() => {
   const s = activeFrame.value.safeInsets;
@@ -44,12 +50,17 @@ const safeAreaStyle = computed(() => {
 const geometry = computed(() => {
   const frame = activeFrame.value;
   const [top, , bottom] = frame.inset;
+  const [siT = 0, siR = 0, siB = 0, siL = 0] = frame.screenInsets || [];
   const style = {
     '--mv-fit-divisor': 1 / fitDevice(frame, bounds.value.width, bounds.value.height),
     '--mv-center-shift': (top - bottom) / 2 + 'px',
     '--surround': frame.inset.map(n => -n + 'px').join(' '),
     '--curve': frame.radius + 'px',
     '--corner': frame.screen + 'px',
+    '--screen-inset-t': siT + 'px',
+    '--screen-inset-r': siR + 'px',
+    '--screen-inset-b': siB + 'px',
+    '--screen-inset-l': siL + 'px',
     '--ring': frame.ring + 'px',
   };
   if (frame.housingCss) style['--live-housing'] = frame.housingCss;
@@ -221,9 +232,18 @@ onBeforeUnmount(() => {
   background: var(--site-panel);
   box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004;
 }
-/* Clip curved glass screens (round watch, rounded-square AMOLED) to the physical radius. */
+/* Clip curved glass screens (round watch, rounded-square AMOLED) to the physical aperture. */
 .has-screen-clip:not([data-device="free"]) .mv-canvas-clip { overflow: hidden; }
-.has-screen-clip:not([data-device="free"]) .mv-canvas-clip :slotted(canvas) { border-radius: 0; }
+.has-screen-clip:not([data-device="free"]) .mv-canvas-clip :slotted(canvas) {
+  border-radius: 0;
+  clip-path: inset(
+    var(--screen-inset-t, 0px)
+    var(--screen-inset-r, 0px)
+    var(--screen-inset-b, 0px)
+    var(--screen-inset-l, 0px)
+    round var(--corner, 0px)
+  );
+}
 .mv-safe-area-guide {
   position: absolute;
   pointer-events: none;

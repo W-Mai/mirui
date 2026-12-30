@@ -109,6 +109,9 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
     ? display.safeInsets
     : [0, 0, 0, 0];
   const screenRadius = Math.max(0, Number(display.screenRadius) || 0);
+  const screenInsets = Array.isArray(display.screenInsets) && display.screenInsets.length === 4
+    ? display.screenInsets.map((n) => Math.max(0, Number(n) || 0))
+    : [0, 0, 0, 0];
   const kind = shell?.kind ?? 0;
   const presetId = PRESET_BY_SHELL_KIND[kind];
   if (presetId) {
@@ -130,6 +133,7 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       renderMode,
       rotation,
       safeInsets,
+      screenInsets,
       screen: screenRadius || base.screen,
       inset: hasCustomInset ? shell.bezel_insets : base.inset,
       radius: shell?.housing_radius || base.radius,
@@ -162,6 +166,7 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
       renderMode,
       rotation,
       safeInsets,
+      screenInsets,
       inset,
       radius: Number(shell.housing_radius) || Math.max(screenRadius + Math.min(...inset), 16),
       screen: screenRadius,
@@ -188,6 +193,7 @@ export function buildLiveDeviceFrame(display, shell, deviceName = '') {
     colorFormatLabel: formatLabel,
     renderMode,
     safeInsets,
+    screenInsets,
     inset: [0, 0, 0, 0],
     radius: screenRadius,
     screen: screenRadius,

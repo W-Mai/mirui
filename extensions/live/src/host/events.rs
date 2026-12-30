@@ -30,6 +30,7 @@ pub struct DeviceInfo {
     pub rotation: u8,
     pub safe_insets: [u16; 4],
     pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
     pub shell: Option<DeviceShell>,
 }
 
@@ -44,6 +45,7 @@ impl DeviceInfo {
             rotation: self.rotation,
             safe_insets: self.safe_insets,
             screen_radius: self.screen_radius,
+            screen_insets: self.screen_insets,
         }
     }
 }
@@ -189,6 +191,7 @@ impl EventInbox {
                     rotation: m.rotation,
                     safe_insets: m.safe_insets,
                     screen_radius: m.screen_radius,
+                    screen_insets: m.screen_insets,
                     shell: m.shell,
                 };
                 self.events.push_back(HostEvent::Welcome(info.clone()));

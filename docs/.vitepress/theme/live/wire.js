@@ -320,7 +320,7 @@ const DEVICE_DECODERS = {
       free_heap: r.u32(),
       device_name: r.strU8(),
     };
-    if (msg.device_name === null || !r.has(15)) return null;
+    if (msg.device_name === null || !r.has(23)) return null;
     const scale_q8 = r.u16();
     if (!scale_q8) return null;
     const color_format = r.u8();
@@ -329,6 +329,7 @@ const DEVICE_DECODERS = {
     if (rotation === null || rotation > 3) return null;
     const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     const screen_radius = r.u16();
+    const screen_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     const has_shell = r.u8();
     if (has_shell !== 0 && has_shell !== 1) return null;
     let shell = null;
@@ -353,11 +354,12 @@ const DEVICE_DECODERS = {
     msg.rotation = rotation;
     msg.safe_insets = safe_insets;
     msg.screen_radius = screen_radius;
+    msg.screen_insets = screen_insets;
     msg.shell = shell;
     return msg;
   },
   [MSG.DISPLAY_CHANGED]: (r) => {
-    if (!r.has(18)) return null;
+    if (!r.has(26)) return null;
     const w = r.u16();
     const h = r.u16();
     const scale_q8 = r.u16();
@@ -368,6 +370,7 @@ const DEVICE_DECODERS = {
     if (rotation === null || rotation > 3) return null;
     const safe_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     const screen_radius = r.u16();
+    const screen_insets = [r.u16(), r.u16(), r.u16(), r.u16()];
     if (r.pos !== r.bytes.length) return null;
     return {
       type: 'display_changed',
@@ -380,6 +383,7 @@ const DEVICE_DECODERS = {
       rotation,
       safe_insets,
       screen_radius,
+      screen_insets,
     };
   },
   [MSG.CAPS_MANIFEST]: (r) => {

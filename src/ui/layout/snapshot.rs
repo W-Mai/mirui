@@ -12,7 +12,9 @@ use core::ops::{Deref, Range};
 use crate::ecs::sparse_set::SparseSet;
 use crate::ecs::{Entity, World};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
-use crate::surface::{DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
+use crate::surface::{
+    DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenInsetsSignal, ScreenRadiusSignal,
+};
 use crate::types::{Dimension, Fixed, Point, Rect};
 use crate::ui::{
     ConcentricRadius, FollowContour, IgnoreSafeArea, SafeAreaMode, SafeAreaPadding, Style,
@@ -857,6 +859,13 @@ pub(crate) trait StyleLookup {
         SafeAreaInsets::ZERO
     }
 
+    /// Physical edge insets (`screen_insets`) where an auto-expanded contour node stops
+    /// instead of bleeding into occluded outer bezel pixels (`ZERO` for explicit `IgnoreSafeArea`).
+    #[inline]
+    fn safe_expand_stop(&self, _node_idx: usize) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
+    }
+
     /// Whether tree-propagated safe-area state is active for this layout pass.
     #[inline]
     fn has_safe_table(&self) -> bool {
@@ -882,6 +891,12 @@ pub(crate) trait StyleLookup {
     #[inline]
     fn display_contour(&self) -> Option<DisplayContour> {
         None
+    }
+
+    /// Top-left logical origin of the visible glass aperture (`(screen_insets.left, screen_insets.top)`).
+    #[inline]
+    fn contour_origin(&self) -> Point {
+        Point::ZERO
     }
 
     /// [`FollowContour`] configuration attached to `node_idx`, if active.
@@ -1027,6 +1042,7 @@ struct NodeSafeMeta {
     outer_radius: Fixed,
     child_outer_radius: Fixed,
     ignore: Option<IgnoreSafeArea>,
+    ignore_stop: SafeAreaInsets,
     policy: EdgeSafePolicy,
     follow_contour: Option<FollowContour>,
 }
@@ -1036,6 +1052,7 @@ struct NodeSafeMeta {
 #[derive(Default)]
 pub(crate) struct SafeAreaTable {
     surface: SafeAreaInsets,
+    bezel: SafeAreaInsets,
     contour: DisplayContour,
     meta: Vec<NodeSafeMeta>,
     entries: Vec<Cell<NodeSafeArea>>,
@@ -1068,6 +1085,11 @@ impl SafeAreaTable {
     #[inline]
     pub(crate) fn display_contour(&self) -> Option<DisplayContour> {
         (self.has_contour && self.contour.is_rounded()).then_some(self.contour)
+    }
+
+    #[inline]
+    pub(crate) fn contour_origin(&self) -> Point {
+        Point::new(self.bezel.left, self.bezel.top)
     }
 
     #[inline]
@@ -1141,6 +1163,7 @@ impl SafeAreaTable {
 
     pub(crate) fn release(&mut self) {
         self.surface = SafeAreaInsets::ZERO;
+        self.bezel = SafeAreaInsets::ZERO;
         self.contour = DisplayContour::default();
         self.meta = Vec::new();
         self.entries = Vec::new();
@@ -1159,6 +1182,13 @@ impl SafeAreaTable {
         self.entries
             .get(node_idx)
             .map_or(SafeAreaInsets::ZERO, |e| e.get().expand)
+    }
+
+    #[inline]
+    pub(crate) fn expand_stop(&self, node_idx: usize) -> SafeAreaInsets {
+        self.meta
+            .get(node_idx)
+            .map_or(SafeAreaInsets::ZERO, |m| m.ignore_stop)
     }
 
     #[inline]
@@ -1253,10 +1283,26 @@ impl SafeAreaTable {
             left: pav_l,
         };
         let next_expand = SafeAreaInsets {
-            top: if ig_t { bleed.top } else { Fixed::ZERO },
-            right: if ig_r { bleed.right } else { Fixed::ZERO },
-            bottom: if ig_b { bleed.bottom } else { Fixed::ZERO },
-            left: if ig_l { bleed.left } else { Fixed::ZERO },
+            top: if ig_t {
+                (bleed.top - meta.ignore_stop.top).max(Fixed::ZERO)
+            } else {
+                Fixed::ZERO
+            },
+            right: if ig_r {
+                (bleed.right - meta.ignore_stop.right).max(Fixed::ZERO)
+            } else {
+                Fixed::ZERO
+            },
+            bottom: if ig_b {
+                (bleed.bottom - meta.ignore_stop.bottom).max(Fixed::ZERO)
+            } else {
+                Fixed::ZERO
+            },
+            left: if ig_l {
+                (bleed.left - meta.ignore_stop.left).max(Fixed::ZERO)
+            } else {
+                Fixed::ZERO
+            },
         };
         let prev = entry_cell.get();
         entry_cell.set(NodeSafeArea {
@@ -1304,19 +1350,24 @@ impl SafeAreaTable {
         let surface = world
             .resource::<SafeAreaSignal>()
             .map_or(SafeAreaInsets::ZERO, SafeAreaSignal::get_untracked);
+        let bezel = world
+            .resource::<ScreenInsetsSignal>()
+            .map_or(SafeAreaInsets::ZERO, ScreenInsetsSignal::get_untracked)
+            .clamp_non_negative();
         let screen_radius = world
             .resource::<ScreenRadiusSignal>()
             .map_or(Fixed::ZERO, ScreenRadiusSignal::get_untracked);
-        let contour = DisplayContour::new(
-            Fixed::from_int(i32::from(logical_w)),
-            Fixed::from_int(i32::from(logical_h)),
-            screen_radius,
-        );
+        let vis_w =
+            (Fixed::from_int(i32::from(logical_w)) - bezel.left - bezel.right).max(Fixed::ZERO);
+        let vis_h =
+            (Fixed::from_int(i32::from(logical_h)) - bezel.top - bezel.bottom).max(Fixed::ZERO);
+        let contour = DisplayContour::new(vis_w, vis_h, screen_radius);
         let contour_set = world.storage::<FollowContour>();
         let any_contour = contour.is_rounded() && contour_set.is_some_and(|s| !s.is_empty());
 
         if tree.is_empty() || (surface.is_zero() && !any_contour) {
             self.surface = SafeAreaInsets::ZERO;
+            self.bezel = SafeAreaInsets::ZERO;
             self.contour = DisplayContour::default();
             self.meta.clear();
             self.entries.clear();
@@ -1347,13 +1398,14 @@ impl SafeAreaTable {
             SafeAreaInsets::ZERO
         };
         let contour_auto_ignore = IgnoreSafeArea {
-            top: surface.top <= contour_safe.top.ceil(),
-            right: surface.right <= contour_safe.right.ceil(),
-            bottom: surface.bottom <= contour_safe.bottom.ceil(),
-            left: surface.left <= contour_safe.left.ceil(),
+            top: surface.top <= bezel.top + contour_safe.top.ceil(),
+            right: surface.right <= bezel.right + contour_safe.right.ceil(),
+            bottom: surface.bottom <= bezel.bottom + contour_safe.bottom.ceil(),
+            left: surface.left <= bezel.left + contour_safe.left.ceil(),
         };
 
         self.surface = surface;
+        self.bezel = bezel;
         self.contour = if any_contour {
             contour
         } else {
@@ -1377,6 +1429,7 @@ impl SafeAreaTable {
                 outer_radius: contour.radius,
                 child_outer_radius: contour.radius,
                 ignore: None,
+                ignore_stop: SafeAreaInsets::ZERO,
                 policy: EdgeSafePolicy::default(),
                 follow_contour: None,
             },
@@ -1428,6 +1481,36 @@ impl SafeAreaTable {
                 (None, Some(_)) => Some(contour_auto_ignore),
                 (ig, None) => ig,
             };
+            let ignore_stop = if idx == 0 || follow_contour.is_none() || bezel.is_zero() {
+                SafeAreaInsets::ZERO
+            } else {
+                SafeAreaInsets {
+                    top: if explicit_ignore.is_none_or(|ig| !ig.top) && contour_auto_ignore.top {
+                        bezel.top
+                    } else {
+                        Fixed::ZERO
+                    },
+                    right: if explicit_ignore.is_none_or(|ig| !ig.right)
+                        && contour_auto_ignore.right
+                    {
+                        bezel.right
+                    } else {
+                        Fixed::ZERO
+                    },
+                    bottom: if explicit_ignore.is_none_or(|ig| !ig.bottom)
+                        && contour_auto_ignore.bottom
+                    {
+                        bezel.bottom
+                    } else {
+                        Fixed::ZERO
+                    },
+                    left: if explicit_ignore.is_none_or(|ig| !ig.left) && contour_auto_ignore.left {
+                        bezel.left
+                    } else {
+                        Fixed::ZERO
+                    },
+                }
+            };
             let policy = if idx == 0 {
                 EdgeSafePolicy::for_root(effective_ignore, padding)
             } else {
@@ -1472,6 +1555,7 @@ impl SafeAreaTable {
                 outer_radius,
                 child_outer_radius,
                 ignore: if idx == 0 { None } else { effective_ignore },
+                ignore_stop,
                 policy,
                 follow_contour,
             };
@@ -1523,10 +1607,26 @@ impl SafeAreaTable {
             // Initial pre-placement pass assumes zero speculative expansion so non-abutting
             // edges never receive phantom padding; abutting edges are committed during placement.
             let expand = SafeAreaInsets {
-                top: if ig_t { bleed.top } else { Fixed::ZERO },
-                right: if ig_r { bleed.right } else { Fixed::ZERO },
-                bottom: if ig_b { bleed.bottom } else { Fixed::ZERO },
-                left: if ig_l { bleed.left } else { Fixed::ZERO },
+                top: if ig_t {
+                    (bleed.top - ignore_stop.top).max(Fixed::ZERO)
+                } else {
+                    Fixed::ZERO
+                },
+                right: if ig_r {
+                    (bleed.right - ignore_stop.right).max(Fixed::ZERO)
+                } else {
+                    Fixed::ZERO
+                },
+                bottom: if ig_b {
+                    (bleed.bottom - ignore_stop.bottom).max(Fixed::ZERO)
+                } else {
+                    Fixed::ZERO
+                },
+                left: if ig_l {
+                    (bleed.left - ignore_stop.left).max(Fixed::ZERO)
+                } else {
+                    Fixed::ZERO
+                },
             };
             if !expand.is_zero() {
                 self.has_expand = true;
@@ -1790,6 +1890,12 @@ impl StyleLookup for LayoutStyleReader<'_> {
     }
 
     #[inline]
+    fn safe_expand_stop(&self, node_idx: usize) -> SafeAreaInsets {
+        self.safe_table
+            .map_or(SafeAreaInsets::ZERO, |table| table.expand_stop(node_idx))
+    }
+
+    #[inline]
     fn has_safe_table(&self) -> bool {
         self.safe_table.is_some()
     }
@@ -1810,6 +1916,12 @@ impl StyleLookup for LayoutStyleReader<'_> {
     #[inline]
     fn display_contour(&self) -> Option<DisplayContour> {
         self.safe_table.and_then(SafeAreaTable::display_contour)
+    }
+
+    #[inline]
+    fn contour_origin(&self) -> Point {
+        self.safe_table
+            .map_or(Point::ZERO, SafeAreaTable::contour_origin)
     }
 
     #[inline]

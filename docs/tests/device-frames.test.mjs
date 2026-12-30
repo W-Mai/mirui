@@ -65,8 +65,9 @@ test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', ()
     physicalH: 480,
     colorFormat: 3,
     colorFormatLabel: 'RGB565',
-    safeInsets: [0, 0, 0, 0],
-    screenRadius: 28,
+    safeInsets: [11, 11, 11, 11],
+    screenRadius: 34,
+    screenInsets: [1, 1, 1, 1],
   };
   const parametric = buildLiveDeviceFrame(display, {
     kind: 5,
@@ -82,12 +83,14 @@ test('buildLiveDeviceFrame maps parametric and preset device shells cleanly', ()
   expect(parametric.scaleQ8).toBe(512);
   expect(parametric.colorFormatLabel).toBe('RGB565');
   expect(parametric.renderMode).toBe('sw:rgb565');
-  expect(parametric.screen).toBe(28);
+  expect(parametric.screen).toBe(34);
+  expect(parametric.screenInsets).toEqual([1, 1, 1, 1]);
   expect(parametric.housingCss).toBe('rgb(232, 228, 216)');
   expect(parametric.accentCss).toBe('rgb(48, 52, 60)');
   expect(fitDevice(parametric, 400, 400)).toBeGreaterThan(0);
 
   const watch = buildLiveDeviceFrame(display, { kind: 2 }, 'Watch');
   expect(watch.visualKind).toBe('watch');
-  expect(watch.screen).toBe(28);
+  expect(watch.screen).toBe(34);
+  expect(watch.screenInsets).toEqual([1, 1, 1, 1]);
 });

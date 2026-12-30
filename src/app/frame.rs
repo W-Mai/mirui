@@ -187,6 +187,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .expect("App always owns ScreenRadiusSignal");
         let old_screen_radius = screen_radius_signal.get_untracked();
         let screen_radius_changed = screen_radius_signal.publish(screen_radius);
+        let screen_insets = self.backend.screen_insets().clamp_non_negative();
+        let screen_insets_changed = self
+            .world
+            .resource::<crate::surface::ScreenInsetsSignal>()
+            .is_some_and(|signal| signal.publish(screen_insets));
         let rotation = self.backend.display_rotation();
         let rotation_signal = self
             .world
@@ -197,7 +202,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if let Some(info) = self.world.resource_mut::<crate::surface::DisplayInfo>() {
             *info = self.backend.display_info();
         }
-        if viewport_changed || safe_area_changed || screen_radius_changed || rotation_changed {
+        if viewport_changed
+            || safe_area_changed
+            || screen_radius_changed
+            || screen_insets_changed
+            || rotation_changed
+        {
             self.on_surface_geometry_changed(
                 old_viewport,
                 viewport,

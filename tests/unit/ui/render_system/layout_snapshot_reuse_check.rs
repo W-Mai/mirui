@@ -2541,6 +2541,238 @@ fn follow_contour_nested_scroll_offscreen_text_corner_bounds_stack_leaf_and_flat
 }
 
 #[test]
+fn screen_insets_separate_bezel_overhang_from_corner_safe_area_and_preserve_notches() {
+    use crate::surface::{
+        DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenInsetsSignal, ScreenRadiusSignal,
+    };
+    use crate::ui::{ConcentricRadius, FollowContour, IgnoreSafeArea, effective_border_radius};
+
+    let spawn_box = |world: &mut World,
+                     direction: crate::ui::layout::FlexDirection,
+                     width: Dimension,
+                     height: Dimension| {
+        let e = world.spawn_empty();
+        world.insert(e, Widget::default());
+        world.insert(
+            e,
+            Style {
+                layout: LayoutStyle {
+                    direction,
+                    width,
+                    height,
+                    ..LayoutStyle::default()
+                },
+                ..Style::default()
+            },
+        );
+        e
+    };
+
+    // 1. 240x240 rounded display with 1 lpx straight-edge bezel overhang and R = 34 glass corners.
+    let vp240 = Viewport::new(240, 240, Fixed::ONE);
+    let bezel = SafeAreaInsets::uniform(Fixed::from_int(1));
+    let aperture = DisplayContour::new(
+        Fixed::from_int(238),
+        Fixed::from_int(238),
+        Fixed::from_int(34),
+    );
+    let corner_safe = aperture.inscribed_safe_area();
+    let total_safe = SafeAreaInsets::uniform(bezel.top + corner_safe.top);
+
+    // 1a. Direct FollowContour child releases corner safe area but stops at the 1 lpx bezel edge.
+    let mut world = World::new();
+    let root = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    world.get_mut::<Style>(root).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let contour_col = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    world.get_mut::<Style>(contour_col).unwrap().layout.align =
+        crate::ui::layout::AlignItems::Center;
+    world.insert(contour_col, FollowContour::new());
+    let top_row = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    let mid_row = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(100),
+    );
+    world.insert(contour_col, Children(vec![top_row, mid_row]));
+    world.insert(root, Children(vec![contour_col]));
+    world.insert_resource(SafeAreaSignal::new(total_safe));
+    world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(34)));
+    world.insert_resource(ScreenInsetsSignal::new(bezel));
+    try_update_layout(&mut world, root, &vp240).unwrap();
+
+    let col_r = world
+        .get::<super::super::ComputedRect>(contour_col)
+        .unwrap()
+        .0;
+    assert_eq!(
+        col_r,
+        Rect::new(1, 1, 238, 238),
+        "FollowContour must release corner inset while stopping cleanly at the 1 lpx bezel"
+    );
+    let mid_r = world.get::<super::super::ComputedRect>(mid_row).unwrap().0;
+    assert_eq!(mid_r.x, Fixed::from_int(1));
+    assert_eq!(mid_r.w, Fixed::from_int(238));
+    let top_r = world.get::<super::super::ComputedRect>(top_row).unwrap().0;
+    assert!(
+        top_r.x > Fixed::from_int(1) && top_r.w < Fixed::from_int(238),
+        "top row inside R=34 curve must narrow inside the 238x238 visible glass aperture"
+    );
+
+    // 1b. Explicit IgnoreSafeArea::all() still bleeds to 0..240, while nested FollowContour
+    // keeps its children inside [1..239] and ConcentricRadius measures distance from [1..239].
+    let mut w_bleed = World::new();
+    let broot = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_bleed.get_mut::<Style>(broot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let backdrop = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_bleed.insert(backdrop, IgnoreSafeArea::all());
+    let inner_contour = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_bleed
+        .get_mut::<Style>(inner_contour)
+        .unwrap()
+        .layout
+        .align = crate::ui::layout::AlignItems::Center;
+    w_bleed.insert(inner_contour, FollowContour::new());
+    let spacer = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::px(10),
+        Dimension::px(60),
+    );
+    let mid_card = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    w_bleed.insert(inner_contour, Children(vec![spacer, mid_card]));
+    let flush_concentric = spawn_box(
+        &mut w_bleed,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_bleed.insert(flush_concentric, ConcentricRadius::new());
+    w_bleed.get_mut::<Style>(backdrop).unwrap().layout.padding = crate::ui::layout::Padding::all(0);
+    w_bleed.insert(backdrop, Children(vec![inner_contour]));
+    w_bleed.insert(broot, Children(vec![backdrop, flush_concentric]));
+    w_bleed.insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+        Fixed::from_int(11),
+    )));
+    w_bleed.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(34)));
+    w_bleed.insert_resource(ScreenInsetsSignal::new(bezel));
+    try_update_layout(&mut w_bleed, broot, &vp240).unwrap();
+
+    assert_eq!(
+        w_bleed
+            .get::<super::super::ComputedRect>(backdrop)
+            .unwrap()
+            .0,
+        Rect::new(0, 0, 240, 240),
+        "explicit IgnoreSafeArea::all() must still fill the entire framebuffer under the bezel"
+    );
+    let mid_card_r = w_bleed
+        .get::<super::super::ComputedRect>(mid_card)
+        .unwrap()
+        .0;
+    assert_eq!(mid_card_r.x, Fixed::from_int(1));
+    assert_eq!(mid_card_r.w, Fixed::from_int(238));
+    // flush_concentric sits inside root's 11 lpx safe area (distance 10 lpx from the 1 lpx glass aperture).
+    let flush_style = w_bleed.get::<Style>(flush_concentric).unwrap();
+    assert_eq!(
+        effective_border_radius(&w_bleed, flush_concentric, flush_style),
+        Fixed::from_int(24),
+        "ConcentricRadius at 11 lpx safe edge must measure d=10 from 1 lpx glass aperture (34 - 10 = 24)"
+    );
+
+    // 2. Bezel (1 lpx) + deeper top hardware notch (59 lpx) on 390x844 R=47:
+    // top notch stays 59 lpx, while left/right release corner inset down to the 1 lpx bezel.
+    let mut nworld = World::new();
+    let nroot = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    nworld.get_mut::<Style>(nroot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let ncol = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    nworld.insert(ncol, FollowContour::new());
+    let ncard = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    nworld.insert(ncol, Children(vec![ncard]));
+    nworld.insert(nroot, Children(vec![ncol]));
+    nworld.insert_resource(SafeAreaSignal::new(SafeAreaInsets {
+        top: Fixed::from_int(59),
+        right: Fixed::from_int(6),
+        bottom: Fixed::from_int(34),
+        left: Fixed::from_int(6),
+    }));
+    nworld.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(47)));
+    nworld.insert_resource(ScreenInsetsSignal::new(bezel));
+    try_update_layout(&mut nworld, nroot, &Viewport::new(390, 844, Fixed::ONE)).unwrap();
+    let ncol_r = nworld.get::<super::super::ComputedRect>(ncol).unwrap().0;
+    assert_eq!(
+        ncol_r.y,
+        Fixed::from_int(59),
+        "top hardware notch must remain strictly preserved"
+    );
+    assert_eq!(
+        ncol_r.y + ncol_r.h,
+        Fixed::from_int(844 - 34),
+        "bottom home bar must remain strictly preserved"
+    );
+    assert_eq!(
+        ncol_r.x,
+        Fixed::from_int(1),
+        "left edge releases corner safe area down to 1 lpx bezel"
+    );
+    assert_eq!(
+        ncol_r.w,
+        Fixed::from_int(388),
+        "right edge releases corner safe area down to 1 lpx bezel"
+    );
+}
+
+#[test]
 fn refreshed_tree_tracks_reorder_visibility_and_style() {
     let mut world = World::new();
     let root = widget(&mut world, 64);

@@ -687,6 +687,7 @@ fn prepare_local_layout(
 
     if !snapshot.matches(root, logical_w, logical_h)
         || !snapshot.screen_radius_current(world)
+        || !snapshot.screen_insets_current(world)
         || !snapshot.contour_scroll_current(world)
         || snapshot.bindings_pending
         || !snapshot.maintenance_current(world)
@@ -1399,6 +1400,7 @@ fn build_initial_layout_snapshot(
         logical_w,
         logical_h,
         screen_radius: current_screen_radius(world),
+        screen_insets: current_screen_insets(world),
         contour_scroll_hash: 0,
         valid: false,
         bindings_pending: false,
@@ -1494,6 +1496,7 @@ pub(super) fn compute_layout_snapshot(
         && previous.as_ref().is_some_and(|snapshot| {
             snapshot.matches(root, logical_w, logical_h)
                 && snapshot.screen_radius_current(world)
+                && snapshot.screen_insets_current(world)
                 && snapshot.contour_scroll_current(world)
                 && !snapshot.bindings_pending
         });
@@ -1710,6 +1713,7 @@ pub(super) fn compute_layout_snapshot(
     snapshot.logical_w = logical_w;
     snapshot.logical_h = logical_h;
     snapshot.screen_radius = current_screen_radius(world);
+    snapshot.screen_insets = current_screen_insets(world);
     snapshot.contour_scroll_hash = snapshot.safe_area.contour_scroll_hash(world);
     snapshot.scroll_config_revision = LayoutSnapshot::scroll_revisions(world);
     snapshot.maintenance_revisions = LayoutSnapshot::maintenance_revisions(world);
@@ -1785,6 +1789,7 @@ pub(super) fn reconcile_layout_snapshot(
             world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
                 snapshot.matches(root, logical_w, logical_h)
                     && snapshot.screen_radius_current(world)
+                    && snapshot.screen_insets_current(world)
                     && snapshot.contour_scroll_current(world)
                     && snapshot.maintenance_current(world)
                     && !snapshot.bindings_pending
@@ -2020,6 +2025,7 @@ pub(crate) fn prepare_input_geometry(
     let layout_current = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
         snapshot.matches(root, width, height)
             && snapshot.screen_radius_current(world)
+            && snapshot.screen_insets_current(world)
             && snapshot.contour_scroll_current(world)
             && snapshot.maintenance_current(world)
             && !snapshot.bindings_pending
@@ -2080,9 +2086,21 @@ fn current_screen_radius(world: &World) -> Fixed {
         )
 }
 
+#[inline]
+fn current_screen_insets(world: &World) -> crate::surface::SafeAreaInsets {
+    world
+        .resource::<crate::surface::ScreenInsetsSignal>()
+        .map_or(
+            crate::surface::SafeAreaInsets::ZERO,
+            crate::surface::ScreenInsetsSignal::get_untracked,
+        )
+        .clamp_non_negative()
+}
+
 /// Resolve [`ConcentricRadius`][ui::ConcentricRadius] down the laid-out BFS tree starting
-/// from `(viewport, surface.screen_radius())`, writing [`ComputedBorderRadius`][ui::ComputedBorderRadius]
-/// only for entities that request concentric geometry. Zero per-frame heap allocations.
+/// from the visible glass aperture `(viewport inset by screen_insets, surface.screen_radius())`,
+/// writing [`ComputedBorderRadius`][ui::ComputedBorderRadius] only for entities that request
+/// concentric geometry. Zero per-frame heap allocations.
 pub(super) fn resolve_concentric_radii(
     tree: &SnapshotTree,
     frames: &mut Vec<(Rect, Fixed, crate::types::Point)>,
@@ -2103,13 +2121,14 @@ pub(super) fn resolve_concentric_radii(
     if len == 0 {
         return;
     }
-    let viewport = Rect::new(0, 0, logical_w, logical_h);
-    let screen_radius = world
-        .resource::<crate::surface::ScreenRadiusSignal>()
-        .map_or(
-            Fixed::ZERO,
-            crate::surface::ScreenRadiusSignal::get_untracked,
-        );
+    let bezel = current_screen_insets(world);
+    let viewport = Rect {
+        x: bezel.left,
+        y: bezel.top,
+        w: (Fixed::from_int(i32::from(logical_w)) - bezel.left - bezel.right).max(Fixed::ZERO),
+        h: (Fixed::from_int(i32::from(logical_h)) - bezel.top - bezel.bottom).max(Fixed::ZERO),
+    };
+    let screen_radius = current_screen_radius(world);
     frames.clear();
     frames.resize(len, (viewport, screen_radius, crate::types::Point::ZERO));
 
@@ -2291,6 +2310,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) logical_w: u16,
     pub(super) logical_h: u16,
     pub(super) screen_radius: Fixed,
+    pub(super) screen_insets: crate::surface::SafeAreaInsets,
     pub(super) contour_scroll_hash: u64,
     pub(super) valid: bool,
     pub(super) bindings_pending: bool,
@@ -2427,6 +2447,10 @@ impl LayoutSnapshot {
 
     pub(super) fn screen_radius_current(&self, world: &World) -> bool {
         self.screen_radius == current_screen_radius(world)
+    }
+
+    pub(super) fn screen_insets_current(&self, world: &World) -> bool {
+        self.screen_insets == current_screen_insets(world)
     }
 
     pub(super) fn contour_scroll_current(&self, world: &World) -> bool {

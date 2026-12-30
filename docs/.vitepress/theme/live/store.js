@@ -237,6 +237,9 @@ export function createLiveLinkStore(providers, options = {}) {
         ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
         : [0, 0, 0, 0];
       const screenRadius = Math.max(0, Number(msg.screen_radius) || 0);
+      const screenInsets = Array.isArray(msg.screen_insets) && msg.screen_insets.length === 4
+        ? msg.screen_insets.map((n) => Math.max(0, Number(n) || 0))
+        : [0, 0, 0, 0];
       if (msg.w && msg.h) {
         const w = Number(msg.w);
         const h = Number(msg.h);
@@ -252,6 +255,7 @@ export function createLiveLinkStore(providers, options = {}) {
           rotation,
           safeInsets,
           screenRadius,
+          screenInsets,
         };
       } else {
         deviceDisplay.value = null;
@@ -301,6 +305,9 @@ export function createLiveLinkStore(providers, options = {}) {
         ? msg.safe_insets.map((n) => Math.max(0, Number(n) || 0))
         : [0, 0, 0, 0];
       const screenRadius = Math.max(0, Number(msg.screen_radius) || 0);
+      const screenInsets = Array.isArray(msg.screen_insets) && msg.screen_insets.length === 4
+        ? msg.screen_insets.map((n) => Math.max(0, Number(n) || 0))
+        : [0, 0, 0, 0];
       viewport.value = { w, h };
       deviceDisplay.value = {
         w,
@@ -314,6 +321,7 @@ export function createLiveLinkStore(providers, options = {}) {
         rotation,
         safeInsets,
         screenRadius,
+        screenInsets,
       };
       resetDeviceLayout();
     } else if (msg.type === 'telemetry') {

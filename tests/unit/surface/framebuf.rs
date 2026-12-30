@@ -589,3 +589,62 @@ fn dma_framebuf_surface_slots_overflow_fold_idle_poll_and_double_buffered_age2()
     );
     pp_app.backend.wait_idle().unwrap();
 }
+
+#[test]
+fn screen_insets_auto_derive_safe_area_and_rotate_with_display() {
+    let mut surface = FramebufSurface::builder(480, 480, |_, _| {})
+        .scale(Fixed::from_int(2))
+        .screen_radius(Fixed::from_int(34))
+        .screen_insets(SafeAreaInsets {
+            top: Fixed::from_int(1),
+            right: Fixed::from_int(2),
+            bottom: Fixed::from_int(3),
+            left: Fixed::from_int(4),
+        })
+        .build();
+
+    assert_eq!(
+        surface.screen_insets(),
+        SafeAreaInsets {
+            top: Fixed::from_int(1),
+            right: Fixed::from_int(2),
+            bottom: Fixed::from_int(3),
+            left: Fixed::from_int(4),
+        }
+    );
+    let expected_corner = crate::surface::DisplayContour::new(
+        Fixed::from_int(234),
+        Fixed::from_int(236),
+        Fixed::from_int(34),
+    )
+    .inscribed_safe_area();
+    let derived = surface.safe_area_insets();
+    assert_eq!(derived.top, Fixed::from_int(1) + expected_corner.top);
+    assert_eq!(derived.right, Fixed::from_int(2) + expected_corner.right);
+    assert_eq!(derived.bottom, Fixed::from_int(3) + expected_corner.bottom);
+    assert_eq!(derived.left, Fixed::from_int(4) + expected_corner.left);
+
+    surface.set_rotation(DisplayRotation::Deg90);
+    assert_eq!(
+        surface.screen_insets(),
+        SafeAreaInsets {
+            top: Fixed::from_int(2),
+            right: Fixed::from_int(3),
+            bottom: Fixed::from_int(4),
+            left: Fixed::from_int(1),
+        }
+    );
+
+    surface.set_rotation(DisplayRotation::Deg0);
+    surface.set_screen_insets(SafeAreaInsets::uniform(Fixed::from_int(1)));
+    let uniform_corner = crate::surface::DisplayContour::new(
+        Fixed::from_int(238),
+        Fixed::from_int(238),
+        Fixed::from_int(34),
+    )
+    .inscribed_safe_area();
+    assert_eq!(
+        surface.safe_area_insets(),
+        SafeAreaInsets::uniform(Fixed::from_int(1) + uniform_corner.top)
+    );
+}

@@ -223,6 +223,13 @@ impl SessionService {
             clamp_inset(insets.left),
         ];
         let screen_radius = clamp_inset(app.backend.screen_radius());
+        let bezel = app.backend.screen_insets();
+        let screen_insets = [
+            clamp_inset(bezel.top),
+            clamp_inset(bezel.right),
+            clamp_inset(bezel.bottom),
+            clamp_inset(bezel.left),
+        ];
         DeviceDisplay {
             logical_w,
             logical_h,
@@ -231,6 +238,7 @@ impl SessionService {
             rotation,
             safe_insets,
             screen_radius,
+            screen_insets,
         }
     }
 
@@ -341,6 +349,7 @@ impl SessionService {
                             rotation: display.rotation,
                             safe_insets: display.safe_insets,
                             screen_radius: display.screen_radius,
+                            screen_insets: display.screen_insets,
                             shell: self.shell,
                         },
                     );

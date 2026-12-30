@@ -90,6 +90,7 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.u8(0); // rotation
               w.u16(0); w.u16(0); w.u16(0); w.u16(0); // safe_insets
               w.u16(0); // screen_radius
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0); // screen_insets
               w.u8(0); // has_shell = 0
             });
           } else if (id === MSG.MODULE_BEGIN) {
@@ -647,6 +648,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
     w.u8(1); // rotation 90°
     w.u16(10); w.u16(8); w.u16(12); w.u16(6); // safe_insets
     w.u16(36); // screen_radius
+    w.u16(1); w.u16(2); w.u16(3); w.u16(4); // screen_insets
     w.u8(1); // has_shell
     w.u8(SHELL_KIND.PARAMETRIC);
     w.u16(14); w.u16(14); w.u16(14); w.u16(14); // bezel_insets
@@ -669,6 +671,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   assert.equal(decoded.rotation, 1);
   assert.deepEqual(decoded.safe_insets, [10, 8, 12, 6]);
   assert.equal(decoded.screen_radius, 36);
+  assert.deepEqual(decoded.screen_insets, [1, 2, 3, 4]);
   assert.deepEqual(decoded.shell, {
     kind: SHELL_KIND.PARAMETRIC,
     bezel_insets: [14, 14, 14, 14],
@@ -702,6 +705,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
     w.u8(3);
     w.u16(4); w.u16(8); w.u16(12); w.u16(16);
     w.u16(24);
+    w.u16(1); w.u16(1); w.u16(1); w.u16(1);
   });
   const dc = decodeDeviceFrame(dcFrame);
   assert.ok(dc);
@@ -712,6 +716,7 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   assert.equal(dc.rotation, 3);
   assert.deepEqual(dc.safe_insets, [4, 8, 12, 16]);
   assert.equal(dc.screen_radius, 24);
+  assert.deepEqual(dc.screen_insets, [1, 1, 1, 1]);
   assert.equal(decodeDeviceFrame(dcFrame.subarray(0, dcFrame.length - 1)), null);
 });
 

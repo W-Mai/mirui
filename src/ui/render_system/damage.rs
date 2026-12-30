@@ -1274,6 +1274,7 @@ pub(crate) fn try_collect_dirty_regions_into(
     let snapshot_stale = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
         !snapshot.matches(root, logical_w, logical_h)
             || !snapshot.screen_radius_current(world)
+            || !snapshot.screen_insets_current(world)
             || !snapshot.contour_scroll_current(world)
             || !snapshot.maintenance_current(world)
             || snapshot.bindings_pending

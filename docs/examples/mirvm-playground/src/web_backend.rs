@@ -52,6 +52,7 @@ pub(crate) struct PlaygroundSurface {
     mode: Cell<RenderBackendMode>,
     safe_area_override: Cell<Option<SafeAreaInsets>>,
     screen_radius: Cell<Fixed>,
+    screen_insets: Cell<SafeAreaInsets>,
     dirty_config: Cell<bool>,
     fb: Vec<u8>,
     fb_size: (u16, u16),
@@ -67,6 +68,7 @@ impl PlaygroundSurface {
             mode: Cell::new(RenderBackendMode::WebCanvas),
             safe_area_override: Cell::new(None),
             screen_radius: Cell::new(Fixed::ZERO),
+            screen_insets: Cell::new(SafeAreaInsets::ZERO),
             dirty_config: Cell::new(false),
             fb: Vec::new(),
             fb_size: (0, 0),
@@ -101,6 +103,19 @@ impl PlaygroundSurface {
         let clamped = radius.max(Fixed::ZERO);
         if self.screen_radius.get() != clamped {
             self.screen_radius.set(clamped);
+            self.dirty_config.set(true);
+        }
+    }
+
+    pub(crate) fn set_screen_insets(&self, insets: SafeAreaInsets) {
+        let clamped = SafeAreaInsets {
+            top: insets.top.max(Fixed::ZERO),
+            right: insets.right.max(Fixed::ZERO),
+            bottom: insets.bottom.max(Fixed::ZERO),
+            left: insets.left.max(Fixed::ZERO),
+        };
+        if self.screen_insets.get() != clamped {
+            self.screen_insets.set(clamped);
             self.dirty_config.set(true);
         }
     }
@@ -197,16 +212,35 @@ impl Surface for PlaygroundSurface {
         if let Some(explicit) = self.safe_area_override.get() {
             return explicit;
         }
+        let bezel = self.screen_insets.get();
         let radius = self.screen_radius.get();
         if radius.is_positive() {
-            return mirui::surface::DisplayContour::from_display(self.display_info(), radius)
-                .inscribed_safe_area();
+            let info = self.display_info();
+            let vis_w = (Fixed::from_int(i32::from(info.width)) - bezel.left - bezel.right)
+                .max(Fixed::ZERO);
+            let vis_h = (Fixed::from_int(i32::from(info.height)) - bezel.top - bezel.bottom)
+                .max(Fixed::ZERO);
+            let corner =
+                mirui::surface::DisplayContour::new(vis_w, vis_h, radius).inscribed_safe_area();
+            return SafeAreaInsets {
+                top: bezel.top + corner.top,
+                right: bezel.right + corner.right,
+                bottom: bezel.bottom + corner.bottom,
+                left: bezel.left + corner.left,
+            };
+        }
+        if !bezel.is_zero() {
+            return bezel;
         }
         self.inner.safe_area_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
         self.screen_radius.get()
+    }
+
+    fn screen_insets(&self) -> SafeAreaInsets {
+        self.screen_insets.get()
     }
 
     fn display_rotation(&self) -> DisplayRotation {

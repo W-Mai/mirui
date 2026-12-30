@@ -134,6 +134,7 @@ impl LiveLink for Link {
                 rotation: 0,
                 safe_insets: [0; 4],
                 screen_radius: 0,
+                screen_insets: [0; 4],
                 shell: None,
             };
             self.emit(

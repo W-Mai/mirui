@@ -66,7 +66,16 @@ pub(crate) fn compute_snapshot_layout(
                 let actual = if expand.is_zero() {
                     SafeAreaInsets::ZERO
                 } else {
-                    apply_safe_area_expand(&mut tree.nodes[idx], expand, x, y, avail_w, avail_h)
+                    let stop = styles.safe_expand_stop(idx);
+                    apply_safe_area_expand(
+                        &mut tree.nodes[idx],
+                        expand,
+                        stop,
+                        x,
+                        y,
+                        avail_w,
+                        avail_h,
+                    )
                 };
                 wrap_changed |= styles.commit_safe_expand(idx, actual);
             }
@@ -77,6 +86,7 @@ pub(crate) fn compute_snapshot_layout(
                     let corner = styles.child_corner(tree.nodes[idx].entity);
                     let ctx = ContourFitCtx {
                         contour,
+                        contour_origin: styles.contour_origin(),
                         enclosing_radius: styles.node_outer_radius(idx),
                         margin: fc.margin,
                         fit_x,
@@ -125,6 +135,7 @@ const fn resolve_contour_axes(
 #[derive(Clone, Copy)]
 struct ContourFitCtx {
     contour: DisplayContour,
+    contour_origin: Point,
     enclosing_radius: Fixed,
     margin: Fixed,
     fit_x: bool,
@@ -172,6 +183,7 @@ fn estimate_child_radius(
 
 fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx) {
     let contour = ctx.contour;
+    let origin = ctx.contour_origin;
     let g = ctx.margin.max(Fixed::ZERO);
     if ctx.apply_caps && ctx.fit_x && ctx.fit_y {
         let cap_w = if rect.w >= contour.width - g * 2 {
@@ -185,21 +197,21 @@ fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx)
             rect.w
         };
         let cap_y = contour.cap_inset_y(cap_w, g);
-        let safe_t = cap_y + ctx.scroll.y;
-        let safe_b = (contour.height - cap_y) + ctx.scroll.y;
+        let safe_t = origin.y + cap_y + ctx.scroll.y;
+        let safe_b = origin.y + (contour.height - cap_y) + ctx.scroll.y;
         let safe_h = (safe_b - safe_t).max(Fixed::ZERO);
         let new_h = rect.h.min(safe_h);
         rect.y = rect.y.max(safe_t).min(safe_b - new_h);
         rect.h = new_h;
     }
     if ctx.fit_x {
-        let y0 = rect.y - ctx.scroll.y;
+        let y0 = rect.y - ctx.scroll.y - origin.y;
         let y1 = y0 + rect.h;
         let r_child =
             estimate_child_radius(corner, ctx, y0, y1, contour.height, rect.w.min(rect.h));
         let inset = contour.horizontal_inset(y0, y1, g, r_child);
-        let mut safe_l = inset + ctx.scroll.x;
-        let mut safe_r = (contour.width - inset) + ctx.scroll.x;
+        let mut safe_l = origin.x + inset + ctx.scroll.x;
+        let mut safe_r = origin.x + (contour.width - inset) + ctx.scroll.x;
         let mut safe_w = (safe_r - safe_l).max(Fixed::ZERO);
         if ctx.in_scroll_y {
             let max_chord = (contour.width - g * 2).max(Fixed::ZERO);
@@ -207,8 +219,8 @@ fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx)
             if safe_w < floor_w {
                 safe_w = floor_w;
                 let pad = (contour.width - safe_w) / 2;
-                safe_l = pad + ctx.scroll.x;
-                safe_r = (contour.width - pad) + ctx.scroll.x;
+                safe_l = origin.x + pad + ctx.scroll.x;
+                safe_r = origin.x + (contour.width - pad) + ctx.scroll.x;
             }
         }
         let new_w = rect.w.min(safe_w);
@@ -216,12 +228,12 @@ fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx)
         rect.w = new_w;
     }
     if ctx.fit_y {
-        let x0 = rect.x - ctx.scroll.x;
+        let x0 = rect.x - ctx.scroll.x - origin.x;
         let x1 = x0 + rect.w;
         let r_child = estimate_child_radius(corner, ctx, x0, x1, contour.width, rect.w.min(rect.h));
         let inset = contour.vertical_inset(x0, x1, g, r_child);
-        let mut safe_t = inset + ctx.scroll.y;
-        let mut safe_b = (contour.height - inset) + ctx.scroll.y;
+        let mut safe_t = origin.y + inset + ctx.scroll.y;
+        let mut safe_b = origin.y + (contour.height - inset) + ctx.scroll.y;
         let mut safe_h = (safe_b - safe_t).max(Fixed::ZERO);
         if ctx.in_scroll_x {
             let max_chord = (contour.height - g * 2).max(Fixed::ZERO);
@@ -229,8 +241,8 @@ fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx)
             if safe_h < floor_h {
                 safe_h = floor_h;
                 let pad = (contour.height - safe_h) / 2;
-                safe_t = pad + ctx.scroll.y;
-                safe_b = (contour.height - pad) + ctx.scroll.y;
+                safe_t = origin.y + pad + ctx.scroll.y;
+                safe_b = origin.y + (contour.height - pad) + ctx.scroll.y;
             }
         }
         let new_h = rect.h.min(safe_h);
@@ -318,6 +330,7 @@ fn apply_contour_cap_clearance(
     };
     let in_scroll_y = styles.node_in_scroll_y(idx);
     let in_scroll_x = scrolls_x || styles.node_in_scroll_x(idx);
+    let origin = styles.contour_origin();
     match node_style.direction {
         FlexDirection::Column if fit_x => {
             let top_w = contour_cap_target_extent(
@@ -329,7 +342,7 @@ fn apply_contour_cap_clearance(
                 contour.radius,
                 true,
             );
-            let cap_top = contour.cap_inset_y(top_w, fc.margin);
+            let cap_top = origin.y + contour.cap_inset_y(top_w, fc.margin);
             let delta_top = (cap_top - inner.y).max(Fixed::ZERO);
             if in_scroll_y {
                 inner.y += delta_top;
@@ -344,7 +357,8 @@ fn apply_contour_cap_clearance(
                     true,
                 );
                 let cap_bot = contour.cap_inset_y(bot_w, fc.margin);
-                let delta_bot = (inner.y + inner.h - (contour.height - cap_bot)).max(Fixed::ZERO);
+                let delta_bot =
+                    (inner.y + inner.h - (origin.y + contour.height - cap_bot)).max(Fixed::ZERO);
                 inner.y += delta_top;
                 inner.h = (inner.h - delta_top - delta_bot).max(Fixed::ZERO);
             }
@@ -359,7 +373,7 @@ fn apply_contour_cap_clearance(
                 contour.radius,
                 false,
             );
-            let cap_left = contour.cap_inset_x(left_h, fc.margin);
+            let cap_left = origin.x + contour.cap_inset_x(left_h, fc.margin);
             let delta_left = (cap_left - inner.x).max(Fixed::ZERO);
             if in_scroll_x {
                 inner.x += delta_left;
@@ -375,7 +389,7 @@ fn apply_contour_cap_clearance(
                 );
                 let cap_right = contour.cap_inset_x(right_h, fc.margin);
                 let delta_right =
-                    (inner.x + inner.w - (contour.width - cap_right)).max(Fixed::ZERO);
+                    (inner.x + inner.w - (origin.x + contour.width - cap_right)).max(Fixed::ZERO);
                 inner.x += delta_left;
                 inner.w = (inner.w - delta_left - delta_right).max(Fixed::ZERO);
             }
@@ -395,6 +409,7 @@ fn apply_follow_contour_children(
     let (fit_x, fit_y) = resolve_contour_axes(fc.axis, direction, false);
     let ctx = ContourFitCtx {
         contour,
+        contour_origin: styles.contour_origin(),
         enclosing_radius: styles.children_outer_radius(idx),
         margin: fc.margin,
         fit_x,
@@ -413,13 +428,16 @@ fn apply_follow_contour_children(
     }
 }
 
-/// Expand a widget carrying [`IgnoreSafeArea`][crate::ui::IgnoreSafeArea] outward into
-/// ancestor-consumed safe-area edges that it abuts, before laying out its children.
-/// Returns the actual per-edge expansion applied (`0` on non-abutting edges).
+/// Expand a widget carrying [`IgnoreSafeArea`][crate::ui::IgnoreSafeArea] (or auto-expanded
+/// [`FollowContour`][crate::ui::FollowContour]) outward into ancestor-consumed safe-area edges
+/// that it abuts, stopping at `stop` (zero for explicit `IgnoreSafeArea`, physical
+/// `screen_insets` for contour-only auto-expansion). Returns the actual per-edge expansion.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn apply_safe_area_expand(
     node: &mut SnapshotNode,
     expand: SafeAreaInsets,
+    stop: SafeAreaInsets,
     vp_x: Fixed,
     vp_y: Fixed,
     vp_w: Fixed,
@@ -430,32 +448,36 @@ fn apply_safe_area_expand(
     let mut actual = SafeAreaInsets::ZERO;
     if expand.left > Fixed::ZERO {
         let gap = node.rect.x - vp_x;
-        if gap > Fixed::ZERO && gap <= expand.left {
-            node.rect.x -= gap;
-            node.rect.w += gap;
-            actual.left = gap;
+        if gap > stop.left && gap <= expand.left + stop.left {
+            let delta = (gap - stop.left).min(expand.left);
+            node.rect.x -= delta;
+            node.rect.w += delta;
+            actual.left = delta;
         }
     }
     if expand.top > Fixed::ZERO {
         let gap = node.rect.y - vp_y;
-        if gap > Fixed::ZERO && gap <= expand.top {
-            node.rect.y -= gap;
-            node.rect.h += gap;
-            actual.top = gap;
+        if gap > stop.top && gap <= expand.top + stop.top {
+            let delta = (gap - stop.top).min(expand.top);
+            node.rect.y -= delta;
+            node.rect.h += delta;
+            actual.top = delta;
         }
     }
     if expand.right > Fixed::ZERO {
         let gap = vp_r - (node.rect.x + node.rect.w);
-        if gap > Fixed::ZERO && gap <= expand.right {
-            node.rect.w += gap;
-            actual.right = gap;
+        if gap > stop.right && gap <= expand.right + stop.right {
+            let delta = (gap - stop.right).min(expand.right);
+            node.rect.w += delta;
+            actual.right = delta;
         }
     }
     if expand.bottom > Fixed::ZERO {
         let gap = vp_b - (node.rect.y + node.rect.h);
-        if gap > Fixed::ZERO && gap <= expand.bottom {
-            node.rect.h += gap;
-            actual.bottom = gap;
+        if gap > stop.bottom && gap <= expand.bottom + stop.bottom {
+            let delta = (gap - stop.bottom).min(expand.bottom);
+            node.rect.h += delta;
+            actual.bottom = delta;
         }
     }
     actual

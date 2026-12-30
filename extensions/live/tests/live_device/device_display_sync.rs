@@ -77,6 +77,12 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
             left: Fixed::from_int(6),
         })
         .screen_radius(Fixed::from_int(36))
+        .screen_insets(SafeAreaInsets {
+            top: Fixed::from_int(1),
+            right: Fixed::from_int(2),
+            bottom: Fixed::from_int(3),
+            left: Fixed::from_int(4),
+        })
         .headless(true)
         .build();
     let mut app = App::new(surface);
@@ -109,6 +115,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     assert_eq!(welcome.rotation, 0);
     assert_eq!(welcome.safe_insets, [10, 8, 12, 6]);
     assert_eq!(welcome.screen_radius, 36);
+    assert_eq!(welcome.screen_insets, [1, 2, 3, 4]);
     assert_eq!(welcome.shell, Some(shell));
     assert_eq!(welcome.device_name, "HiDPI Square DevKit");
 
@@ -126,6 +133,7 @@ fn welcome_auto_populates_hidpi_scale_safe_insets_and_shell() {
     assert_eq!(dc.logical_h, 240);
     assert_eq!(dc.rotation, 1);
     assert_eq!(dc.safe_insets, [8, 12, 6, 10]);
+    assert_eq!(dc.screen_insets, [2, 3, 4, 1]);
 
     // No duplicate DisplayChanged when nothing changed.
     live.poll(&mut app, 20);

@@ -243,6 +243,16 @@ impl SafeAreaInsets {
             && !self.bottom.is_positive()
             && !self.left.is_positive()
     }
+
+    #[native(skip)]
+    pub(crate) fn clamp_non_negative(self) -> Self {
+        Self {
+            top: self.top.max(Fixed::ZERO),
+            right: self.right.max(Fixed::ZERO),
+            bottom: self.bottom.max(Fixed::ZERO),
+            left: self.left.max(Fixed::ZERO),
+        }
+    }
 }
 
 /// Reactive safe-area insets published by [`App`][crate::app::App].
@@ -318,6 +328,48 @@ impl ScreenRadiusSignal {
 
     pub(crate) fn publish(&self, next: Fixed) -> bool {
         let clamped = next.max(Fixed::ZERO);
+        if self.0.get_untracked() == clamped {
+            return false;
+        }
+        self.0.set(clamped);
+        true
+    }
+}
+
+/// Reactive physical straight-edge screen glass / bezel occlusion insets (in logical pixels)
+/// published by [`App`][crate::app::App].
+///
+/// Updates automatically whenever [`Surface::screen_insets`] changes so
+/// [`FollowContour`][crate::ui::FollowContour] and [`ConcentricRadius`][crate::ui::ConcentricRadius]
+/// track the visible glass aperture rather than occluded outer framebuffer pixels.
+#[derive(Clone)]
+pub struct ScreenInsetsSignal(crate::core::reactive::Signal<SafeAreaInsets>);
+
+impl Default for ScreenInsetsSignal {
+    fn default() -> Self {
+        Self::new(SafeAreaInsets::ZERO)
+    }
+}
+
+impl ScreenInsetsSignal {
+    pub(crate) fn new(initial: SafeAreaInsets) -> Self {
+        Self(crate::core::reactive::Signal::new(
+            initial.clamp_non_negative(),
+        ))
+    }
+
+    /// Read the current physical screen-edge insets in logical pixels and subscribe.
+    pub fn get(&self) -> SafeAreaInsets {
+        self.0.get()
+    }
+
+    /// Read the current physical screen-edge insets without creating a reactive dependency.
+    pub fn get_untracked(&self) -> SafeAreaInsets {
+        self.0.get_untracked()
+    }
+
+    pub(crate) fn publish(&self, next: SafeAreaInsets) -> bool {
+        let clamped = next.clamp_non_negative();
         if self.0.get_untracked() == clamped {
             return false;
         }
@@ -541,21 +593,45 @@ pub trait Surface {
 
     /// Current logical safe-area insets.
     ///
-    /// When [`Self::screen_radius`] is non-zero, defaults to the maximum-area inscribed
-    /// rectangle of [`DisplayContour::from_display`] (`(0, 0, 0, 0)` on flat displays).
-    /// Backends with notches, status bars, or custom optical bezel margins override this
-    /// method (typically combining via [`SafeAreaInsets::max`]).
+    /// When [`Self::screen_radius`] or [`Self::screen_insets`] is non-zero, defaults to
+    /// `screen_insets` plus the maximum-area inscribed rectangle of the visible glass
+    /// aperture (`(0, 0, 0, 0)` on flat bezel-free displays). Backends with notches,
+    /// status bars, or home indicators override this method (typically combining via
+    /// [`SafeAreaInsets::max`]).
     fn safe_area_insets(&self) -> SafeAreaInsets {
+        let bezel = self.screen_insets().clamp_non_negative();
         let radius = self.screen_radius();
         if !radius.is_positive() {
-            return SafeAreaInsets::ZERO;
+            return bezel;
         }
-        DisplayContour::from_display(self.display_info(), radius).inscribed_safe_area()
+        let info = self.display_info();
+        let vis_w =
+            (Fixed::from_int(i32::from(info.width)) - bezel.left - bezel.right).max(Fixed::ZERO);
+        let vis_h =
+            (Fixed::from_int(i32::from(info.height)) - bezel.top - bezel.bottom).max(Fixed::ZERO);
+        let corner = DisplayContour::new(vis_w, vis_h, radius).inscribed_safe_area();
+        SafeAreaInsets {
+            top: bezel.top + corner.top,
+            right: bezel.right + corner.right,
+            bottom: bezel.bottom + corner.bottom,
+            left: bezel.left + corner.left,
+        }
     }
 
     /// Logical corner radius of the physical display glass / bezel mask (`0` for rectangular screens).
     fn screen_radius(&self) -> Fixed {
         Fixed::ZERO
+    }
+
+    /// Physical straight-edge cover-glass or housing overhang occluding the outer edges
+    /// of the active pixel grid (in logical pixels, default zero).
+    ///
+    /// Unlike partial-edge notches or status bars reported via [`Self::safe_area_insets`],
+    /// `screen_insets` shrinks the visible glass aperture on all affected sides before
+    /// [`Self::screen_radius`] corners are inscribed, so [`FollowContour`][crate::ui::FollowContour]
+    /// and [`ConcentricRadius`][crate::ui::ConcentricRadius] stay strictly inside the visible glass.
+    fn screen_insets(&self) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
     }
 
     /// Host environment and input-modality capabilities reported by this surface.
