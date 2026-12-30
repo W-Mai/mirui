@@ -30,8 +30,10 @@ macro_rules! open_color_value {
     };
 }
 
-open_color_value!(/// Open color-primary identifier.
-                  ColorPrimaries);
+open_color_value! {
+    /// Open color-primary identifier.
+    ColorPrimaries
+}
 
 impl ColorPrimaries {
     pub const UNSPECIFIED: Self = Self(0);
@@ -45,8 +47,10 @@ impl ColorPrimaries {
     pub const ADOBE_RGB: Self = Self(8);
 }
 
-open_color_value!(/// Open transfer-function identifier.
-                  TransferFunction);
+open_color_value! {
+    /// Open transfer-function identifier.
+    TransferFunction
+}
 
 impl TransferFunction {
     pub const UNSPECIFIED: Self = Self(0);
@@ -58,8 +62,10 @@ impl TransferFunction {
     pub const HLG: Self = Self(6);
 }
 
-open_color_value!(/// Open color-matrix identifier.
-                  ColorMatrix);
+open_color_value! {
+    /// Open color-matrix identifier.
+    ColorMatrix
+}
 
 impl ColorMatrix {
     pub const UNSPECIFIED: Self = Self(0);
@@ -70,8 +76,10 @@ impl ColorMatrix {
     pub const YCGCO: Self = Self(5);
 }
 
-open_color_value!(/// Open signal-range identifier.
-                  ColorRange);
+open_color_value! {
+    /// Open signal-range identifier.
+    ColorRange
+}
 
 impl ColorRange {
     pub const UNSPECIFIED: Self = Self(0);
@@ -79,8 +87,10 @@ impl ColorRange {
     pub const LIMITED: Self = Self(2);
 }
 
-open_color_value!(/// Open chroma-siting identifier.
-                  ChromaSiting);
+open_color_value! {
+    /// Open chroma-siting identifier.
+    ChromaSiting
+}
 
 impl ChromaSiting {
     pub const NONE: Self = Self(0);
