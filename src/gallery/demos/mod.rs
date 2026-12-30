@@ -40,6 +40,7 @@ pub mod life_compact;
 pub mod logic_circuit;
 pub mod lumen_lab;
 pub mod marble_play;
+pub mod marble_workshop;
 pub mod module_factory;
 pub mod moss_study;
 mod motion;

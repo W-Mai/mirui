@@ -300,6 +300,20 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
         ]
     );
     fixed_palette!(
+        marble_workshop,
+        [
+            (240, 240),
+            (256, 256),
+            (320, 320),
+            (320, 240),
+            (240, 320),
+            (480, 320),
+            (320, 480),
+            (800, 480),
+            (390, 844)
+        ]
+    );
+    fixed_palette!(
         marble_play,
         [
             (240, 240),

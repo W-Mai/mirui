@@ -293,6 +293,14 @@ register_demos! {
         preferred_size = mirui::gallery::demos::shell_town::VIEWPORT
     ),
     (
+        "marble_workshop",
+        "Marble Workshop",
+        "Play",
+        marble_workshop,
+        source = demo_sources::MARBLE_WORKSHOP,
+        preferred_size = mirui::gallery::demos::marble_workshop::VIEWPORT
+    ),
+    (
         "marble_play",
         "Marble Play",
         "Play",

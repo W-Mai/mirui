@@ -13,6 +13,7 @@ pub(crate) mod font;
 pub(crate) mod input;
 pub(crate) mod lumen;
 pub(crate) mod marble;
+pub(crate) mod marble_workshop;
 pub(crate) mod moss;
 pub(crate) mod orbit;
 pub(crate) mod paint;

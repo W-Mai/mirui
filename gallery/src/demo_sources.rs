@@ -756,6 +756,22 @@ split_demo_sources! {
             "persistence.rs",
         ]
     },
+    MARBLE_WORKSHOP => {
+        demo: "marble_workshop",
+        marker: "fn paint_workshop",
+        parts: [
+            "art.rs",
+            "motion.rs",
+            "scene.rs",
+            "parts.rs",
+            "buttons.rs",
+            "layout.rs",
+            "pages.rs",
+            "words.rs",
+            "input.rs",
+            "persistence.rs",
+        ]
+    },
     MARBLE_PLAY => {
         demo: "marble_play",
         marker: "fn paint_play_board",
