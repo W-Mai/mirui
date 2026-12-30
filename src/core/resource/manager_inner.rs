@@ -238,9 +238,25 @@ impl<T: HasSize + 'static> ManagerInner<T> {
 
     // ---- value cache helpers ----
 
-    pub(super) fn add_layer(&mut self, name: Rc<str>, value: Handle<T>) {
+    pub(super) fn add_layer(&mut self, name: Rc<str>, value: Handle<T>) -> bool {
+        let changed = self
+            .layers
+            .iter()
+            .rev()
+            .find(|(key, _)| key.as_ref() == name.as_ref())
+            .is_none_or(|(_, top)| !top.ptr_eq(&value));
         self.layers.push((name, value));
-        self.advance_revision();
+        if changed {
+            self.advance_revision();
+        }
+        changed
+    }
+
+    pub(super) fn layer_handle(&self, key: &Rc<str>) -> Option<Handle<T>> {
+        self.layers
+            .iter()
+            .find(|(name, _)| Rc::ptr_eq(name, key))
+            .map(|(_, value)| value.clone())
     }
 
     pub(super) fn remove_layer(&mut self, key: &Rc<str>) -> Option<(Handle<T>, bool)> {

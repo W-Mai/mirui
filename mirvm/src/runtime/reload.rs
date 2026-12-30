@@ -117,6 +117,7 @@ impl VmRuntime {
                 new_view,
                 &new_module,
                 &self.registry,
+                &self.modules,
                 self.vm_limits.asset_bytes,
             )?
         } else {
@@ -151,6 +152,8 @@ impl VmRuntime {
             decoded_assets,
             &mut new_assets,
             &mut self.next_asset_revision,
+            #[cfg(feature = "audio")]
+            &mut self.audio_clip_refs,
         );
 
         // 5. Preserve slots by model name. Unrelated models can occupy the same position.
@@ -628,7 +631,12 @@ impl VmRuntime {
         if activated {
             self.refresh_views(world, module_id, mod_pos);
         }
-        failed_assets.unload(world);
+        failed_assets.unload(
+            world,
+            &self.modules,
+            #[cfg(feature = "audio")]
+            &mut self.audio_clip_refs,
+        );
         self.resync_module_timers(world, mod_pos);
         let mut restored_slots = self.modules[mod_pos].model_slots.clone();
         restored_slots.extend(self.item_slots_of(module_id));
@@ -714,7 +722,12 @@ impl VmRuntime {
         for id in snapshot_only_strings {
             self.free_string_slot(module_id, id);
         }
-        old_assets.unload(world);
+        old_assets.unload(
+            world,
+            &self.modules,
+            #[cfg(feature = "audio")]
+            &mut self.audio_clip_refs,
+        );
         #[cfg(feature = "persistence")]
         self.sync_persistence(world, module_id);
 

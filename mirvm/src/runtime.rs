@@ -262,15 +262,87 @@ struct ActiveMount {
     anchors: Vec<Entity>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BundleAssetDigest {
+    aux: u16,
+    len: u32,
+    hash64: u64,
+}
+
+impl BundleAssetDigest {
+    fn of(aux: u16, bytes: &[u8]) -> Self {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]);
+            h = (h ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &b in chunks.remainder() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Self {
+            aux,
+            len: bytes.len() as u32,
+            hash64: h,
+        }
+    }
+}
+
+#[cfg(feature = "audio")]
+fn retain_audio_clip(refs: &mut Vec<(mirui::audio::ClipId, u32)>, id: mirui::audio::ClipId) {
+    if let Some((_, count)) = refs.iter_mut().find(|(cid, _)| *cid == id) {
+        *count = count.saturating_add(1);
+    } else {
+        refs.push((id, 1));
+    }
+}
+
+#[cfg(feature = "audio")]
+fn release_audio_clip(
+    world: &mut World,
+    refs: &mut Vec<(mirui::audio::ClipId, u32)>,
+    id: mirui::audio::ClipId,
+) {
+    let unload = if let Some(pos) = refs.iter().position(|(cid, _)| *cid == id) {
+        if refs[pos].1 > 1 {
+            refs[pos].1 -= 1;
+            false
+        } else {
+            refs.swap_remove(pos);
+            true
+        }
+    } else {
+        true
+    };
+    if unload && let Some(audio) = world.resource::<mirui::audio::AudioHandle>() {
+        audio.unload_clip(id);
+    }
+}
+
 struct ScopedAssets {
     module_id: u32,
     i18n_layers: Vec<TranslationLayerId>,
-    fonts: Vec<ResourceLayer<Font>>,
-    images: Vec<ResourceLayer<Texture<'static>>>,
-    vector_assets: Vec<(String, Path)>,
+    fonts: Vec<(
+        BundleAssetDigest,
+        core::ops::Range<usize>,
+        ResourceLayer<Font>,
+    )>,
+    images: Vec<(
+        BundleAssetDigest,
+        core::ops::Range<usize>,
+        ResourceLayer<Texture<'static>>,
+    )>,
+    vector_assets: Vec<(String, BundleAssetDigest, core::ops::Range<usize>, Rc<Path>)>,
     frames: Vec<(ResourceLayer<Texture<'static>>, BundledPlayback)>,
     #[cfg(feature = "audio")]
-    audio_clips: Vec<mirui::audio::ClipId>,
+    audio_clips: Vec<(
+        String,
+        BundleAssetDigest,
+        core::ops::Range<usize>,
+        mirui::audio::ClipId,
+    )>,
     ext_assets: Vec<(
         mirui::api::ModuleAssetId,
         String,
@@ -293,7 +365,12 @@ impl ScopedAssets {
         }
     }
 
-    fn unload(&mut self, world: &mut World) {
+    fn unload(
+        &mut self,
+        world: &mut World,
+        surviving: &[LoadedModule],
+        #[cfg(feature = "audio")] audio_clip_refs: &mut Vec<(mirui::audio::ClipId, u32)>,
+    ) {
         if let Some(i18n) = world.resource_mut::<I18n>() {
             for layer in self.i18n_layers.drain(..) {
                 i18n.unregister_layer(layer);
@@ -302,23 +379,41 @@ impl ScopedAssets {
             self.i18n_layers.clear();
         }
         if !self.fonts.is_empty() {
+            let needs_invalidate = self.fonts.iter().any(|(digest, _, layer)| {
+                !surviving.iter().any(|m| {
+                    m.assets
+                        .fonts
+                        .iter()
+                        .any(|(d, _, other)| d == digest && other.token() == layer.token())
+                })
+            });
             self.fonts.clear();
-            invalidate_font_texts(world);
+            if needs_invalidate {
+                invalidate_font_texts(world);
+            }
         }
-        for layer in self.images.drain(..) {
-            invalidate_image_token(world, layer.token());
+        for (_, _, layer) in self.images.drain(..) {
+            let covered = layer.handle().is_some_and(|handle| {
+                surviving.iter().any(|m| {
+                    m.assets.images.iter().any(|(_, _, other)| {
+                        other.token() == layer.token()
+                            && other.handle().is_some_and(|h| h.ptr_eq(&handle))
+                    })
+                })
+            });
+            let token = (!covered).then(|| String::from(layer.token()));
+            drop(layer);
+            if let Some(token) = token {
+                invalidate_image_token(world, &token);
+            }
         }
         for (layer, _) in self.frames.drain(..) {
             invalidate_image_token(world, layer.token());
         }
         self.vector_assets.clear();
         #[cfg(feature = "audio")]
-        if let Some(audio) = world.resource::<mirui::audio::AudioHandle>() {
-            for clip in self.audio_clips.drain(..) {
-                audio.unload_clip(clip);
-            }
-        } else {
-            self.audio_clips.clear();
+        for (_, _, _, clip) in self.audio_clips.drain(..) {
+            release_audio_clip(world, audio_clip_refs, clip);
         }
         for (id, name, vtable) in self.ext_assets.drain(..) {
             (vtable.unload)(world, id, &name);
@@ -1025,6 +1120,8 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
+    #[cfg(feature = "audio")]
+    audio_clip_refs: Vec<(mirui::audio::ClipId, u32)>,
     host_reflectors: Vec<Rc<dyn crate::inspect::HostModelReflector>>,
     pub(crate) vm_limits: VmLimits,
     /// Frames of every running call, as windows `[locals][operands]`.
@@ -1611,6 +1708,8 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
+            #[cfg(feature = "audio")]
+            audio_clip_refs: Vec::new(),
             host_reflectors: Vec::new(),
         }
     }
@@ -2511,7 +2610,11 @@ impl VmRuntime {
     ) -> Option<&Path> {
         if let Some(mid) = preferred_module
             && let Some(module) = self.get_module(mid)
-            && let Some((_, path)) = module.assets.vector_assets.iter().find(|(n, _)| n == name)
+            && let Some((_, _, _, path)) = module
+                .assets
+                .vector_assets
+                .iter()
+                .find(|(n, _, _, _)| n == name)
         {
             return Some(path);
         }
@@ -2519,7 +2622,12 @@ impl VmRuntime {
             if Some(module.id) == preferred_module {
                 continue;
             }
-            if let Some((_, path)) = module.assets.vector_assets.iter().find(|(n, _)| n == name) {
+            if let Some((_, _, _, path)) = module
+                .assets
+                .vector_assets
+                .iter()
+                .find(|(n, _, _, _)| n == name)
+            {
                 return Some(path);
             }
         }
@@ -4066,7 +4174,13 @@ impl VmRuntime {
         let view = module.verified_view(&self.limits)?;
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
-            decode_bundle_assets(view, &module, &self.registry, self.vm_limits.asset_bytes)?
+            decode_bundle_assets(
+                view,
+                &module,
+                &self.registry,
+                &self.modules,
+                self.vm_limits.asset_bytes,
+            )?
         } else {
             Vec::new()
         };
@@ -4119,6 +4233,8 @@ impl VmRuntime {
             decoded_assets,
             &mut assets,
             &mut self.next_asset_revision,
+            #[cfg(feature = "audio")]
+            &mut self.audio_clip_refs,
         );
 
         for i in 0..view.export_count() {
@@ -4578,7 +4694,12 @@ impl VmRuntime {
         self.heap.release_module(module_id);
         self.native_handles.release_module(module_id);
         self.release_all_module_strings(module_id);
-        loaded.assets.unload(world);
+        loaded.assets.unload(
+            world,
+            &self.modules,
+            #[cfg(feature = "audio")]
+            &mut self.audio_clip_refs,
+        );
         self.registry.unregister_module_exports(module_id);
         true
     }
@@ -6421,14 +6542,25 @@ fn reposition_spawned_before(
 enum DecodedBundleAsset {
     Font {
         name: String,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
         font: Font,
+        unchanged: bool,
     },
     I18n {
         entries: Vec<(Locale, Cow<'static, str>, Cow<'static, str>)>,
     },
     Image {
         name: String,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
         texture: Texture<'static>,
+    },
+    ImageReused {
+        name: String,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
+        handle: mirui::core::cache::Handle<Texture<'static>>,
     },
     Frames {
         name: String,
@@ -6437,12 +6569,23 @@ enum DecodedBundleAsset {
     },
     Vector {
         name: String,
-        path: Path,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
+        path: Rc<Path>,
     },
     #[cfg(feature = "audio")]
     Audio {
         name: String,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
         clip: mirui::audio::AudioClip,
+    },
+    #[cfg(feature = "audio")]
+    AudioReused {
+        name: String,
+        digest: BundleAssetDigest,
+        range: core::ops::Range<usize>,
+        id: mirui::audio::ClipId,
     },
     Ext {
         name: String,
@@ -6494,12 +6637,89 @@ fn asset_string(budget: &mut AssetBudget, text: &str) -> Result<String, VmError>
     Ok(value)
 }
 
+fn has_identical_font(
+    existing: &[LoadedModule],
+    name: &str,
+    digest: BundleAssetDigest,
+    payload: &[u8],
+) -> bool {
+    existing.iter().any(|loaded| {
+        loaded.assets.fonts.iter().any(|(d, range, layer)| {
+            *d == digest
+                && layer.token() == name
+                && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
+        })
+    })
+}
+
+fn find_reusable_image(
+    existing: &[LoadedModule],
+    name: &str,
+    digest: BundleAssetDigest,
+    payload: &[u8],
+) -> Option<mirui::core::cache::Handle<Texture<'static>>> {
+    for loaded in existing {
+        for (d, range, layer) in &loaded.assets.images {
+            if *d == digest
+                && layer.token() == name
+                && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
+                && let Some(handle) = layer.handle()
+            {
+                return Some(handle);
+            }
+        }
+    }
+    None
+}
+
+fn find_reusable_vector(
+    existing: &[LoadedModule],
+    name: &str,
+    digest: BundleAssetDigest,
+    payload: &[u8],
+) -> Option<Rc<Path>> {
+    for loaded in existing {
+        for (existing_name, d, range, path) in &loaded.assets.vector_assets {
+            if *d == digest
+                && existing_name == name
+                && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
+            {
+                return Some(Rc::clone(path));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(feature = "audio")]
+fn find_reusable_audio(
+    existing: &[LoadedModule],
+    name: &str,
+    digest: BundleAssetDigest,
+    payload: &[u8],
+) -> Option<mirui::audio::ClipId> {
+    for loaded in existing {
+        for (existing_name, d, range, id) in &loaded.assets.audio_clips {
+            if *d == digest
+                && existing_name == name
+                && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
+            {
+                return Some(*id);
+            }
+        }
+    }
+    None
+}
+
 /// Pre-decode all co-packaged bundle assets before touching any `World` resource,
 /// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
+/// Unchanged `Font`, `Image`, `Vector`, and `Audio` payloads already resident in
+/// `existing_modules` are reused directly by handle / refcounted clip ID with zero re-decode.
 fn decode_bundle_assets(
     view: ModuleView<'_>,
     module: &Module,
     registry: &ModuleRegistry,
+    existing_modules: &[LoadedModule],
     max_bytes: u32,
 ) -> Result<Vec<DecodedBundleAsset>, VmError> {
     let count = view.bundle_asset_count();
@@ -6530,18 +6750,28 @@ fn decode_bundle_assets(
             .ok_or(VmError::AssetLoadFailed)?;
         match entry.kind {
             BundleAssetKind::Font => {
-                charge_asset::<mirui::render::font::mirx::OwnedMirxFontProvider>(&mut budget, 1)?;
                 let size = entry.size_hint.max(8);
+                let payload = chunk.payload();
+                let range = chunk.payload_range();
+                let digest = BundleAssetDigest::of(size, payload);
+                let unchanged = has_identical_font(existing_modules, name, digest, payload);
+                // Always bind the zero-copy provider to the new module's SharedBytes so
+                // retiring the previous module can immediately release/recycle its .mirx
+                // buffer, while still skipping redundant text invalidation when unchanged.
+                charge_asset::<mirui::render::font::mirx::OwnedMirxFontProvider>(&mut budget, 1)?;
                 let font = Font::from_mirx_payload_with(
                     asset_string(&mut budget, name)?,
                     size,
-                    module.payload(chunk.payload())?,
+                    module.payload(payload)?,
                     &limits,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Font {
                     name: asset_string(&mut budget, name)?,
+                    digest,
+                    range,
                     font,
+                    unchanged,
                 });
             }
             BundleAssetKind::I18n => {
@@ -6570,21 +6800,43 @@ fn decode_bundle_assets(
                 decoded.push(DecodedBundleAsset::I18n { entries });
             }
             BundleAssetKind::Image => {
-                let image = chunk
-                    .image()
-                    .map_err(|_| VmError::AssetLoadFailed)?
-                    .ok_or(VmError::AssetLoadFailed)?;
-                let texture = decode_bundled_mirx_image(
-                    image,
-                    &mut budget,
-                    &mut cumulative_image_bytes,
-                    MAX_BUNDLED_IMAGE_DECODED_BYTES,
-                    MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES,
-                )?;
-                decoded.push(DecodedBundleAsset::Image {
-                    name: asset_string(&mut budget, name)?,
-                    texture,
-                });
+                let payload = chunk.payload();
+                let range = chunk.payload_range();
+                let digest = BundleAssetDigest::of(0, payload);
+                if let Some(handle) = find_reusable_image(existing_modules, name, digest, payload) {
+                    let cached_bytes = handle.cache_size();
+                    charge_bundled_image_bytes(
+                        cached_bytes,
+                        &mut cumulative_image_bytes,
+                        MAX_BUNDLED_IMAGE_DECODED_BYTES,
+                        MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES,
+                    )?;
+                    charge_asset::<u8>(&mut budget, cached_bytes)?;
+                    decoded.push(DecodedBundleAsset::ImageReused {
+                        name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
+                        handle,
+                    });
+                } else {
+                    let image = chunk
+                        .image()
+                        .map_err(|_| VmError::AssetLoadFailed)?
+                        .ok_or(VmError::AssetLoadFailed)?;
+                    let texture = decode_bundled_mirx_image(
+                        image,
+                        &mut budget,
+                        &mut cumulative_image_bytes,
+                        MAX_BUNDLED_IMAGE_DECODED_BYTES,
+                        MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES,
+                    )?;
+                    decoded.push(DecodedBundleAsset::Image {
+                        name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
+                        texture,
+                    });
+                }
             }
             BundleAssetKind::Frames => {
                 let frames = chunk
@@ -6600,59 +6852,96 @@ fn decode_bundle_assets(
                 });
             }
             BundleAssetKind::Vector => {
-                let vector = chunk
-                    .vector(&limits)
-                    .map_err(|_| VmError::AssetLoadFailed)?
-                    .ok_or(VmError::AssetLoadFailed)?;
-                if vector.decoded_bytes() > budget.remaining() {
-                    return Err(VmError::ResourceLimitExceeded);
-                }
-                let scene = vector
-                    .decode(&limits)
-                    .map_err(|_| VmError::AssetLoadFailed)?;
-                // Only paths are consumed. Reserve once while the decoded scene is live.
-                let count = scene
-                    .ops
-                    .iter()
-                    .try_fold(0usize, |count, op| match op {
-                        SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } => {
-                            count.checked_add(path.cmds.len())
-                        }
-                        _ => Some(count),
-                    })
-                    .ok_or(VmError::ResourceLimitExceeded)?;
-                if count > (budget.remaining() - vector.decoded_bytes()) / size_of::<PathCmd>() {
-                    return Err(VmError::ResourceLimitExceeded);
-                }
-                let mut cmds = asset_items::<PathCmd>(&mut budget, count)?;
-                for op in scene.ops {
-                    if let SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } = op {
-                        cmds.extend(path.cmds.into_iter().map(PathCmd::from));
+                let payload = chunk.payload();
+                let range = chunk.payload_range();
+                let digest = BundleAssetDigest::of(0, payload);
+                if let Some(path) = find_reusable_vector(existing_modules, name, digest, payload) {
+                    charge_asset::<PathCmd>(&mut budget, path.commands().len())?;
+                    decoded.push(DecodedBundleAsset::Vector {
+                        name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
+                        path,
+                    });
+                } else {
+                    let vector = chunk
+                        .vector(&limits)
+                        .map_err(|_| VmError::AssetLoadFailed)?
+                        .ok_or(VmError::AssetLoadFailed)?;
+                    if vector.decoded_bytes() > budget.remaining() {
+                        return Err(VmError::ResourceLimitExceeded);
                     }
+                    let scene = vector
+                        .decode(&limits)
+                        .map_err(|_| VmError::AssetLoadFailed)?;
+                    // Only paths are consumed. Reserve once while the decoded scene is live.
+                    let count = scene
+                        .ops
+                        .iter()
+                        .try_fold(0usize, |count, op| match op {
+                            SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } => {
+                                count.checked_add(path.cmds.len())
+                            }
+                            _ => Some(count),
+                        })
+                        .ok_or(VmError::ResourceLimitExceeded)?;
+                    if count > (budget.remaining() - vector.decoded_bytes()) / size_of::<PathCmd>()
+                    {
+                        return Err(VmError::ResourceLimitExceeded);
+                    }
+                    let mut cmds = asset_items::<PathCmd>(&mut budget, count)?;
+                    for op in scene.ops {
+                        if let SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } =
+                            op
+                        {
+                            cmds.extend(path.cmds.into_iter().map(PathCmd::from));
+                        }
+                    }
+                    decoded.push(DecodedBundleAsset::Vector {
+                        name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
+                        path: Rc::new(Path::from_owned(cmds)),
+                    });
                 }
-                decoded.push(DecodedBundleAsset::Vector {
-                    name: asset_string(&mut budget, name)?,
-                    path: Path::from_owned(cmds),
-                });
             }
             BundleAssetKind::Audio => {
-                let audio = chunk
-                    .audio(&limits)
-                    .map_err(|_| VmError::AssetLoadFailed)?
-                    .ok_or(VmError::AssetLoadFailed)?;
+                let raw_chunk = chunk.payload();
+                let range = chunk.payload_range();
+                let digest = BundleAssetDigest::of(0, raw_chunk);
                 #[cfg(feature = "audio")]
-                {
+                if let Some(id) = find_reusable_audio(existing_modules, name, digest, raw_chunk) {
+                    charge_asset::<u8>(&mut budget, raw_chunk.len())?;
+                    decoded.push(DecodedBundleAsset::AudioReused {
+                        name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
+                        id,
+                    });
+                } else {
+                    let audio = chunk
+                        .audio(&limits)
+                        .map_err(|_| VmError::AssetLoadFailed)?
+                        .ok_or(VmError::AssetLoadFailed)?;
                     let payload = audio.bytes();
                     charge_asset::<u8>(&mut budget, payload.len())?;
                     let clip = mirui::audio::AudioClip::from_audio_payload(payload, &limits)
                         .map_err(|_| VmError::AssetLoadFailed)?;
                     decoded.push(DecodedBundleAsset::Audio {
                         name: asset_string(&mut budget, name)?,
+                        digest,
+                        range,
                         clip,
                     });
                 }
                 #[cfg(not(feature = "audio"))]
-                let _ = audio;
+                {
+                    let _ = (range, digest);
+                    let _ = chunk
+                        .audio(&limits)
+                        .map_err(|_| VmError::AssetLoadFailed)?
+                        .ok_or(VmError::AssetLoadFailed)?;
+                }
             }
             BundleAssetKind::Ext => {
                 let ext_kind = view
@@ -6740,16 +7029,27 @@ fn install_decoded_bundle_assets(
     decoded: Vec<DecodedBundleAsset>,
     scoped: &mut ScopedAssets,
     next_asset_revision: &mut u64,
+    #[cfg(feature = "audio")] audio_clip_refs: &mut Vec<(mirui::audio::ClipId, u32)>,
 ) {
     for asset in decoded {
         match asset {
-            DecodedBundleAsset::Font { name, font } => {
+            DecodedBundleAsset::Font {
+                name,
+                digest,
+                range,
+                font,
+                unchanged,
+            } => {
                 if world.resource::<FontManager>().is_none() {
                     world.insert_resource(ResourceManager::new(MaxSize::Unbound, Font::default()));
                 }
                 if let Some(fonts) = world.resource::<FontManager>() {
-                    scoped.fonts.push(fonts.overlay(&name, font));
-                    invalidate_font_texts(world);
+                    scoped
+                        .fonts
+                        .push((digest, range, fonts.overlay(&name, font)));
+                    if !unchanged {
+                        invalidate_font_texts(world);
+                    }
                 }
             }
             DecodedBundleAsset::I18n { entries } => {
@@ -6758,14 +7058,33 @@ fn install_decoded_bundle_assets(
                     scoped.i18n_layers.push(layer_id);
                 }
             }
-            DecodedBundleAsset::Image { name, texture } => {
+            DecodedBundleAsset::Image {
+                name,
+                digest,
+                range,
+                texture,
+            } => {
                 let rev = *next_asset_revision;
                 *next_asset_revision = next_asset_revision.wrapping_add(1).max(1);
                 let texture = texture.with_cache_revision(rev);
-                scoped
-                    .images
-                    .push(ensure_bundle_texture_manager(world).overlay(&name, texture));
+                scoped.images.push((
+                    digest,
+                    range,
+                    ensure_bundle_texture_manager(world).overlay(&name, texture),
+                ));
                 invalidate_image_token(world, &name);
+            }
+            DecodedBundleAsset::ImageReused {
+                name,
+                digest,
+                range,
+                handle,
+            } => {
+                scoped.images.push((
+                    digest,
+                    range,
+                    ensure_bundle_texture_manager(world).overlay_handle(&name, handle),
+                ));
             }
             DecodedBundleAsset::Frames {
                 name,
@@ -6776,16 +7095,37 @@ fn install_decoded_bundle_assets(
                 scoped.frames.push((layer, *playback));
                 invalidate_image_token(world, &name);
             }
-            DecodedBundleAsset::Vector { name, path } => {
-                scoped.vector_assets.push((name, path));
+            DecodedBundleAsset::Vector {
+                name,
+                digest,
+                range,
+                path,
+            } => {
+                scoped.vector_assets.push((name, digest, range, path));
             }
             #[cfg(feature = "audio")]
-            DecodedBundleAsset::Audio { name, clip } => {
+            DecodedBundleAsset::Audio {
+                name,
+                digest,
+                range,
+                clip,
+            } => {
                 if let Some(audio) = world.resource::<mirui::audio::AudioHandle>()
-                    && let Some(id) = audio.register_clip(Some(name), clip)
+                    && let Some(id) = audio.register_clip(Some(name.clone()), clip)
                 {
-                    scoped.audio_clips.push(id);
+                    retain_audio_clip(audio_clip_refs, id);
+                    scoped.audio_clips.push((name, digest, range, id));
                 }
+            }
+            #[cfg(feature = "audio")]
+            DecodedBundleAsset::AudioReused {
+                name,
+                digest,
+                range,
+                id,
+            } => {
+                retain_audio_clip(audio_clip_refs, id);
+                scoped.audio_clips.push((name, digest, range, id));
             }
             DecodedBundleAsset::Ext {
                 name,

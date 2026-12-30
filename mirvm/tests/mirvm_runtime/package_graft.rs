@@ -1079,3 +1079,157 @@ fn bundle_from_mirx_with_forwards_custom_payload_limits_to_reader() {
     let report = mirvm::inspect_mirx(&bundled_bytes).expect("inspect_mirx opens HOST bundle");
     assert_eq!(report.bundle_asset_count, 1);
 }
+
+#[test]
+fn hot_reload_reuses_unchanged_assets_and_preserves_rollback_and_audio_refs() {
+    use mirui::app::plugins::AudioPlugin;
+    use mirui::audio::{AudioBank, AudioHandle, SilentAudioSink};
+    use mirvm::BundleAudio;
+
+    static EMPTY_BANK: AudioBank = AudioBank::new(&[]);
+    let mut app = App::headless(32, 32);
+    app.add_plugin(AudioPlugin::new(SilentAudioSink::default(), &EMPTY_BANK));
+    app.world.insert_resource(VmRuntime::new());
+
+    let font_bytes = include_bytes!("../../../src/render/font/assets/default.mirx");
+    let vec_bytes = vector_mirx();
+    let img_v1_pixels = vec![0x22u8; 8 * 8 * 4];
+    let img_v2_pixels = vec![0x99u8; 8 * 8 * 4];
+    let pcm_samples = vec![1200i16; 400];
+    let audio_payload = mirx::audio::encode_audio_payload(&pcm_samples, 1, 16_000).unwrap();
+
+    let build_pkg = |answer: i32, pixels: &[u8]| {
+        Module::from_mirx(
+            ModulePackage::new(minimal_mrvm_returning("reuse_mod", answer))
+                .with_font("ui_font", 16, BundleFont::from_mirx(font_bytes).unwrap())
+                .with_image_rgba("hero", 8, 8, pixels)
+                .with_vector("badge", BundleVector::from_mirx(&vec_bytes).unwrap())
+                .with_audio(
+                    "click",
+                    BundleAudio::from_owned_payload(audio_payload.clone()).unwrap(),
+                )
+                .encode_mirx()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+
+    let v1 = build_pkg(1, &img_v1_pixels);
+    let v2_same_assets = build_pkg(2, &img_v1_pixels);
+    let v3_new_image = build_pkg(3, &img_v2_pixels);
+
+    let id = VmRuntime::instantiate_module(&mut app.world, &v1).unwrap();
+    drop(v1);
+    let tex_h1 = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("hero")
+        .unwrap();
+    assert!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("ui_font")
+            .is_some()
+    );
+    assert!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click")
+    );
+
+    // 1. Reload with code-only edit: Texture handle must be pointer-identical
+    //    (zero re-decode, same cache_revision), Font stays resident without pinning
+    //    the retired module buffer, and reused Audio clip stays playable after old stage retires.
+    VmRuntime::reload_module(&mut app.world, id, &v2_same_assets).unwrap();
+    let tex_h2 = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("hero")
+        .unwrap();
+    assert!(
+        tex_h1.ptr_eq(&tex_h2),
+        "unchanged texture should reuse Handle"
+    );
+    assert_eq!(tex_h1.cache_revision, tex_h2.cache_revision);
+    assert!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("ui_font")
+            .is_some()
+    );
+    assert!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click"),
+        "reused audio clip must stay registered after old stage retires"
+    );
+
+    // 2. Failed reload (activate callback rejects): rollback must keep original handles
+    //    and audio clip intact even when candidate changed the image.
+    let err: Result<(), mirvm::VmError> =
+        VmRuntime::activate_reload(&mut app, id, &v3_new_image, |_| {
+            Err(mirvm::VmError::PermissionDenied)
+        });
+    assert!(err.is_err());
+    let tex_after_rollback = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("hero")
+        .unwrap();
+    assert!(
+        tex_h1.ptr_eq(&tex_after_rollback),
+        "rollback must restore original texture handle"
+    );
+    assert!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click"),
+        "rollback must preserve live audio clip refcount"
+    );
+
+    // 3. Reload with changed image pixels allocates a fresh Texture handle & revision,
+    //    while still keeping Font resident and Audio clip reused.
+    VmRuntime::reload_module(&mut app.world, id, &v3_new_image).unwrap();
+    let tex_h3 = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("hero")
+        .unwrap();
+    assert!(
+        !tex_h1.ptr_eq(&tex_h3),
+        "changed image must decode fresh Handle"
+    );
+    assert_ne!(tex_h1.cache_revision, tex_h3.cache_revision);
+    assert!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("ui_font")
+            .is_some()
+    );
+    assert!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click")
+    );
+
+    // 4. Unloading the module drops the last audio clip ref and cleans up.
+    assert!(VmRuntime::unload(&mut app.world, id));
+    assert!(
+        !app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click"),
+        "audio clip must unload once the last owning module unloads"
+    );
+}

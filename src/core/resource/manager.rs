@@ -41,6 +41,13 @@ impl<T: HasSize + 'static> ResourceLayer<T> {
     pub fn token(&self) -> &str {
         &self.key
     }
+
+    /// Borrow the reference-counted handle installed by this layer, if still active.
+    pub fn handle(&self) -> Option<Handle<T>> {
+        let manager = self.manager.upgrade()?;
+        let inner = manager.borrow();
+        inner.layer_handle(&self.key)
+    }
 }
 
 impl<T: HasSize + 'static> Drop for ResourceLayer<T> {
@@ -128,6 +135,12 @@ impl<T: HasSize + 'static> ResourceManager<T> {
     /// Temporarily override a token without consuming its underlying registration or
     /// cached value. Base replacements and removals take effect when all layers retire.
     pub fn overlay(&self, token: &str, value: T) -> ResourceLayer<T> {
+        self.overlay_handle(token, Handle::new(value))
+    }
+
+    /// Temporarily override a token with an existing reference-counted handle,
+    /// sharing the resident value without cloning or re-decoding its payload.
+    pub fn overlay_handle(&self, token: &str, value: Handle<T>) -> ResourceLayer<T> {
         // The fresh token allocation identifies this exact registration, including
         // when two scopes supply the same token and identical values.
         let key: Rc<str> = Rc::from(token);
@@ -135,8 +148,10 @@ impl<T: HasSize + 'static> ResourceManager<T> {
             manager: Rc::downgrade(&self.inner),
             key: key.clone(),
         };
-        self.inner.borrow_mut().add_layer(key, Handle::new(value));
-        manager_inner::notify(&self.inner, token);
+        let changed = self.inner.borrow_mut().add_layer(key, value);
+        if changed {
+            manager_inner::notify(&self.inner, token);
+        }
         layer
     }
 
