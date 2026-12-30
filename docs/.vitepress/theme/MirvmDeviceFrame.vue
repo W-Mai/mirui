@@ -8,6 +8,7 @@ const props = defineProps({
   device: { type: String, required: true },
   deviceName: { type: String, default: '' },
   liveFrame: { type: Object, default: null },
+  previewFrame: { type: Object, default: null },
   showSafeArea: Boolean,
   zh: Boolean,
 });
@@ -20,12 +21,16 @@ let observer;
 
 const activeFrame = computed(() => {
   if (props.device === 'live' && props.liveFrame) return props.liveFrame;
+  if (props.device === 'free' && props.previewFrame) return props.previewFrame;
   return DEVICE_FRAMES[props.device] || DEVICE_FRAMES.free;
 });
 
 const visualDevice = computed(() => {
   if (props.device === 'live' && props.liveFrame) {
     return props.liveFrame.visualKind || 'screen-only';
+  }
+  if (props.device === 'free' && props.previewFrame) {
+    return 'screen-only';
   }
   return props.device;
 });

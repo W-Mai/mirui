@@ -625,10 +625,48 @@ const compactPresets = computed(() =>
 // Stage controls
 const autoReload = ref(true);
 const deviceFrame = ref('free');
+const safeAreaGuide = ref(false);
 const displayRotation = ref(0); // 0 = 0°, 1 = 90° CW, 2 = 180°, 3 = 270° CW
 const previewPowerLevel = ref(0); // 0 = Active, 1 = Dimmed, 2 = Ambient, 3 = Standby
 const manualRenderMode = ref('web');
 const renderModeOverride = ref(false);
+const activePreviewMeta = computed(() => report.value.previews?.[activePreviewIdx.value] || null);
+
+const previewPhysicalFrame = computed(() => {
+  const pv = activePreviewMeta.value;
+  if (!pv) return null;
+  const r = Math.max(0, Number(pv.screen_radius) || 0);
+  const si = Array.isArray(pv.screen_insets) && pv.screen_insets.length === 4 ? pv.screen_insets : [0, 0, 0, 0];
+  const hasSi = si.some((n) => n > 0);
+  const safe = Array.isArray(pv.safe_insets) && pv.safe_insets.length === 4 ? pv.safe_insets : null;
+  if (r <= 0 && !hasSi && !safe) return null;
+  return {
+    en: pv.name || 'Preview',
+    zh: pv.name || '预览',
+    w: pv.width,
+    h: pv.height,
+    inset: [0, 0, 0, 0],
+    radius: r,
+    screen: r,
+    ring: 0,
+    screenInsets: si,
+    safeInsets: safe || [0, 0, 0, 0],
+    clearance: [0, 0],
+    maxScale: 1.5,
+  };
+});
+
+const previewColorFormatRenderMode = (fmt) => {
+  switch ((fmt || '').toLowerCase()) {
+    case 'rgba8888': return 'sw:rgba8888';
+    case 'bgra8888': return 'sw:bgra8888';
+    case 'rgb888': return 'sw:rgb888';
+    case 'rgb565': return 'sw:rgb565';
+    case 'rgb565-swapped': return 'sw:rgb565_swapped';
+    default: return null;
+  }
+};
+
 const liveDeviceFrame = computed(() =>
   buildLiveDeviceFrame(
     liveLink.value.deviceDisplay.value,
@@ -641,15 +679,24 @@ const isFollowingLiveRender = computed(() =>
   deviceFrame.value === 'live' && Boolean(liveDeviceFrame.value) && !renderModeOverride.value,
 );
 
-const effectiveRenderMode = computed(() =>
-  isFollowingLiveRender.value ? liveDeviceFrame.value.renderMode : manualRenderMode.value,
-);
+const effectiveRenderMode = computed(() => {
+  if (isFollowingLiveRender.value) return liveDeviceFrame.value.renderMode;
+  if (!renderModeOverride.value && deviceFrame.value === 'free') {
+    const previewMode = previewColorFormatRenderMode(activePreviewMeta.value?.color_format);
+    if (previewMode) return previewMode;
+  }
+  return manualRenderMode.value;
+});
 
-const effectiveScaleQ8 = computed(() =>
-  deviceFrame.value === 'live' && liveDeviceFrame.value
-    ? (liveDeviceFrame.value.scaleQ8 || 256)
-    : 0,
-);
+const effectiveScaleQ8 = computed(() => {
+  if (deviceFrame.value === 'live' && liveDeviceFrame.value) {
+    return liveDeviceFrame.value.scaleQ8 || 256;
+  }
+  if (deviceFrame.value === 'free' && activePreviewMeta.value?.scale_q8 > 0) {
+    return activePreviewMeta.value.scale_q8;
+  }
+  return 0;
+});
 
 const selectedDockRenderValue = computed(() =>
   isFollowingLiveRender.value ? 'auto' : manualRenderMode.value,
@@ -697,15 +744,16 @@ function syncSafeAreaToPlayground() {
   if (!playground) return;
   const isLive = deviceFrame.value === 'live' && !!liveDeviceFrame.value;
   const activeFrame = isLive ? liveDeviceFrame.value : DEVICE_FRAMES[deviceFrame.value];
+  const pv = deviceFrame.value === 'free' ? activePreviewMeta.value : null;
   const screenRadius = deviceFrame.value === 'free'
-    ? 0
+    ? Math.max(0, Number(pv?.screen_radius) || 0)
     : Math.max(0, Number(activeFrame?.screen) || 0);
   if (typeof playground.set_safe_area_insets === 'function') {
-    // Connected devices supply their exact telemetry insets; offline presets pass
-    // zero override so PlaygroundSurface auto-derives DisplayContour::inscribed_safe_area().
+    // Connected devices or explicit `#[preview(safe_insets = ...)]` supply exact insets;
+    // otherwise pass zeros so PlaygroundSurface auto-derives DisplayContour::inscribed_safe_area().
     const insets = isLive && liveDeviceFrame.value?.safeInsets
       ? liveDeviceFrame.value.safeInsets
-      : [0, 0, 0, 0];
+      : (Array.isArray(pv?.safe_insets) ? pv.safe_insets : [0, 0, 0, 0]);
     playground.set_safe_area_insets(
       insets[0] || 0,
       insets[1] || 0,
@@ -719,7 +767,7 @@ function syncSafeAreaToPlayground() {
   if (typeof playground.set_screen_insets === 'function') {
     const screenInsets = isLive && Array.isArray(liveDeviceFrame.value?.screenInsets)
       ? liveDeviceFrame.value.screenInsets
-      : [0, 0, 0, 0];
+      : (Array.isArray(pv?.screen_insets) ? pv.screen_insets : [0, 0, 0, 0]);
     playground.set_screen_insets(
       screenInsets[0] || 0,
       screenInsets[1] || 0,
@@ -2740,6 +2788,7 @@ function syncStageSizeForPreview(preview) {
     applyStageViewportSize(null, null);
   }
   syncSafeAreaToPlayground();
+  syncRenderTargetToPlayground();
 }
 
 function switchProjectRuntime() {
@@ -4975,7 +5024,8 @@ onBeforeUnmount(() => {
               :device="deviceFrame"
               :device-name="liveLink.deviceName.value"
               :live-frame="liveDeviceFrame"
-              :show-safe-area="xrayEnabled"
+              :preview-frame="previewPhysicalFrame"
+              :show-safe-area="xrayEnabled || safeAreaGuide"
               :zh="zh"
               :class="{ 'mv-stage-hidden': matrixMode || inspect3d }"
               @resize="onPreviewResize"
@@ -5041,7 +5091,14 @@ onBeforeUnmount(() => {
             </MirvmDeviceFrame>
 
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
-              <MirvmDevicePicker :device="deviceFrame" :live-frame="liveDeviceFrame" :zh="zh" @select="setDeviceFrame" />
+              <MirvmDevicePicker
+                :device="deviceFrame"
+                :live-frame="liveDeviceFrame"
+                :show-safe-area="safeAreaGuide"
+                :zh="zh"
+                @select="setDeviceFrame"
+                @toggle-safe-area="safeAreaGuide = !safeAreaGuide"
+              />
               <button
                 type="button"
                 class="mv-dock-icon standalone"

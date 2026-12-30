@@ -1642,6 +1642,29 @@ impl CompileReport {
                 Some(ins) => push_json_str(&mut out, ins),
                 None => out.push_str("null"),
             }
+            let effective_q8 = if p.scale_q8 > 0 { p.scale_q8 } else { 256 };
+            let _ = write!(
+                out,
+                ",\"scale_q8\":{},\"dpr\":{:.3},\"screen_radius\":{},\"screen_insets\":[{},{},{},{}],\"safe_insets\":",
+                p.scale_q8,
+                f32::from(effective_q8) / 256.0,
+                p.screen_radius,
+                p.screen_insets[0],
+                p.screen_insets[1],
+                p.screen_insets[2],
+                p.screen_insets[3],
+            );
+            match p.safe_insets {
+                Some([t, r, b, l]) => {
+                    let _ = write!(out, "[{t},{r},{b},{l}]");
+                }
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"color_format\":");
+            match &p.color_format {
+                Some(fmt) => push_json_str(&mut out, fmt),
+                None => out.push_str("null"),
+            }
             out.push('}');
         }
         out.push_str("],\"active_preview\":");
@@ -3438,9 +3461,44 @@ pub fn render_preview_variant_rgba(
         Some("dark") => palette::studio(true),
         _ => inherited,
     };
+    let scale = if preview.scale_q8 > 0 {
+        Fixed::from_bits(i32::from(preview.scale_q8))
+    } else {
+        Fixed::ONE
+    };
+    let phys_w = (Fixed::from_int(i32::from(w)) * scale)
+        .round()
+        .to_int()
+        .clamp(64, 960) as u16;
+    let phys_h = (Fixed::from_int(i32::from(h)) * scale)
+        .round()
+        .to_int()
+        .clamp(64, 960) as u16;
+    let color_fmt = match preview.color_format {
+        Some(1) => mirui::render::texture::ColorFormat::BGRA8888,
+        Some(2) => mirui::render::texture::ColorFormat::RGB888,
+        Some(3) => mirui::render::texture::ColorFormat::RGB565,
+        Some(4) => mirui::render::texture::ColorFormat::RGB565Swapped,
+        _ => mirui::render::texture::ColorFormat::RGBA8888,
+    };
+    let mut surface = FramebufSurface::headless(phys_w, phys_h);
+    surface.reconfigure(phys_w, phys_h, scale, color_fmt);
+    surface.set_screen_radius(Fixed::from_int(i32::from(preview.screen_radius)));
+    surface.set_screen_insets(mirui::surface::SafeAreaInsets {
+        top: Fixed::from_int(i32::from(preview.screen_insets[0])),
+        right: Fixed::from_int(i32::from(preview.screen_insets[1])),
+        bottom: Fixed::from_int(i32::from(preview.screen_insets[2])),
+        left: Fixed::from_int(i32::from(preview.screen_insets[3])),
+    });
+    surface.set_safe_area_insets(preview.safe_insets.map(|s| mirui::surface::SafeAreaInsets {
+        top: Fixed::from_int(i32::from(s[0])),
+        right: Fixed::from_int(i32::from(s[1])),
+        bottom: Fixed::from_int(i32::from(s[2])),
+        left: Fixed::from_int(i32::from(s[3])),
+    }));
 
-    let builder = App::builder(FramebufSurface::headless(w, h))
-        .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024));
+    let builder =
+        App::builder(surface).config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024));
     let limits = &mirx::reader::PayloadLimits::HOST;
     let mut app =
         if let Ok(base_font) = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits) {
