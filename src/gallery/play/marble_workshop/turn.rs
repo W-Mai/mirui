@@ -28,6 +28,15 @@ impl Workshop {
         self.clear_exit(&mut shot);
         if let Some(hit) = self.collision(&shot, self.tick) {
             self.strike(&mut shot, hit);
+            // Only a contact can clear the table. Don't recycle a winning
+            // shot through a spring or a still-lit side entrance.
+            if !shot.cleared
+                && self.level + 1 == self.run.floors()
+                && self.rooms[self.level as usize].targets() == 0
+            {
+                shot.cleared = true;
+                shot.boosts = 3;
+            }
         }
         let home = offset(self.level.into()).y;
         let line = track(shot.pos.x, self.half) + home;
@@ -110,9 +119,14 @@ impl Workshop {
         }
         // When a row reaches a fixture it pushes it out of the way. Don't
         // leave an invisible collision surface underneath the target.
-        for i in 0..room.parts().len() {
+        for i in 0..room.fixed_parts().len() {
             let p = room.parts()[i];
-            if p.objective() || p.hp == 0 || matches!(p.kind, super::Kind::Gate | super::Kind::Warp)
+            if p.objective()
+                || p.hp == 0
+                || matches!(
+                    p.kind,
+                    super::Kind::Gate | super::Kind::Warp | super::Kind::Bend
+                )
             {
                 continue;
             }
@@ -122,15 +136,19 @@ impl Workshop {
                 room.parts_mut()[i].hp = 0;
                 continue;
             }
-            if room.parts().iter().any(|&q| {
-                let d = room.center(q, self.tick) - room.center(p, self.tick);
-                q.objective()
-                    && q.hp > 0
-                    && d.length() < f(i32::from(q.r + p.r) + i32::from(p.dx) / 2)
+            let at = room.center(p, self.tick);
+            if room.fixed_parts().iter().any(|&q| {
+                if !q.objective() || q.hp == 0 {
+                    return false;
+                }
+                let (d, _) = p.closest(room.center(q, self.tick) - at);
+                let r = f(i32::from(q.r + p.r));
+                d.dot(d) < r * r
             }) {
                 room.parts_mut()[i].hp = 0;
             }
         }
+        room.fit_rim();
         self.phase = Phase::Load(14);
     }
 
@@ -138,10 +156,7 @@ impl Workshop {
         // Keep all collision substeps on the way down. Only shorten the
         // wait after a long flight or the final hit on the summit.
         let hurry = self.phase == Phase::Flying
-            && (self.shot.age >= 225
-                || (self.shot.age > 48
-                    && self.level + 1 == self.run.floors()
-                    && self.rooms[self.level as usize].targets() == 0));
+            && (self.shot.age >= 225 || (self.shot.age > 48 && self.shot.cleared));
         self.step();
         if hurry && self.phase == Phase::Flying {
             self.step();

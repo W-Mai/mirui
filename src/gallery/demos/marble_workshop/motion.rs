@@ -71,6 +71,7 @@ struct Coverage {
     live: bool,
     reduced: bool,
     impact: u32,
+    tracks: u8,
     time: u32,
     area: Rect,
     ambient: Option<Rect>,
@@ -92,6 +93,7 @@ impl Coverage {
             live: g.live_board(),
             reduced: g.reduced,
             impact: g.impact_id,
+            tracks: g.shot.track_mask(),
             time: g.ambient(),
             area,
             ambient: None,
@@ -132,9 +134,18 @@ impl Coverage {
                 if p.flash > 0 {
                     mark(rect(at, 110, 100));
                 }
-                if p.objective() || matches!(p.kind, Kind::Lantern | Kind::Warp | Kind::Kicker) {
+                if p.objective()
+                    || matches!(
+                        p.kind,
+                        Kind::Lantern | Kind::Warp | Kind::Kicker | Kind::Boost
+                    )
+                {
                     let side = if p.kind == Kind::Boss { 92 } else { 54 };
                     ambient(rect(at, side, side));
+                }
+                if p.kind == Kind::Bend {
+                    let r = rect(at - xy(16 * p.side(), 32), 60, 92);
+                    ambient(r);
                 }
                 if p.kind == Kind::Gate {
                     mark(rect(at, 112, 112));
@@ -177,6 +188,7 @@ impl Coverage {
             && self.phase == old.phase
             && self.angle == old.angle
             && self.aiming == old.aiming
+            && self.tracks == old.tracks
             && self.impact == old.impact
             && self.reduced == old.reduced
     }

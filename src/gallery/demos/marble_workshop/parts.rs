@@ -1,10 +1,10 @@
 use super::art::*;
-use crate::gallery::play::marble_workshop::{Floor, Kind, Part, Theme};
+use crate::gallery::play::marble_workshop::{Floor, Kind, Part, Phase, Theme, Workshop, bend_at};
 use crate::gallery::play::plane::Vec2;
 use crate::prelude::*;
 
 impl Frame<'_, '_, '_> {
-    pub(super) fn floor(&mut self, floor: &Floor, base: Vec2) {
+    pub(super) fn floor(&mut self, floor: &Floor, base: Vec2, game: &Workshop) {
         if self.theme == Theme::Vinyl {
             let vinyl = self.screen(rect(
                 base + xy(128, 100) + Vec2::new(Fixed::ZERO, floor.record_shift()),
@@ -17,6 +17,14 @@ impl Frame<'_, '_, '_> {
                 base + xy(228, 78) + Vec2::new(swing(self.t, 1) * 3, floor.record_shift()),
                 27,
                 82,
+            );
+        }
+        for &p in floor.parts().iter().filter(|p| p.kind == Kind::Bend) {
+            let at = base + floor.center(p, self.tick);
+            self.bend(
+                p,
+                at,
+                game.phase != Phase::Flying || game.shot.track_open(p),
             );
         }
         let mut link = None;
@@ -73,7 +81,11 @@ impl Frame<'_, '_, '_> {
                 _ => {}
             }
         }
-        for &p in floor.parts().iter().filter(|p| !p.objective() && p.hp > 0) {
+        for &p in floor
+            .parts()
+            .iter()
+            .filter(|p| !p.objective() && p.hp > 0 && p.kind != Kind::Bend)
+        {
             let c = base + floor.center(p, self.tick);
             if self.visible(rect(c, 112, 112)) {
                 self.fixture(c, p, p.kind == Kind::Gate && floor.targets() == 1);
@@ -181,6 +193,48 @@ impl Frame<'_, '_, '_> {
             let pip = v + xy(7 * n - ((i32::from(hp) - 1) * 7) / 2, -27);
             self.bead(pip, f(3), INK);
             self.bead(pip, f(2), GOLD);
+        }
+    }
+
+    fn bend(&mut self, p: Part, mouth: Vec2, open: bool) {
+        let side = p.side();
+        let box_at = rect(mouth - xy(16 * side, 32), 60, 92);
+        if !self.visible(box_at) {
+            return;
+        }
+        let src = Rect::new(
+            if side > 0 { 0 } else { 60 },
+            self.theme as i32 * 92,
+            60,
+            92,
+        );
+        let dst = self.screen(box_at);
+        self.art.bends.region(&mut self.p, src, dst);
+        let stamp = match self.theme {
+            Theme::Candy | Theme::Pond => 7,
+            Theme::Forge | Theme::Pocket | Theme::Flats => 11,
+            Theme::Magnet => 0,
+            Theme::Windows | Theme::Hotpot => 4,
+            Theme::Ink | Theme::Theatre => 7,
+            Theme::Deep => 6,
+            Theme::Vinyl => 2,
+        };
+        let target = self.screen(rect(mouth, 18, 18));
+        self.sheet
+            .overlay(&mut self.p, stamp, target, if open { 255 } else { 66 });
+        if open {
+            let u = Fixed::from_ratio((self.t % 144) as i32, 144);
+            for i in 0..3 {
+                let t = u - Fixed::from_ratio(i, 17);
+                if t > Fixed::from_bits(32) {
+                    let at = bend_at(mouth, side, t);
+                    self.bead(
+                        at,
+                        Fixed::from_bits(540 - i * 104),
+                        WHITE.scale_alpha((240 - i * 62) as u8),
+                    );
+                }
+            }
         }
     }
 
@@ -296,7 +350,41 @@ impl Frame<'_, '_, '_> {
                     }
                 }
             }
-            Target(_) | Boss => {}
+            Rebound if p.r >= 8 => {
+                let k = size + 6 + pulse;
+                self.still(0, c, k, k);
+                self.ring(c, i32::from(p.r) + 3, WHITE.scale_alpha(180));
+                let mid = c + xy(0, -2);
+                for d in [-4, 4] {
+                    self.line(mid, mid + xy(d, 4), INK, f(3));
+                    self.line(mid - xy(0, 1), mid + xy(d, 3), WHITE, f(2));
+                }
+            }
+            Rebound => self.still(0, c, size + pulse, size + pulse),
+            Boost => {
+                let id = match self.theme {
+                    Theme::Candy | Theme::Ink | Theme::Pond | Theme::Hotpot => 7,
+                    Theme::Forge | Theme::Deep | Theme::Magnet => 11,
+                    Theme::Windows => 4,
+                    Theme::Pocket | Theme::Flats => 6,
+                    Theme::Theatre => 0,
+                    Theme::Vinyl => 1,
+                };
+                let s = size + 2;
+                self.still(id, c, s, s);
+                // A glint distinguishes a breakaway from a fixed star.
+                let at = c - xy(5, 6);
+                let t = ((self.t / 8 + p.x as u32) % 21) as i32;
+                let reach = (4 - (t - 4).abs()).max(0);
+                self.bead(at, Fixed::ONE, WHITE);
+                if reach > 0 {
+                    let h = xy(reach, 0);
+                    let v = xy(0, reach + 1);
+                    self.line(at - h, at + h, WHITE, Fixed::ONE);
+                    self.line(at - v, at + v, WHITE, Fixed::ONE);
+                }
+            }
+            Bend | Target(_) | Boss => {}
         }
     }
 

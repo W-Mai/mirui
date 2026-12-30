@@ -27,7 +27,7 @@ pub(super) fn paint_workshop(
         if base.y + f(RISE) < frame.area.y || base.y - room.loft > f(255) {
             continue;
         }
-        frame.floor(room, base);
+        frame.floor(room, base, model);
         if i == model.level as usize && room.crossed(room.step) && room.targets() != 0 {
             let y = base.y + f(LIMIT);
             let line = RED.scale_alpha((174 + swing(frame.t, 5).to_int() * 50) as u8);
@@ -163,12 +163,24 @@ impl Frame<'_, '_, '_> {
             _ => WHITE,
         };
         if m.phase == Phase::Ready && m.page == Page::Play {
+            // Keep the line legible when it crosses a similarly coloured
+            // rail, even on a display without antialiasing.
+            let outline = match self.theme {
+                Theme::Candy | Theme::Pond | Theme::Theatre | Theme::Ink | Theme::Magnet => WHITE,
+                _ => INK,
+            };
             guide.each(m, |pos, hit| {
                 let v = self.local(pos);
                 if hit {
+                    if m.aiming {
+                        self.ring(v, 6, outline);
+                    }
                     self.ring(v, 5, tone);
                     self.bead(v, f(2), WHITE);
                 } else {
+                    if m.aiming {
+                        self.bead(v, Fixed::from_bits(600), outline.scale_alpha(221));
+                    }
                     self.bead(v, Fixed::from_bits(if m.aiming { 415 } else { 342 }), tone);
                 }
             });

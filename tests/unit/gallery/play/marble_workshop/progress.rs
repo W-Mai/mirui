@@ -120,25 +120,24 @@ fn a_continuous_run_reaches_the_fourth_chapter_using_only_aims_and_menu_actions(
     // Use the same input at the cannon as a finger on the 256 square.
     // Reload every intermission to catch a repeated prize or a lost floor.
     let shots: &[(&[i32], u8)] = &[
-        (&[183], 0),
-        (&[4], 1),
-        (&[144], 0),
-        (&[104], 2),
-        (&[140, 104], 2),
-        (&[96, 92, 76], 0),
-        (&[196, 184, 112], 0),
-        (&[4, 236], 2),
-        (&[16, 188, 52, 160, 128, 76], 2),
+        (&[168], 0),
+        (&[128], 1),
+        (&[108], 0),
+        (&[96], 2),
+        (&[172, 184], 2),
+        (&[4, 172, 204, 16], 0),
+        (&[164, 68], 0),
+        (&[176, 96, 128], 2),
+        (&[76, 192, 248, 192, 72, 176], 2),
     ];
     let mut g = Workshop::new((256, 256));
     for (i, &(xs, choice)) in shots.iter().enumerate() {
         assert_eq!(g.run.stage, i as u32 + 1);
         for &x in xs {
-            let y = if i == 0 { 56 } else { 64 };
             assert_eq!(g.page, Page::Play);
             g.aim(Vec2::new(
                 Fixed::from_ratio(x, 256),
-                Fixed::from_ratio(y, 256),
+                Fixed::from_ratio(64, 256),
             ));
             g.release(false);
             assert_eq!(g.phase, Phase::Flying);
@@ -222,4 +221,64 @@ fn invalid_flags_and_impossible_checkpoint_states_are_rejected_even_with_a_valid
         crate::gallery::play::expeditions::finish_packet(&mut bytes, SAVE_LEN - 4);
         assert!(Checkpoint::decode(&bytes).is_none(), "{offset} accepted");
     }
+}
+
+#[cfg(feature = "persistence")]
+#[test]
+fn fitting_side_banks_does_not_change_the_saved_floor() {
+    let mut g = stage(Theme::Pond, 5);
+    g.resize((480, 320));
+    let room = &mut g.rooms[0];
+    assert!(room.parts().len() > room.fixed_parts().len());
+    for p in room.fixed_parts_mut() {
+        if p.kind == Kind::Boost || p.kind == Kind::Target(2) {
+            p.hp = 0;
+        }
+        if p.kind == Kind::Pad {
+            p.flip = !p.flip;
+            p.dy = -p.dy;
+        }
+    }
+    let b = Checkpoint::capture(&g).0;
+    let mut loaded = Workshop::new((480, 320));
+    loaded.restore(Checkpoint::decode(&b).unwrap());
+    for (r, s) in g.rooms.iter().zip(loaded.rooms.iter()) {
+        assert_eq!(r.parts().len(), s.parts().len());
+        for (p, q) in r.parts().iter().zip(s.parts()) {
+            assert_eq!(
+                (p.kind, p.position(), p.axis(), p.hp),
+                (q.kind, q.position(), q.axis(), q.hp)
+            );
+        }
+    }
+    for size in [(256, 256), (240, 320), (390, 844), (480, 320)] {
+        loaded.resize(size);
+        assert_eq!(b, Checkpoint::capture(&loaded).0);
+    }
+}
+
+#[cfg(feature = "persistence")]
+#[test]
+fn a_pin_only_save_keeps_the_broken_lanterns_and_defeated_targets() {
+    use crate::gallery::play::expeditions::finish_packet;
+    let mut g = stage(Theme::Theatre, 1);
+    g.run.rack[0] = Marble::Ember;
+    let parts = g.rooms[0].parts_mut();
+    parts[0].hp = 0;
+    let lantern = parts.iter().position(|p| p.kind == Kind::Lantern).unwrap();
+    parts[lantern].hp = 0;
+    let mut old = Checkpoint::capture(&g).0;
+    let first = old.windows(2).position(|w| w == [0x10, 0x10]).unwrap();
+    old[first..first + 5].fill(1);
+    old[first + 5..SAVE_LEN - 4].fill(0);
+    finish_packet(&mut old, SAVE_LEN - 4);
+    let mut game = Workshop::new((256, 256));
+    game.restore(Checkpoint::decode(&old).unwrap());
+    assert_eq!(game.run, g.run);
+    assert_eq!(game.rooms[0].targets(), 1);
+    assert_eq!(game.rooms[0].parts()[lantern].hp, 0);
+    assert_eq!(Checkpoint::capture(&game).0, Checkpoint::capture(&g).0);
+    old[first + 1] = 4;
+    finish_packet(&mut old, SAVE_LEN - 4);
+    assert!(Checkpoint::decode(&old).is_none());
 }

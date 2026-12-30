@@ -108,7 +108,7 @@ impl Workshop {
         for link in &mut links {
             let mut nearest = f(if coils { 300 * 300 } else { 110 * 110 });
             let mut next = None;
-            for (i, &p) in room.parts().iter().enumerate() {
+            for (i, &p) in room.fixed_parts().iter().enumerate() {
                 if p.hp == 0 || visited & (1 << i) != 0 {
                     continue;
                 }
@@ -189,6 +189,23 @@ impl Workshop {
         let power = self.current();
         let theme = self.run.theme;
         if speed < Fixed::ZERO && p.flash < 10 {
+            if p.kind == Rebound && p.r >= 8 && shot.age < SETTLE && shot.boosts < 3 {
+                shot.leaving = Some((i, j));
+                shot.boosts += 1;
+                self.rooms[i].parts_mut()[j].flash = 18;
+                shot.vel.y = -f(4);
+                shot.vel.x = f(p.side()) + incoming.x.clamp(-f(2), f(2)) / 2;
+                self.fx(Effect::Lift, center, center);
+                self.cue(Cue::Spring);
+                return;
+            }
+            if p.kind == Bend {
+                shot.enter_bend(p, center, hit);
+                self.rooms[i].parts_mut()[j].flash = 18;
+                self.fx(Effect::Lift, center, center);
+                self.cue(Cue::Spring);
+                return;
+            }
             if p.kind == Warp && shot.boosts < 3 && shot.age < SETTLE {
                 shot.boosts += 1;
                 self.portal(shot, hit);
@@ -224,6 +241,22 @@ impl Workshop {
                 self.cue(Cue::Hit);
             }
             match p.kind {
+                Boost => {
+                    // These small breakaways give a clean through shot.
+                    // Keep the chosen heading and kick the ball back up
+                    // only if it was already dropping.
+                    self.rooms[i].parts_mut()[j].hp = 0;
+                    self.fx(Effect::Star, center, center);
+                    self.cue(Cue::Crack);
+                    if shot.cleared {
+                        return;
+                    }
+                    if shot.age < SETTLE {
+                        shot.vel.x = (incoming.x * Fixed::from_bits(304)).clamp(-f(4), f(4));
+                        shot.vel.y = -(incoming.y.abs() + Fixed::ONE).clamp(f(2), f(5));
+                        return;
+                    }
+                }
                 Panel | Lantern => {
                     self.rooms[i].parts_mut()[j].hp = 0;
                     if p.kind == Lantern {
@@ -334,6 +367,7 @@ impl Workshop {
                         end: center + p.axis() * f(exit),
                         left: total,
                         total,
+                        bend: 0,
                     });
                     if p.kind == Chute {
                         point(exit * 2, 1)

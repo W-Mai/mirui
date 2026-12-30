@@ -12,7 +12,7 @@ use super::{change::ChangeSet, clock::BoundedClock, plane::Vec2};
 use crate::prelude::{Fixed, model};
 pub(crate) use board::{BASE, Floor, Kind, LIMIT, Part, RISE};
 pub(crate) use impact::{Effect, Impact};
-pub(crate) use motion::{Shot, offset, track};
+pub(crate) use motion::{Shot, bend_at, offset, track};
 pub(crate) use run::{Choice, Marble, Run, Theme};
 #[cfg(feature = "persistence")]
 pub(crate) use save::{Checkpoint, SAVE_LEN};
@@ -470,6 +470,13 @@ impl Workshop {
         let old_width = self.half;
         let old_height = self.height;
         self.viewport = size;
+        if self
+            .shot
+            .leaving
+            .is_some_and(|(room, i)| i >= self.rooms[room].fixed_parts().len())
+        {
+            self.shot.leaving = None;
+        }
         self.reflow();
         let home = offset(self.level as usize).y;
         let ceiling = offset(self.run.floors() as usize - 1).y;
@@ -491,7 +498,12 @@ impl Workshop {
                 } else {
                     -1
                 };
-                let end = offset(floor) + room.center(p, self.tick) + p.axis() * f(sign);
+                let origin = offset(floor) + room.center(p, self.tick);
+                let end = if p.kind == Kind::Bend {
+                    bend_at(origin, p.side(), Fixed::ONE)
+                } else {
+                    origin + p.axis() * f(sign)
+                };
                 // Keep the passenger attached to the same point on the
                 // slide, even when its entire floor moves on rotation.
                 ride.start += end - ride.end;

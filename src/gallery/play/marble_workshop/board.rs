@@ -1,6 +1,10 @@
 use super::{Run, Theme, Vec2, f, point};
 use crate::types::Fixed;
 
+mod lanes;
+mod pins;
+mod rim;
+
 pub(crate) const RISE: i32 = 214;
 pub(crate) const LIMIT: i32 = 195;
 pub(crate) const BASE: i32 = 239;
@@ -23,6 +27,9 @@ pub(crate) enum Kind {
     Hoop,
     Chute,
     Gate,
+    Bend,
+    Boost,
+    Rebound,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,8 +67,27 @@ impl Part {
         matches!(self.kind, Kind::Target(_) | Kind::Boss)
     }
 
+    pub(crate) fn side(self) -> i32 {
+        if self.x < 128 { 1 } else { -1 }
+    }
+
+    pub(super) fn track_bit(self) -> u8 {
+        if self.x < 128 { 1 } else { 2 }
+    }
+
     pub(crate) fn axis(self) -> Vec2 {
         point(self.dx.into(), self.dy.into())
+    }
+
+    // Nearest point on the pin or bar relative to its centre. Reuse the
+    // narrow phase when fitting new pins and when the targets advance.
+    pub(super) fn closest(self, d: Vec2) -> (Vec2, Fixed) {
+        if self.dx == 0 {
+            return (d, Fixed::ZERO);
+        }
+        let axis = self.axis();
+        let along = (d.dot(axis) / axis.dot(axis)).clamp(-Fixed::ONE, Fixed::ONE);
+        (d - axis * along, along)
     }
 
     pub(crate) fn position(self) -> Vec2 {
@@ -69,18 +95,23 @@ impl Part {
     }
 }
 
-pub(super) const PARTS: usize = 32; // Also the width of a charged-pin visitation mask.
+pub(super) const PARTS: usize = 32; // Persistent parts and the charged-pin mask.
+// The rim can host a few extra studs on tall and wide displays. These
+// are part of the rails; they carry no persistent health or charge.
+const RIM: usize = 12;
 
 #[derive(Debug)]
 pub(crate) struct Floor {
-    items: [Part; PARTS],
+    items: [Part; PARTS + RIM],
     len: u8,
+    fixed: u8,
     pub(crate) drop: Fixed,
     pub(crate) step: u8,
     // Extra headroom belongs to the summit. Lower floors use it to show
     // the next set of targets before the camera starts following the ball.
     pub(crate) loft: Fixed,
     spread: Fixed,
+    edge: Fixed,
     // Distance from the frontmost record target to the danger line.
     // Zero on tables whose parts move independently.
     record_travel: u8,
@@ -89,12 +120,14 @@ pub(crate) struct Floor {
 impl Floor {
     fn empty() -> Self {
         Self {
-            items: [Part::at(Kind::Peg, 0, 0, 0); PARTS],
+            items: [Part::at(Kind::Peg, 0, 0, 0); PARTS + RIM],
             len: 0,
+            fixed: 0,
             drop: Fixed::ZERO,
             step: 14,
             loft: Fixed::ZERO,
             spread: Fixed::ONE,
+            edge: f(128),
             record_travel: 0,
         }
     }
@@ -105,6 +138,15 @@ impl Floor {
 
     pub(super) fn parts_mut(&mut self) -> &mut [Part] {
         &mut self.items[..self.len as usize]
+    }
+
+    pub(super) fn fixed_parts(&self) -> &[Part] {
+        &self.items[..self.fixed as usize]
+    }
+
+    #[cfg(feature = "persistence")]
+    pub(super) fn fixed_parts_mut(&mut self) -> &mut [Part] {
+        &mut self.items[..self.fixed as usize]
     }
 
     pub(crate) fn targets(&self) -> usize {
@@ -153,6 +195,8 @@ impl Floor {
     pub(super) fn fit(&mut self, half: Fixed, loft: Fixed) {
         self.spread = (Fixed::ONE + (half - f(128)) / 150).min(f(2));
         self.loft = loft;
+        self.edge = half;
+        self.fit_rim();
     }
 
     pub(crate) fn record_shift(&self) -> Fixed {
@@ -167,6 +211,16 @@ impl Floor {
 
     pub(crate) fn center(&self, p: Part, tick: u32) -> Vec2 {
         let mut v = p.position();
+        if p.kind == Kind::Rebound {
+            return v;
+        }
+        // A side track is bolted to the apron, below the advancing rows.
+        // The mouth and the exit stay a fixed distance apart on rotation.
+        if p.kind == Kind::Bend {
+            let extra = self.edge - f(128);
+            v.x += if p.x < 128 { -extra } else { extra };
+            return v;
+        }
         if self.record_travel != 0 && !matches!(p.kind, Kind::Kicker | Kind::Warp) {
             v.y += self.record_shift();
             return v;
@@ -202,7 +256,7 @@ impl Floor {
         let crown = summit && run.chapter_finale();
         let seed = run.seed.rotate_left(7 * u32::from(level));
         let pattern = ((seed >> 12) % 3) as i16;
-        let offset = if run.stage == 1 { 0 } else { (pattern - 1) * 9 };
+        let offset = if run.stage == 1 { 0 } else { (pattern - 1) * 5 };
         let t = run.theme;
         // A larger rack buys more attempts per advance. In the later
         // formations the front line has only two or three turns to live.
@@ -248,7 +302,7 @@ impl Floor {
                 // On return visits, stagger the two columns independently.
                 if run.stage > 9 {
                     let shift = ((seed >> (n * 4 + 3)) % 3) as i16 - 1;
-                    yy += shift * 6;
+                    yy += shift * 4;
                     xx -= shift * 3;
                 }
             }
@@ -297,7 +351,7 @@ impl Floor {
         match t {
             Candy => {
                 board.bar(Pad, 38, 100, 14, 0, 6);
-                board.bar(Pad, 208, 97, 12, -6, 6);
+                board.bar(Pad, 208, 94, 12, -6, 6);
                 board.orb(Kicker, 126, 96, 12);
                 board.orb(Warp, 27, 46, 14);
                 board.orb(Warp, 229, 54, 14);
@@ -319,7 +373,7 @@ impl Floor {
                 board.bar(Pad, 220, 90, 11, 7, 5);
                 if high {
                     board.bar(Pad, 130, 116, 11, 6, 5);
-                    board.orb(Warp, 29, 145, 13);
+                    board.orb(Warp, 57, 134, 13);
                     board.orb(Warp, 225, 51, 13);
                 }
             }
@@ -327,7 +381,7 @@ impl Floor {
                 board.orb(Kind::Magnet, 37, 104, 13);
                 board.bar(Ramp, 211, 96, 9, -10, 6);
                 if high {
-                    board.orb(Kind::Magnet, 211, 144, 13);
+                    board.orb(Kind::Magnet, 194, 152, 13);
                 }
             }
             Windows => {
@@ -338,8 +392,8 @@ impl Floor {
                 }
             }
             Ink => {
-                board.bar(Panel, 54, 79, 20, -6, 4);
-                board.bar(Panel, 196, 94, 21, 4, 4);
+                board.bar(Panel, 54, 81, 20, -6, 4);
+                board.bar(Panel, 196, 96, 21, 4, 4);
                 if high {
                     board.bar(Panel, 127, 139, 18, -4, 4);
                 }
@@ -347,8 +401,8 @@ impl Floor {
             Pocket => {
                 board.bar(Thread, 127, 89, 40, -8, 2);
                 if high {
-                    board.bar(Thread, 60, 151, 29, -6, 2);
-                    board.bar(Thread, 202, 151, 26, 8, 2);
+                    board.bar(Thread, 76, 149, 24, -6, 2);
+                    board.bar(Thread, 182, 149, 23, 8, 2);
                 }
             }
             Theatre => {
@@ -357,30 +411,30 @@ impl Floor {
                         board.orb(Lantern, x, y, 10);
                     }
                 }
-                board.bar(Kicker, 35, 138, 9, 3, 6);
+                board.bar(Kicker, 63, 148, 9, 3, 6);
                 if high {
-                    board.bar(Kicker, 217, 142, 9, -4, 6);
+                    board.bar(Kicker, 194, 148, 9, -4, 6);
                 }
             }
             Hotpot => {
                 board.bar(Roll, 111, 95, 12, -9, 7);
                 if high {
-                    board.bar(Roll, 203, 154, 11, 7, 7);
+                    board.bar(Roll, 180, 154, 11, 7, 7);
                 }
                 for x in [26, 230] {
                     board.orb(Peg, x, 92, 11);
                 }
             }
             Deep => {
-                board.orb(Hoop, 104, 92, 14);
+                board.orb(Hoop, if high { 108 } else { 105 }, 94, 14);
                 if high {
-                    board.orb(Hoop, 193, 153, 12);
+                    board.orb(Hoop, 180, 163, 12);
                 }
             }
             Flats => {
                 board.bar(Chute, 161, 89, 21, 6, 3);
                 if high {
-                    board.bar(Chute, 71, 148, 22, -7, 3);
+                    board.bar(Chute, 76, 148, 22, -7, 3);
                 }
             }
             Vinyl => {
@@ -398,98 +452,9 @@ impl Floor {
                 }
             }
         }
-        if t != Vinyl {
-            // Keep the centre lane open on multi-storey boards. Different
-            // pin patterns give a familiar mechanism new bank shots.
-            let pins: &[(i16, i16)] = match pattern {
-                0 => &[
-                    (24, 74),
-                    (47, 121),
-                    (86, 151),
-                    (103, 78),
-                    (150, 85),
-                    (169, 145),
-                    (223, 128),
-                    (230, 69),
-                    (128, 132),
-                ],
-                1 => &[
-                    (23, 68),
-                    (49, 114),
-                    (75, 142),
-                    (112, 72),
-                    (143, 78),
-                    (179, 146),
-                    (209, 117),
-                    (232, 74),
-                    (150, 127),
-                ],
-                _ => &[
-                    (19, 85),
-                    (49, 108),
-                    (86, 158),
-                    (100, 85),
-                    (159, 81),
-                    (173, 155),
-                    (216, 120),
-                    (237, 78),
-                    (119, 126),
-                ],
-            };
-            for &(x, y) in pins.iter().chain(
-                &[
-                    (68, 92),
-                    (114, 151),
-                    (147, 156),
-                    (187, 88),
-                    (19, 132),
-                    (237, 134),
-                ][..if high { 6 } else { 0 }],
-            ) {
-                if board.free(x, y, 11) {
-                    board.stud(x, y);
-                }
-            }
-        }
-        if !summit {
-            // Both entrances are physical. The fan is a long shot, the
-            // paired holes trade a steep angle for a predictable exit.
-            if t != Candy && t != Pond && board.free(229, 168, 13) && board.free(24, 50, 13) {
-                board.orb(Warp, 229, 168, 11);
-                board.orb(Warp, 24, 50, 11);
-            }
-            // The centre of a record is a timing challenge. A bumper
-            // directly under its spindle would hide both moving gaps.
-            let x = if t == Vinyl { 60 } else { 126 };
-            if board.free(x, 174, 11) {
-                board.bar(Kicker, x, 174, 9, -2, 4);
-            }
-        } else if run.stage >= 3 && t != Vinyl {
-            board.bar(
-                Ramp,
-                if seed & 4 == 0 { 62 } else { 191 },
-                177,
-                14,
-                if seed & 4 == 0 { 5 } else { -5 },
-                3,
-            );
-        }
-        if late && t != Vinyl {
-            for s in [-1, 1] {
-                let x = 128 + s * 62;
-                let y = if (s < 0) == (seed & 8 == 0) { 154 } else { 161 };
-                if board.free(x, y, 15) {
-                    board.bar(Ramp, x, y, 14, (s * 5) as i8, 3);
-                }
-            }
-        }
-        if run.stage > 9 && t != Vinyl {
-            let x = if seed & 2 == 0 { 91 } else { 165 };
-            let y = if level == 0 { 54 } else { 66 };
-            if board.free(x, y, 15) {
-                board.bar(Ramp, x, y, 14, if x < 128 { 5 } else { -5 }, 3);
-            }
-        }
+        board.lanes(run, level, seed);
+        board.fixed = board.len;
+        debug_assert!(board.fixed as usize <= PARTS);
         if run.stage > 1 && seed & 1 != 0 {
             for p in board.parts_mut() {
                 p.x = 256 - p.x;
@@ -502,14 +467,10 @@ impl Floor {
 
     fn free(&self, x: i16, y: i16, gap: i32) -> bool {
         self.parts().iter().all(|p| {
-            let a = p.axis();
             let d = point(x.into(), y.into()) - p.position();
-            let margin = f(gap + i32::from(p.r));
-            let normal = if a == Vec2::default() {
-                d
-            } else {
-                d - a * (d.dot(a) / a.dot(a)).clamp(-Fixed::ONE, Fixed::ONE)
-            };
+            let swing = if p.kind == Kind::Hoop { 11 } else { 0 };
+            let margin = f(gap + i32::from(p.r) + swing);
+            let (normal, _) = p.closest(d);
             normal.dot(normal) > margin * margin
         })
     }

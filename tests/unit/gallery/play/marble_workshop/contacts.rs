@@ -212,3 +212,157 @@ fn rotating_a_device_keeps_the_ball_on_the_slide() {
         settle(&mut g);
     }
 }
+
+#[test]
+fn side_tracks_follow_the_aim_around_the_bend_once_per_side() {
+    for turn in [-1, 1] {
+        let mut g = stage(Theme::Theatre, 1);
+        g.angle = f(60 * turn);
+        g.aiming = true;
+        let mut dots = [Vec2::default(); 50];
+        let mut n = 0;
+        g.guide(|at, _| {
+            dots[n] = at;
+            n += 1;
+        });
+        g.release(false);
+        let mut exited = false;
+        for i in 1..=78 {
+            let ride = g.shot.ride;
+            g.advance();
+            if i % 2 == 0 && i / 2 <= n {
+                assert_eq!(dots[i / 2 - 1], g.shot.pos);
+            }
+            if let (Some(before), None) = (ride, g.shot.ride) {
+                let end = before.end;
+                assert_eq!(g.shot.pos, end);
+                assert!(g.shot.vel.y.is_negative());
+                assert!(n > i / 2);
+                exited = true;
+                break;
+            }
+        }
+        assert!(exited);
+        for &p in g.rooms[0].parts().iter().filter(|p| p.kind == Kind::Bend) {
+            assert_eq!(g.shot.track_open(p), p.side() == turn);
+            assert!(g.launch().track_open(p));
+        }
+        settle(&mut g);
+        assert!(g.shot.age < motion::MAX_FLIGHT);
+    }
+}
+
+#[test]
+fn rotating_during_the_turn_keeps_the_marble_in_the_groove() {
+    let mut g = stage(Theme::Ink, 1);
+    g.angle = f(-60);
+    g.fire();
+    for _ in 0..25 {
+        g.advance();
+    }
+    let before = g.shot.ride.unwrap();
+    assert_eq!(before.bend, 1);
+    for size in [(480, 320), (390, 844), (240, 320), (256, 256)] {
+        g.resize(size);
+        let ride = g.shot.ride.unwrap();
+        assert_eq!(ride.left, before.left);
+        assert_eq!(g.shot.pos, ride.position());
+        let track = g.rooms[0].parts()[g.shot.leaving.unwrap().1];
+        let mouth = g.rooms[0].center(track, g.tick);
+        assert_eq!(ride.end, bend_at(mouth, 1, Fixed::ONE));
+        assert!(g.shot.pos.x >= f(128) - g.half + f(motion::BALL));
+    }
+    assert_eq!(g.shot.ride.unwrap().end, before.end);
+    settle(&mut g);
+}
+
+#[test]
+fn a_breakaway_gives_the_next_shot_a_clear_line() {
+    let mut g = stage(Theme::Candy, 1);
+    let index = part(&g, Kind::Boost);
+    let first = strike(&mut g, Kind::Boost, Fixed::ZERO);
+    assert!(first.vel.y < -f(4));
+    assert_eq!(g.rooms[0].parts()[index].hp, 0);
+    let mut next = g.launch();
+    next.pos = g.rooms[0].center(g.rooms[0].parts()[index], 0);
+    assert!(g.collision(&next, 0).is_none());
+}
+
+#[test]
+fn the_opening_layout_keeps_moving_hoops_and_slopes_clear_of_targets() {
+    for theme in Theme::ALL {
+        for stage_no in [1, 5, 9, 10, 15] {
+            let mut g = stage(theme, stage_no);
+            for seed in 1..=8_u32 {
+                g.run.seed = seed.wrapping_mul(0x89ab_cdef);
+                g.start_stage();
+                for size in [(256, 256), (240, 320), (480, 320), (640, 280)] {
+                    g.resize(size);
+                    for room in &g.rooms[..usize::from(g.run.floors())] {
+                        for &p in room
+                            .parts()
+                            .iter()
+                            .filter(|p| p.dx != 0 || p.kind == Kind::Hoop)
+                        {
+                            let steps = if p.kind == Kind::Hoop { 8 } else { 1 };
+                            for tick in (0..steps).map(|i| i * 45) {
+                                let center = room.center(p, tick);
+                                for &q in room.parts().iter().filter(|p| p.objective()) {
+                                    let (d, _) = p.closest(room.center(q, tick) - center);
+                                    let r = f(i32::from(p.r + q.r));
+                                    assert!(
+                                        d.dot(d) >= r * r,
+                                        "{theme:?} {stage_no} {size:?} {p:?} overlaps {q:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_first_row_does_not_intercept_aims_at_the_opening_mechanisms() {
+    // Aim at the actual layout. A tiny pin in front of a ramp can
+    // otherwise return the shot before it even reaches the ramp.
+    for theme in Theme::ALL {
+        if theme == Theme::Vinyl {
+            continue; // The moving gate takes the place of the lower pair.
+        }
+        let mut g = stage(theme, 1);
+        for size in [
+            (240, 240),
+            (256, 256),
+            (320, 240),
+            (240, 320),
+            (480, 320),
+            (390, 844),
+            (900, 320),
+        ] {
+            g.resize(size);
+            let mut sides = 0;
+            for i in 0..g.rooms[0].fixed_parts().len() {
+                let p = g.rooms[0].parts()[i];
+                if !(140..=160).contains(&p.y) || (p.x - 128).abs() < 35 || p.kind == Kind::Peg {
+                    continue;
+                }
+                let pt = g.rooms[0].center(p, 0);
+                g.aim(Vec2::new(
+                    Fixed::HALF + (pt.x - f(128)) / (g.half * 2),
+                    Fixed::ONE - (f(256) - pt.y) / g.height,
+                ));
+                let mut shot = g.launch();
+                let first = (1..=70).find_map(|tick| {
+                    g.advance_shot(&mut shot, tick);
+                    g.collision(&shot, tick)
+                });
+                assert_eq!(first.map(|h| h.index), Some(i), "{theme:?} {size:?} {p:?}");
+                sides |= if p.x < 128 { 1 } else { 2 };
+            }
+            assert_eq!(sides, 3, "{theme:?}");
+        }
+    }
+}

@@ -4,6 +4,9 @@ use super::{Floor, Kind, Marble, Page, Run, Theme, Workshop, board::PARTS, f, of
 use crate::gallery::play::expeditions::{finish_packet, validate_packet};
 
 const HEADER: usize = 37;
+// The fixed mouths have no damage state. Their slots separate enduring
+// targets and chapter mechanisms from the replaceable lower pin pattern.
+const TRACK: u8 = 0x10;
 const ROOM: usize = PARTS + 1;
 const PAYLOAD: usize = HEADER + ROOM * 3;
 pub(crate) const SAVE_LEN: usize = PAYLOAD + 4;
@@ -46,8 +49,12 @@ impl Checkpoint {
         for (level, room) in g.rooms.iter().enumerate() {
             let j = HEADER + level * ROOM;
             b[j] = room.drop.to_int() as u8;
-            for (i, p) in room.parts().iter().enumerate() {
-                b[j + 1 + i] = p.hp | ((p.shield as u8) << 2) | ((p.flip as u8) << 3);
+            for (i, p) in room.fixed_parts().iter().enumerate() {
+                b[j + 1 + i] = if p.kind == Kind::Bend {
+                    TRACK
+                } else {
+                    p.hp | ((p.shield as u8) << 2) | ((p.flip as u8) << 3)
+                };
             }
         }
         finish_packet(&mut b, PAYLOAD);
@@ -89,8 +96,25 @@ impl Checkpoint {
             return None;
         }
         room.drop = f(b[j].into());
-        for (i, p) in room.parts_mut().iter_mut().enumerate() {
+        let mut tracks = false;
+        for (i, p) in room.fixed_parts_mut().iter_mut().enumerate() {
             let v = b[j + i + 1];
+            if p.kind == Kind::Bend {
+                if !tracks && v != TRACK {
+                    // A pin-only tail can't identify the new sockets. Keep
+                    // the run, the targets and the broken chapter pieces,
+                    // and leave the new lower rows in their starting state.
+                    return b[j + i + 1..j + ROOM]
+                        .iter()
+                        .all(|s| s & !9 == 0)
+                        .then_some(());
+                }
+                if v != TRACK {
+                    return None;
+                }
+                tracks = true;
+                continue;
+            }
             if v > 15 || v & 3 > p.hp || (v & 4 != 0 && !p.shield) {
                 return None;
             }
@@ -179,6 +203,7 @@ impl Workshop {
                 .enumerate()
             {
                 save.apply(room, i).expect("validated marble checkpoint");
+                room.fit_rim();
             }
         }
         self.open(match save.0[24] {

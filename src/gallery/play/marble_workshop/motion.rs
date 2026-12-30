@@ -16,10 +16,31 @@ pub(super) struct Ride {
     pub(super) end: Vec2,
     pub(super) left: u8,
     pub(super) total: u8,
+    pub(super) bend: i8,
+}
+
+// Centreline of the inlaid side tracks, from the socket to the lip.
+// The tangent at the lip is (78, -132) on the left and mirrored on the right.
+pub(crate) fn bend_at(mouth: Vec2, side: i32, t: Fixed) -> Vec2 {
+    mouth - Vec2::new((t * 18 + t * (Fixed::ONE - t) * 96) * side, t * t * 66)
 }
 
 impl Ride {
     pub(super) fn position(self) -> Vec2 {
+        if self.bend != 0 {
+            let frame = i32::from(self.total - self.left);
+            let side = i32::from(self.bend);
+            let mouth = self.end + point(18 * side, 66);
+            return if frame < 4 {
+                self.start + (mouth - self.start) * Fixed::from_ratio(frame, 4)
+            } else {
+                bend_at(
+                    mouth,
+                    side,
+                    Fixed::from_ratio(frame - 4, i32::from(self.total) - 4),
+                )
+            };
+        }
         let u = Fixed::ONE - Fixed::from_ratio(i32::from(self.left), i32::from(self.total));
         self.start + (self.end - self.start) * u + Vec2::new(Fixed::ZERO, u * (Fixed::ONE - u) * 16)
     }
@@ -40,9 +61,40 @@ pub(crate) struct Shot {
     pub(super) leaving: Option<(usize, usize)>,
     pub(super) drift: i8,
     pub(super) boosts: u8,
+    pub(super) bends: u8,
+    pub(super) cleared: bool,
 }
 
 impl Shot {
+    pub(crate) fn track_mask(&self) -> u8 {
+        if self.age >= SETTLE || self.cleared {
+            3
+        } else {
+            self.bends
+        }
+    }
+
+    pub(crate) fn track_open(&self, p: Part) -> bool {
+        self.track_mask() & p.track_bit() == 0
+    }
+
+    // The guide can run through the curve as well. A glancing shot and a
+    // straight shot have different tangents when they leave the lip.
+    pub(super) fn enter_bend(&mut self, p: Part, center: Vec2, hit: Contact) {
+        let side = p.side();
+        let skew = (hit.normal.x * self.vel.y - hit.normal.y * self.vel.x).clamp(-f(3), f(3));
+        self.bends |= p.track_bit();
+        self.leaving = Some((hit.floor, hit.index));
+        self.ride = Some(Ride {
+            start: self.pos,
+            end: bend_at(center, side, Fixed::ONE),
+            total: 30,
+            left: 30,
+            bend: side as i8,
+        });
+        self.vel = Vec2::new(f(side * 2) + skew / 3, -Fixed::from_bits(865));
+    }
+
     pub(super) fn ready(origin: Vec2, angle: Fixed) -> Self {
         let axis = Vec2::heading(angle - f(90));
         Self {
@@ -59,6 +111,8 @@ impl Shot {
             leaving: None,
             drift: 0,
             boosts: 0,
+            bends: 0,
+            cleared: false,
         }
     }
 }
@@ -125,9 +179,7 @@ fn contact(p: Part, mut d: Vec2, theme: Theme, tick: u32) -> Option<(Vec2, Fixed
         d = d - closest;
         radius = reach;
     } else if p.dx != 0 {
-        let axis = p.axis();
-        along = (d.dot(axis) / axis.dot(axis)).clamp(-Fixed::ONE, Fixed::ONE);
-        d = d - axis * along;
+        (d, along) = p.closest(d);
     } else if theme == Theme::Theatre && p.kind == Kind::Boss && p.shield {
         if let Some((n, z)) = test_ball(d - point(0, 18), f(15)) {
             return Some((n, z, along, true));
@@ -153,8 +205,11 @@ impl Workshop {
     pub(super) fn launch(&self) -> Shot {
         let mut shot = Shot::ready(self.origin(), self.angle);
         let room = &self.rooms[self.level as usize];
-        if room.loft > Fixed::ZERO {
-            shot.vel = shot.vel * (Fixed::ONE + room.loft / RISE).sqrt();
+        // Above a 3:2 aspect ratio the launch ramps are farther
+        // sideways. Scale the available range just as on tall summits.
+        let reach = room.loft.max(self.half - f(192));
+        if reach > Fixed::ZERO {
+            shot.vel = shot.vel * (Fixed::ONE + reach / RISE).sqrt();
         }
         shot
     }
@@ -261,7 +316,10 @@ impl Workshop {
                 continue;
             }
             for (index, &p) in floor.parts().iter().enumerate() {
-                if p.hp == 0 || shot.leaving == Some((level, index)) {
+                if p.hp == 0
+                    || shot.leaving == Some((level, index))
+                    || (p.kind == Kind::Bend && !shot.track_open(p))
+                {
                     continue;
                 }
                 let d = local - floor.center(p, tick);
@@ -305,7 +363,16 @@ impl Workshop {
         for i in 1..=limit {
             let tick = self.tick.wrapping_add(i);
             let bank = self.advance_shot(&mut shot, tick);
-            let contact = self.collision(&shot, tick).is_some();
+            let mut contact = false;
+            if let Some(hit) = self.collision(&shot, tick) {
+                let room = &self.rooms[hit.floor];
+                let p = room.parts()[hit.index];
+                if self.aiming && p.kind == Kind::Bend && shot.vel.dot(hit.normal) < Fixed::ZERO {
+                    shot.enter_bend(p, room.center(p, tick) + offset(hit.floor), hit);
+                } else {
+                    contact = true;
+                }
+            }
             if i % 2 == 0 || bank || contact {
                 dot(shot.pos, contact);
             }

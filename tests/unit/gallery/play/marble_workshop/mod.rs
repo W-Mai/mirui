@@ -134,8 +134,36 @@ fn all_boards_have_finite_shots_and_prediction_matches_first_contact() {
                     }
                 }
                 settle(&mut w);
+                assert!(w.shot.age < motion::MAX_FLIGHT, "{t:?} stage {n} angle {a}");
             }
         }
+    }
+}
+
+#[test]
+fn opening_angles_reach_the_table_in_every_chapter() {
+    // Low shots should still find the outer feeds. Straight shots should
+    // be able to get past the new rows and actually damage a target.
+    for theme in Theme::ALL {
+        let mut engaged = 0;
+        let mut damage = 0;
+        for a in (-72..=72).step_by(3) {
+            let mut g = stage(theme, 1);
+            let room = &g.rooms[0];
+            let remaining = room.targets();
+            g.angle = f(a);
+            g.fire();
+            let mut hit = false;
+            while g.phase == Phase::Flying {
+                g.advance();
+                hit |= g.rooms[0].parts().iter().any(|p| p.flash > 0);
+            }
+            assert!(g.shot.age < motion::MAX_FLIGHT);
+            engaged += i32::from(hit);
+            damage += i32::from(g.rooms[0].targets() < remaining);
+        }
+        assert!(engaged >= 45, "{theme:?} engaged {engaged} / 49");
+        assert!(damage > 0, "{theme:?} has no opening to a target");
     }
 }
 
@@ -147,9 +175,31 @@ fn all_in_play_parts_fit_in_a_fixed_budget() {
             for seed in 1..=18 {
                 g.run.seed = (seed as u32).wrapping_mul(0x89abcdef);
                 g.start_stage();
-                for room in &g.rooms[..g.run.floors() as usize] {
-                    assert!(room.targets() >= 2);
-                    assert!(!room.crossed(room.step));
+                for size in [
+                    (256, 256),
+                    (320, 240),
+                    (480, 320),
+                    (390, 844),
+                    (900, 320),
+                    (256, 684),
+                ] {
+                    g.resize(size);
+                    for room in &g.rooms[..g.run.floors() as usize] {
+                        assert!(room.targets() >= 2);
+                        assert!(!room.crossed(room.step));
+                        assert!(room.fixed_parts().len() <= board::PARTS);
+                        assert_eq!(
+                            room.fixed_parts()
+                                .iter()
+                                .filter(|p| p.kind == Kind::Bend)
+                                .count(),
+                            2
+                        );
+                        for &p in &room.parts()[room.fixed_parts().len()..] {
+                            assert_eq!(p.kind, Kind::Rebound);
+                            assert!((p.position().x - f(128)).abs() + f(p.r.into()) <= g.half);
+                        }
+                    }
                 }
             }
         }

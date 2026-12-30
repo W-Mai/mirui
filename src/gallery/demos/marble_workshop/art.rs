@@ -39,6 +39,7 @@ pub(super) struct Artwork {
     pub(super) poses: Tiles,
     pub(super) plates: Tiles,
     pub(super) rails: Backdrop,
+    pub(super) bends: Backdrop,
     pub(super) hud: Tiles,
     pub(super) keys: Tiles,
 }
@@ -79,6 +80,7 @@ impl Artwork {
             poses: Tiles::open(sheet!("poses"), 48),
             plates: Tiles::open(sheet!("plates"), 40),
             rails: Backdrop::open(sheet!("rails")),
+            bends: Backdrop::open(sheet!("bends")),
             hud: Tiles::open(sheet!("hud"), 64),
             keys: Tiles::open(sheet!("keys"), 48),
         }

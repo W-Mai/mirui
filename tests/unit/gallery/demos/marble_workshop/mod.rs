@@ -161,7 +161,12 @@ fn chapter_grid_reuses_controls_without_clipping_or_firing_through_the_panel() {
 fn the_first_real_touch_reward_installs_the_selected_ammunition() {
     let (mut app, game) = table();
     tap(&mut app, 183, 56);
-    tick(&mut app, 108);
+    for _ in 0..200 {
+        if game.page() == Page::Reward {
+            break;
+        }
+        tick(&mut app, 1);
+    }
     assert_eq!(game.page(), Page::Reward);
     app.set_locale(Locale::EnUs);
     tick(&mut app, 2);
