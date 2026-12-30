@@ -13,6 +13,7 @@ pub(super) struct QueuedSurface {
     pub(super) text_input: Option<crate::ui::text_input::TextInputState>,
     clipboard: Option<crate::ui::clipboard::ClipboardWrite>,
     clipboard_read: Option<crate::ui::clipboard::ClipboardRead>,
+    pub(super) sync_complete_clipboard_write: bool,
 }
 
 impl QueuedSurface {
@@ -26,6 +27,7 @@ impl QueuedSurface {
             text_input: None,
             clipboard: None,
             clipboard_read: None,
+            sync_complete_clipboard_write: false,
         }
     }
 }
@@ -55,6 +57,9 @@ impl Surface for QueuedSurface {
         &mut self,
         request: crate::ui::clipboard::ClipboardWrite,
     ) -> crate::ui::clipboard::ClipboardDispatch {
+        if self.sync_complete_clipboard_write {
+            return crate::ui::clipboard::ClipboardDispatch::Complete(request.complete(Ok(())));
+        }
         assert!(self.clipboard.replace(request).is_none());
         crate::ui::clipboard::ClipboardDispatch::Pending
     }
@@ -293,4 +298,59 @@ fn input_boundary_establishes_a_session_and_edits_without_rendering() {
     );
     assert!(!app.dispatch_pending_input());
     assert_eq!(app.world.get::<TextEditing>(editor).unwrap().len(), 3);
+}
+
+#[derive(Default)]
+struct ClipboardFinishedTrace(alloc::vec::Vec<crate::ui::clipboard::ClipboardFinished>);
+
+#[crate::event]
+fn record_clipboard_finished(
+    ev: event!(crate::ui::clipboard::ClipboardFinished),
+    trace: res!(mut ClipboardFinishedTrace),
+) {
+    trace.0.push(*ev);
+}
+
+#[test]
+fn sync_clipboard_completion_from_input_flushes_notification_in_same_step() {
+    use crate::input::event::focus::FocusState;
+    use crate::prelude::*;
+    use crate::ui::clipboard::{ClipboardInput, ClipboardOutcome};
+    use crate::ui::widgets::{TextEditing, TextSelection};
+
+    let mut surface = QueuedSurface::new(120, 60, Fixed::ONE);
+    surface.sync_complete_clipboard_write = true;
+    let mut app = App::new(surface);
+    app.add_resource(ClipboardFinishedTrace::default());
+    let root = app.spawn_root().id();
+    let editor = TextEditing::default().with_text("hello").unwrap();
+    let node = app.compose(root, |cx| {
+        crate::ui! {
+            TextInput (width: 120, height: 36) [editor]
+                on ClipboardFinished(record_clipboard_finished::callback())
+        }
+    });
+    app.add_resource(FocusState {
+        focused: Some(node),
+    });
+    app.world
+        .get_mut::<TextEditing>(node)
+        .unwrap()
+        .set_selection(TextSelection {
+            anchor: 0,
+            cursor: 5,
+        })
+        .unwrap();
+    app.step();
+
+    // Queue a copy whose platform write completes synchronously inside `sync_platform_input()`.
+    // `step()` must flush `ClipboardFinished` in the same step instead of stranding it.
+    app.backend
+        .events
+        .push_back(InputEvent::ClipboardInput(ClipboardInput::copy()));
+    app.step();
+
+    let results = &app.world.resource::<ClipboardFinishedTrace>().unwrap().0;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].result, Ok(ClipboardOutcome::Copied));
 }

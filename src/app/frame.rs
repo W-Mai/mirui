@@ -106,16 +106,17 @@ fn try_compose_age2_shifts(
             if p.area == c.area {
                 let dx = p.dx + c.dx;
                 let dy = p.dy + c.dy;
-                if dx.abs() >= p.area.w || dy.abs() >= p.area.h {
+                if dx.abs() >= p.area.w
+                    || dy.abs() >= p.area.h
+                    || (dx == Fixed::ZERO && dy == Fixed::ZERO)
+                {
                     return None;
                 }
-                if (dx != Fixed::ZERO || dy != Fixed::ZERO)
-                    && !composed.push(RegionShift {
-                        area: p.area,
-                        dx,
-                        dy,
-                    })
-                {
+                if !composed.push(RegionShift {
+                    area: p.area,
+                    dx,
+                    dy,
+                }) {
                     return None;
                 }
                 cur_matched[ci] = true;
@@ -791,6 +792,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.painted_root_hidden = prep.root_hidden;
         self.prev_frame_full = true;
         self.prev_frame_dirty.clear();
+        self.prev_frame_shifts.clear();
 
         {
             crate::trace_span!("frame.finalize");
@@ -1025,6 +1027,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.painted_root_hidden = root_hidden;
         self.prev_frame_full = true;
         self.prev_frame_dirty.clear();
+        self.prev_frame_shifts.clear();
 
         {
             crate::trace_span!("frame.finalize");

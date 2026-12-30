@@ -87,6 +87,11 @@ pub struct ScrollDragState {
     pub(crate) driver: &'static ScrollDriver,
     pub(crate) started_at_ms: u32,
     pub(crate) pointer: (crate::surface::PointerKind, u8),
+    pub(crate) exact_x: Fixed,
+    pub(crate) exact_y: Fixed,
+    pub(crate) last_published_x: Fixed,
+    pub(crate) last_published_y: Fixed,
+    pub(crate) has_exact: bool,
 }
 
 impl Default for ScrollDragState {
@@ -108,7 +113,21 @@ impl Default for ScrollDragState {
             driver: &DRIVER,
             started_at_ms: 0,
             pointer: (crate::surface::PointerKind::Unknown, 0),
+            exact_x: Fixed::ZERO,
+            exact_y: Fixed::ZERO,
+            last_published_x: Fixed::ZERO,
+            last_published_y: Fixed::ZERO,
+            has_exact: false,
         }
+    }
+}
+
+impl ScrollDragState {
+    #[inline]
+    fn clear(&mut self) {
+        self.active = false;
+        self.resolved = false;
+        self.has_exact = false;
     }
 }
 
@@ -181,8 +200,7 @@ pub(crate) fn cancel_scroll_drag(world: &mut World) {
     }
     settle_previous_motion(world, None);
     if let Some(state) = world.resource_mut::<ScrollDragState>() {
-        state.active = false;
-        state.resolved = false;
+        state.clear();
     }
 }
 
@@ -218,8 +236,7 @@ pub(super) fn take_input_motion(world: &mut World, entity: Entity) {
         crate::input::event::runtime::cancel_scroll(world, entity);
     }
     if dragging && let Some(state) = world.resource_mut::<ScrollDragState>() {
-        state.active = false;
-        state.resolved = false;
+        state.clear();
     }
     if moving && let Some(motion) = world.resource_mut::<ScrollMotion>() {
         *motion = ScrollMotion::default();
@@ -299,6 +316,7 @@ pub(crate) fn scroll_system_with_target(
                 state.pointer = (*kind, *id);
                 state.active = true;
                 state.resolved = false;
+                state.has_exact = false;
                 state.hit_entity = pointer_down_target.unwrap_or(Entity {
                     id: 0,
                     generation: 0,
@@ -407,22 +425,39 @@ pub(crate) fn scroll_system_with_target(
             let snap_scale = snap_scroll_scale(world);
             let mut applied_dx = Fixed::ZERO;
             let mut applied_dy = Fixed::ZERO;
+            let drag_exact = world.resource::<ScrollDragState>().and_then(|s| {
+                (resolved && s.has_exact).then_some((
+                    s.exact_x,
+                    s.exact_y,
+                    s.last_published_x,
+                    s.last_published_y,
+                ))
+            });
+            let mut next_exact: Option<(Fixed, Fixed, Fixed, Fixed)> = None;
             if let Some(scroll) = world.get_mut::<ScrollOffset>(target) {
                 let delta = match dir {
                     ScrollAxis::Vertical => (Fixed::ZERO, -dy),
                     ScrollAxis::Horizontal => (-dx, Fixed::ZERO),
                     ScrollAxis::Both => (-dx, -dy),
                 };
-                let (mut next_x, mut next_y) =
-                    displace((scroll.x, scroll.y), delta, bounds, elastic);
-                if let Some(scale) = snap_scale {
-                    next_x = snap_scroll_axis(next_x, bounds.max_x, elastic, scale);
-                    next_y = snap_scroll_axis(next_y, bounds.max_y, elastic, scale);
-                }
+                let base = match drag_exact {
+                    Some((ex, ey, px, py)) if scroll.x == px && scroll.y == py => (ex, ey),
+                    _ => (scroll.x, scroll.y),
+                };
+                let (exact_x, exact_y) = displace(base, delta, bounds, elastic);
+                let (next_x, next_y) = if let Some(scale) = snap_scale {
+                    (
+                        snap_scroll_axis(exact_x, bounds.max_x, elastic, scale),
+                        snap_scroll_axis(exact_y, bounds.max_y, elastic, scale),
+                    )
+                } else {
+                    (exact_x, exact_y)
+                };
                 applied_dx = next_x - scroll.x;
                 applied_dy = next_y - scroll.y;
                 scroll.x = next_x;
                 scroll.y = next_y;
+                next_exact = Some((exact_x, exact_y, next_x, next_y));
             }
             if let Some(motion) = world.resource_mut::<ScrollMotion>() {
                 if !resolved {
@@ -439,6 +474,13 @@ pub(crate) fn scroll_system_with_target(
             if let Some(state) = world.resource_mut::<ScrollDragState>() {
                 state.last_x = *x;
                 state.last_y = *y;
+                if let Some((ex, ey, px, py)) = next_exact {
+                    state.exact_x = ex;
+                    state.exact_y = ey;
+                    state.last_published_x = px;
+                    state.last_published_y = py;
+                    state.has_exact = true;
+                }
             }
         }
         InputEvent::PointerCancel { .. } | InputEvent::AppSuspend => {

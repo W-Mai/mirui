@@ -25,12 +25,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.backend.poll_event()
     }
 
-    pub(super) fn sync_platform_input(&mut self) {
+    pub(super) fn sync_platform_input(&mut self) -> bool {
         let has_text = crate::ui::text_input::has_active_or_possible(&self.world);
         let has_clipboard = crate::ui::clipboard::has_pending_requests(&self.world);
         if !has_text && !has_clipboard {
             self.backend.set_text_input(None);
-            return;
+            return false;
         }
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
         let state = if has_text {
@@ -41,8 +41,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         };
         self.backend.set_text_input(state);
         if !has_clipboard {
-            return;
+            return false;
         }
+        let mut completed_clipboard = false;
         let limit = crate::input::event::runtime::delivery_limits(&self.world)
             .commands
             .map_or(0, |capacity| capacity.record_count());
@@ -60,10 +61,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             match dispatch {
                 crate::ui::clipboard::ClipboardDispatch::Complete(response) => {
                     crate::ui::clipboard::complete(&mut self.world, &response);
+                    completed_clipboard = true;
                 }
                 crate::ui::clipboard::ClipboardDispatch::Pending => break,
             }
         }
+        completed_clipboard
     }
 
     /// Run input, systems, and demand-driven drawing until quit. Transient backends redraw the full frame whenever drawing is needed.
@@ -201,12 +204,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             if had_events || has_gestures {
                 self.flush_event_notifications();
                 let changed = self.apply_suspend_request();
-                self.sync_platform_input();
+                let clipboard_completed = self.sync_platform_input();
                 if self.take_exit_request() {
                     self.finish_quit();
                     return (true, false);
                 }
-                flushed_clean = !changed;
+                flushed_clean = !changed && !clipboard_completed;
             }
         }
         (false, flushed_clean)

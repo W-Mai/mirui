@@ -703,13 +703,20 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
 
     struct PrevDma<const EXPOSE_PREV: bool> {
         frames: Vec<(Vec<PhysicalRect>, Vec<u8>)>,
+        panel_gram: Vec<u8>,
+        stride: usize,
+        bpp: usize,
         record_frames: bool,
     }
 
     impl<const EXPOSE_PREV: bool> PrevDma<EXPOSE_PREV> {
-        fn new() -> Self {
+        fn new(frame_bytes: usize, width: u16, format: ColorFormat) -> Self {
+            let bpp = format.bytes_per_pixel();
             Self {
                 frames: Vec::new(),
+                panel_gram: vec![0u8; frame_bytes],
+                stride: usize::from(width) * bpp,
+                bpp,
                 record_frames: true,
             }
         }
@@ -736,6 +743,15 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
             frame: TransferFrame<'_>,
         ) -> Result<Self::Transfer, (Vec<u8>, RenderError)> {
             if self.record_frames {
+                for &region in frame.regions {
+                    let row_bytes = usize::from(region.width()) * self.bpp;
+                    for row in 0..usize::from(region.height()) {
+                        let off = (usize::from(region.y()) + row) * self.stride
+                            + usize::from(region.x()) * self.bpp;
+                        self.panel_gram[off..off + row_bytes]
+                            .copy_from_slice(&buf[off..off + row_bytes]);
+                    }
+                }
                 self.frames.push((frame.regions.to_vec(), buf.clone()));
             }
             Ok(Tx { buf })
@@ -761,7 +777,7 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
             w,
             h,
             ColorFormat::RGB565,
-            PrevDma::<EXPOSE_PREV>::new(),
+            PrevDma::<EXPOSE_PREV>::new(frame_bytes, w, ColorFormat::RGB565),
         )
         .scale(scale)
         .screen_radius(radius)
@@ -858,10 +874,14 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
         let (pp_scroller, pp_card, pp_badge) = build_scene(&mut pp_app);
         let (ref_scroller, ref_card, ref_badge) = build_scene(&mut ref_app);
 
-        let assert_pixel_exact = |actual: &[u8], expected: &[u8], label: &str| {
+        let assert_pixel_exact = |ram: &[u8], panel: &[u8], expected: &[u8], label: &str| {
             assert_eq!(
-                actual, expected,
-                "pixel mismatch ({label}, expose_prev={EXPOSE_PREV})"
+                ram, expected,
+                "RAM pixel mismatch ({label}, expose_prev={EXPOSE_PREV})"
+            );
+            assert_eq!(
+                panel, expected,
+                "panel partial-flush GRAM mismatch ({label}, expose_prev={EXPOSE_PREV})"
             );
         };
 
@@ -877,12 +897,14 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
                 .unwrap()
                 .1
                 .as_slice(),
+            pp_app.backend.transport().panel_gram.as_slice(),
             ref_app.backend.pixels(),
             "frame0",
         );
 
-        // Forward scroll steps, reversals, large jump, and return to 0.
-        let offsets = [3, 7, 12, 18, 25, 20, 14, 6, 48, 0, 5, 11];
+        // Forward scroll steps, reversals, exact back-and-forth cancellations (10 -> 16 -> 10
+        // and 10 -> 4 -> 10), large jump, and return to 0.
+        let offsets = [3, 7, 12, 18, 25, 20, 14, 10, 16, 10, 4, 10, 6, 48, 0, 5, 11];
         for (step, y) in offsets.into_iter().enumerate() {
             pp_app.world.get_mut::<ScrollOffset>(pp_scroller).unwrap().y = Fixed::from_int(y);
             pp_app.world.invalidate_visual(pp_scroller);
@@ -903,6 +925,7 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
                     .unwrap()
                     .1
                     .as_slice(),
+                pp_app.backend.transport().panel_gram.as_slice(),
                 ref_app.backend.pixels(),
                 &alloc::format!("scroll_step_{step}_y={y}"),
             );
@@ -940,6 +963,7 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
                 .unwrap()
                 .1
                 .as_slice(),
+            pp_app.backend.transport().panel_gram.as_slice(),
             ref_app.backend.pixels(),
             "settle_outside_badge",
         );
@@ -981,6 +1005,7 @@ fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redr
                 .unwrap()
                 .1
                 .as_slice(),
+            pp_app.backend.transport().panel_gram.as_slice(),
             ref_app.backend.pixels(),
             "concurrent_inside_card_and_scroll",
         );

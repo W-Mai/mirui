@@ -1418,6 +1418,11 @@ impl SwRenderer<'_> {
         if texel <= Fixed::ZERO || opa == 0 {
             return;
         }
+        let origin = if self.rasterizer.quality().snap_pixels {
+            Point::new(origin.x.round(), origin.y.round())
+        } else {
+            origin
+        };
         let (source_width, source_height) = (field.width(), field.height());
         let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
         let gx0 = origin.x.floor().to_int();

@@ -896,6 +896,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> FramebufferAccess
             .expect("DMA framebuffer slot unavailable");
         if let Some(err) = drain_err {
             self.buf.needs_redraw = true;
+            self.buf.has_submitted_any = false;
             self.buf.deferred_error.get_or_insert(err);
         }
         Texture::new(bytes, pw, ph, self.meta.format).expect("valid pixel storage")
