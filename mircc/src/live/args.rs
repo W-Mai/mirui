@@ -15,22 +15,32 @@ const STYLES: Styles = Styles::styled()
     .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
 
+pub const LIVE_AFTER_HELP: &str = "\
+Command Groups:
+  Discovery & Device:         devices, info, caps, mrapi
+  Diagnostics & Profiling:    diag, perf, trace, screenshot, logs, crash
+  Inspection & State:         layout, node, state, xray
+  Module & Hot-Reload (MRVM): upload, watch, pin, unpin, preview
+  Input & Simulation:         input, theme, locale, power, playback
+
+Examples:
+  mirui-live devices --probe
+  mirui-live -s MIRUI_LIVE info --json
+  mirui-live diag -o ./report --trace-secs 2
+  mirui-live screenshot -o screen.png
+  mirui-live perf
+  mirui-live trace -o frame.json --duration 2
+  mirui-live logs --history --duration 0
+  mirui-live upload panel.rs --dark";
+
 /// Standalone `mirui-live` CLI parser (thin wrapper sharing [`LiveArgs`] with `mircc live`).
 #[derive(Debug, Parser)]
 #[command(
     name = "mirui-live",
     version,
-    about = "Live-Link terminal CLI for inspecting, hot-reloading, and automating mirui devices",
+    about = "Live-Link terminal CLI for inspecting, diagnosing, and hot-reloading mirui devices (AOT & MRVM)",
     styles = STYLES,
-    after_help = "\
-Examples:
-  mirui-live devices
-  mirui-live info --json
-  mirui-live mrapi -o .mirui-api --stub
-  mirui-live upload panel.rs --dark
-  mirui-live watch ./my_app
-  mirui-live logs --grep '\\[PERF\\]' --duration 4
-  mirui-live input tap 120 120"
+    after_help = LIVE_AFTER_HELP
 )]
 pub(crate) struct StandaloneLiveCli {
     #[command(flatten)]
@@ -39,10 +49,18 @@ pub(crate) struct StandaloneLiveCli {
 
 /// Shared connection flags and subcommand tree used by both `mircc live` and `mirui-live`.
 #[derive(Debug, Args)]
+#[command(after_help = LIVE_AFTER_HELP)]
 pub struct LiveArgs {
-    /// Transport URI (`auto`, `serial:///dev/...`, `tcp://host:port`, or raw serial path)
-    #[arg(long, global = true, value_name = "URI", help_heading = "Connection")]
-    pub port: Option<String>,
+    /// Target device (`auto`, `serial://...`, `tcp://...`, `ws://...`, device name, or serial suffix)
+    #[arg(
+        short = 's',
+        long = "device",
+        global = true,
+        env = "MIRUI_LIVE_DEVICE",
+        value_name = "SELECTOR",
+        help_heading = "Connection"
+    )]
+    pub device: Option<String>,
 
     /// Multiplex through a running local Studio Bridge WebSocket (e.g. `ws://127.0.0.1:4174`)
     #[arg(
@@ -74,16 +92,21 @@ pub struct LiveArgs {
 /// Live-Link subcommands supported identically by `mircc live` and `mirui-live`.
 #[derive(Debug, Subcommand)]
 pub enum LiveCommand {
-    /// Scan available Serial ports and local Studio Bridge endpoints
-    Devices,
+    // ── Discovery & Device ──────────────────────────────────────────────────
+    /// [Discovery] Scan serial ports and Studio Bridges (use `--probe` for ADB-style device info)
+    #[command(display_order = 10)]
+    Devices(DevicesArgs),
 
-    /// Handshake (`Hello`/`Welcome`) and print device display, caps, heap, and active `.mirx` digest
+    /// [Discovery] Handshake (`Hello`/`Welcome`) and print mode, firmware, display, caps, and heap
+    #[command(display_order = 11)]
     Info,
 
-    /// Query installed native namespaces and callable IDs (`QueryCaps`)
+    /// [Discovery] Query installed native namespaces and callable IDs (`QueryCaps`)
+    #[command(display_order = 12)]
     Caps,
 
-    /// Pull exported extension `.mrapi` descriptions from the device (`QueryApiDesc`)
+    /// [Discovery] Pull exported extension `.mrapi` descriptions from the device (`QueryApiDesc`)
+    #[command(display_order = 13)]
     Mrapi {
         /// Output directory for `.mrapi` (and optional `.d.rs` stub) files
         #[arg(short = 'o', long = "out", value_name = "DIR", value_hint = ValueHint::DirPath)]
@@ -98,55 +121,49 @@ pub enum LiveCommand {
         namespace: Option<String>,
     },
 
-    /// Capture live hardware ECS layout tree (`QueryLayout`)
-    Layout,
+    // ── Diagnostics & Profiling ─────────────────────────────────────────────
+    /// [Diagnostics] Collect a one-shot diagnostic bundle (info, perf, layout, logs, screenshot, crash)
+    #[command(display_order = 20)]
+    Diag(DiagArgs),
 
-    /// Inspect or mutate mirrored device models (`QueryModels` / `SetModelField`)
-    State(StateArgs),
+    /// [Diagnostics] Query live frame timings, rolling `FrameStats`, ECS counts, and cache hit rates
+    #[command(display_order = 21)]
+    Perf(PerfArgs),
 
-    /// Compile (if source/manifest) and upload a `.mirx` module using differential transfer
-    Upload(UploadArgs),
+    /// [Diagnostics] Capture bounded Perfetto / Chrome-trace NDJSON spans from the device
+    #[command(display_order = 22)]
+    Trace(TraceArgs),
 
-    /// Watch source files, incrementally compile, and hot-reload via differential `.mirx`
-    Watch(WatchArgs),
+    /// [Diagnostics] Read back the live hardware framebuffer and write PNG (`--mask-corners` opt-in)
+    #[command(display_order = 23)]
+    Screenshot(ScreenshotArgs),
 
-    /// Pin the currently active module (no arg) or upload and pin `<INPUT>` to device storage
-    Pin(PinArgs),
-
-    /// Clear standalone pinned module from device storage
-    Unpin,
-
-    /// Switch active `#[preview]` entry on the device (`SelectPreview`)
-    Preview {
-        /// Zero-based preview index
-        index: u16,
-    },
-
-    /// Stream live device logs and optional telemetry frames
+    /// [Diagnostics] Replay pre-connect boot log history and stream live logs / telemetry
+    #[command(display_order = 24)]
     Logs(LogsArgs),
 
-    /// Inject pointer tap or interpolated drag gestures in logical viewport coordinates
-    Input {
-        #[command(subcommand)]
-        action: InputAction,
+    /// [Diagnostics] Fetch or clear the persisted panic / crash report (`QueryCrash` / `ClearCrash`)
+    #[command(display_order = 25)]
+    Crash(CrashArgs),
+
+    // ── Inspection & State ──────────────────────────────────────────────────
+    /// [Inspection] Capture live hardware ECS layout tree (`QueryLayout`)
+    #[command(display_order = 30)]
+    Layout,
+
+    /// [Inspection] Inspect style, text, scroll, and flags for one ECS entity (`QueryNode`)
+    #[command(display_order = 31)]
+    Node {
+        /// Entity ID reported by `layout`
+        entity_id: u32,
     },
 
-    /// Switch device power level (`active`, `dimmed`, `ambient`, `standby`, `deep-sleep`)
-    Power {
-        #[arg(value_enum)]
-        level: CliPowerLevel,
-    },
+    /// [Inspection] Inspect or mutate mirrored device models (MRVM or AOT `#[model(inspect)]`)
+    #[command(display_order = 32)]
+    State(StateArgs),
 
-    /// Switch device dark/light theme or override semantic color tokens
-    Theme(ThemeArgs),
-
-    /// Switch device locale tag (e.g. `en-US`, `zh-CN`)
-    Locale {
-        /// BCP-47 locale tag
-        tag: String,
-    },
-
-    /// Toggle on-device 2D X-Ray layout overlay (`SetXray`)
+    /// [Inspection] Toggle on-device 2D X-Ray layout overlay (`SetXray`)
+    #[command(display_order = 33)]
     Xray {
         /// Enable (`on`) or disable (`off`) X-Ray overlay
         #[arg(value_enum)]
@@ -161,7 +178,58 @@ pub enum LiveCommand {
         padding: bool,
     },
 
-    /// Pause/resume device animation clock or adjust playback time scale (`SetPlayback`)
+    // ── Module & Hot-Reload (MRVM) ──────────────────────────────────────────
+    /// [MRVM] Compile (if source/manifest) and upload a `.mirx` module using differential transfer
+    #[command(display_order = 40)]
+    Upload(UploadArgs),
+
+    /// [MRVM] Watch source files, incrementally compile, and hot-reload via differential `.mirx`
+    #[command(display_order = 41)]
+    Watch(WatchArgs),
+
+    /// [MRVM] Pin the currently active module (no arg) or upload and pin `<INPUT>` to device storage
+    #[command(display_order = 42)]
+    Pin(PinArgs),
+
+    /// [MRVM] Clear standalone pinned module from device storage
+    #[command(display_order = 43)]
+    Unpin,
+
+    /// [MRVM] Switch active `#[preview]` entry on the device (`SelectPreview`)
+    #[command(display_order = 44)]
+    Preview {
+        /// Zero-based preview index
+        index: u16,
+    },
+
+    // ── Input & Simulation ──────────────────────────────────────────────────
+    /// [Input] Inject pointer tap or interpolated drag gestures in logical viewport coordinates
+    #[command(display_order = 50)]
+    Input {
+        #[command(subcommand)]
+        action: InputAction,
+    },
+
+    /// [Input] Switch device dark/light theme or override semantic color tokens
+    #[command(display_order = 51)]
+    Theme(ThemeArgs),
+
+    /// [Input] Switch device locale tag (e.g. `en-US`, `zh-CN`)
+    #[command(display_order = 52)]
+    Locale {
+        /// BCP-47 locale tag
+        tag: String,
+    },
+
+    /// [Input] Switch device power level (`active`, `dimmed`, `ambient`, `standby`, `deep-sleep`)
+    #[command(display_order = 53)]
+    Power {
+        #[arg(value_enum)]
+        level: CliPowerLevel,
+    },
+
+    /// [Input] Pause/resume device animation clock or adjust playback time scale (`SetPlayback`)
+    #[command(display_order = 54)]
     Playback {
         /// Pause animation clock
         #[arg(long, conflicts_with = "resume")]
@@ -175,6 +243,92 @@ pub enum LiveCommand {
         #[arg(long, default_value_t = 1.0)]
         scale: f32,
     },
+}
+
+#[derive(Debug, Default, Args)]
+pub struct DevicesArgs {
+    /// Perform a fast non-destructive `Hello` handshake on serial endpoints to show mode, display, and FW
+    #[arg(short = 'l', long = "probe")]
+    pub probe: bool,
+
+    /// Include filtered virtual/Bluetooth serial ports
+    #[arg(long)]
+    pub all: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PerfArgs {
+    /// Reset rolling `FrameStats` after returning the current snapshot
+    #[arg(long)]
+    pub reset: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct TraceArgs {
+    /// Output Perfetto / Chrome-trace `.json` file (omit to write to stdout)
+    #[arg(short = 'o', long = "out", value_name = "FILE.json", value_hint = ValueHint::FilePath)]
+    pub out: Option<PathBuf>,
+
+    /// Capture duration in seconds before stopping and streaming trace pages
+    #[arg(long, value_name = "SEC", default_value_t = 2.0)]
+    pub duration: f64,
+
+    /// Maximum trace buffer budget in bytes on the device
+    #[arg(long, value_name = "BYTES", default_value_t = 32768)]
+    pub budget: u32,
+
+    /// Record thread CPU time alongside wall-clock spans when supported
+    #[arg(long = "cpu-time")]
+    pub cpu_time: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ScreenshotArgs {
+    /// Output PNG file path
+    #[arg(short = 'o', long = "out", value_name = "FILE.png", value_hint = ValueHint::FilePath)]
+    pub out: PathBuf,
+
+    /// Transfer uncompressed raw pixels instead of pixel-width RLE
+    #[arg(long)]
+    pub raw: bool,
+
+    /// Apply physical glass corner/bezel alpha mask (`screen_radius` / `screen_insets`; default OFF)
+    #[arg(long = "mask-corners")]
+    pub mask_corners: bool,
+}
+
+#[derive(Debug, Default, Args)]
+pub struct CrashArgs {
+    /// Clear the persisted crash report after reading (or unconditionally if empty)
+    #[arg(long)]
+    pub clear: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DiagArgs {
+    /// Output directory for the collected diagnostic bundle
+    #[arg(short = 'o', long = "out", value_name = "DIR", value_hint = ValueHint::DirPath)]
+    pub out: PathBuf,
+
+    /// Optionally capture a Perfetto trace for `SEC` seconds and save `trace.json`
+    #[arg(long = "trace-secs", value_name = "SEC")]
+    pub trace_secs: Option<f64>,
+
+    /// Maximum trace buffer budget in bytes when `--trace-secs` is set
+    #[arg(long = "trace-budget", value_name = "BYTES", default_value_t = 32768)]
+    pub trace_budget: u32,
+
+    /// Skip framebuffer screenshot capture (`screen.png`)
+    #[arg(long = "no-screenshot")]
+    pub no_screenshot: bool,
+
+    /// Apply physical glass corner/bezel alpha mask to `screen.png` (default OFF)
+    #[arg(long = "mask-corners")]
+    pub mask_corners: bool,
+
+    /// Skip crash report collection (`crash.txt`)
+    #[arg(long = "no-crash")]
+    pub no_crash: bool,
 }
 
 #[derive(Debug, Args)]
@@ -193,9 +347,9 @@ pub struct StateArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum StateAction {
-    /// Mutate a mirrored model field (`<slot>.<field_idx> <value>`)
+    /// Mutate a mirrored model field (`<slot>.<field_idx>` or `<Model>.<field>` `<value>`)
     Set {
-        /// Target field address formatted as `<slot>.<field_idx>`
+        /// Target field address formatted as `<slot>.<field_idx>` or `<Model>.<field>`
         target: String,
 
         /// Scalar value to write
@@ -365,6 +519,10 @@ pub struct LogsArgs {
     /// Include periodic telemetry frames alongside log lines
     #[arg(long)]
     pub telemetry: bool,
+
+    /// Replay retained pre-connect boot & recent runtime logs before streaming (`QueryLogHistory`)
+    #[arg(long)]
+    pub history: bool,
 }
 
 #[derive(Debug, Subcommand)]

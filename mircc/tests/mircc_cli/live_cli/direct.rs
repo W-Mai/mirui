@@ -363,6 +363,7 @@ pub fn preview(state: model!(Counter)) -> Entity {{
             grep: Some("loopback-hello".into()),
             duration: Some(0.05),
             telemetry: false,
+            history: false,
         }),
         &mut sess1,
         &cache_root,

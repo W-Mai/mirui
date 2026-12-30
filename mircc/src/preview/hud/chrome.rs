@@ -131,6 +131,7 @@ fn guest_viewport_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTra
         if st.session.is_live_device_mirror() {
             st.live_pointer_down = false;
             st.session.forward_live_pointer(&input);
+            st.sync_guest_pixels();
             st.frame_dirty = true;
             st.hud_dirty = true;
             return false;

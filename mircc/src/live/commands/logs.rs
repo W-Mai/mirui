@@ -1,4 +1,4 @@
-//! `logs` subcommand: stream live device logs and optional telemetry frames.
+//! `logs` subcommand: replay pre-connect boot log history and stream live logs / telemetry.
 
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use super::parse::parse_duration_secs;
 use crate::live::args::LogsArgs;
 use crate::live::session::{LiveSession, LiveStreamEvent};
 
-fn log_level_label(level: u8) -> &'static str {
+pub(crate) fn log_level_label(level: u8) -> &'static str {
     match level {
         0 => "INFO",
         1 => "WARN",
@@ -40,12 +40,49 @@ pub(super) fn emit_log_line(
 pub(super) fn run(
     session: &mut dyn LiveSession,
     args: &LogsArgs,
+    timeout: Duration,
     as_json: bool,
     io_ctx: &mut LiveIo<'_>,
 ) -> Result<(), String> {
+    let min_level = args.level.min_u8();
+    if args.history {
+        let history = session.query_log_history(timeout)?;
+        for entry in history {
+            if entry.level < min_level {
+                continue;
+            }
+            if let Some(pat) = &args.grep
+                && !entry.msg.contains(pat.as_str())
+            {
+                continue;
+            }
+            if as_json {
+                writeln!(
+                    io_ctx.out,
+                    "{}",
+                    json!({
+                        "type": "log",
+                        "history": true,
+                        "level": log_level_label(entry.level),
+                        "msg": entry.msg,
+                    })
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                writeln!(
+                    io_ctx.out,
+                    "[{}][hist] {}",
+                    log_level_label(entry.level),
+                    entry.msg
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        let _ = io_ctx.out.flush();
+    }
+
     let start = Instant::now();
     let limit = parse_duration_secs(args.duration)?;
-    let min_level = args.level.min_u8();
     let mut events = Vec::new();
     loop {
         let wait = match limit {

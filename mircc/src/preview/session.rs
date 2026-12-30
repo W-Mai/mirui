@@ -128,6 +128,7 @@ pub struct PreviewSession {
     mask_corners: bool,
     synced_device: Option<SyncedDeviceInfo>,
     inspect_nodes: Vec<InspectNode>,
+    live_frame_rgba: Option<(u16, u16, Vec<u8>)>,
     #[cfg(feature = "live")]
     live_device: Option<LiveDeviceBridge>,
     theme: PreviewTheme,
@@ -243,9 +244,16 @@ impl PreviewSession {
 
             #[cfg_attr(not(feature = "live"), allow(unused_mut))]
             let mut inspect_nodes = Vec::new();
+            #[cfg_attr(not(feature = "live"), allow(unused_mut))]
+            let mut live_frame_rgba = None;
             #[cfg(feature = "live")]
             if let Some(dev) = live_device.as_mut() {
                 let _ = dev.query_inspect_nodes(&mut inspect_nodes);
+                if synced.has_screenshot
+                    && let Ok(frame) = dev.query_framebuffer_rgba()
+                {
+                    live_frame_rgba = Some(frame);
+                }
             }
             let status_label = format!("{} (Live)", synced.device_name);
             let target = PreviewTarget::LiveDevice {
@@ -274,6 +282,7 @@ impl PreviewSession {
                 physical,
                 synced_device: Some(synced),
                 inspect_nodes,
+                live_frame_rgba,
                 #[cfg(feature = "live")]
                 live_device,
                 theme,
@@ -435,6 +444,7 @@ impl PreviewSession {
             physical,
             synced_device,
             inspect_nodes: Vec::new(),
+            live_frame_rgba: None,
             #[cfg(feature = "live")]
             live_device,
             theme,
@@ -460,6 +470,7 @@ impl PreviewSession {
     pub fn reload(&mut self) -> Result<(), String> {
         if self.target.is_live_device() {
             self.refresh_inspect_nodes();
+            let _ = self.refresh_live_framebuffer();
             self.reload_count = self.reload_count.saturating_add(1);
             return Ok(());
         }
@@ -760,6 +771,25 @@ impl PreviewSession {
         self.target.is_live_device()
     }
 
+    /// Returns `true` when connected `--device` live mirror has pulled real hardware
+    /// framebuffer pixels via `QueryFramebuffer` (`Caps::SCREENSHOT`).
+    pub fn has_live_framebuffer(&self) -> bool {
+        self.live_frame_rgba.is_some()
+    }
+
+    /// Pull a fresh live hardware framebuffer via `QueryFramebuffer` if supported.
+    pub fn refresh_live_framebuffer(&mut self) -> bool {
+        #[cfg(feature = "live")]
+        if let Some(dev) = self.live_device.as_mut()
+            && dev.synced_info().has_screenshot
+            && let Ok(frame) = dev.query_framebuffer_rgba()
+        {
+            self.live_frame_rgba = Some(frame);
+            return true;
+        }
+        false
+    }
+
     pub fn inspect_nodes(&self) -> &[InspectNode] {
         &self.inspect_nodes
     }
@@ -819,6 +849,11 @@ impl PreviewSession {
                 let _ = dev.send_pointer(kind, x, y);
                 if kind == PointerEventKind::Up {
                     let _ = dev.query_inspect_nodes(&mut self.inspect_nodes);
+                    if dev.synced_info().has_screenshot
+                        && let Ok(frame) = dev.query_framebuffer_rgba()
+                    {
+                        self.live_frame_rgba = Some(frame);
+                    }
                 }
             }
         }
@@ -966,19 +1001,21 @@ impl PreviewSession {
         if gx >= self.width || gy >= self.height {
             return None;
         }
-        let (pw, ph) = self.physical.physical_size(self.width, self.height);
-        let scale = self.physical.dpr_f32();
-        let px = ((f32::from(gx) + 0.5) * scale).floor() as usize;
-        let py = ((f32::from(gy) + 0.5) * scale).floor() as usize;
+        let (pw, ph, buf): (u16, u16, &[u8]) = if let Some((w, h, px)) = &self.live_frame_rgba {
+            (*w, *h, px.as_slice())
+        } else {
+            let (pw, ph) = self.physical.physical_size(self.width, self.height);
+            (pw, ph, self.rgba_scratch.as_slice())
+        };
+        let scale_x = f32::from(pw) / f32::from(self.width.max(1));
+        let scale_y = f32::from(ph) / f32::from(self.height.max(1));
+        let px = ((f32::from(gx) + 0.5) * scale_x).floor() as usize;
+        let py = ((f32::from(gy) + 0.5) * scale_y).floor() as usize;
         let px = px.min(usize::from(pw.saturating_sub(1)));
         let py = py.min(usize::from(ph.saturating_sub(1)));
         let idx = (py * usize::from(pw) + px) * 4;
-        if idx + 3 <= self.rgba_scratch.len() {
-            Some((
-                self.rgba_scratch[idx],
-                self.rgba_scratch[idx + 1],
-                self.rgba_scratch[idx + 2],
-            ))
+        if idx + 3 <= buf.len() {
+            Some((buf[idx], buf[idx + 1], buf[idx + 2]))
         } else {
             None
         }
@@ -1627,6 +1664,9 @@ impl PreviewSession {
     /// pixels `(width, height, &[u8])`, reusing an internal scratch buffer for zero
     /// steady-state allocations even when Guest simulates `RGB565`.
     pub fn guest_rgba_pixels(&mut self) -> (u16, u16, &[u8]) {
+        if let Some((w, h, px)) = &self.live_frame_rgba {
+            return (*w, *h, px.as_slice());
+        }
         use mirui::render::texture::{Region, Texture};
         use mirui::surface::FramebufferAccess;
 
@@ -1798,6 +1838,16 @@ impl PreviewSession {
     /// the physical glass aperture `(screen_insets, screen_radius)` are alpha-masked to
     /// transparent; by default raw unclipped framebuffer pixels are saved.
     pub fn snapshot_to_png(&mut self, path: &Path, at_ms: u32) -> Result<(), String> {
+        if let Some((w, h, px)) = &self.live_frame_rgba {
+            let mut rgba = px.clone();
+            if self.mask_corners && self.physical.has_physical_clip() {
+                apply_physical_corner_mask_rgba(&mut rgba, *w, *h, self.physical);
+            }
+            let tex = Texture::new(&mut rgba, *w, *h, ColorFormat::RGBA8888)
+                .map_err(|err| format!("failed to wrap live framebuffer texture: {err:?}"))?;
+            return mirui::preview::save_png(path, &tex)
+                .map_err(|err| format!("failed to write PNG `{}`: {err}", path.display()));
+        }
         if at_ms > 0 {
             self.advance_ms(at_ms);
         } else {

@@ -449,6 +449,7 @@ fn bridge_session_multiplexes_all_commands_reconnect_and_ws_framing() {
             grep: Some("bench".into()),
             duration: Some(0.08),
             telemetry: true,
+            history: false,
         }),
         &mut sess,
         &cache_root,

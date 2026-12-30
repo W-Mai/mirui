@@ -1759,8 +1759,10 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
         }
     }
 
-    // 3. 2D X-Ray layout overlay (`X` shortcut or Live Device Mirror mode).
-    if state.xray_2d || state.session.is_live_device_mirror() {
+    // 3. 2D X-Ray layout overlay (`X` shortcut, or fallback when Live Device has no framebuffer).
+    if state.xray_2d
+        || (state.session.is_live_device_mirror() && !state.session.has_live_framebuffer())
+    {
         const XRAY_PALETTE: [Color; 5] = [
             Color::rgb(99, 102, 241),
             Color::rgb(56, 189, 248),

@@ -6,18 +6,22 @@ mod bridge;
 mod bridge_codec;
 mod cache;
 mod direct;
+mod discover;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use mirui_live::host::{
-    BoxedLink, DeviceInfo, DeviceLayoutSnapshot, HostClient, TransportRegistry, UploadKind,
+    BoxedLink, CapturedFramebuffer, DeviceInfo, DeviceLayoutSnapshot, HostClient, LogHistoryEntry,
+    ModelSchemaEntry, OwnedNodeDetail, OwnedPerfSnapshot, TransportRegistry, UploadKind,
 };
-use mirui_live::wire::{DeviceDisplay, PointerEventKind, XrayState};
+use mirui_live::wire::{DeviceDisplay, FrameEncoding, PointerEventKind, XrayState};
 use serde_json::Value;
 
 pub use bridge::BridgeSession;
 pub use direct::DirectSession;
+pub use discover::{DiscoveredDevice, scan_devices};
+use discover::{ResolvedTarget, resolve_device_selector};
 
 pub const DEFAULT_BRIDGE_WS_URL: &str = "ws://127.0.0.1:4174";
 
@@ -94,6 +98,25 @@ pub trait LiveSession {
     fn query_api_desc(&mut self, namespace: &str, timeout: Duration) -> Result<Vec<u8>, String>;
     fn query_layout(&mut self, timeout: Duration) -> Result<DeviceLayoutSnapshot, String>;
     fn query_models(&mut self, timeout: Duration) -> Result<Vec<ModelFieldEvent>, String>;
+    fn query_model_schema(&mut self, timeout: Duration) -> Result<Vec<ModelSchemaEntry>, String>;
+    fn query_perf(&mut self, reset: bool, timeout: Duration) -> Result<OwnedPerfSnapshot, String>;
+    fn trace_start(
+        &mut self,
+        budget_bytes: u32,
+        cpu_time: bool,
+        timeout: Duration,
+    ) -> Result<(), String>;
+    fn trace_stop(&mut self, timeout: Duration) -> Result<u32, String>;
+    fn query_trace(&mut self, timeout: Duration) -> Result<Vec<u8>, String>;
+    fn query_log_history(&mut self, timeout: Duration) -> Result<Vec<LogHistoryEntry>, String>;
+    fn query_node(&mut self, entity_id: u32, timeout: Duration) -> Result<OwnedNodeDetail, String>;
+    fn query_framebuffer(
+        &mut self,
+        encoding: FrameEncoding,
+        timeout: Duration,
+    ) -> Result<CapturedFramebuffer, String>;
+    fn query_crash(&mut self, timeout: Duration) -> Result<Option<String>, String>;
+    fn clear_crash(&mut self, timeout: Duration) -> Result<(), String>;
     fn upload_mirx(&mut self, req: UploadRequest<'_>) -> Result<UploadOutcome, String>;
     fn pin_module(&mut self, pin: bool, timeout: Duration) -> Result<u32, String>;
     fn select_preview(&mut self, index: u16, timeout: Duration) -> Result<(), String>;
@@ -133,11 +156,12 @@ pub(crate) fn allows_bridge_fallback(port: Option<&str>) -> bool {
     }
 }
 
-/// Connect using either an explicit `--bridge` URL, a direct Serial/TCP `--port` URI,
-/// or automatic discovery (preferring a running local Studio Bridge first so terminal
-/// CLI commands never contend with a live Bridge holding the serial port on POSIX).
+/// Connect using either an explicit `--bridge` URL, an ADB-style `-s / --device` selector
+/// (`serial://`, `tcp://`, `ws://`, device name, serial suffix, or raw path), or automatic
+/// discovery (preferring a running local Studio Bridge first so terminal CLI commands never
+/// contend with a live Bridge holding the serial port on POSIX).
 pub fn connect_session(
-    port: Option<&str>,
+    device: Option<&str>,
     bridge: Option<&str>,
     timeout: Duration,
     cache_root: Option<PathBuf>,
@@ -147,11 +171,24 @@ pub fn connect_session(
         return Ok(Box::new(session));
     }
 
-    let uri = port.unwrap_or("auto");
-    let is_auto = port.is_none() || uri.trim().is_empty() || uri.trim() == "auto";
-    let can_fallback = allows_bridge_fallback(port);
+    let resolved = match device {
+        Some(sel) if !sel.trim().is_empty() && !sel.trim().eq_ignore_ascii_case("auto") => {
+            resolve_device_selector(sel, timeout)?
+        }
+        _ => ResolvedTarget::Uri("auto".to_string()),
+    };
+    let uri = match resolved {
+        ResolvedTarget::Bridge(ws_url) => {
+            let session = BridgeSession::connect(&ws_url, timeout)?;
+            return Ok(Box::new(session));
+        }
+        ResolvedTarget::Uri(u) => u,
+    };
 
-    // When no explicit `--port` was requested, probe a running local Studio Bridge first.
+    let is_auto = uri == "auto";
+    let can_fallback = allows_bridge_fallback(Some(&uri));
+
+    // When no explicit `-s / --device` was requested, probe a running local Studio Bridge first.
     // On macOS/Linux, opening a TTY already held by the Bridge succeeds without EBUSY and
     // causes both processes to steal bytes from each other; preferring an active local
     // Bridge gives clean zero-contention multiplexing out of the box (and fails fast with
@@ -166,7 +203,7 @@ pub fn connect_session(
     }
 
     let registry = TransportRegistry::with_defaults();
-    match registry.open(uri) {
+    match registry.open(&uri) {
         Ok((link, label)) => {
             let client: HostClient<BoxedLink> = HostClient::new(link);
             match DirectSession::from_host_client(client, label, timeout, cache_root) {

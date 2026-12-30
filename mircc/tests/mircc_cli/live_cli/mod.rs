@@ -1,3 +1,4 @@
+mod aot_diag;
 mod bridge;
 mod direct;
 mod watch;

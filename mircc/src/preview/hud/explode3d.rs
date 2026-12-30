@@ -496,7 +496,9 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
             radius: Fixed::ZERO,
             opa: if is_dark { 110 } else { 36 },
         });
-        if !is_live_mirror && let Some(frame) = st.frame.as_ref() {
+        if (!is_live_mirror || st.session.has_live_framebuffer())
+            && let Some(frame) = st.frame.as_ref()
+        {
             paint.draw(&DrawCommand::Blit {
                 pos: Point {
                     x: base_area.x,

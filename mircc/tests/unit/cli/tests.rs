@@ -252,4 +252,59 @@ fn parses_mircc_live_subcommands() {
         }
         other => panic!("unexpected command: {other:?}"),
     }
+
+    let perf = Cli::try_parse_from([
+        "mircc",
+        "live",
+        "-s",
+        "tcp://127.0.0.1:4175",
+        "perf",
+        "--reset",
+    ])
+    .unwrap();
+    match perf.command {
+        Some(Command::Live(args)) => {
+            assert_eq!(args.device.as_deref(), Some("tcp://127.0.0.1:4175"));
+            assert!(matches!(
+                args.command,
+                mircc::live::LiveCommand::Perf(mircc::live::PerfArgs { reset: true })
+            ));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    let node = Cli::try_parse_from(["mircc", "live", "node", "42"]).unwrap();
+    match node.command {
+        Some(Command::Live(args)) => {
+            assert!(matches!(
+                args.command,
+                mircc::live::LiveCommand::Node { entity_id: 42 }
+            ));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    let crash = Cli::try_parse_from(["mircc", "live", "crash", "--clear"]).unwrap();
+    match crash.command {
+        Some(Command::Live(args)) => {
+            assert!(matches!(
+                args.command,
+                mircc::live::LiveCommand::Crash(mircc::live::CrashArgs { clear: true })
+            ));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    let logs =
+        Cli::try_parse_from(["mircc", "live", "logs", "--history", "--duration", "0"]).unwrap();
+    match logs.command {
+        Some(Command::Live(args)) => match args.command {
+            mircc::live::LiveCommand::Logs(l) => {
+                assert!(l.history);
+                assert_eq!(l.duration, Some(0.0));
+            }
+            other => panic!("unexpected live subcommand: {other:?}"),
+        },
+        other => panic!("unexpected command: {other:?}"),
+    }
 }

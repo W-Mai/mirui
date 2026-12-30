@@ -3,10 +3,13 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot, UploadKind};
+use mirui_live::host::{
+    CapturedFramebuffer, DeviceInfo, DeviceLayoutSnapshot, LogHistoryEntry, ModelSchemaEntry,
+    OwnedNodeDetail, OwnedPerfSnapshot, UploadKind,
+};
 use mirui_live::wire::{
-    PointerEventKind, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XRAY_FLAG_SHOW_PADDING, XrayRect,
-    XrayState, crc32c,
+    FrameEncoding, PointerEventKind, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED,
+    XRAY_FLAG_SHOW_PADDING, XrayRect, XrayState, crc32c,
 };
 use serde_json::{Value, json};
 
@@ -246,6 +249,93 @@ impl LiveSession for BridgeSession {
             }
         }
         Ok(models)
+    }
+
+    fn query_model_schema(&mut self, _timeout: Duration) -> Result<Vec<ModelSchemaEntry>, String> {
+        Err(
+            "`query_model_schema` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_perf(
+        &mut self,
+        _reset: bool,
+        _timeout: Duration,
+    ) -> Result<OwnedPerfSnapshot, String> {
+        Err(
+            "`perf` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn trace_start(
+        &mut self,
+        _budget_bytes: u32,
+        _cpu_time: bool,
+        _timeout: Duration,
+    ) -> Result<(), String> {
+        Err(
+            "`trace` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn trace_stop(&mut self, _timeout: Duration) -> Result<u32, String> {
+        Err(
+            "`trace` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_trace(&mut self, _timeout: Duration) -> Result<Vec<u8>, String> {
+        Err(
+            "`trace` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_log_history(&mut self, _timeout: Duration) -> Result<Vec<LogHistoryEntry>, String> {
+        Err(
+            "`logs --history` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_node(
+        &mut self,
+        _entity_id: u32,
+        _timeout: Duration,
+    ) -> Result<OwnedNodeDetail, String> {
+        Err(
+            "`node` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_framebuffer(
+        &mut self,
+        _encoding: FrameEncoding,
+        _timeout: Duration,
+    ) -> Result<CapturedFramebuffer, String> {
+        Err(
+            "`screenshot` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn query_crash(&mut self, _timeout: Duration) -> Result<Option<String>, String> {
+        Err(
+            "`crash` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
+    }
+
+    fn clear_crash(&mut self, _timeout: Duration) -> Result<(), String> {
+        Err(
+            "`crash --clear` requires a direct serial/TCP connection (pass `-s <device>` instead of `--bridge`)"
+                .into(),
+        )
     }
 
     fn upload_mirx(&mut self, req: UploadRequest<'_>) -> Result<UploadOutcome, String> {

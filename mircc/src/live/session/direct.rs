@@ -4,9 +4,13 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot, HostClient, HostEvent, UploadKind};
+use mirui_live::host::{
+    CapturedFramebuffer, DeviceInfo, DeviceLayoutSnapshot, HostClient, HostEvent, LogHistoryEntry,
+    ModelSchemaEntry, OwnedNodeDetail, OwnedPerfSnapshot, UploadKind,
+};
 use mirui_live::wire::{
-    LiveLink, PointerEventKind, QueryModels, SelectPreview, WireMessage, XrayState, crc32c,
+    FrameEncoding, LiveLink, PointerEventKind, QueryModels, SelectPreview, WireMessage, XrayState,
+    crc32c,
 };
 
 use super::cache::{
@@ -201,6 +205,67 @@ where
             }
         }
         Ok(models)
+    }
+
+    fn query_model_schema(&mut self, timeout: Duration) -> Result<Vec<ModelSchemaEntry>, String> {
+        self.client
+            .query_model_schema(timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn query_perf(&mut self, reset: bool, timeout: Duration) -> Result<OwnedPerfSnapshot, String> {
+        self.client
+            .query_perf(reset, timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn trace_start(
+        &mut self,
+        budget_bytes: u32,
+        cpu_time: bool,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        self.client
+            .trace_start(budget_bytes, cpu_time, timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn trace_stop(&mut self, timeout: Duration) -> Result<u32, String> {
+        self.client.trace_stop(timeout).map_err(|e| e.to_string())
+    }
+
+    fn query_trace(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
+        self.client.query_trace(timeout).map_err(|e| e.to_string())
+    }
+
+    fn query_log_history(&mut self, timeout: Duration) -> Result<Vec<LogHistoryEntry>, String> {
+        self.client
+            .query_log_history(timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn query_node(&mut self, entity_id: u32, timeout: Duration) -> Result<OwnedNodeDetail, String> {
+        self.client
+            .query_node(entity_id, timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn query_framebuffer(
+        &mut self,
+        encoding: FrameEncoding,
+        timeout: Duration,
+    ) -> Result<CapturedFramebuffer, String> {
+        self.client
+            .query_framebuffer(encoding, timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    fn query_crash(&mut self, timeout: Duration) -> Result<Option<String>, String> {
+        self.client.query_crash(timeout).map_err(|e| e.to_string())
+    }
+
+    fn clear_crash(&mut self, timeout: Duration) -> Result<(), String> {
+        self.client.clear_crash(timeout).map_err(|e| e.to_string())
     }
 
     fn upload_mirx(&mut self, req: UploadRequest<'_>) -> Result<UploadOutcome, String> {

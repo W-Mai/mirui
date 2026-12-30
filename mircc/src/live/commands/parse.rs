@@ -18,6 +18,13 @@ pub(crate) fn caps_names(caps: Caps) -> Vec<&'static str> {
         (Caps::NATIVE_MANIFEST, "native_manifest"),
         (Caps::PIN_MODULE, "pin_module"),
         (Caps::DELTA_TRANSFER, "delta_transfer"),
+        (Caps::PERF_STATS, "perf_stats"),
+        (Caps::PERF_TRACE, "perf_trace"),
+        (Caps::SCREENSHOT, "screenshot"),
+        (Caps::NODE_INSPECT, "node_inspect"),
+        (Caps::LOG_HISTORY, "log_history"),
+        (Caps::CRASH_LOG, "crash_log"),
+        (Caps::MODEL_SCHEMA, "model_schema"),
     ];
     FLAGS
         .iter()

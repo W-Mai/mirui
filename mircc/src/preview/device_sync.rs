@@ -72,6 +72,7 @@ pub struct SyncedDeviceInfo {
     pub shell_kind: u8,
     pub shell_housing_rgba: [u8; 4],
     pub shell_accent_rgba: [u8; 4],
+    pub has_screenshot: bool,
 }
 
 /// Walk a local Guest `World` from `root` and populate `out` in pre-order with tree depth.
@@ -259,6 +260,18 @@ impl LiveDeviceBridge {
         Ok(())
     }
 
+    /// Capture live hardware framebuffer pixels (`QueryFramebuffer` with RLE)
+    /// when the device advertises `Caps::SCREENSHOT`.
+    pub(crate) fn query_framebuffer_rgba(&mut self) -> Result<(u16, u16, Vec<u8>), String> {
+        if !self.synced.has_screenshot {
+            return Err("device does not advertise SCREENSHOT capability".to_string());
+        }
+        let fb = self
+            .session
+            .query_framebuffer(mirui_live::wire::FrameEncoding::Rle, self.timeout)?;
+        Ok((fb.width, fb.height, fb.rgba))
+    }
+
     pub(crate) fn send_pointer(
         &mut self,
         kind: mirui_live::wire::PointerEventKind,
@@ -308,6 +321,7 @@ fn synced_from_device_info(
         shell_kind: info.shell.map_or(0, |s| s.kind as u8),
         shell_housing_rgba: info.shell.map_or([0; 4], |s| s.housing_rgba),
         shell_accent_rgba: info.shell.map_or([0; 4], |s| s.accent_rgba),
+        has_screenshot: info.caps.contains(mirui_live::wire::Caps::SCREENSHOT),
     }
 }
 

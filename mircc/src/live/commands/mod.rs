@@ -4,20 +4,26 @@
 //! shared CLI parsing and dispatch live here and in [`parse`].
 
 mod caps;
+mod crash;
 mod devices;
+mod diag;
 mod info;
 mod input;
 mod layout;
 mod locale;
 mod logs;
 mod mrapi;
+mod node;
 mod parse;
+mod perf;
 mod pin;
 mod playback;
 mod power;
 mod preview;
+mod screenshot;
 mod state;
 mod theme;
+mod trace;
 mod upload;
 mod watch;
 mod xray;
@@ -56,11 +62,17 @@ pub fn run_live_args(args: LiveArgs) -> ExitCode {
     let timeout = Duration::from_millis(args.timeout_ms.max(200));
     let cache_root = default_cache_root();
 
-    let result = if matches!(args.command, LiveCommand::Devices) {
-        devices::run(args.bridge.as_deref(), timeout, args.json, &mut io_ctx)
+    let result = if let LiveCommand::Devices(dev_args) = &args.command {
+        devices::run(
+            dev_args,
+            args.bridge.as_deref(),
+            timeout,
+            args.json,
+            &mut io_ctx,
+        )
     } else {
         match connect_session(
-            args.port.as_deref(),
+            args.device.as_deref(),
             args.bridge.as_deref(),
             timeout,
             Some(cache_root.clone()),
@@ -96,7 +108,7 @@ pub fn execute_with_session(
     io_ctx: &mut LiveIo<'_>,
 ) -> Result<(), String> {
     match cmd {
-        LiveCommand::Devices => devices::run(None, timeout, as_json, io_ctx),
+        LiveCommand::Devices(dev_args) => devices::run(dev_args, None, timeout, as_json, io_ctx),
         LiveCommand::Info => info::run(session, as_json, io_ctx),
         LiveCommand::Caps => caps::run(session, timeout, as_json, io_ctx),
         LiveCommand::Mrapi {
@@ -113,7 +125,13 @@ pub fn execute_with_session(
             as_json,
             io_ctx,
         ),
+        LiveCommand::Diag(args) => diag::run(session, args, timeout, as_json, io_ctx),
+        LiveCommand::Perf(args) => perf::run(session, args, timeout, as_json, io_ctx),
+        LiveCommand::Trace(args) => trace::run(session, args, timeout, as_json, io_ctx),
+        LiveCommand::Screenshot(args) => screenshot::run(session, args, timeout, as_json, io_ctx),
+        LiveCommand::Crash(args) => crash::run(session, args, timeout, as_json, io_ctx),
         LiveCommand::Layout => layout::run(session, timeout, as_json, io_ctx),
+        LiveCommand::Node { entity_id } => node::run(session, *entity_id, timeout, as_json, io_ctx),
         LiveCommand::State(args) => state::run(session, args, timeout, as_json, io_ctx),
         LiveCommand::Upload(args) => {
             upload::run(session, args, cache_root, timeout, as_json, io_ctx)
@@ -122,7 +140,7 @@ pub fn execute_with_session(
         LiveCommand::Pin(args) => pin::run_pin(session, args, cache_root, timeout, as_json, io_ctx),
         LiveCommand::Unpin => pin::run_unpin(session, timeout, as_json, io_ctx),
         LiveCommand::Preview { index } => preview::run(session, *index, timeout, as_json, io_ctx),
-        LiveCommand::Logs(args) => logs::run(session, args, as_json, io_ctx),
+        LiveCommand::Logs(args) => logs::run(session, args, timeout, as_json, io_ctx),
         LiveCommand::Input { action } => input::run(session, action, as_json, io_ctx),
         LiveCommand::Power { level } => power::run(session, *level, as_json, io_ctx),
         LiveCommand::Theme(args) => theme::run(session, args, as_json, io_ctx),
