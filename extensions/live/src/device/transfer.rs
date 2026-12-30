@@ -277,12 +277,12 @@ impl TransferService {
         {
             return Err(StatusCode::TooLarge);
         }
-        self.id = id;
-        self.receipt = None;
         let (active_len, active_crc32) = self.current_mirx_digest();
         if active_len == 0 || active_len != msg.base_len || active_crc32 != msg.base_crc32 {
             return Err(StatusCode::BaseMismatch);
         }
+        self.id = id;
+        self.receipt = None;
         Ok(())
     }
 
@@ -526,6 +526,10 @@ impl TransferService {
                 }
                 let (base_len, base_crc32) = self.current_mirx_digest();
                 let Some(base) = self.current_mirx_slice().filter(|_| base_len > 0) else {
+                    if msg.start_index > 0 {
+                        tx.ack(hdr.seq, QueryActiveChunks::ID, StatusCode::OutOfOrder, 0);
+                        return true;
+                    }
                     if let Err(status) = tx.send_encoded(|buf| {
                         encode_active_chunks_page(hdr.seq, 0, 0, 0, 0, &[], buf)
                             .ok_or(StatusCode::TooLarge)
@@ -535,7 +539,7 @@ impl TransferService {
                     return true;
                 };
                 let total = mirx_chunk_count(base);
-                if total > 0 && msg.start_index >= total {
+                if (total == 0 && msg.start_index > 0) || (total > 0 && msg.start_index >= total) {
                     tx.ack(
                         hdr.seq,
                         QueryActiveChunks::ID,

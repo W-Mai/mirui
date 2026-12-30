@@ -48,18 +48,27 @@ impl<T: HasSize + 'static> ResourceLayer<T> {
         let inner = manager.borrow();
         inner.layer_handle(&self.key)
     }
+
+    /// Remove this layer immediately (making [`Drop`] a no-op) and return `true`
+    /// if removing it changed the visible top handle for [`Self::token`].
+    pub fn remove(&mut self) -> bool {
+        let Some(manager) = self.manager.upgrade() else {
+            return false;
+        };
+        self.manager = Weak::new();
+        // Release the RefCell borrow before callbacks or the payload's destructor.
+        let removed = manager.borrow_mut().remove_layer(&self.key);
+        let changed = matches!(removed, Some((_, true)));
+        if changed {
+            manager_inner::notify(&manager, &self.key);
+        }
+        changed
+    }
 }
 
 impl<T: HasSize + 'static> Drop for ResourceLayer<T> {
     fn drop(&mut self) {
-        let Some(manager) = self.manager.upgrade() else {
-            return;
-        };
-        // Release the RefCell borrow before callbacks or the payload's destructor.
-        let removed = manager.borrow_mut().remove_layer(&self.key);
-        if let Some((_value, true)) = removed {
-            manager_inner::notify(&manager, &self.key);
-        }
+        let _ = self.remove();
     }
 }
 
@@ -141,6 +150,17 @@ impl<T: HasSize + 'static> ResourceManager<T> {
     /// Temporarily override a token with an existing reference-counted handle,
     /// sharing the resident value without cloning or re-decoding its payload.
     pub fn overlay_handle(&self, token: &str, value: Handle<T>) -> ResourceLayer<T> {
+        self.overlay_handle_checked(token, value).0
+    }
+
+    /// Same as [`Self::overlay_handle`], also returning `true` when this layer
+    /// changed the visible top handle for `token` (versus matching an identical
+    /// handle already on top).
+    pub fn overlay_handle_checked(
+        &self,
+        token: &str,
+        value: Handle<T>,
+    ) -> (ResourceLayer<T>, bool) {
         // The fresh token allocation identifies this exact registration, including
         // when two scopes supply the same token and identical values.
         let key: Rc<str> = Rc::from(token);
@@ -152,7 +172,7 @@ impl<T: HasSize + 'static> ResourceManager<T> {
         if changed {
             manager_inner::notify(&self.inner, token);
         }
-        layer
+        (layer, changed)
     }
 
     /// Returns an explicitly resident registration without resolving loaders.

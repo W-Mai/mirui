@@ -264,12 +264,22 @@ impl<T: HasSize + 'static> ManagerInner<T> {
             .layers
             .iter()
             .position(|(name, _)| Rc::ptr_eq(name, key))?;
-        let visible = !self.layers[index + 1..].iter().any(|(name, _)| name == key);
+        let covered_above = self.layers[index + 1..].iter().any(|(name, _)| name == key);
         let (_, value) = self.layers.remove(index);
-        if visible {
+        if covered_above {
+            return Some((value, false));
+        }
+        let exposed = self
+            .layers
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_ref() == key.as_ref())
+            .map(|(_, h)| h);
+        let changed = exposed.is_none_or(|next| !next.ptr_eq(&value));
+        if changed {
             self.advance_revision();
         }
-        Some((value, visible))
+        Some((value, changed))
     }
 
     pub(crate) fn has_no_registrations(&self) -> bool {

@@ -1223,7 +1223,218 @@ fn hot_reload_reuses_unchanged_assets_and_preserves_rollback_and_audio_refs() {
             .play_named_clip("click")
     );
 
-    // 4. Unloading the module drops the last audio clip ref and cleans up.
+    // 4. Same-name audio replacement + rollback + multi-module stack-top resolution.
+    let pcm_samples_v2 = vec![-2400i16; 400];
+    let audio_payload_v2 = mirx::audio::encode_audio_payload(&pcm_samples_v2, 1, 16_000).unwrap();
+    let v4_new_audio = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm_returning("reuse_mod", 4))
+            .with_font("ui_font", 16, BundleFont::from_mirx(font_bytes).unwrap())
+            .with_image_rgba("hero", 8, 8, &img_v2_pixels)
+            .with_vector("badge", BundleVector::from_mirx(&vec_bytes).unwrap())
+            .with_audio(
+                "click",
+                BundleAudio::from_owned_payload(audio_payload_v2.clone()).unwrap(),
+            )
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    let clip_id_v1 = app
+        .world
+        .resource::<AudioHandle>()
+        .unwrap()
+        .clip_by_name("click")
+        .unwrap();
+    // Rollback of changed audio must restore clip_id_v1 as active top.
+    let rb: Result<(), mirvm::VmError> =
+        VmRuntime::activate_reload(&mut app, id, &v4_new_audio, |_| {
+            Err(mirvm::VmError::PermissionDenied)
+        });
+    assert!(rb.is_err());
+    assert_eq!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .clip_by_name("click"),
+        Some(clip_id_v1)
+    );
+    // Committing changed audio installs a fresh ClipId and retires clip_id_v1 cleanly.
+    VmRuntime::reload_module(&mut app.world, id, &v4_new_audio).unwrap();
+    let clip_id_v2 = app
+        .world
+        .resource::<AudioHandle>()
+        .unwrap()
+        .clip_by_name("click")
+        .unwrap();
+    assert_ne!(clip_id_v1, clip_id_v2);
+    assert!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .play_named_clip("click")
+    );
+
+    // 5. Multi-module 3-layer stack [M1:A, M2:B, M3:A] for Image, Font, and Audio:
+    //    M3's Audio must NOT reuse buried M1's older serial (so M3 wins clip_by_name!),
+    //    and unloading M3 exposes M2's B cleanly.
+    let m1_mod = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm_returning("stack_m1", 10))
+            .with_font("stack_font", 12, BundleFont::from_mirx(font_bytes).unwrap())
+            .with_image_rgba("stack_img", 8, 8, &img_v1_pixels)
+            .with_audio(
+                "stack_sfx",
+                BundleAudio::from_owned_payload(audio_payload.clone()).unwrap(),
+            )
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    let m2_mod = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm_returning("stack_m2", 20))
+            .with_font("stack_font", 20, BundleFont::from_mirx(font_bytes).unwrap())
+            .with_image_rgba("stack_img", 8, 8, &img_v2_pixels)
+            .with_audio(
+                "stack_sfx",
+                BundleAudio::from_owned_payload(audio_payload_v2.clone()).unwrap(),
+            )
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    let m3_mod = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm_returning("stack_m3", 30))
+            .with_font("stack_font", 12, BundleFont::from_mirx(font_bytes).unwrap())
+            .with_image_rgba("stack_img", 8, 8, &img_v1_pixels)
+            .with_audio(
+                "stack_sfx",
+                BundleAudio::from_owned_payload(audio_payload.clone()).unwrap(),
+            )
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+
+    let m1 = VmRuntime::instantiate_module(&mut app.world, &m1_mod).unwrap();
+    let m1_img = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("stack_img")
+        .unwrap();
+    let m1_sfx = app
+        .world
+        .resource::<AudioHandle>()
+        .unwrap()
+        .clip_by_name("stack_sfx")
+        .unwrap();
+
+    let m2 = VmRuntime::instantiate_module(&mut app.world, &m2_mod).unwrap();
+    let m2_img = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("stack_img")
+        .unwrap();
+    let m2_sfx = app
+        .world
+        .resource::<AudioHandle>()
+        .unwrap()
+        .clip_by_name("stack_sfx")
+        .unwrap();
+    assert!(!m1_img.ptr_eq(&m2_img));
+    assert_ne!(m1_sfx, m2_sfx);
+
+    let m3 = VmRuntime::instantiate_module(&mut app.world, &m3_mod).unwrap();
+    let m3_img = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resident("stack_img")
+        .unwrap();
+    let m3_sfx = app
+        .world
+        .resource::<AudioHandle>()
+        .unwrap()
+        .clip_by_name("stack_sfx")
+        .unwrap();
+    assert!(
+        m3_img.ptr_eq(&m1_img),
+        "M3 reuses M1's identical texture handle"
+    );
+    assert_ne!(
+        m3_sfx, m1_sfx,
+        "M3 must NOT reuse buried M1 ClipId with older serial"
+    );
+    assert_ne!(
+        m3_sfx, m2_sfx,
+        "M3's newer ClipId must win clip_by_name over M2"
+    );
+    assert_eq!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("stack_font")
+            .unwrap()
+            .size,
+        12
+    );
+
+    // Unloading M3 exposes M2's B (font size 20, m2_img, m2_sfx).
+    assert!(VmRuntime::unload(&mut app.world, m3));
+    assert!(
+        app.world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap()
+            .resident("stack_img")
+            .unwrap()
+            .ptr_eq(&m2_img)
+    );
+    assert_eq!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("stack_font")
+            .unwrap()
+            .size,
+        20
+    );
+    assert_eq!(
+        app.world
+            .resource::<AudioHandle>()
+            .unwrap()
+            .clip_by_name("stack_sfx"),
+        Some(m2_sfx)
+    );
+    assert!(VmRuntime::unload(&mut app.world, m2));
+    assert!(VmRuntime::unload(&mut app.world, m1));
+
+    // 6. Verify retired module SharedBytes is NOT pinned by unchanged bundled Font
+    //    (so TransferService can immediately recycle the retired allocation via try_into_vec).
+    let v1_bytes = ModulePackage::new(minimal_mrvm_returning("unpin_mod", 1))
+        .with_font("body", 16, BundleFont::from_mirx(font_bytes).unwrap())
+        .with_image_rgba("pic", 8, 8, &img_v1_pixels)
+        .encode_mirx()
+        .unwrap();
+    let shared_v1 = mirui::core::resource::SharedBytes::from(v1_bytes);
+    let m_unpin_v1 = Module::from_mirx(shared_v1.clone()).unwrap();
+    let unpin_id = VmRuntime::instantiate_module(&mut app.world, &m_unpin_v1).unwrap();
+    drop(m_unpin_v1);
+    let m_unpin_v2 = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm_returning("unpin_mod", 2))
+            .with_font("body", 16, BundleFont::from_mirx(font_bytes).unwrap())
+            .with_image_rgba("pic", 8, 8, &img_v1_pixels)
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    VmRuntime::reload_module(&mut app.world, unpin_id, &m_unpin_v2).unwrap();
+    assert!(
+        shared_v1.try_into_vec().is_ok(),
+        "reloading with unchanged bundled Font + reused Image must not pin retired .mirx bytes"
+    );
+    assert!(VmRuntime::unload(&mut app.world, unpin_id));
+
+    // 7. Unloading the module drops the last audio clip ref and cleans up.
     assert!(VmRuntime::unload(&mut app.world, id));
     assert!(
         !app.world

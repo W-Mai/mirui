@@ -1693,12 +1693,11 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
             mirx_v3.len()
         );
 
-        // 4. Stale client whose cached active digest mismatches device gets BaseMismatch
-        //    and transparently falls back to Full upload without returning an error.
+        // 4. Verify rejected ModuleDeltaBegin leaves QueryActiveChunks usable (not Busy)
+        //    and out-of-range start_index returns OutOfOrder, then exercise full + delta again.
         let mut stale_host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
         let info3 = stale_host.hello(Duration::from_secs(2)).unwrap();
         assert_eq!(info3.active_mirx_len, mirx_v3.len() as u32);
-        // Force a mismatch by explicitly testing raw ModuleDeltaBegin rejection first.
         let bad_tx = stale_host.next_transfer_id().unwrap();
         let bad_seq = stale_host
             .send(&mirui_live::wire::ModuleDeltaBegin {
@@ -1720,20 +1719,199 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
             )
             .unwrap();
         assert_eq!(rej_status, StatusCode::BaseMismatch);
+        let oob_seq = stale_host
+            .send(&mirui_live::wire::QueryActiveChunks { start_index: 99 })
+            .unwrap();
+        let (oob_status, _) = stale_host
+            .wait_ack(
+                oob_seq,
+                mirui_live::wire::QueryActiveChunks::ID,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(oob_status, StatusCode::OutOfOrder);
 
-        // Explicit full upload still succeeds cleanly.
+        // Explicit full upload followed by delta upload on the same HostClient.
         let st4 = stale_host
-            .upload_module_full("playground", &mirx_v3, 0, true, "")
+            .upload_module_full("playground", &mirx_v2, 0, true, "")
             .unwrap();
         assert!(matches!(st4, HostEvent::ModuleStatus { ok: true, .. }));
         assert_eq!(
             stale_host.last_upload_stats().unwrap().kind,
             UploadKind::Full
         );
+        let st5 = stale_host
+            .upload_module("playground", &mirx_v3, 0, true, "")
+            .unwrap();
+        assert!(matches!(st5, HostEvent::ModuleStatus { ok: true, .. }));
+        assert_eq!(
+            stale_host.last_upload_stats().unwrap().kind,
+            UploadKind::DeltaFullBase
+        );
 
         stop.store(true, Ordering::Relaxed);
         let (reloads, title) = dev_thread.join().unwrap();
-        assert_eq!(reloads, 4);
+        assert_eq!(reloads, 5);
         assert_eq!(title, "RPM3");
     }
+}
+
+#[test]
+fn rejected_delta_begin_preserves_in_progress_upload_and_commit_receipt() {
+    use mirui_live::wire::{
+        Ack, LiveLink, ModuleAbort, ModuleChunk, ModuleCommit, ModuleDeltaBegin, QueryActiveChunks,
+        StatusCode, TransferId, WireMessage, crc32, decode_message,
+    };
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    app.add_resource(MonoClock::manual(0));
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(LiveLimits::desktop());
+    device.attach(&mut app);
+    app.spawn_root().id();
+
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let mirx_v1 = compile_demo(SOURCE_V1);
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &mirx_v1,
+        true,
+    )
+    .unwrap();
+    let committed_transfer = TransferId {
+        session: host.device_info().unwrap().session,
+        number: 1,
+    };
+
+    // 1. Rejected ModuleDeltaBegin (BaseMismatch) must NOT clear transfer #1's commit receipt
+    //    or advance TransferService::id.
+    let bad_id = host.next_transfer_id().unwrap();
+    let seq = host
+        .send(&ModuleDeltaBegin {
+            transfer: bad_id,
+            base_len: mirx_v1.len() as u32,
+            base_crc32: crc32(&mirx_v1) ^ 0xFF,
+            target_len: mirx_v1.len() as u32,
+            target_crc32: crc32(&mirx_v1),
+            patch_len: 16,
+            patch_crc32: 0,
+            token: "playground",
+        })
+        .unwrap();
+    device.poll(&mut app, 10);
+    assert_eq!(
+        host.wait_ack(seq, ModuleDeltaBegin::ID, Duration::from_millis(50))
+            .unwrap()
+            .0,
+        StatusCode::BaseMismatch
+    );
+    assert_eq!(device.reloads(), 1);
+
+    // Replaying commit for transfer #1 still returns the cached receipt without reloading!
+    host.send(&ModuleCommit {
+        transfer: committed_transfer,
+        preview_idx: 0,
+        dark: true,
+        theme: "",
+    })
+    .unwrap();
+    device.poll(&mut app, 20);
+    let mut events = Vec::new();
+    host.drain_events(&mut events).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::ModuleStatus { ok: true, .. }))
+    );
+    assert_eq!(
+        device.reloads(),
+        1,
+        "replayed receipt must not reload twice"
+    );
+
+    // 2. While a full upload (transfer #2) is active, a rejected ModuleDeltaBegin (#3)
+    //    must NOT hijack self.id or break the active full upload!
+    let active_tx = TransferId {
+        session: committed_transfer.session,
+        number: 2,
+    };
+    let begin_seq = host
+        .send(&ModuleBegin {
+            transfer: active_tx,
+            total_len: mirx_v1.len() as u32,
+            crc32: crc32(&mirx_v1),
+            token: "playground",
+        })
+        .unwrap();
+    device.poll(&mut app, 30);
+    assert_eq!(
+        host.wait_ack(begin_seq, ModuleBegin::ID, Duration::from_millis(50))
+            .unwrap()
+            .0,
+        StatusCode::Ok
+    );
+    let bogus_tx = TransferId {
+        session: committed_transfer.session,
+        number: 3,
+    };
+    let bad2_seq = host
+        .send(&ModuleDeltaBegin {
+            transfer: bogus_tx,
+            base_len: mirx_v1.len() as u32,
+            base_crc32: crc32(&mirx_v1) ^ 0x55,
+            target_len: mirx_v1.len() as u32,
+            target_crc32: crc32(&mirx_v1),
+            patch_len: 16,
+            patch_crc32: 0,
+            token: "playground",
+        })
+        .unwrap();
+    device.poll(&mut app, 40);
+    assert_eq!(
+        host.wait_ack(bad2_seq, ModuleDeltaBegin::ID, Duration::from_millis(50))
+            .unwrap()
+            .0,
+        StatusCode::BaseMismatch
+    );
+    // Streaming a chunk for the ORIGINAL active_tx (#2) still succeeds (proving self.id == #2),
+    // and aborting #2 cleanly leaves QueryActiveChunks non-busy.
+    let mut raw_buf = [0u8; 300];
+    let chunk_seq = host
+        .send(&ModuleChunk {
+            transfer: active_tx,
+            offset: 0,
+            data: &mirx_v1[..32],
+        })
+        .unwrap();
+    device.poll(&mut app, 50);
+    let frame = host
+        .link_mut()
+        .poll_frame(&mut raw_buf)
+        .unwrap()
+        .expect("chunk ack");
+    let (_, chunk_ack) = decode_message::<Ack>(frame).unwrap();
+    assert_eq!(chunk_ack.req_seq, chunk_seq);
+    assert_eq!(chunk_ack.transfer, active_tx);
+    assert_eq!(chunk_ack.status, StatusCode::Ok);
+    assert_eq!(chunk_ack.arg, 32);
+
+    host.send(&ModuleAbort {
+        transfer: active_tx,
+    })
+    .unwrap();
+    device.poll(&mut app, 60);
+    let _ = host.link_mut().poll_frame(&mut raw_buf).unwrap();
+
+    // Non-zero start_index on empty/OOB range returns OutOfOrder cleanly (not Busy).
+    let oob_seq = host.send(&QueryActiveChunks { start_index: 50 }).unwrap();
+    device.poll(&mut app, 70);
+    assert_eq!(
+        host.wait_ack(oob_seq, QueryActiveChunks::ID, Duration::from_millis(50))
+            .unwrap()
+            .0,
+        StatusCode::OutOfOrder
+    );
 }

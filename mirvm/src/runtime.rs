@@ -368,6 +368,7 @@ impl ScopedAssets {
     fn unload(
         &mut self,
         world: &mut World,
+        retiring_raw: &[u8],
         surviving: &[LoadedModule],
         #[cfg(feature = "audio")] audio_clip_refs: &mut Vec<(mirui::audio::ClipId, u32)>,
     ) {
@@ -379,36 +380,44 @@ impl ScopedAssets {
             self.i18n_layers.clear();
         }
         if !self.fonts.is_empty() {
-            let needs_invalidate = self.fonts.iter().any(|(digest, _, layer)| {
-                !surviving.iter().any(|m| {
-                    m.assets
-                        .fonts
-                        .iter()
-                        .any(|(d, _, other)| d == digest && other.token() == layer.token())
-                })
-            });
-            self.fonts.clear();
+            let mut needs_invalidate = false;
+            for (digest, range, mut layer) in self.fonts.drain(..) {
+                // Only removing the visible top layer can alter rendered glyphs.
+                if !layer.remove() {
+                    continue;
+                }
+                let old_bytes = retiring_raw.get(range);
+                let top_matches = old_bytes.is_some()
+                    && world
+                        .resource::<FontManager>()
+                        .and_then(|fm| fm.resident(layer.token()))
+                        .is_some_and(|new_top| {
+                            surviving.iter().any(|m| {
+                                m.assets.fonts.iter().any(|(d, r, other)| {
+                                    *d == digest
+                                        && other.token() == layer.token()
+                                        && other.handle().is_some_and(|h| h.ptr_eq(&new_top))
+                                        && m.module.raw_bytes().get(r.clone()) == old_bytes
+                                })
+                            })
+                        });
+                if !top_matches {
+                    needs_invalidate = true;
+                }
+            }
             if needs_invalidate {
                 invalidate_font_texts(world);
             }
         }
-        for (_, _, layer) in self.images.drain(..) {
-            let covered = layer.handle().is_some_and(|handle| {
-                surviving.iter().any(|m| {
-                    m.assets.images.iter().any(|(_, _, other)| {
-                        other.token() == layer.token()
-                            && other.handle().is_some_and(|h| h.ptr_eq(&handle))
-                    })
-                })
-            });
-            let token = (!covered).then(|| String::from(layer.token()));
-            drop(layer);
-            if let Some(token) = token {
-                invalidate_image_token(world, &token);
+        for (_, _, mut layer) in self.images.drain(..) {
+            if layer.remove() {
+                invalidate_image_token(world, layer.token());
             }
         }
-        for (layer, _) in self.frames.drain(..) {
-            invalidate_image_token(world, layer.token());
+        for (mut layer, _) in self.frames.drain(..) {
+            if layer.remove() {
+                invalidate_image_token(world, layer.token());
+            }
         }
         self.vector_assets.clear();
         #[cfg(feature = "audio")]
@@ -4175,6 +4184,7 @@ impl VmRuntime {
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
             decode_bundle_assets(
+                world,
                 view,
                 &module,
                 &self.registry,
@@ -4696,6 +4706,7 @@ impl VmRuntime {
         self.release_all_module_strings(module_id);
         loaded.assets.unload(
             world,
+            loaded.module.raw_bytes(),
             &self.modules,
             #[cfg(feature = "audio")]
             &mut self.audio_clip_refs,
@@ -6637,16 +6648,24 @@ fn asset_string(budget: &mut AssetBudget, text: &str) -> Result<String, VmError>
     Ok(value)
 }
 
-fn has_identical_font(
+fn has_identical_top_font(
+    world: &World,
     existing: &[LoadedModule],
     name: &str,
     digest: BundleAssetDigest,
     payload: &[u8],
 ) -> bool {
+    let Some(top) = world
+        .resource::<FontManager>()
+        .and_then(|fm| fm.resident(name))
+    else {
+        return false;
+    };
     existing.iter().any(|loaded| {
         loaded.assets.fonts.iter().any(|(d, range, layer)| {
             *d == digest
                 && layer.token() == name
+                && layer.handle().is_some_and(|h| h.ptr_eq(&top))
                 && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
         })
     })
@@ -6693,14 +6712,21 @@ fn find_reusable_vector(
 
 #[cfg(feature = "audio")]
 fn find_reusable_audio(
+    world: &World,
     existing: &[LoadedModule],
     name: &str,
     digest: BundleAssetDigest,
     payload: &[u8],
 ) -> Option<mirui::audio::ClipId> {
+    // Only reuse when the matching ClipId is already the active top registration
+    // for `name` in `ClipRegistry`; otherwise register fresh so its newer serial wins.
+    let top_id = world
+        .resource::<mirui::audio::AudioHandle>()
+        .and_then(|audio| audio.clip_by_name(name))?;
     for loaded in existing {
         for (existing_name, d, range, id) in &loaded.assets.audio_clips {
-            if *d == digest
+            if *id == top_id
+                && *d == digest
                 && existing_name == name
                 && loaded.module.raw_bytes().get(range.clone()) == Some(payload)
             {
@@ -6713,9 +6739,10 @@ fn find_reusable_audio(
 
 /// Pre-decode all co-packaged bundle assets before touching any `World` resource,
 /// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
-/// Unchanged `Font`, `Image`, `Vector`, and `Audio` payloads already resident in
+/// Unchanged `Image`, `Vector`, and top-visible `Audio` payloads already resident in
 /// `existing_modules` are reused directly by handle / refcounted clip ID with zero re-decode.
 fn decode_bundle_assets(
+    world: &World,
     view: ModuleView<'_>,
     module: &Module,
     registry: &ModuleRegistry,
@@ -6754,7 +6781,8 @@ fn decode_bundle_assets(
                 let payload = chunk.payload();
                 let range = chunk.payload_range();
                 let digest = BundleAssetDigest::of(size, payload);
-                let unchanged = has_identical_font(existing_modules, name, digest, payload);
+                let unchanged =
+                    has_identical_top_font(world, existing_modules, name, digest, payload);
                 // Always bind the zero-copy provider to the new module's SharedBytes so
                 // retiring the previous module can immediately release/recycle its .mirx
                 // buffer, while still skipping redundant text invalidation when unchanged.
@@ -6910,7 +6938,9 @@ fn decode_bundle_assets(
                 let range = chunk.payload_range();
                 let digest = BundleAssetDigest::of(0, raw_chunk);
                 #[cfg(feature = "audio")]
-                if let Some(id) = find_reusable_audio(existing_modules, name, digest, raw_chunk) {
+                if let Some(id) =
+                    find_reusable_audio(world, existing_modules, name, digest, raw_chunk)
+                {
                     charge_asset::<u8>(&mut budget, raw_chunk.len())?;
                     decoded.push(DecodedBundleAsset::AudioReused {
                         name: asset_string(&mut budget, name)?,
@@ -7080,11 +7110,12 @@ fn install_decoded_bundle_assets(
                 range,
                 handle,
             } => {
-                scoped.images.push((
-                    digest,
-                    range,
-                    ensure_bundle_texture_manager(world).overlay_handle(&name, handle),
-                ));
+                let (layer, changed) =
+                    ensure_bundle_texture_manager(world).overlay_handle_checked(&name, handle);
+                scoped.images.push((digest, range, layer));
+                if changed {
+                    invalidate_image_token(world, &name);
+                }
             }
             DecodedBundleAsset::Frames {
                 name,

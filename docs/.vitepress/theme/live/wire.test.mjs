@@ -945,4 +945,104 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
   assert.deepEqual(resident, base);
   assert.deepEqual(began, ['full', 'delta', 'delta', 'full']);
   await client.close();
+
+  // Cross-tab Stage A chunk-digest-only upload (`QueryActiveChunks` -> `delta_chunks`).
+  const dec2 = new CobsStreamDecoder(2048);
+  let resident2 = base.slice();
+  let rx2Mode = 'full';
+  let rx2TargetLen = 0;
+  let rx2Patch = null;
+  let rx2Written = 0;
+  let queriedChunks = 0;
+  let freshClient;
+  freshClient = new LiveWireClient(
+    {
+      maxFrameBytes: 300,
+      writeBytes: async (bytes) => {
+        dec2.feed(bytes, (frame) => {
+          const r = new WireReader(frame);
+          const id = r.u8();
+          const seq = r.u16();
+          const reply = (msgId, replySeq, bodyFn) =>
+            queueMicrotask(() => freshClient.feedBytes(encodeCobsCrc16(encodeFrame(msgId, replySeq, bodyFn))));
+          if (id === MSG.HELLO) {
+            reply(MSG.WELCOME, seq, (w) => {
+              w.u32(9);
+              w.u8(PROTOCOL_VERSION);
+              w.u16(128); w.u16(128);
+              w.u16(300); w.u16(224);
+              w.u32(65536); w.u8(4);
+              w.u32(CAP_DELTA_TRANSFER);
+              w.u32(200000);
+              w.strU8('FreshTabMock', 48);
+              w.u16(256); w.u8(COLOR_FORMAT.RGBA8888); w.u8(0);
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+              w.u16(0);
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+              w.u8(0);
+              w.u32(resident2.length);
+              w.u32(crc32(resident2));
+            });
+          } else if (id === MSG.QUERY_ACTIVE_CHUNKS) {
+            queriedChunks++;
+            const start = r.u16();
+            const all = parseMirxChunkDigests(resident2);
+            const slice = all.slice(start, start + 1);
+            reply(MSG.ACTIVE_CHUNKS_PAGE, seq, (w) => {
+              w.u32(resident2.length);
+              w.u32(crc32(resident2));
+              w.u16(all.length);
+              w.u16(start);
+              w.u8(slice.length);
+              for (const d of slice) {
+                w.u16(d.chunk_type);
+                w.u32(d.offset);
+                w.u32(d.size);
+                w.u32(d.crc32);
+              }
+            });
+          } else if (id === MSG.MODULE_DELTA_BEGIN) {
+            const session = r.u32(); const transfer = r.u32();
+            const bLen = r.u32(); const bCrc = r.u32();
+            const tLen = r.u32(); r.u32();
+            const pLen = r.u32(); r.u32();
+            assert.equal(bLen, resident2.length);
+            assert.equal(bCrc, crc32(resident2));
+            rx2Mode = 'delta';
+            rx2TargetLen = tLen;
+            rx2Patch = new Uint8Array(pLen);
+            rx2Written = 0;
+            reply(MSG.ACK, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.OK); w.u32(0);
+            });
+          } else if (id === MSG.MODULE_CHUNK) {
+            const session = r.u32(); const transfer = r.u32();
+            const off = r.u32();
+            const data = frame.subarray(r.pos);
+            rx2Patch.set(data, off);
+            rx2Written = Math.max(rx2Written, off + data.length);
+            reply(MSG.ACK, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.OK); w.u32(rx2Written);
+            });
+          } else if (id === MSG.MODULE_COMMIT) {
+            const session = r.u32(); const transfer = r.u32();
+            resident2 = rx2Mode === 'delta' ? decodeMirxDelta(rx2Patch, resident2, rx2TargetLen) : rx2Patch.slice();
+            reply(MSG.MODULE_STATUS, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.bool(true); w.u16(3); w.u32(180000); w.u16(1); w.strU8('ok');
+            });
+          }
+        });
+      },
+      close: async () => {},
+    },
+    () => {},
+  );
+  await freshClient.hello(1000);
+  const sChunk = await freshClient.uploadModule(target);
+  assert.equal(sChunk.ok, true);
+  assert.equal(sChunk.upload_kind, 'delta_chunks');
+  assert.equal(queriedChunks, 2, 'should paginate 2 chunks across 2 ActiveChunksPage replies');
+  assert.ok(sChunk.wire_bytes < 5000, `stage A delta should skip 16 KiB image, got ${sChunk.wire_bytes}`);
+  assert.deepEqual(resident2, target);
+  await freshClient.close();
 });

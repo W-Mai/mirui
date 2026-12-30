@@ -601,3 +601,89 @@ fn builder_with_chain_initializes_full_manager() {
 
     assert_eq!(m.resolve("fallback-route").w, 8);
 }
+
+#[test]
+fn overlay_handle_and_remove_preserve_stack_top_notifications_and_rollback() {
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
+    let mut world = crate::ecs::World::new();
+    let m = img_manager();
+    let rev = || m.subscribe("hero");
+    let sig = rev();
+    let notifications = Rc::new(Cell::new(0usize));
+    let n_ref = Rc::clone(&notifications);
+    let _effect = crate::core::reactive::Effect::new(move || {
+        sig.get();
+        n_ref.set(n_ref.get() + 1);
+    });
+    assert_eq!(notifications.get(), 1);
+    let mut flush = || crate::core::reactive::flush_signal_dirty(&mut world);
+
+    let a = crate::core::cache::Handle::new(Img {
+        bytes: "A".into(),
+        w: 24,
+        h: 24,
+    });
+    let b = crate::core::cache::Handle::new(Img {
+        bytes: "B".into(),
+        w: 32,
+        h: 32,
+    });
+    let r0 = m.load("hero");
+    assert_eq!(r0.get().w, fb_img().w);
+
+    // Installing A on empty stack changes visible top -> notifies once.
+    let (mut l1, changed1) = m.overlay_handle_checked("hero", a.clone());
+    flush();
+    assert!(changed1);
+    assert!(l1.handle().unwrap().ptr_eq(&a));
+    assert_eq!(notifications.get(), 2);
+    assert_eq!(r0.get().w, 24);
+
+    // Overlaying identical handle A on top of A does NOT change visible top -> no notify.
+    let (mut l2, changed2) = m.overlay_handle_checked("hero", a.clone());
+    flush();
+    assert!(!changed2);
+    assert!(l2.handle().unwrap().ptr_eq(&a));
+    assert_eq!(notifications.get(), 2);
+
+    // Rolling back l2 (exposing identical A underneath) -> no notify!
+    assert!(!l2.remove());
+    flush();
+    assert_eq!(notifications.get(), 2);
+    assert!(m.resident("hero").unwrap().ptr_eq(&a));
+
+    // Re-overlay B on top of A -> changes visible top -> notifies.
+    let (mut l_b, changed_b) = m.overlay_handle_checked("hero", b.clone());
+    flush();
+    assert!(changed_b);
+    assert_eq!(notifications.get(), 3);
+    assert!(m.resident("hero").unwrap().ptr_eq(&b));
+    assert_eq!(r0.get().w, 32);
+
+    // 3-layer stack [A, B, A]: overlaying A on top of B MUST report changed = true & notify!
+    let (mut l3_a, changed3) = m.overlay_handle_checked("hero", a.clone());
+    flush();
+    assert!(changed3);
+    assert_eq!(notifications.get(), 4);
+    assert!(m.resident("hero").unwrap().ptr_eq(&a));
+
+    // Dropping buried l1 underneath [B, A] does NOT change visible top -> no notify.
+    assert!(!l1.remove());
+    flush();
+    assert_eq!(notifications.get(), 4);
+    assert!(m.resident("hero").unwrap().ptr_eq(&a));
+
+    // Removing top l3_a exposes B (!= A) -> MUST report changed = true & notify!
+    assert!(l3_a.remove());
+    flush();
+    assert_eq!(notifications.get(), 5);
+    assert!(m.resident("hero").unwrap().ptr_eq(&b));
+
+    // Removing final l_b uncovers fallback -> reports changed = true & notifies.
+    assert!(l_b.remove());
+    flush();
+    assert_eq!(notifications.get(), 6);
+    assert!(m.resident("hero").is_none());
+}

@@ -873,7 +873,8 @@ mod encoder {
             return None;
         }
         let patch = encode_delta(base, target);
-        let limit = (target.len() * DELTA_MAX_RATIO_PCT) / 100;
+        let limit =
+            ((target.len() as u64).saturating_mul(DELTA_MAX_RATIO_PCT as u64) / 100) as usize;
         (patch.len() < limit).then_some(patch)
     }
 
@@ -886,7 +887,8 @@ mod encoder {
             return None;
         }
         let patch = encode_delta_from_chunk_digests(base_chunks, target)?;
-        let limit = (target.len() * DELTA_MAX_RATIO_PCT) / 100;
+        let limit =
+            ((target.len() as u64).saturating_mul(DELTA_MAX_RATIO_PCT as u64) / 100) as usize;
         (patch.len() < limit).then_some(patch)
     }
 }

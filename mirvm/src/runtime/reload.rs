@@ -114,6 +114,7 @@ impl VmRuntime {
         // 3. Pre-decode all bundle assets BEFORE mutating any world manager or live UI.
         let decoded_assets = if new_module.is_container() {
             decode_bundle_assets(
+                world,
                 new_view,
                 &new_module,
                 &self.registry,
@@ -601,14 +602,20 @@ impl VmRuntime {
             self.model_slots[sid.0 as usize] = snapshot;
         }
         let mut failed_assets = core::mem::replace(&mut self.modules[mod_pos].assets, old_assets);
+        let failed_module = core::mem::replace(&mut self.modules[mod_pos].module, old_module);
         self.modules[mod_pos].namespace = old_namespace.clone();
-        self.modules[mod_pos].live.replace(&old_module);
-        self.modules[mod_pos].commit_selectors =
-            commit_selectors(old_module.view().expect("verified module"));
+        self.modules[mod_pos]
+            .live
+            .replace(&self.modules[mod_pos].module);
+        self.modules[mod_pos].commit_selectors = commit_selectors(
+            self.modules[mod_pos]
+                .module
+                .view()
+                .expect("verified module"),
+        );
         self.modules[mod_pos].fast_mod = old_fast_mod;
         self.modules[mod_pos].model_collections = old_model_collections;
         self.modules[mod_pos].event_keys = old_event_keys;
-        self.modules[mod_pos].module = old_module;
         self.modules[mod_pos].const_statics = Default::default();
         self.replace_native_links(module_id, old_native_links);
         self.modules[mod_pos].revision = old_revision;
@@ -633,6 +640,7 @@ impl VmRuntime {
         }
         failed_assets.unload(
             world,
+            failed_module.raw_bytes(),
             &self.modules,
             #[cfg(feature = "audio")]
             &mut self.audio_clip_refs,
@@ -690,6 +698,7 @@ impl VmRuntime {
     ) -> Result<(), VmError> {
         let Reload {
             module_id,
+            old_module,
             mut old_assets,
             existing_slots,
             old_local_components_snapshot,
@@ -724,6 +733,7 @@ impl VmRuntime {
         }
         old_assets.unload(
             world,
+            old_module.raw_bytes(),
             &self.modules,
             #[cfg(feature = "audio")]
             &mut self.audio_clip_refs,
