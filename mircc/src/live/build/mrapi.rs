@@ -1,0 +1,115 @@
+//! Device extension `.mrapi` discovery and disk caching.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mirui_live::manifest::DeviceManifest;
+use mirui_live::wire::Caps;
+use mirui_schema::api::wire;
+
+use super::safe_filename;
+use crate::live::session::LiveSession;
+
+/// A single `.mrapi` extension description synced from a connected device.
+pub struct PulledMrapi {
+    pub namespace: String,
+    pub fingerprint: u64,
+    pub cache_path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+/// Pull all downloadable extension `.mrapi` descriptions from `session` into
+/// `<cache_root>/mrapi/<ns>-<fp:016x>.mrapi` and return their on-disk paths.
+///
+/// Built-in `"lang"` and `"mirui"` namespaces are skipped because `mircc` already
+/// compiles against the core SDK descriptions.
+pub fn sync_device_mrapi(
+    session: &mut dyn LiveSession,
+    cache_root: &Path,
+    filter_namespace: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<PulledMrapi>, String> {
+    if !session.device_info().caps.contains(Caps::NATIVE_MANIFEST) {
+        return Ok(Vec::new());
+    }
+    let manifest_bytes = session.query_caps(timeout)?;
+    let manifest = DeviceManifest::decode(&manifest_bytes)
+        .ok_or_else(|| "device returned malformed native capability manifest".to_string())?;
+
+    let mrapi_dir = cache_root.join("mrapi");
+    let mut pulled = Vec::new();
+    for api in &manifest.apis {
+        if let Some(wanted) = filter_namespace {
+            if api.namespace != wanted {
+                continue;
+            }
+        } else if api.namespace == "lang" || api.namespace == "mirui" {
+            continue;
+        }
+        if !api.has_desc() {
+            if filter_namespace.is_some() {
+                return Err(format!(
+                    "device namespace `{}` does not export a downloadable .mrapi description",
+                    api.namespace
+                ));
+            }
+            continue;
+        }
+        let cache_file = mrapi_dir.join(format!(
+            "{}-{:016x}.mrapi",
+            safe_filename(api.namespace),
+            api.fingerprint
+        ));
+        let bytes = match std::fs::read(&cache_file) {
+            Ok(cached)
+                if wire::decode(&cached).is_ok_and(|d| {
+                    d.namespace == api.namespace && d.fingerprint == api.fingerprint
+                }) =>
+            {
+                cached
+            }
+            _ => {
+                let fresh = session.query_api_desc(api.namespace, timeout)?;
+                let decoded = wire::decode(&fresh).map_err(|err| {
+                    format!(
+                        "device returned invalid .mrapi for `{}` ({err:?})",
+                        api.namespace
+                    )
+                })?;
+                if decoded.namespace != api.namespace {
+                    return Err(format!(
+                        "device .mrapi namespace mismatch: expected `{}`, got `{}`",
+                        api.namespace, decoded.namespace
+                    ));
+                }
+                if std::fs::create_dir_all(&mrapi_dir).is_ok() {
+                    let tmp = mrapi_dir.join(format!(
+                        ".{}-{}.tmp",
+                        safe_filename(api.namespace),
+                        std::process::id()
+                    ));
+                    if std::fs::write(&tmp, &fresh).is_ok() {
+                        let _ = std::fs::rename(&tmp, &cache_file);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                }
+                fresh
+            }
+        };
+        pulled.push(PulledMrapi {
+            namespace: api.namespace.to_string(),
+            fingerprint: api.fingerprint,
+            cache_path: cache_file,
+            bytes,
+        });
+    }
+    if let Some(wanted) = filter_namespace
+        && pulled.is_empty()
+    {
+        return Err(format!(
+            "namespace `{wanted}` not found in device capability manifest"
+        ));
+    }
+    Ok(pulled)
+}
