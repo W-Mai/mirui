@@ -3481,21 +3481,27 @@ pub fn render_preview_variant_rgba(
         Some(4) => mirui::render::texture::ColorFormat::RGB565Swapped,
         _ => mirui::render::texture::ColorFormat::RGBA8888,
     };
-    let mut surface = FramebufSurface::headless(phys_w, phys_h);
-    surface.reconfigure(phys_w, phys_h, scale, color_fmt);
-    surface.set_screen_radius(Fixed::from_int(i32::from(preview.screen_radius)));
-    surface.set_screen_insets(mirui::surface::SafeAreaInsets {
-        top: Fixed::from_int(i32::from(preview.screen_insets[0])),
-        right: Fixed::from_int(i32::from(preview.screen_insets[1])),
-        bottom: Fixed::from_int(i32::from(preview.screen_insets[2])),
-        left: Fixed::from_int(i32::from(preview.screen_insets[3])),
-    });
-    surface.set_safe_area_insets(preview.safe_insets.map(|s| mirui::surface::SafeAreaInsets {
-        top: Fixed::from_int(i32::from(s[0])),
-        right: Fixed::from_int(i32::from(s[1])),
-        bottom: Fixed::from_int(i32::from(s[2])),
-        left: Fixed::from_int(i32::from(s[3])),
-    }));
+    let mut surface_builder =
+        FramebufSurface::builder(phys_w, phys_h, (|_, _| {}) as mirui::app::HeadlessFlush)
+            .headless(true)
+            .scale(scale)
+            .format(color_fmt)
+            .screen_radius(Fixed::from_int(i32::from(preview.screen_radius)))
+            .screen_insets(mirui::surface::SafeAreaInsets {
+                top: Fixed::from_int(i32::from(preview.screen_insets[0])),
+                right: Fixed::from_int(i32::from(preview.screen_insets[1])),
+                bottom: Fixed::from_int(i32::from(preview.screen_insets[2])),
+                left: Fixed::from_int(i32::from(preview.screen_insets[3])),
+            });
+    if let Some(s) = preview.safe_insets {
+        surface_builder = surface_builder.safe_area_insets(mirui::surface::SafeAreaInsets {
+            top: Fixed::from_int(i32::from(s[0])),
+            right: Fixed::from_int(i32::from(s[1])),
+            bottom: Fixed::from_int(i32::from(s[2])),
+            left: Fixed::from_int(i32::from(s[3])),
+        });
+    }
+    let surface = surface_builder.build();
 
     let builder =
         App::builder(surface).config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024));
@@ -3552,14 +3558,24 @@ pub fn render_preview_variant_rgba(
         .snapshot()
         .map_err(|e| format!("{e:?}"))?
         .ok_or_else(|| "empty snapshot".to_owned())?;
-    let pixels = tex.read_pixels().map_err(|e| format!("{e:?}"))?;
-    let row_bytes = usize::from(w) * 4;
-    let mut out = Vec::with_capacity(row_bytes * usize::from(h));
-    for y in 0..usize::from(h) {
-        let start = y * pixels.stride();
-        out.extend_from_slice(&pixels.bytes()[start..start + row_bytes]);
-    }
-    Ok((w, h, out))
+    let src_pixels = tex.read_pixels().map_err(|e| format!("{e:?}"))?;
+    let out_w = src_pixels.width();
+    let out_h = src_pixels.height();
+    let mut out = vec![0u8; usize::from(out_w) * usize::from(out_h) * 4];
+    let mut dst_tex = mirui::render::texture::Texture::new(
+        &mut out,
+        out_w,
+        out_h,
+        mirui::render::texture::ColorFormat::RGBA8888,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let region = mirui::render::texture::Region::new(0, 0, u32::from(out_w), u32::from(out_h))
+        .map_err(|e| format!("{e:?}"))?;
+    dst_tex
+        .pixels_mut()
+        .and_then(|mut dst| dst.copy_region_from(&src_pixels, region, [0, 0]))
+        .map_err(|e| format!("{e:?}"))?;
+    Ok((out_w, out_h, out))
 }
 
 #[cfg(test)]

@@ -149,9 +149,33 @@ fn parses_preview_physical_display_and_device_sync_flags() {
     // Standalone live hardware mirror without <INPUT> using `--from-device` alias
     let live_only = Cli::try_parse_from(["mircc", "preview", "--from-device"]).unwrap();
     match live_only.command {
-        Some(Command::Preview(args)) => {
+        Some(Command::Preview(mut args)) => {
+            tools::disambiguate_preview_device_and_input(&mut args);
             assert!(args.input.is_none());
             assert_eq!(args.device.as_deref(), Some("auto"));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    // `--device panel.rs` (device flag before input file) must disambiguate `<INPUT>` vs URI
+    let dev_before_file =
+        Cli::try_parse_from(["mircc", "preview", "--device", "panel.rs"]).unwrap();
+    match dev_before_file.command {
+        Some(Command::Preview(mut args)) => {
+            tools::disambiguate_preview_device_and_input(&mut args);
+            assert_eq!(args.input, Some(PathBuf::from("panel.rs")));
+            assert_eq!(args.device.as_deref(), Some("auto"));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    // Explicit `/dev/...` and `serial://...` stay bound as device URI
+    let dev_serial = Cli::try_parse_from(["mircc", "preview", "--device", "/dev/cu.usb0"]).unwrap();
+    match dev_serial.command {
+        Some(Command::Preview(mut args)) => {
+            tools::disambiguate_preview_device_and_input(&mut args);
+            assert!(args.input.is_none());
+            assert_eq!(args.device.as_deref(), Some("/dev/cu.usb0"));
         }
         other => panic!("unexpected command: {other:?}"),
     }

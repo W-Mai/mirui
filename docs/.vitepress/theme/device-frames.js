@@ -73,8 +73,10 @@ function rgbaToCss(rgba) {
 export const RENDER_MODE_OPTIONS = [
   { id: 'web', label: 'Canvas 2D', en: 'Canvas 2D (Browser)', zh: 'Canvas 2D（浏览器）' },
   { id: 'sw:rgba8888', label: 'SW RGBA8888', en: 'SwRenderer RGBA8888 (32-bit)', zh: 'SwRenderer RGBA8888（32 位）' },
+  { id: 'sw:bgra8888', label: 'SW BGRA8888', en: 'SwRenderer BGRA8888 (32-bit)', zh: 'SwRenderer BGRA8888（32 位）' },
   { id: 'sw:rgb888', label: 'SW RGB888', en: 'SwRenderer RGB888 (24-bit)', zh: 'SwRenderer RGB888（24 位）' },
   { id: 'sw:rgb565', label: 'SW RGB565', en: 'SwRenderer RGB565 (16-bit)', zh: 'SwRenderer RGB565（16 位）' },
+  { id: 'sw:rgb565_swapped', label: 'SW RGB565-BE', en: 'SwRenderer RGB565-BE (16-bit)', zh: 'SwRenderer RGB565-BE（16 位）' },
 ];
 
 const RENDER_MODE_BY_COLOR_FORMAT = {

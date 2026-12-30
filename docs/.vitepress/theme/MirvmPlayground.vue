@@ -638,8 +638,15 @@ const previewPhysicalFrame = computed(() => {
   const r = Math.max(0, Number(pv.screen_radius) || 0);
   const si = Array.isArray(pv.screen_insets) && pv.screen_insets.length === 4 ? pv.screen_insets : [0, 0, 0, 0];
   const hasSi = si.some((n) => n > 0);
-  const safe = Array.isArray(pv.safe_insets) && pv.safe_insets.length === 4 ? pv.safe_insets : null;
-  if (r <= 0 && !hasSi && !safe) return null;
+  const explicitSafe = Array.isArray(pv.safe_insets) && pv.safe_insets.length === 4 ? pv.safe_insets : null;
+  if (r <= 0 && !hasSi && !explicitSafe) return null;
+  const derivedSafe = explicitSafe || (() => {
+    const visW = Math.max(0, (Number(pv.width) || 0) - si[3] - si[1]);
+    const visH = Math.max(0, (Number(pv.height) || 0) - si[0] - si[2]);
+    const effR = Math.min(r, visW / 2, visH / 2);
+    const corner = effR > 0 ? Math.ceil(effR * (1 - Math.SQRT1_2)) : 0;
+    return [si[0] + corner, si[1] + corner, si[2] + corner, si[3] + corner];
+  })();
   return {
     en: pv.name || 'Preview',
     zh: pv.name || '预览',
@@ -650,7 +657,7 @@ const previewPhysicalFrame = computed(() => {
     screen: r,
     ring: 0,
     screenInsets: si,
-    safeInsets: safe || [0, 0, 0, 0],
+    safeInsets: derivedSafe,
     clearance: [0, 0],
     maxScale: 1.5,
   };
@@ -699,7 +706,7 @@ const effectiveScaleQ8 = computed(() => {
 });
 
 const selectedDockRenderValue = computed(() =>
-  isFollowingLiveRender.value ? 'auto' : manualRenderMode.value,
+  isFollowingLiveRender.value ? 'auto' : effectiveRenderMode.value,
 );
 
 const renderDockTooltip = computed(() => {
@@ -723,7 +730,7 @@ function onDockRenderModeChange(event) {
     renderModeOverride.value = false;
   } else {
     manualRenderMode.value = val;
-    renderModeOverride.value = deviceFrame.value === 'live' && Boolean(liveDeviceFrame.value);
+    renderModeOverride.value = true;
   }
 }
 
@@ -2732,6 +2739,8 @@ function compileNow(forceDevice = false, restart = false, syncDevice = !restart)
         applyStageViewportSize(p.width, p.height);
       }
     }
+    syncSafeAreaToPlayground();
+    syncRenderTargetToPlayground();
     if (restart) {
       clearTimeout(hotReloadNoticeTimer);
       hotReloadNotice.value = null;

@@ -66,26 +66,26 @@ impl PreviewApp {
             .round()
             .to_int()
             .clamp(1, i32::from(u16::MAX)) as u16;
-        let mut surface = FramebufSurface::headless(phys_w, phys_h);
-        surface.reconfigure(
-            phys_w,
-            phys_h,
-            scale,
-            spec.format.unwrap_or(ColorFormat::RGBA8888),
-        );
-        surface.set_screen_radius(Fixed::from_int(i32::from(spec.screen_radius)));
-        surface.set_screen_insets(SafeAreaInsets {
-            top: Fixed::from_int(i32::from(spec.screen_insets[0])),
-            right: Fixed::from_int(i32::from(spec.screen_insets[1])),
-            bottom: Fixed::from_int(i32::from(spec.screen_insets[2])),
-            left: Fixed::from_int(i32::from(spec.screen_insets[3])),
-        });
-        surface.set_safe_area_insets(spec.safe_insets.map(|safe| SafeAreaInsets {
-            top: Fixed::from_int(i32::from(safe[0])),
-            right: Fixed::from_int(i32::from(safe[1])),
-            bottom: Fixed::from_int(i32::from(safe[2])),
-            left: Fixed::from_int(i32::from(safe[3])),
-        }));
+        let mut builder = FramebufSurface::builder(phys_w, phys_h, (|_, _| {}) as HeadlessFlush)
+            .headless(true)
+            .scale(scale)
+            .format(spec.format.unwrap_or(ColorFormat::RGBA8888))
+            .screen_radius(Fixed::from_int(i32::from(spec.screen_radius)))
+            .screen_insets(SafeAreaInsets {
+                top: Fixed::from_int(i32::from(spec.screen_insets[0])),
+                right: Fixed::from_int(i32::from(spec.screen_insets[1])),
+                bottom: Fixed::from_int(i32::from(spec.screen_insets[2])),
+                left: Fixed::from_int(i32::from(spec.screen_insets[3])),
+            });
+        if let Some(safe) = spec.safe_insets {
+            builder = builder.safe_area_insets(SafeAreaInsets {
+                top: Fixed::from_int(i32::from(safe[0])),
+                right: Fixed::from_int(i32::from(safe[1])),
+                bottom: Fixed::from_int(i32::from(safe[2])),
+                left: Fixed::from_int(i32::from(safe[3])),
+            });
+        }
+        let surface = builder.build();
         let mut app = App::builder(surface).without_clock().build();
         app.add_resource(MonoClock::manual(0));
         let root = app.spawn_root().id();

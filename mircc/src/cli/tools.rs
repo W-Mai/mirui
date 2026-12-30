@@ -91,7 +91,41 @@ struct PreviewJson<'a> {
     format: Option<&'a str>,
 }
 
-pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
+/// Disambiguate `mircc preview --device panel.rs` where clap's optional `--device [URI]`
+/// consumes a trailing source/asset path when no separate positional `<INPUT>` was given.
+pub(super) fn disambiguate_preview_device_and_input(args: &mut PreviewArgs) {
+    if args.input.is_some() {
+        return;
+    }
+    let Some(raw) = args.device.as_deref() else {
+        return;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("auto")
+        || trimmed.contains("://")
+        || trimmed.starts_with("/dev/")
+        || trimmed.starts_with("\\\\.\\")
+        || (trimmed.len() >= 4
+            && trimmed[..3].eq_ignore_ascii_case("COM")
+            && trimmed[3..].bytes().all(|b| b.is_ascii_digit()))
+    {
+        return;
+    }
+    let path = Path::new(trimmed);
+    let looks_like_project_input = path.exists()
+        || matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("rs" | "mirx" | "mrvm" | "toml")
+        );
+    if looks_like_project_input {
+        args.input = Some(path.to_path_buf());
+        args.device = Some("auto".to_string());
+    }
+}
+
+pub(super) fn run_preview(mut args: PreviewArgs) -> ExitCode {
+    disambiguate_preview_device_and_input(&mut args);
     if args.list {
         let target = args.input.unwrap_or_else(|| PathBuf::from("."));
         return run_preview_list(&target, args.json);

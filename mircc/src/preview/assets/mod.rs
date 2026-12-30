@@ -613,8 +613,12 @@ pub(crate) fn apply_physical_corner_mask_rgba(
     let in_l = f32::from(physical.screen_insets[3]) * scale;
     let w = f32::from(phys_w);
     let h = f32::from(phys_h);
-    let vis_w = (w - in_l - in_r).max(1.0);
-    let vis_h = (h - in_t - in_b).max(1.0);
+    let vis_w = w - in_l - in_r;
+    let vis_h = h - in_t - in_b;
+    if vis_w <= 0.0 || vis_h <= 0.0 {
+        rgba.fill(0);
+        return;
+    }
     let r = (f32::from(physical.screen_radius) * scale)
         .min(vis_w * 0.5)
         .min(vis_h * 0.5);

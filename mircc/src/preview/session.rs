@@ -1363,10 +1363,8 @@ impl PreviewSession {
             if self.config.safe_insets.is_none() {
                 self.physical.safe_insets = entry.physical.safe_insets;
             }
-            if !self.config.format_override
-                && let Some(fmt) = entry.format
-            {
-                self.format = fmt;
+            if !self.config.format_override {
+                self.format = entry.format.unwrap_or(self.config.format);
             }
         }
         if self.config.theme.is_none()

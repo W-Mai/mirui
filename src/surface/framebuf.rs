@@ -608,6 +608,8 @@ impl<F, I> FramebufSurface<F, I, Vec<u8>> {
         if self.buf.len() != len {
             self.buf.clear();
             self.buf.resize(len, 0);
+        } else if self.meta.width != pw || self.meta.height != ph || self.meta.format != format {
+            self.buf.fill(0);
         }
         self.meta.width = pw;
         self.meta.height = ph;

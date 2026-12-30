@@ -280,7 +280,7 @@ fn point_in_quad(pt: (f32, f32), q: [Point; 4]) -> bool {
             neg += 1;
         }
     }
-    pos == 0 || neg == 0
+    (pos > 0 || neg > 0) && (pos == 0 || neg == 0)
 }
 
 fn draw_quad_outline(paint: &mut PaintCtx<'_>, q: [Point; 4], color: Color, width: Fixed, opa: u8) {
@@ -366,86 +366,13 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
         }
     }
 
-    // 2. Z=0 Base Plane (live perspective-projected Guest framebuffer or live device OLED plate).
-    if let Some((base_local, _)) = cam.project_rect(0.0, 0.0, f32::from(lw), f32::from(lh), 0.0) {
-        let base_q = offset_quad(base_local, ox, oy);
-        let base_area = quad_bounds(base_q);
-        // Subtle ambient base backdrop shadow offset slightly downward.
-        let shadow_q = offset_quad(base_q, Fixed::ZERO, Fixed::from_int(8));
-        paint.draw(&DrawCommand::Fill {
-            area: quad_bounds(shadow_q),
-            transform,
-            quad: Some(shadow_q),
-            color: Color::rgb(4, 6, 10),
-            radius: Fixed::ZERO,
-            opa: if is_dark { 110 } else { 36 },
-        });
-        if !st.session.is_live_device_mirror()
-            && let Some(frame) = st.frame.as_ref()
-        {
-            paint.draw(&DrawCommand::Blit {
-                pos: Point {
-                    x: base_area.x,
-                    y: base_area.y,
-                },
-                size: Point {
-                    x: base_area.w,
-                    y: base_area.h,
-                },
-                transform,
-                quad: Some(base_q),
-                texture: frame.texture(),
-                src_rect: None,
-                opa: if st.explode3d.wireframe { 96 } else { 235 },
-                radius: Fixed::ZERO,
-                composite: CompositeMode::SourceOver,
-            });
-        } else {
-            paint.draw(&DrawCommand::Fill {
-                area: base_area,
-                transform,
-                quad: Some(base_q),
-                color: Color::rgb(10, 12, 16),
-                radius: Fixed::ZERO,
-                opa: 235,
-            });
-        }
-        draw_quad_outline(
-            paint,
-            base_q,
-            if st.session.is_live_device_mirror() {
-                theme.resolve(OK)
-            } else {
-                theme.resolve(RULE)
-            },
-            Fixed::from_f32(1.25),
-            190,
-        );
-
-        // Optional Safe-Area outline on Z=0 base plane when enabled.
-        if st.show_safe_area {
-            let [st_t, st_r, st_b, st_l] = st.session.effective_safe_insets();
-            if (st_t | st_r | st_b | st_l) > 0 {
-                let sw = f32::from(lw).saturating_sub_f32(f32::from(st_l + st_r));
-                let sh = f32::from(lh).saturating_sub_f32(f32::from(st_t + st_b));
-                if sw > 1.0
-                    && sh > 1.0
-                    && let Some((sq, _)) =
-                        cam.project_rect(f32::from(st_l), f32::from(st_t), sw, sh, 0.5)
-                {
-                    draw_quad_outline(
-                        paint,
-                        offset_quad(sq, ox, oy),
-                        theme.resolve(OK),
-                        Fixed::ONE,
-                        180,
-                    );
-                }
-            }
-        }
-    }
-
-    // 3. Project and painter-sort all widget layers (zero per-frame heap alloc).
+    // 2. Project Z=0 base plane and all widget layers, then painter-sort back-to-front
+    //    with zero per-frame heap allocation (`sort_unstable_by` on reused scratch).
+    let base_proj = cam.project_rect(0.0, 0.0, f32::from(lw), f32::from(lh), 0.0);
+    let base_cam_z = base_proj.map_or(f32::NEG_INFINITY, |(_, z)| z);
+    let safe_insets = st.session.effective_safe_insets();
+    let show_safe_area = st.show_safe_area;
+    let is_live_mirror = st.session.is_live_device_mirror();
     let spread = st.explode3d.spread;
     let wireframe = st.explode3d.wireframe;
     let hovered_id = st.explode3d.hovered_entity;
@@ -453,37 +380,41 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     let primary = theme.resolve(PRIMARY);
     let sky = theme.resolve(INFO);
     let ink = theme.resolve(INK);
+    let ok = theme.resolve(OK);
+    let rule = theme.resolve(RULE);
 
-    let SharedHostState {
-        session, explode3d, ..
-    } = &mut *st;
-    let nodes = session.inspect_nodes();
-    explode3d.projected_scratch.clear();
-    for (node_idx, node) in nodes.iter().enumerate() {
-        let z = f32::from(node.depth) * spread;
-        if let Some((local_q, cam_z)) = cam.project_rect(
-            f32::from(node.x),
-            f32::from(node.y),
-            f32::from(node.w),
-            f32::from(node.h),
-            z,
-        ) {
-            explode3d.projected_scratch.push(ProjectedLayer {
-                node_idx,
-                quad: offset_quad(local_q, ox, oy),
-                cam_z,
-                depth: node.depth,
-            });
+    {
+        let SharedHostState {
+            session, explode3d, ..
+        } = &mut *st;
+        let nodes = session.inspect_nodes();
+        explode3d.projected_scratch.clear();
+        for (node_idx, node) in nodes.iter().enumerate() {
+            let z = f32::from(node.depth) * spread;
+            if let Some((local_q, cam_z)) = cam.project_rect(
+                f32::from(node.x),
+                f32::from(node.y),
+                f32::from(node.w),
+                f32::from(node.h),
+                z,
+            ) {
+                explode3d.projected_scratch.push(ProjectedLayer {
+                    node_idx,
+                    quad: offset_quad(local_q, ox, oy),
+                    cam_z,
+                    depth: node.depth,
+                });
+            }
         }
+        explode3d.projected_scratch.sort_unstable_by(|a, b| {
+            a.cam_z
+                .total_cmp(&b.cam_z)
+                .then_with(|| a.depth.cmp(&b.depth))
+                .then_with(|| a.node_idx.cmp(&b.node_idx))
+        });
     }
-    explode3d.projected_scratch.sort_by(|a, b| {
-        a.cam_z
-            .total_cmp(&b.cam_z)
-            .then_with(|| a.depth.cmp(&b.depth))
-            .then_with(|| a.node_idx.cmp(&b.node_idx))
-    });
 
-    for layer in &explode3d.projected_scratch {
+    let paint_layer = |paint: &mut PaintCtx<'_>, layer: &ProjectedLayer, nodes: &[InspectNode]| {
         let node = &nodes[layer.node_idx];
         let base_color =
             DEPTH_PALETTE[(usize::from(node.depth.saturating_sub(1))) % DEPTH_PALETTE.len()];
@@ -510,7 +441,6 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
             });
         }
 
-        // Draw inner padding box on hovered/selected nodes when padding > 0.
         if (is_selected || is_hovered) && node.pad.iter().any(|&p| p > 0) {
             let iw = f32::from(node.w) - f32::from(node.pad[1]) - f32::from(node.pad[3]);
             let ih = f32::from(node.h) - f32::from(node.pad[0]) - f32::from(node.pad[2]);
@@ -542,6 +472,86 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
             (base_color, Fixed::ONE, if wireframe { 215 } else { 155 })
         };
         draw_quad_outline(paint, layer.quad, edge_color, edge_w, edge_opa);
+    };
+
+    let nodes = st.session.inspect_nodes();
+    let split = st
+        .explode3d
+        .projected_scratch
+        .partition_point(|l| l.cam_z <= base_cam_z);
+    for layer in &st.explode3d.projected_scratch[..split] {
+        paint_layer(paint, layer, nodes);
+    }
+
+    // Z=0 Base Plane inserted at its exact camera-depth rank (accurate across full 360° orbit).
+    if let Some((base_local, _)) = base_proj {
+        let base_q = offset_quad(base_local, ox, oy);
+        let base_area = quad_bounds(base_q);
+        let shadow_q = offset_quad(base_q, Fixed::ZERO, Fixed::from_int(8));
+        paint.draw(&DrawCommand::Fill {
+            area: quad_bounds(shadow_q),
+            transform,
+            quad: Some(shadow_q),
+            color: Color::rgb(4, 6, 10),
+            radius: Fixed::ZERO,
+            opa: if is_dark { 110 } else { 36 },
+        });
+        if !is_live_mirror && let Some(frame) = st.frame.as_ref() {
+            paint.draw(&DrawCommand::Blit {
+                pos: Point {
+                    x: base_area.x,
+                    y: base_area.y,
+                },
+                size: Point {
+                    x: base_area.w,
+                    y: base_area.h,
+                },
+                transform,
+                quad: Some(base_q),
+                texture: frame.texture(),
+                src_rect: None,
+                opa: if wireframe { 96 } else { 235 },
+                radius: Fixed::ZERO,
+                composite: CompositeMode::SourceOver,
+            });
+        } else {
+            paint.draw(&DrawCommand::Fill {
+                area: base_area,
+                transform,
+                quad: Some(base_q),
+                color: Color::rgb(10, 12, 16),
+                radius: Fixed::ZERO,
+                opa: 235,
+            });
+        }
+        draw_quad_outline(
+            paint,
+            base_q,
+            if is_live_mirror { ok } else { rule },
+            Fixed::from_f32(1.25),
+            190,
+        );
+
+        if show_safe_area {
+            let [st_t, st_r, st_b, st_l] = safe_insets;
+            if (st_t | st_r | st_b | st_l) > 0 {
+                let sw =
+                    f32::from(lw).saturating_sub_f32((u32::from(st_l) + u32::from(st_r)) as f32);
+                let sh =
+                    f32::from(lh).saturating_sub_f32((u32::from(st_t) + u32::from(st_b)) as f32);
+                if sw > 1.0
+                    && sh > 1.0
+                    && let Some((sq, _)) =
+                        cam.project_rect(f32::from(st_l), f32::from(st_t), sw, sh, 0.5)
+                {
+                    draw_quad_outline(paint, offset_quad(sq, ox, oy), ok, Fixed::ONE, 180);
+                }
+            }
+        }
+    }
+
+    for layer in &st.explode3d.projected_scratch[split..] {
+        paint_layer(paint, layer, nodes);
     }
 }
 

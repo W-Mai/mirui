@@ -3477,3 +3477,63 @@ pub fn p() -> Entity {
         "set_master_volume_percent(50) must enqueue into live AudioHandle"
     );
 }
+
+#[test]
+fn render_preview_variant_rgba_unpacks_all_formats_and_hidpi_scales_cleanly() {
+    let source = r#"
+use mirui::prelude::*;
+
+#[preview(name = "RGBA 1x", size = (80, 64), dpr = 1.0, format = "rgba8888")]
+#[preview(name = "BGRA 1x", size = (80, 64), dpr = 1.0, format = "bgra8888")]
+#[preview(name = "RGB888 1x", size = (80, 64), dpr = 1.0, format = "rgb888")]
+#[preview(name = "RGB565 1x", size = (80, 64), dpr = 1.0, format = "rgb565")]
+#[preview(name = "RGB565-BE 2x", size = (80, 64), dpr = 2.0, radius = 12, screen_insets = 1, format = "rgb565-swapped")]
+#[preview(name = "Half DPR", size = (160, 128), dpr = 0.5, format = "rgba8888")]
+pub fn swatch() -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL, bg_color: Color::rgb(224, 48, 32)) [IgnoreSafeArea::all()] {}
+    }
+}
+"#;
+    let compiled = playground_compiler()
+        .compile_str(source)
+        .expect("compile multi-format previews");
+    let mirx = package_bundle(compiled.mrvm_bytes, BundleTheme::Minimal).expect("package bundle");
+
+    let expected = [
+        (0, 80u16, 64u16),
+        (1, 80, 64),
+        (2, 80, 64),
+        (3, 80, 64),
+        (4, 160, 128),
+        (5, 80, 64),
+    ];
+    for (idx, exp_w, exp_h) in expected {
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, idx, palette::studio(true), &[])
+            .unwrap_or_else(|e| panic!("variant {idx} failed: {e}"));
+        assert_eq!((w, h), (exp_w, exp_h), "variant {idx} dimensions");
+        assert_eq!(rgba.len(), usize::from(w) * usize::from(h) * 4);
+        // Sample center pixel: must unpack to red-dominant RGBA (~224, ~48, ~32, 255),
+        // proving BGRA / RGB888 / RGB565 / RGB565Swapped convert accurately to RGBA8888.
+        let cx = usize::from(w) / 2;
+        let cy = usize::from(h) / 2;
+        let off = (cy * usize::from(w) + cx) * 4;
+        let [r, g, b, a] = [rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3]];
+        assert!(
+            r > 200,
+            "variant {idx} red channel wrong: {:?}",
+            [r, g, b, a]
+        );
+        assert!(
+            g < 80,
+            "variant {idx} green channel wrong: {:?}",
+            [r, g, b, a]
+        );
+        assert!(
+            b < 64,
+            "variant {idx} blue channel wrong: {:?}",
+            [r, g, b, a]
+        );
+        assert_eq!(a, 255, "variant {idx} alpha channel wrong");
+    }
+}

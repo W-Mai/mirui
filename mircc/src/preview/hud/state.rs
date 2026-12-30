@@ -840,6 +840,12 @@ impl PreviewHud {
     pub fn bump_frame(&mut self) {
         self.frame_rev = self.frame_rev.wrapping_add(1);
     }
+
+    pub fn set_explode_rev(&mut self, rev: u64) {
+        if self.explode_rev != rev {
+            self.explode_rev = rev;
+        }
+    }
 }
 
 pub(crate) struct GuestFrameBuffer {
@@ -949,6 +955,8 @@ pub(crate) struct SharedHostState {
     pub(crate) hover_dirty: bool,
     pub(crate) eyedropper_dirty: bool,
     pub(crate) frame_dirty: bool,
+    pub(crate) explode_dirty: bool,
+    pub(crate) live_pointer_down: bool,
     pub(crate) pending_guest_damage: PhysicalRect,
     pub(crate) guest_input_pending: bool,
     pub(crate) title_dirty: bool,
@@ -1025,6 +1033,8 @@ impl SharedHostState {
             hover_dirty: false,
             eyedropper_dirty: false,
             frame_dirty: false,
+            explode_dirty: false,
+            live_pointer_down: false,
             pending_guest_damage: PhysicalRect::EMPTY,
             guest_input_pending: false,
             title_dirty: false,
@@ -1122,6 +1132,7 @@ impl SharedHostState {
         let hover_dirty = core::mem::take(&mut self.hover_dirty);
         let eyedropper_dirty = core::mem::take(&mut self.eyedropper_dirty);
         let frame_dirty = core::mem::take(&mut self.frame_dirty);
+        let explode_dirty = core::mem::take(&mut self.explode_dirty);
         let damage = core::mem::replace(&mut self.pending_guest_damage, PhysicalRect::EMPTY);
 
         if hud_dirty {
@@ -1143,6 +1154,9 @@ impl SharedHostState {
             }
             if eyedropper_dirty {
                 self.push_eyedropper(hud);
+            }
+            if explode_dirty {
+                hud.set_explode_rev(self.explode_rev);
             }
             if frame_dirty {
                 hud.bump_frame();
@@ -2316,6 +2330,7 @@ impl SharedHostState {
                 if !self.session.is_asset_mode() && self.session.entries().len() > 1 {
                     self.preview_matrix_open = !self.preview_matrix_open;
                     if self.preview_matrix_open {
+                        self.device_popover_open = false;
                         self.help_open = false;
                         self.inspector_open = false;
                         self.ensure_matrix_tiles_fresh();

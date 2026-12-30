@@ -310,3 +310,7 @@ fn synced_from_device_info(
         shell_accent_rgba: info.shell.map_or([0; 4], |s| s.accent_rgba),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/preview/device_sync.rs"]
+mod tests;

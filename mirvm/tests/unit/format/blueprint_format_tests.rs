@@ -251,4 +251,58 @@ fn preview_desc_physical_display_metadata_round_trips_and_validates() {
         )
         .is_err()
     );
+
+    // Unknown PreviewDesc::flags bit (0x80) and misaligned Previews section must be rejected
+    // (recompute trailing CRC-32 so the verifier actually reaches section validation).
+    let find_previews_entry = |buf: &[u8]| -> (usize, usize) {
+        let sec_count = usize::from(u16::from_le_bytes([
+            buf[MRVM_HEADER_LEN - 4],
+            buf[MRVM_HEADER_LEN - 3],
+        ]));
+        for i in 0..sec_count {
+            let entry = MRVM_HEADER_LEN + i * SECTION_ENTRY_LEN;
+            if u16::from_le_bytes([buf[entry], buf[entry + 1]]) == SectionKind::Previews as u16 {
+                let off = u32::from_le_bytes([
+                    buf[entry + 4],
+                    buf[entry + 5],
+                    buf[entry + 6],
+                    buf[entry + 7],
+                ]) as usize;
+                let len = u32::from_le_bytes([
+                    buf[entry + 8],
+                    buf[entry + 9],
+                    buf[entry + 10],
+                    buf[entry + 11],
+                ]) as usize;
+                assert_eq!(len, PreviewDesc::LEN);
+                return (entry, off);
+            }
+        }
+        panic!("missing Previews section entry");
+    };
+    let reseal_crc = |buf: &mut [u8]| {
+        let body_len = buf.len() - 4;
+        let crc = crc32_ieee(&buf[..body_len]);
+        buf[body_len..].copy_from_slice(&crc.to_le_bytes());
+    };
+
+    let mut bad_flags = build_with_meta(full_meta);
+    let (_, sec_off) = find_previews_entry(&bad_flags);
+    // Byte 36 inside PreviewDesc is `flags`
+    bad_flags[sec_off + 36] |= 0x80;
+    reseal_crc(&mut bad_flags);
+    assert!(matches!(
+        verify_module(&bad_flags, &VerifyLimits::default()),
+        Err(VerifyError::InvalidSectionTable)
+    ));
+
+    let mut bad_len = build_with_meta(full_meta);
+    let (entry_pos, _) = find_previews_entry(&bad_len);
+    bad_len[entry_pos + 8..entry_pos + 12]
+        .copy_from_slice(&((PreviewDesc::LEN - 1) as u32).to_le_bytes());
+    reseal_crc(&mut bad_len);
+    assert!(matches!(
+        verify_module(&bad_len, &VerifyLimits::default()),
+        Err(VerifyError::InvalidSectionTable)
+    ));
 }

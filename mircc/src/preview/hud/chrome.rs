@@ -75,6 +75,7 @@ fn guest_viewport_pointer_down(
         y: gy,
     };
     if st.session.is_live_device_mirror() {
+        st.live_pointer_down = true;
         st.session.forward_live_pointer(&input);
         st.frame_dirty = true;
         st.hud_dirty = true;
@@ -105,6 +106,9 @@ fn guest_viewport_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHove
             y: gy,
         };
         if st.session.is_live_device_mirror() {
+            if st.live_pointer_down {
+                st.session.forward_live_pointer(&input);
+            }
             return false;
         }
         st.session.queue_input(input);
@@ -125,6 +129,7 @@ fn guest_viewport_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTra
             y: gy,
         };
         if st.session.is_live_device_mirror() {
+            st.live_pointer_down = false;
             st.session.forward_live_pointer(&input);
             st.frame_dirty = true;
             st.hud_dirty = true;
@@ -143,6 +148,7 @@ fn guest_viewport_pointer_cancel(
     tracker: res!(StudioHoverTracker),
 ) -> bool {
     let mut st = tracker.0.borrow_mut();
+    st.live_pointer_down = false;
     if let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) {
         st.session.queue_input(InputEvent::PointerCancel {
             kind: ev.kind,
@@ -174,6 +180,10 @@ fn guest_viewport_hover_changed(ev: event!(HoverChanged), tracker: res!(StudioHo
 #[mirui::event]
 fn explode_3d_pointer_down(ev: event!(PointerDown), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.device_popover_open {
+        st.device_popover_open = false;
+        st.hud_dirty = true;
+    }
     let mode = if ev.button == mirui::surface::PointerButton::Secondary {
         ExplodeDragMode::Pan
     } else {
@@ -184,6 +194,16 @@ fn explode_3d_pointer_down(ev: event!(PointerDown), tracker: res!(StudioHoverTra
     st.explode3d.last_y = ev.local_y.to_f32();
     st.explode3d.moved_dist = 0.0;
     true
+}
+
+#[mirui::event]
+fn explode_3d_pointer_cancel(
+    _ev: event!(PointerCancel),
+    tracker: res!(StudioHoverTracker),
+) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    st.explode3d.drag_mode = None;
+    false
 }
 
 #[mirui::event]
@@ -208,7 +228,7 @@ fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTra
             }
         }
         st.explode_rev = st.explode_rev.wrapping_add(1);
-        st.hud_dirty = true;
+        st.explode_dirty = true;
         return true;
     }
     let (lw, lh) = st.session.logical_size();
@@ -2484,6 +2504,7 @@ pub(crate) fn preview_host_ui(
                                 on PointerDown(explode_3d_pointer_down::callback())
                                 on PointerMove(explode_3d_pointer_move::callback())
                                 on PointerUp(explode_3d_pointer_up::callback())
+                                on PointerCancel(explode_3d_pointer_cancel::callback())
                                 on Wheel(explode_3d_wheel::callback())
                                 on Magnify(explode_3d_magnify::callback())
                             compose_explode_3d_hud (hud.clone(), Rc::clone(&state))

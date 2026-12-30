@@ -1247,6 +1247,7 @@ fn draw_unified_chassis(
 fn draw_free_or_custom_card(
     paint: &mut PaintCtx<'_>,
     dst: Rect,
+    screen_radius: Fixed,
     theme: &Theme,
     free_alpha: f32,
     ticks_alpha: f32,
@@ -1268,6 +1269,11 @@ fn draw_free_or_custom_card(
         dst.h + Fixed::from_int(2),
     );
     if let Some(vis_frame) = frame.intersect(&raw).and_then(|r| r.intersect(&clip)) {
+        let card_r = if screen_radius > Fixed::ZERO {
+            (screen_radius + Fixed::ONE).min(frame.w.min(frame.h) / 2)
+        } else {
+            Fixed::from_int(2)
+        };
         paint.draw_clipped(
             &DrawCommand::Border {
                 area: frame,
@@ -1275,7 +1281,7 @@ fn draw_free_or_custom_card(
                 quad,
                 color: outline,
                 width: Fixed::ONE,
-                radius: Fixed::from_int(2),
+                radius: card_r,
                 opa: opa(255, free_alpha),
             },
             vis_frame,
@@ -1424,7 +1430,15 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
 
     // Layer 1b: Unified morphing chassis / Studio card border (zero interior overdraw).
     if free_alpha > 0.01 {
-        draw_free_or_custom_card(paint, dst, &theme, free_alpha, ticks_alpha, raw);
+        draw_free_or_custom_card(
+            paint,
+            dst,
+            comp.screen_radius,
+            &theme,
+            free_alpha,
+            ticks_alpha,
+            raw,
+        );
     }
 
     if shell_alpha > 0.01 {

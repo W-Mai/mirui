@@ -102,16 +102,22 @@ function onKeyDown(e) {
   }
 }
 
+function onScroll() {
+  if (open.value) positionPopover();
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointerDown, true);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', positionPopover);
+  window.addEventListener('scroll', onScroll, true);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocPointerDown, true);
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('resize', positionPopover);
+  window.removeEventListener('scroll', onScroll, true);
 });
 
 watch(open, (val) => {
