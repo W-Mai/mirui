@@ -1,7 +1,7 @@
 // Transport-agnostic browser client speaking the `mirui-live` binary wire protocol
 // over WebSerial, WebHID, or Web Bluetooth (BLE) without any local bridge daemon.
 
-import { CobsStreamDecoder, crc32, encodeCobsCrc16 } from './cobs.js';
+import { CobsStreamDecoder, crc32, crc32c, encodeCobsCrc16 } from './cobs.js';
 import {
   DELTA_MIN_TARGET_BYTES,
   encodeMirxDeltaFromChunkDigestsIfSmaller,
@@ -578,7 +578,8 @@ export class LiveWireClient {
     this._clearPendingAcks();
     await this._writeRaw(new Uint8Array([0x00]));
 
-    const sum = crc32(bytes);
+    const targetDigest = crc32c(bytes);
+    const fullCrc = crc32(bytes);
     let wireBytes = bytes;
     let uploadKind = 'full';
     let useDelta = false;
@@ -597,7 +598,7 @@ export class LiveWireClient {
       if (
         this.lastUploadedMirx
         && this.lastUploadedMirx.length === baseLen
-        && crc32(this.lastUploadedMirx) === baseCrc
+        && crc32c(this.lastUploadedMirx) === baseCrc
       ) {
         patch = encodeMirxDeltaIfSmaller(this.lastUploadedMirx, bytes);
         if (patch) uploadKind = 'delta_full';
@@ -635,7 +636,7 @@ export class LiveWireClient {
         w.u32(baseLen);
         w.u32(baseCrc);
         w.u32(bytes.length);
-        w.u32(sum);
+        w.u32(targetDigest);
         w.u32(wireBytes.length);
         w.u32(patchCrc);
         w.strU8(token, 64);
@@ -677,7 +678,7 @@ export class LiveWireClient {
       const beginSeq = await this.sendMessage(MSG.MODULE_BEGIN, (w) => {
         writeTransfer(w, transfer);
         w.u32(bytes.length);
-        w.u32(sum);
+        w.u32(fullCrc);
         w.strU8(token, 64);
       }, 320, () => valid() && (!beforeBegin || beforeBegin()));
       if (beginSeq === null) return null;
@@ -807,7 +808,7 @@ export class LiveWireClient {
           this.cachedActiveChunks = null;
           if (this.welcome) {
             this.welcome.active_mirx_len = bytes.length;
-            this.welcome.active_mirx_crc32 = sum;
+            this.welcome.active_mirx_crc32 = targetDigest;
           }
         }
       }

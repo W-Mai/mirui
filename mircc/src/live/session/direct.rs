@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot, HostClient, HostEvent, UploadKind};
 use mirui_live::wire::{
-    LiveLink, PointerEventKind, QueryModels, SelectPreview, WireMessage, XrayState, crc32,
+    LiveLink, PointerEventKind, QueryModels, SelectPreview, WireMessage, XrayState, crc32c,
 };
 
 use super::cache::{
@@ -235,7 +235,7 @@ where
                 if ok {
                     self.info.free_heap = free_heap;
                     self.info.active_mirx_len = req.bytes.len() as u32;
-                    self.info.active_mirx_crc32 = crc32(req.bytes);
+                    self.info.active_mirx_crc32 = crc32c(req.bytes);
                     if let Some(root) = self.cache_root.as_deref() {
                         store_cached_base(root, req.bytes);
                     }

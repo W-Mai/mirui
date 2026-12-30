@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mirui::core::resource::SharedBytes;
 
 use super::super::LiveLimits;
-use crate::wire::{DeltaDecoder, DeltaError, DeltaFeedError, StatusCode, crc32};
+use crate::wire::{DeltaDecoder, DeltaError, DeltaFeedError, StatusCode, crc32, crc32c};
 
 enum RxMode {
     Full,
@@ -438,32 +438,33 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::CrcMismatch);
         }
-        let (final_len, final_crc) = match core::mem::replace(&mut self.mode, RxMode::Full) {
-            RxMode::Full => (self.expected_len, self.expected_crc32),
-            RxMode::Delta {
-                decoder,
-                expected_target_len,
-                expected_target_crc32,
-                ..
-            } => {
-                let actual_target_crc = match decoder.finish() {
-                    Ok(c) => c,
-                    Err(DeltaError::TargetIncomplete) => {
+        let (final_len, final_crc, is_delta) =
+            match core::mem::replace(&mut self.mode, RxMode::Full) {
+                RxMode::Full => (self.expected_len, self.expected_crc32, false),
+                RxMode::Delta {
+                    decoder,
+                    expected_target_len,
+                    expected_target_crc32,
+                    ..
+                } => {
+                    let actual_target_crc = match decoder.finish() {
+                        Ok(c) => c,
+                        Err(DeltaError::TargetIncomplete) => {
+                            self.abort();
+                            return Err(StatusCode::Incomplete);
+                        }
+                        Err(_) => {
+                            self.abort();
+                            return Err(StatusCode::InvalidPayload);
+                        }
+                    };
+                    if actual_target_crc != expected_target_crc32 {
                         self.abort();
-                        return Err(StatusCode::Incomplete);
+                        return Err(StatusCode::CrcMismatch);
                     }
-                    Err(_) => {
-                        self.abort();
-                        return Err(StatusCode::InvalidPayload);
-                    }
-                };
-                if actual_target_crc != expected_target_crc32 {
-                    self.abort();
-                    return Err(StatusCode::CrcMismatch);
+                    (expected_target_len, expected_target_crc32, true)
                 }
-                (expected_target_len, expected_target_crc32)
-            }
-        };
+            };
         self.active = false;
         let package = if self.mapped {
             self.mapped = false;
@@ -473,7 +474,12 @@ impl RxTransfer {
                 .as_mut()
                 .ok_or(StatusCode::StorageError)?
                 .finish()?;
-            if bytes.len() != final_len || crc32(&bytes) != final_crc {
+            let actual_crc = if is_delta {
+                crc32c(&bytes)
+            } else {
+                crc32(&bytes)
+            };
+            if bytes.len() != final_len || actual_crc != final_crc {
                 return Err(StatusCode::StorageError);
             }
             bytes

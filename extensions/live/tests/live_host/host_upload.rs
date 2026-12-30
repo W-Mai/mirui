@@ -183,7 +183,7 @@ fn a_lost_ack_and_a_dropped_tail_only_replay_unconfirmed_bytes() {
 #[test]
 fn upload_module_transparently_falls_back_to_full_on_delta_rejection() {
     use mirui_live::host::{HostEvent, UploadKind};
-    use mirui_live::wire::{ModuleDeltaBegin, TransferId, crc32};
+    use mirui_live::wire::{ModuleDeltaBegin, TransferId, crc32c};
 
     struct DeltaFallbackLink {
         reject_status: StatusCode,
@@ -328,7 +328,7 @@ fn upload_module_transparently_falls_back_to_full_on_delta_rejection() {
         let mut client = HostClient::new(DeltaFallbackLink {
             reject_status: reject,
             base_len: base.len() as u32,
-            base_crc: crc32(&base),
+            base_crc: crc32c(&base),
             sent: Vec::new(),
             frame: None,
             received: Vec::new(),

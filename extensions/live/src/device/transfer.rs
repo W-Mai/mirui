@@ -25,7 +25,7 @@ use crate::wire::{
     ACTIVE_CHUNK_DIGEST_BYTES, ActiveChunkDigest, ActiveChunksPage, FrameHeader, LiveLink,
     MAX_ACTIVE_CHUNKS_PER_PAGE, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit,
     ModuleDeltaBegin, ModuleStatus, QueryActiveChunks, SelectPreview, StatusCode, TransferId,
-    WireMessage, WireReader, crc32, encode_active_chunks_page, mirx_chunk_count,
+    WireMessage, WireReader, crc32c, encode_active_chunks_page, mirx_chunk_count,
     mirx_chunk_digest_at,
 };
 
@@ -103,7 +103,7 @@ impl TransferService {
     }
 
     fn set_current_mirx(&mut self, package: Option<SharedBytes>) -> Option<SharedBytes> {
-        self.current_mirx_crc32 = package.as_ref().map_or(0, |bytes| crc32(bytes.as_slice()));
+        self.current_mirx_crc32 = package.as_ref().map_or(0, |bytes| crc32c(bytes.as_slice()));
         core::mem::replace(&mut self.current_mirx, package)
     }
 

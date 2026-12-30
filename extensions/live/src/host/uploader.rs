@@ -11,7 +11,7 @@ use super::client::{HostClient, HostError};
 use super::events::{HostEvent, UploadKind, UploadStats};
 use crate::wire::{
     Caps, DELTA_MIN_TARGET_BYTES, LiveLink, ModuleBegin, ModuleChunk, ModuleCommit,
-    ModuleDeltaBegin, StatusCode, TransferId, WireMessage, crc32,
+    ModuleDeltaBegin, StatusCode, TransferId, WireMessage, crc32, crc32c,
     encode_delta_from_chunk_digests_if_smaller, encode_delta_if_smaller, mirx_chunk_count,
 };
 
@@ -52,7 +52,7 @@ pub(crate) fn upload_module<L: LiveLink>(
         });
     }
 
-    let target_crc = crc32(bytes);
+    let target_digest = crc32c(bytes);
     if allow_delta
         && info.caps.contains(Caps::DELTA_TRANSFER)
         && info.active_mirx_len > 0
@@ -64,7 +64,7 @@ pub(crate) fn upload_module<L: LiveLink>(
             client,
             token,
             bytes,
-            target_crc,
+            target_digest,
             &plan,
             preview_idx,
             dark,
@@ -93,7 +93,7 @@ pub(crate) fn upload_module<L: LiveLink>(
         }
     }
 
-    let ev = upload_full(client, token, bytes, target_crc, preview_idx, dark, theme)?;
+    let ev = upload_full(client, token, bytes, crc32(bytes), preview_idx, dark, theme)?;
     client.set_last_upload_stats(UploadStats {
         kind: UploadKind::Full,
         target_bytes: bytes.len(),

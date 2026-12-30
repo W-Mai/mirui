@@ -28,6 +28,20 @@ export function crc32(data) {
   return (~crc) >>> 0;
 }
 
+// Castagnoli CRC-32C (0x82f63b78) for `.mirx` bundle and chunk content digests.
+// Coprime to MIRX's embedded IEEE CRC-32 chunk trailers so digests never cancel.
+export function crc32c(data) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc ^= data[i];
+    for (let bit = 0; bit < 8; bit++) {
+      const mask = -(crc & 1);
+      crc = (crc >>> 1) ^ (0x82f63b78 & mask);
+    }
+  }
+  return (~crc) >>> 0;
+}
+
 /**
  * Canonical streaming COBS-encode `frame` + little-endian CRC16 + trailing `0x00`.
  */

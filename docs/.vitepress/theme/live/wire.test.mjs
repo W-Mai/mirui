@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CobsStreamDecoder, crc16, crc32, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
+import { CobsStreamDecoder, crc16, crc32, crc32c, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
 import { LiveWireClient } from './client.js';
 import {
   COLOR_FORMAT, MSG, PROTOCOL_VERSION, SHELL_FITTINGS, SHELL_KIND, STATUS,
@@ -12,6 +12,7 @@ test('CRC16 and CRC32 match Rust reference vectors', () => {
   const vec = new TextEncoder().encode('123456789');
   assert.equal(crc16(vec), 0x29b1);
   assert.equal(crc32(vec), 0xcbf43926);
+  assert.equal(crc32c(vec), 0xe3069283);
 });
 
 test('Canonical COBS handles zeros, 254-byte boundary, and stream overflow', () => {
@@ -828,6 +829,19 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
   modV2.set([0xde, 0xad, 0xbe, 0xef], 1024);
   const target = makeSyntheticMirx([[0x0010, modV2], [0x0001, img]]);
 
+  // Real MIRX chunks end in a 4-byte IEEE CRC-32 trailer; CRC-32C digests must NOT cancel.
+  const withIeeeTail = (body) => {
+    const out = new Uint8Array(body.length + 4);
+    out.set(body, 0);
+    new DataView(out.buffer).setUint32(body.length, crc32(body), true);
+    return out;
+  };
+  const mirxTailA = makeSyntheticMirx([[0x0010, withIeeeTail(modV1)]]);
+  const mirxTailB = makeSyntheticMirx([[0x0010, withIeeeTail(modV2)]]);
+  assert.equal(crc32(mirxTailA), crc32(mirxTailB));
+  assert.notEqual(crc32c(mirxTailA), crc32c(mirxTailB));
+  assert.notEqual(parseMirxChunkDigests(mirxTailA)[0].crc32, parseMirxChunkDigests(mirxTailB)[0].crc32);
+
   const digests = parseMirxChunkDigests(base);
   assert.equal(digests.length, 2);
   const patch = encodeMirxDeltaIfSmaller(base, target);
@@ -870,7 +884,7 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
               w.u16(0); w.u16(0); w.u16(0); w.u16(0);
               w.u8(0);
               w.u32(resident ? resident.length : 0);
-              w.u32(resident ? crc32(resident) : 0);
+              w.u32(resident ? crc32c(resident) : 0);
             });
           } else if (id === MSG.MODULE_BEGIN) {
             const session = r.u32(); const transfer = r.u32();
@@ -888,7 +902,7 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             const tLen = r.u32(); r.u32();
             const pLen = r.u32(); r.u32();
             began.push('delta');
-            if (forceMismatchOnce || !resident || resident.length !== bLen || crc32(resident) !== bCrc) {
+            if (forceMismatchOnce || !resident || resident.length !== bLen || crc32c(resident) !== bCrc) {
               forceMismatchOnce = false;
               reply(MSG.ACK, seq, (w) => {
                 w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.BASE_MISMATCH); w.u32(0);
@@ -981,7 +995,7 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
               w.u16(0); w.u16(0); w.u16(0); w.u16(0);
               w.u8(0);
               w.u32(resident2.length);
-              w.u32(crc32(resident2));
+              w.u32(crc32c(resident2));
             });
           } else if (id === MSG.QUERY_ACTIVE_CHUNKS) {
             queriedChunks++;
@@ -990,7 +1004,7 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             const slice = all.slice(start, start + 1);
             reply(MSG.ACTIVE_CHUNKS_PAGE, seq, (w) => {
               w.u32(resident2.length);
-              w.u32(crc32(resident2));
+              w.u32(crc32c(resident2));
               w.u16(all.length);
               w.u16(start);
               w.u8(slice.length);
@@ -1007,7 +1021,7 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             const tLen = r.u32(); r.u32();
             const pLen = r.u32(); r.u32();
             assert.equal(bLen, resident2.length);
-            assert.equal(bCrc, crc32(resident2));
+            assert.equal(bCrc, crc32c(resident2));
             rx2Mode = 'delta';
             rx2TargetLen = tLen;
             rx2Patch = new Uint8Array(pLen);

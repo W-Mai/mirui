@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use mirui_live::host::OwnedWireVal;
-use mirui_live::wire::{WireVal, crc32};
+use mirui_live::wire::{WireVal, crc32c};
 use serde_json::{Value, json};
 
 const MAX_CACHED_BASE_BUNDLES: usize = 4;
@@ -97,7 +97,7 @@ pub(super) fn load_cached_base(cache_root: &Path, len: u32, digest: u32) -> Opti
         return None;
     }
     let bytes = std::fs::read(&path).ok()?;
-    if bytes.len() as u32 == len && crc32(&bytes) == digest {
+    if bytes.len() as u32 == len && crc32c(&bytes) == digest {
         Some(bytes)
     } else {
         None
@@ -112,7 +112,7 @@ pub(super) fn store_cached_base(cache_root: &Path, bytes: &[u8]) {
     if std::fs::create_dir_all(&base_dir).is_err() {
         return;
     }
-    let digest = crc32(bytes);
+    let digest = crc32c(bytes);
     let final_path = base_cache_path(cache_root, bytes.len() as u32, digest);
     let tmp_path = base_dir.join(format!(".tmp-{}-{digest:08x}", std::process::id()));
     if std::fs::write(&tmp_path, bytes).is_ok() {

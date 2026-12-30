@@ -9,7 +9,7 @@ use alloc::vec;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
-use super::cobs::{crc32, update_crc32};
+use super::cobs::{crc32, crc32c, update_crc32c};
 
 /// Tag byte for a 32-bit length literal run (`0x80`, `len: u32 LE`, `bytes[len]`).
 pub const DELTA_OP_LITERAL_LONG: u8 = 0x80;
@@ -143,7 +143,7 @@ pub fn mirx_chunk_digest_at(mirx: &[u8], index: u16) -> Option<ActiveChunkDigest
         chunk_type,
         offset,
         size,
-        crc32: crc32(payload),
+        crc32: crc32c(payload),
     })
 }
 
@@ -244,7 +244,7 @@ impl DeltaDecoder {
             return Err(DeltaFeedError::Delta(DeltaError::TargetOverflow));
         }
         emit(slice).map_err(DeltaFeedError::Sink)?;
-        self.target_crc = update_crc32(self.target_crc, slice);
+        self.target_crc = update_crc32c(self.target_crc, slice);
         self.written = next;
         Ok(())
     }

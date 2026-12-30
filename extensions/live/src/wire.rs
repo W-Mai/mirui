@@ -18,8 +18,8 @@ pub use capabilities::{
     MAX_MANIFEST_BYTES, QueryApiDesc, QueryCaps,
 };
 pub use cobs::{
-    CobsStreamDecoder, crc16, crc32, decode_cobs_crc16, decode_packet_crc16, encode_cobs_crc16,
-    encode_packet_crc16, max_cobs_len,
+    CobsStreamDecoder, crc16, crc32, crc32c, decode_cobs_crc16, decode_packet_crc16,
+    encode_cobs_crc16, encode_packet_crc16, max_cobs_len,
 };
 pub use delta::{
     ACTIVE_CHUNK_DIGEST_BYTES, ActiveChunkDigest, DELTA_MAX_RATIO_PCT, DELTA_MIN_TARGET_BYTES,

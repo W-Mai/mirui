@@ -6,8 +6,8 @@ use mirui_live::wire::{
     PointerEventKind, Pong, QueryLayout, QueryModels, ResetColorTokens, SelectPreview,
     SetColorToken, SetLocale, SetModelField, SetPlayback, SetPowerLevel, SetTheme, SetXray,
     StatusCode, Telemetry, Welcome, WireMessage, WireVal, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED,
-    XrayBox, XrayFrame, XrayRect, XrayState, crc16, crc32, decode_cobs_crc16, decode_message,
-    encode_cobs_crc16, encode_layout_snapshot, encode_message,
+    XrayBox, XrayFrame, XrayRect, XrayState, crc16, crc32, crc32c, decode_cobs_crc16,
+    decode_message, encode_cobs_crc16, encode_layout_snapshot, encode_message,
 };
 
 fn assert_roundtrip<'a, M>(seq: u16, msg: M, buf: &'a mut [u8])
@@ -86,6 +86,7 @@ fn cobs_stream_decoder_discards_overflow_cleanly() {
 fn crc_vectors_match_standard() {
     assert_eq!(crc16(b"123456789"), 0x29B1);
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32c(b"123456789"), 0xE306_9283);
 }
 
 #[test]

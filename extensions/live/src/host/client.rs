@@ -16,7 +16,7 @@ use crate::wire::{
     PointerEventKind, QueryActiveChunks, QueryLayout, QueryModels, RenderStatus, ResetColorTokens,
     SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetPowerLevel, SetTheme,
     SetXray, StatusCode, TransferId, Welcome, WireMessage, WireReader, WireVal, XrayFrame,
-    XrayState, crc32, decode_header, encode_message,
+    XrayState, crc32c, decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -126,7 +126,7 @@ impl<L: LiveLink> HostClient<L> {
 
     pub(crate) fn matching_base_mirx(&self, active_len: u32, active_crc32: u32) -> Option<&[u8]> {
         let base = self.last_uploaded_mirx.as_deref()?;
-        if base.len() as u32 == active_len && crc32(base) == active_crc32 {
+        if base.len() as u32 == active_len && crc32c(base) == active_crc32 {
             Some(base)
         } else {
             None
@@ -162,7 +162,7 @@ impl<L: LiveLink> HostClient<L> {
 
     pub(crate) fn record_active_mirx(&mut self, bytes: Vec<u8>) {
         let len = bytes.len() as u32;
-        let crc = crc32(&bytes);
+        let crc = crc32c(&bytes);
         self.last_uploaded_mirx = Some(bytes);
         self.cached_active_chunks = None;
         if let Some(info) = self.device_info.as_mut() {

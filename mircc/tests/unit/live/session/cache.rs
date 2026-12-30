@@ -1,4 +1,4 @@
-use mirui_live::wire::crc32;
+use mirui_live::wire::crc32c;
 use mirui_test_support::temp::TempDir;
 
 use super::*;
@@ -42,7 +42,7 @@ fn base_cache_roundtrips_rejects_corruption_and_keeps_latest_under_eviction() {
     for i in 0..6u8 {
         let payload = vec![i.wrapping_add(1); 64 + usize::from(i)];
         store_cached_base(root, &payload);
-        let loaded = load_cached_base(root, payload.len() as u32, crc32(&payload))
+        let loaded = load_cached_base(root, payload.len() as u32, crc32c(&payload))
             .expect("freshly stored bundle must remain readable");
         assert_eq!(loaded, payload);
         last_bytes = payload;
@@ -57,7 +57,7 @@ fn base_cache_roundtrips_rejects_corruption_and_keeps_latest_under_eviction() {
 
     // Corrupt file contents (same length, bad CRC) must return None.
     let len = last_bytes.len() as u32;
-    let digest = crc32(&last_bytes);
+    let digest = crc32c(&last_bytes);
     let path = base_cache_path(root, len, digest);
     let mut bad = last_bytes.clone();
     bad[0] ^= 0xFF;

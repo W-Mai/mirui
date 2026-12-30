@@ -1,7 +1,7 @@
 // Copy-Literal differential `.mirx` patch encoder & chunk-digest scanner
 // matching `extensions/live/src/wire/delta.rs` byte-for-byte.
 
-import { crc32 } from './cobs.js';
+import { crc32, crc32c } from './cobs.js';
 
 export const DELTA_OP_LITERAL_LONG = 0x80;
 export const DELTA_OP_COPY_BASE = 0x81;
@@ -57,7 +57,7 @@ export function parseMirxChunkDigests(mirx) {
       chunk_type,
       offset,
       size,
-      crc32: crc32(mirx.subarray(offset, offset + size)),
+      crc32: crc32c(mirx.subarray(offset, offset + size)),
     });
   }
   return out;

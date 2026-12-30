@@ -51,7 +51,7 @@ fn decode_with_step(patch: &[u8], base: &[u8], target_len: usize, step: usize) -
             .unwrap();
     }
     let crc = decoder.finish().unwrap();
-    assert_eq!(crc, crc32(&out));
+    assert_eq!(crc, crc32c(&out));
     out
 }
 
@@ -72,14 +72,32 @@ fn chunk_digest_parser_validates_and_matches_zero_alloc_indexer() {
     assert_eq!(digests.len(), 3);
     assert_eq!(digests[0].chunk_type, 0x0010);
     assert_eq!(digests[0].size, mod_payload.len() as u32);
-    assert_eq!(digests[0].crc32, crc32(mod_payload));
+    assert_eq!(digests[0].crc32, crc32c(mod_payload));
     assert_eq!(digests[1].chunk_type, 0x0002);
     assert_eq!(digests[1].size, 4096);
-    assert_eq!(digests[1].crc32, crc32(&font_payload));
+    assert_eq!(digests[1].crc32, crc32c(&font_payload));
     assert_eq!(digests[2].chunk_type, 0x0001);
     assert_eq!(digests[2].size, 2048);
-    assert_eq!(digests[2].crc32, crc32(&img_payload));
+    assert_eq!(digests[2].crc32, crc32c(&img_payload));
     assert_eq!(mirx_chunk_digest_at(&mirx, 3), None);
+
+    // Real MIRX chunks end in a 4-byte little-endian IEEE CRC-32 trailer.
+    // Verify CRC-32C digests never cancel to a constant across equal-length content edits.
+    let with_ieee_trailer = |body: &[u8]| {
+        let mut v = body.to_vec();
+        v.extend_from_slice(&crc32(body).to_le_bytes());
+        v
+    };
+    let mut img_b = img_payload.clone();
+    img_b[123] ^= 0x01;
+    let mirx_a = build_synthetic_mirx(&[(0x0001, &with_ieee_trailer(&img_payload))]);
+    let mirx_b = build_synthetic_mirx(&[(0x0001, &with_ieee_trailer(&img_b))]);
+    assert_eq!(crc32(&mirx_a), crc32(&mirx_b));
+    assert_ne!(crc32c(&mirx_a), crc32c(&mirx_b));
+    assert_ne!(
+        mirx_chunk_digest_at(&mirx_a, 0).unwrap().crc32,
+        mirx_chunk_digest_at(&mirx_b, 0).unwrap().crc32
+    );
 
     // Corrupt header CRC -> rejected cleanly.
     let mut bad = mirx.clone();

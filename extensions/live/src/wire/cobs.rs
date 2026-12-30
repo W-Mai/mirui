@@ -16,7 +16,7 @@ pub fn crc16(data: &[u8]) -> u16 {
     crc
 }
 
-/// Standard IEEE CRC32.
+/// Standard IEEE CRC32 (poly `0xEDB8_8320`).
 pub fn crc32(data: &[u8]) -> u32 {
     !update_crc32(u32::MAX, data)
 }
@@ -27,6 +27,26 @@ pub(crate) fn update_crc32(mut crc: u32, data: &[u8]) -> u32 {
         for _ in 0..8 {
             let mask = (crc & 1).wrapping_neg();
             crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    crc
+}
+
+/// Castagnoli CRC-32C (poly `0x82F6_3B78`) for `.mirx` bundle and chunk content digests.
+///
+/// Its generator polynomial is coprime to the IEEE CRC-32 (`0xEDB8_8320`) trailers
+/// embedded inside MIRX v1 containers, avoiding the constant-residue cancellation
+/// (`0x2144_DF1C`) that occurs when hashing a MIRX chunk or container with IEEE CRC-32.
+pub fn crc32c(data: &[u8]) -> u32 {
+    !update_crc32c(u32::MAX, data)
+}
+
+pub(crate) fn update_crc32c(mut crc: u32, data: &[u8]) -> u32 {
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0x82F6_3B78 & mask);
         }
     }
     crc

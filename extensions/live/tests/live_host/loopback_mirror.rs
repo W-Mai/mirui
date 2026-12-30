@@ -1589,7 +1589,7 @@ pub fn preview_main(state: model!(RichState)) -> Entity {
 #[test]
 fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage() {
     use mirui_live::host::UploadKind;
-    use mirui_live::wire::{StatusCode, WireMessage, crc32};
+    use mirui_live::wire::{StatusCode, WireMessage, crc32c};
 
     let bg_rgba: Vec<u8> = (0usize..64 * 64 * 4)
         .map(|i| ((i.wrapping_mul(37) ^ (i >> 2)) & 0xFF) as u8)
@@ -1608,6 +1608,12 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
     let mirx_v2 = build_bundle(SOURCE_V2);
     let mirx_v3 = build_bundle(&SOURCE_V2.replace("RPM2", "RPM3"));
     assert!(mirx_v1.len() > 16_000);
+    assert_eq!(mirx_v2.len(), mirx_v3.len());
+    assert_ne!(
+        crc32c(&mirx_v2),
+        crc32c(&mirx_v3),
+        "equal-length MIRX bundles with different bytecode must produce distinct CRC-32C digests"
+    );
 
     for use_mapped in [false, true] {
         let (host_pipe, dev_pipe) = memory_pipe_pair();
@@ -1673,7 +1679,7 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
             HostClient::new(Link::new(host_pipe.clone())).with_poll_sleep(Duration::ZERO);
         let info2 = fresh_host.hello(Duration::from_secs(2)).unwrap();
         assert_eq!(info2.active_mirx_len, mirx_v2.len() as u32);
-        assert_eq!(info2.active_mirx_crc32, crc32(&mirx_v2));
+        assert_eq!(info2.active_mirx_crc32, crc32c(&mirx_v2));
 
         let chunks = fresh_host
             .query_active_chunks(Duration::from_secs(2))
@@ -1705,7 +1711,7 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
                 base_len: info3.active_mirx_len,
                 base_crc32: info3.active_mirx_crc32 ^ 1,
                 target_len: mirx_v2.len() as u32,
-                target_crc32: crc32(&mirx_v2),
+                target_crc32: crc32c(&mirx_v2),
                 patch_len: 16,
                 patch_crc32: 0,
                 token: "playground",
@@ -1760,7 +1766,7 @@ fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage
 fn rejected_delta_begin_preserves_in_progress_upload_and_commit_receipt() {
     use mirui_live::wire::{
         Ack, LiveLink, ModuleAbort, ModuleChunk, ModuleCommit, ModuleDeltaBegin, QueryActiveChunks,
-        StatusCode, TransferId, WireMessage, crc32, decode_message,
+        StatusCode, TransferId, WireMessage, crc32, crc32c, decode_message,
     };
 
     let (host_pipe, dev_pipe) = memory_pipe_pair();
@@ -1793,9 +1799,9 @@ fn rejected_delta_begin_preserves_in_progress_upload_and_commit_receipt() {
         .send(&ModuleDeltaBegin {
             transfer: bad_id,
             base_len: mirx_v1.len() as u32,
-            base_crc32: crc32(&mirx_v1) ^ 0xFF,
+            base_crc32: crc32c(&mirx_v1) ^ 0xFF,
             target_len: mirx_v1.len() as u32,
-            target_crc32: crc32(&mirx_v1),
+            target_crc32: crc32c(&mirx_v1),
             patch_len: 16,
             patch_crc32: 0,
             token: "playground",
@@ -1861,9 +1867,9 @@ fn rejected_delta_begin_preserves_in_progress_upload_and_commit_receipt() {
         .send(&ModuleDeltaBegin {
             transfer: bogus_tx,
             base_len: mirx_v1.len() as u32,
-            base_crc32: crc32(&mirx_v1) ^ 0x55,
+            base_crc32: crc32c(&mirx_v1) ^ 0x55,
             target_len: mirx_v1.len() as u32,
-            target_crc32: crc32(&mirx_v1),
+            target_crc32: crc32c(&mirx_v1),
             patch_len: 16,
             patch_crc32: 0,
             token: "playground",

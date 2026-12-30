@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot, UploadKind};
 use mirui_live::wire::{
     PointerEventKind, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XRAY_FLAG_SHOW_PADDING, XrayRect,
-    XrayState, crc32,
+    XrayState, crc32c,
 };
 use serde_json::{Value, json};
 
@@ -291,7 +291,7 @@ impl LiveSession for BridgeSession {
         if ok {
             self.info.free_heap = free_heap;
             self.info.active_mirx_len = req.bytes.len() as u32;
-            self.info.active_mirx_crc32 = crc32(req.bytes);
+            self.info.active_mirx_crc32 = crc32c(req.bytes);
         }
         Ok(UploadOutcome {
             ok,
