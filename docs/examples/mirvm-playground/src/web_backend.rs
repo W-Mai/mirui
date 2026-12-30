@@ -191,7 +191,16 @@ impl Surface for PlaygroundSurface {
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.inner.safe_area_insets()
+        let explicit = self.inner.safe_area_insets();
+        if !explicit.is_zero() {
+            return explicit;
+        }
+        let radius = self.screen_radius.get();
+        if !radius.is_positive() {
+            return SafeAreaInsets::ZERO;
+        }
+        mirui::surface::DisplayContour::from_display(self.display_info(), radius)
+            .inscribed_safe_area()
     }
 
     fn screen_radius(&self) -> Fixed {

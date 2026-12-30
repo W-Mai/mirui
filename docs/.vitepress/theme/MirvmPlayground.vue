@@ -701,14 +701,11 @@ function syncSafeAreaToPlayground() {
     ? 0
     : Math.max(0, Number(activeFrame?.screen) || 0);
   if (typeof playground.set_safe_area_insets === 'function') {
+    // Connected devices supply their exact telemetry insets; offline presets pass
+    // zero override so PlaygroundSurface auto-derives DisplayContour::inscribed_safe_area().
     const insets = isLive && liveDeviceFrame.value?.safeInsets
       ? liveDeviceFrame.value.safeInsets
-      : screenRadius >= 16
-        ? (() => {
-            const d = Math.ceil(screenRadius * 0.293);
-            return [d, d, d, d];
-          })()
-        : [0, 0, 0, 0];
+      : [0, 0, 0, 0];
     playground.set_safe_area_insets(
       insets[0] || 0,
       insets[1] || 0,

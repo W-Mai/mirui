@@ -359,6 +359,91 @@ pub(crate) struct ComputedBorderRadius(pub Fixed);
 
 impl crate::ecs::Component for ComputedBorderRadius {}
 
+/// Which axes [`FollowContour`] constrains against the enclosing [`DisplayContour`][crate::surface::DisplayContour].
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContourAxis {
+    /// Follow the container's cross axis (`Horizontal` for `Column`, `Vertical` for `Row`,
+    /// `Both` for `Stack` and standalone leaves), plus top/bottom or left/right cap clearance.
+    #[default]
+    Auto,
+    /// Fit horizontal spans to the display's horizontal chord at each vertical band.
+    Horizontal,
+    /// Fit vertical spans to the display's vertical chord at each horizontal band.
+    Vertical,
+    /// Fit both horizontal and vertical spans against the display contour.
+    Both,
+}
+
+/// Automatically fits a container's direct children (or a standalone widget) inside the
+/// physical rounded-display contour ([`DisplayContour`][crate::surface::DisplayContour]).
+///
+/// - Automatically expands across ancestor safe-area edges that are purely corner-derived
+///   (`surface_inset <= inscribed_safe_area`), while preserving deeper hardware cutouts
+///   such as notches or status bars.
+/// - On `Column` / vertical scroll containers: narrows and centers each visible child to
+///   the exact safe chord width at its viewport vertical band `[y0, y1]`, and applies top
+///   cap clearance for narrow centered header elements.
+/// - On `Row` / horizontal scroll containers: symmetrically narrows each visible child to
+///   the exact safe chord height at its viewport horizontal band `[x0, x1]`.
+/// - On `Stack` or standalone leaves: constrains both axes and cap clearances cleanly.
+/// - Children with rounded corners (`style.border_radius > 0` or [`ConcentricRadius`])
+///   automatically receive concentric arc clearance; sharp children use strict corner bounds.
+/// - Zero-cost no-op on rectangular displays (`screen_radius == 0`).
+#[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FollowContour {
+    /// Optical breathing margin inside the physical display contour (logical px, default `0`).
+    pub margin: Fixed,
+    /// Axis selection policy (`Auto` by default).
+    pub axis: ContourAxis,
+}
+
+#[mirui::native]
+impl FollowContour {
+    /// Follow the display contour with zero extra margin (`Auto` axis).
+    pub const fn new() -> Self {
+        Self {
+            margin: Fixed::ZERO,
+            axis: ContourAxis::Auto,
+        }
+    }
+
+    /// Follow the display contour with an optical breathing margin in logical pixels.
+    pub const fn with_margin(margin: Fixed) -> Self {
+        Self {
+            margin: if margin.is_negative() {
+                Fixed::ZERO
+            } else {
+                margin
+            },
+            axis: ContourAxis::Auto,
+        }
+    }
+
+    /// Override which contour axis policy to apply.
+    pub const fn with_axis(mut self, axis: ContourAxis) -> Self {
+        self.axis = axis;
+        self
+    }
+
+    /// Constrain only horizontal spans (left/right chords).
+    pub const fn horizontal(self) -> Self {
+        self.with_axis(ContourAxis::Horizontal)
+    }
+
+    /// Constrain only vertical spans (top/bottom chords).
+    pub const fn vertical(self) -> Self {
+        self.with_axis(ContourAxis::Vertical)
+    }
+
+    /// Constrain both horizontal and vertical spans.
+    pub const fn both(self) -> Self {
+        self.with_axis(ContourAxis::Both)
+    }
+}
+
 /// Effective corner radius for `entity`: prefers layout-resolved [`ComputedBorderRadius`]
 /// when [`ConcentricRadius`] is active, falling back to `style.border_radius`.
 #[inline]

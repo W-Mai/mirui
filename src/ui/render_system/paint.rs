@@ -2040,7 +2040,7 @@ pub fn render(
         return Ok(());
     };
     let mut safe_area = ui::layout::SafeAreaTable::default();
-    safe_area.prepare(&layout_tree, world);
+    safe_area.prepare(&layout_tree, world, logical_w, logical_h);
     let styles = if safe_area.is_empty() {
         LayoutStyleReader::new(world)
     } else {
@@ -2587,7 +2587,7 @@ fn render_region_uncached(
         return Ok(());
     };
     let mut safe_area = ui::layout::SafeAreaTable::default();
-    safe_area.prepare(&layout_tree, world);
+    safe_area.prepare(&layout_tree, world, logical_w, logical_h);
     let styles = if safe_area.is_empty() {
         LayoutStyleReader::new(world)
     } else {

@@ -64,6 +64,15 @@ function label(id, frame) {
           <circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.4" />
           <path d="M6.2 2.2h3.6M6.2 13.8h3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
         </template>
+        <template v-else-if="id === 'squircle'">
+          <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="3.2" stroke="currentColor" stroke-width="1.4" />
+        </template>
+        <template v-else-if="id === 'vrunway'">
+          <rect x="4.5" y="1.8" width="7" height="12.4" rx="3.5" stroke="currentColor" stroke-width="1.4" />
+        </template>
+        <template v-else-if="id === 'hrunway'">
+          <rect x="1.8" y="4.5" width="12.4" height="7" rx="3.5" stroke="currentColor" stroke-width="1.4" />
+        </template>
         <template v-else-if="id === 'handheld'">
           <rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" stroke-width="1.4" />
           <circle cx="4.8" cy="8" r="0.9" fill="currentColor" />

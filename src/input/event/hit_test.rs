@@ -199,6 +199,7 @@ fn register_geometry_watches(world: &mut World) {
         crate::ui::SafeAreaPadding,
         crate::ui::IgnoreSafeArea,
         crate::ui::ConcentricRadius,
+        crate::ui::FollowContour,
     );
     world.watch_component_in_group::<crate::ui::ComputedRect>(RevisionGroup::Geometry);
     world.watch_component_in_group::<crate::ui::state::UserState>(RevisionGroup::State);

@@ -14,8 +14,8 @@ use mirui::ui::widgets::{
     Placeholder, TabContent, Text, TransformOrigin, WidgetTransform, WidgetTransform3D,
 };
 use mirui::ui::{
-    ConcentricRadius, Hidden, HitTarget, IgnoreHitTest, IgnoreSafeArea, InteractionFeedback,
-    LayoutContainer, OffscreenRender, SafeAreaPadding, UserState,
+    ConcentricRadius, FollowContour, Hidden, HitTarget, IgnoreHitTest, IgnoreSafeArea,
+    InteractionFeedback, LayoutContainer, OffscreenRender, SafeAreaPadding, UserState,
 };
 use mirvm::{Module, Val, VmRuntime};
 
@@ -44,6 +44,7 @@ fixture! {
                     SafeAreaPadding::top().additive(),
                     IgnoreSafeArea::bottom(),
                     ConcentricRadius::minimum(Fixed::from_int(6)),
+                    FollowContour::with_margin(Fixed::from_int(6)).horizontal(),
                     Focusable,
                     PointerFocus::Preserve,
                     UserState::Errored,
@@ -189,6 +190,7 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
     has::<SafeAreaPadding>(a, v, "markers");
     has::<IgnoreSafeArea>(a, v, "markers");
     has::<ConcentricRadius>(a, v, "markers");
+    has::<FollowContour>(a, v, "markers");
     has::<Focusable>(a, v, "markers");
     has::<PointerFocus>(a, v, "markers");
     has::<UserState>(a, v, "markers");
@@ -251,6 +253,10 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
         assert_eq!(
             *world.get::<ConcentricRadius>(find("markers")).unwrap(),
             ConcentricRadius::minimum(Fixed::from_int(6))
+        );
+        assert_eq!(
+            *world.get::<FollowContour>(find("markers")).unwrap(),
+            FollowContour::with_margin(Fixed::from_int(6)).horizontal()
         );
         assert_eq!(world.get::<NodeOpacity>(card).unwrap().0, 190);
         let label = world.get::<Text>(find("label")).unwrap();

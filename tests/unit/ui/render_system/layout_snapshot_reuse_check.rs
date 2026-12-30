@@ -375,6 +375,8 @@ fn parked_refresh_reports_swaps_without_a_pool_length_change() {
         refresh_layout_tree(
             &mut world,
             root,
+            snapshot.logical_w,
+            snapshot.logical_h,
             &mut snapshot.layout_tree,
             &mut snapshot.safe_area,
             &mut snapshot.staging_nodes,
@@ -1455,11 +1457,15 @@ fn concentric_radius_tracks_screen_radius_clamping_removal_parent_updates_and_3d
     use alloc::rc::Rc;
     use core::cell::Cell;
 
-    // Pure-integer corner-radius inset bound: R=28 -> ceil(28 * 0.2929) >= 8.2px.
-    let auto_safe = SafeAreaInsets::from_corner_radius(Fixed::from_int(28));
+    // Pure-Fixed corner-radius inset bound: 240x240 R=28 -> ~8.20px.
+    let auto_safe = SafeAreaInsets::inscribed_in(
+        Fixed::from_int(240),
+        Fixed::from_int(240),
+        Fixed::from_int(28),
+    );
     assert!(auto_safe.top >= Fixed::from_int(8) && auto_safe.top <= Fixed::from_int(9));
     assert_eq!(
-        SafeAreaInsets::from_corner_radius(Fixed::ZERO),
+        SafeAreaInsets::inscribed_in(Fixed::from_int(240), Fixed::from_int(240), Fixed::ZERO),
         SafeAreaInsets::ZERO
     );
 
@@ -1715,6 +1721,354 @@ fn concentric_radius_tracks_screen_radius_clamping_removal_parent_updates_and_3d
         &px2[probe..probe + 3],
         &[255, 0, 0],
         "pixel (6,6) turns solid red inside sharp 3D quad when screen_radius drops to 0"
+    );
+}
+
+#[test]
+fn follow_contour_fits_circle_runways_scroll_concentric_notch_and_flat_displays() {
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
+    use crate::surface::framebuf::FramebufSurface;
+    use crate::surface::{
+        DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal, Surface,
+    };
+    use crate::ui::{ConcentricRadius, FollowContour, effective_border_radius};
+
+    // 1. FramebufSurface auto-derives inscribed safe area from screen_radius when override is omitted.
+    let auto_surf = FramebufSurface::builder(200, 360, |_, _| {})
+        .screen_radius(Fixed::from_int(100))
+        .build();
+    let expected_vrun = DisplayContour::new(
+        Fixed::from_int(200),
+        Fixed::from_int(360),
+        Fixed::from_int(100),
+    )
+    .inscribed_safe_area();
+    assert_eq!(auto_surf.safe_area_insets(), expected_vrun);
+    let override_surf = FramebufSurface::builder(200, 360, |_, _| {})
+        .screen_radius(Fixed::from_int(100))
+        .safe_area_insets(SafeAreaInsets::uniform(Fixed::from_int(20)))
+        .build();
+    assert_eq!(
+        override_surf.safe_area_insets(),
+        SafeAreaInsets::uniform(Fixed::from_int(20))
+    );
+
+    let spawn_box =
+        |world: &mut World, dir: crate::ui::layout::FlexDirection, w: Dimension, h: Dimension| {
+            let e = world.spawn_empty();
+            world.insert(e, Widget::default());
+            world.insert(
+                e,
+                Style {
+                    layout: crate::ui::layout::LayoutStyle {
+                        direction: dir,
+                        width: w,
+                        height: h,
+                        align: crate::ui::layout::AlignItems::Center,
+                        shrink: Fixed::ZERO,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            e
+        };
+
+    // 2. Pure circle (240x240, R=120): auto-releases corner safe area, places narrow header at
+    //    cap_inset_y (< 14px vs 35px blind safe area), narrows sharp cards vs wider concentric pills.
+    let mut world = World::new();
+    let root = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    world.get_mut::<Style>(root).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let col = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    world.get_mut::<Style>(col).unwrap().layout.row_gap = Dimension::px(6);
+    world.insert(col, FollowContour::with_margin(Fixed::from_int(6)));
+
+    let clock = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::px(64),
+        Dimension::px(18),
+    );
+    let sharp_top = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(36),
+    );
+    let equator = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    let pill_bot = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(36),
+    );
+    world.insert(pill_bot, ConcentricRadius::minimum(Fixed::from_int(8)));
+    world.insert(col, Children(vec![clock, sharp_top, equator, pill_bot]));
+    world.insert(root, Children(vec![col]));
+
+    let circle = DisplayContour::new(
+        Fixed::from_int(240),
+        Fixed::from_int(240),
+        Fixed::from_int(120),
+    );
+    world.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+
+    let vp240 = Viewport::new(240, 240, Fixed::ONE);
+    try_update_layout(&mut world, root, &vp240).unwrap();
+
+    let col_r = world.get::<super::super::ComputedRect>(col).unwrap().0;
+    assert_eq!(col_r, Rect::new(0, 0, 240, 240));
+
+    let clock_r = world.get::<super::super::ComputedRect>(clock).unwrap().0;
+    assert!(
+        clock_r.y > Fixed::from_int(9) && clock_r.y < Fixed::from_int(13),
+        "narrow header should sit at cap clearance, got y={:?}",
+        clock_r.y
+    );
+    assert_eq!(clock_r.w, Fixed::from_int(64));
+
+    let sharp_r = world
+        .get::<super::super::ComputedRect>(sharp_top)
+        .unwrap()
+        .0;
+    let eq_r = world.get::<super::super::ComputedRect>(equator).unwrap().0;
+    let pill_r = world.get::<super::super::ComputedRect>(pill_bot).unwrap().0;
+    assert!(
+        eq_r.w > Fixed::from_int(210),
+        "equator card must widen past inscribed rect (170px), got {:?}",
+        eq_r.w
+    );
+    assert!(
+        sharp_r.w < eq_r.w,
+        "top-arc sharp card ({:?}) must narrow relative to equator ({:?})",
+        sharp_r.w,
+        eq_r.w
+    );
+    assert!(
+        effective_border_radius(&world, pill_bot, world.get::<Style>(pill_bot).unwrap())
+            == Fixed::from_int(18),
+        "36px-tall concentric pill resolves to half-height radius 18"
+    );
+    // Compare sharp vs concentric pill at the exact same vertical band: swap ConcentricRadius on sharp_top.
+    world.insert(sharp_top, ConcentricRadius::minimum(Fixed::from_int(8)));
+    try_update_layout(&mut world, root, &vp240).unwrap();
+    let sharp_as_pill_r = world
+        .get::<super::super::ComputedRect>(sharp_top)
+        .unwrap()
+        .0;
+    assert!(
+        sharp_as_pill_r.w > sharp_r.w + Fixed::from_int(10),
+        "concentric pill ({:?}) must fit wider than sharp box ({:?}) at same top band",
+        sharp_as_pill_r.w,
+        sharp_r.w
+    );
+    assert!(pill_r.w > Fixed::ZERO);
+
+    // 3. Scrollable FollowContour recomputes chord widths automatically when ScrollOffset mutates
+    //    and disables framebuffer scroll-blit reuse.
+    let mut scroll_world = World::new();
+    let sroot = spawn_box(
+        &mut scroll_world,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    scroll_world.get_mut::<Style>(sroot).unwrap().layout.align =
+        crate::ui::layout::AlignItems::Stretch;
+    let scroller = spawn_box(
+        &mut scroll_world,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    scroll_world
+        .get_mut::<Style>(scroller)
+        .unwrap()
+        .layout
+        .row_gap = Dimension::px(6);
+    scroll_world.insert(
+        scroller,
+        ScrollConfig {
+            direction: ScrollAxis::Vertical,
+            ..Default::default()
+        },
+    );
+    scroll_world.insert(scroller, ScrollOffset::default());
+    scroll_world.insert(scroller, FollowContour::with_margin(Fixed::from_int(6)));
+    let mut cards = alloc::vec::Vec::new();
+    for _ in 0..6 {
+        cards.push(spawn_box(
+            &mut scroll_world,
+            crate::ui::layout::FlexDirection::Row,
+            Dimension::FULL,
+            Dimension::px(42),
+        ));
+    }
+    scroll_world.insert(scroller, Children(cards.clone()));
+    scroll_world.insert(sroot, Children(vec![scroller]));
+    scroll_world.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    scroll_world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+
+    super::collect_dirty_regions(&mut scroll_world, sroot, &vp240).unwrap();
+    super::seed_prev_rects(&mut scroll_world, sroot, &vp240);
+    assert!(
+        !scroll_world
+            .get::<super::scroll::PaintedScroll>(scroller)
+            .unwrap()
+            .reusable,
+        "contour scroller must disable framebuffer blit reuse"
+    );
+    let c2_before = scroll_world
+        .get::<super::super::ComputedRect>(cards[2])
+        .unwrap()
+        .0
+        .w;
+    let c4_before = scroll_world
+        .get::<super::super::ComputedRect>(cards[4])
+        .unwrap()
+        .0
+        .w;
+    assert!(c2_before > c4_before);
+
+    // Mutate ScrollOffset only (no Dirty marker) so card[2] moves to top arc and card[4] enters equator.
+    scroll_world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(96);
+    super::collect_dirty_regions(&mut scroll_world, sroot, &vp240).unwrap();
+    let c2_after = scroll_world
+        .get::<super::super::ComputedRect>(cards[2])
+        .unwrap()
+        .0
+        .w;
+    let c4_after = scroll_world
+        .get::<super::super::ComputedRect>(cards[4])
+        .unwrap()
+        .0
+        .w;
+    assert!(
+        c4_after > c2_after && c4_after > c4_before + Fixed::from_int(40),
+        "scrolling into equator must widen card[4] ({c4_before:?} -> {c4_after:?}) past card[2] ({c2_after:?})"
+    );
+
+    // 4. Horizontal runway (360x180, R=90) Row fits vertical chords symmetrically.
+    let mut hworld = World::new();
+    let hroot = spawn_box(
+        &mut hworld,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    hworld.get_mut::<Style>(hroot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let hrow = spawn_box(
+        &mut hworld,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    hworld.get_mut::<Style>(hrow).unwrap().layout.justify =
+        crate::ui::layout::JustifyContent::SpaceBetween;
+    hworld.insert(hrow, FollowContour::with_margin(Fixed::from_int(6)));
+    let left_item = spawn_box(
+        &mut hworld,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::px(40),
+        Dimension::FULL,
+    );
+    let mid_item = spawn_box(
+        &mut hworld,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::px(80),
+        Dimension::FULL,
+    );
+    let right_item = spawn_box(
+        &mut hworld,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::px(40),
+        Dimension::FULL,
+    );
+    hworld.insert(hrow, Children(vec![left_item, mid_item, right_item]));
+    hworld.insert(hroot, Children(vec![hrow]));
+    let hrun = DisplayContour::new(
+        Fixed::from_int(360),
+        Fixed::from_int(180),
+        Fixed::from_int(90),
+    );
+    hworld.insert_resource(SafeAreaSignal::new(hrun.inscribed_safe_area()));
+    hworld.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(90)));
+    try_update_layout(&mut hworld, hroot, &Viewport::new(360, 180, Fixed::ONE)).unwrap();
+    let left_r = hworld
+        .get::<super::super::ComputedRect>(left_item)
+        .unwrap()
+        .0;
+    let mid_r = hworld
+        .get::<super::super::ComputedRect>(mid_item)
+        .unwrap()
+        .0;
+    let right_r = hworld
+        .get::<super::super::ComputedRect>(right_item)
+        .unwrap()
+        .0;
+    assert_eq!(mid_r.h, Fixed::from_int(168));
+    assert!(left_r.h < mid_r.h && right_r.h < mid_r.h);
+    assert_eq!(left_r.h, right_r.h);
+
+    // 5. Deeper hardware notch (top=59, bottom=34 on 390x844 R=47) is strictly preserved.
+    let mut nworld = World::new();
+    let nroot = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    nworld.get_mut::<Style>(nroot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let ncol = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    nworld.insert(ncol, FollowContour::with_margin(Fixed::from_int(4)));
+    let ncard = spawn_box(
+        &mut nworld,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    nworld.insert(ncol, Children(vec![ncard]));
+    nworld.insert(nroot, Children(vec![ncol]));
+    nworld.insert_resource(SafeAreaSignal::new(SafeAreaInsets {
+        top: Fixed::from_int(59),
+        right: Fixed::from_int(14),
+        bottom: Fixed::from_int(34),
+        left: Fixed::from_int(14),
+    }));
+    nworld.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(47)));
+    try_update_layout(&mut nworld, nroot, &Viewport::new(390, 844, Fixed::ONE)).unwrap();
+    let ncol_r = nworld.get::<super::super::ComputedRect>(ncol).unwrap().0;
+    assert_eq!(ncol_r.y, Fixed::from_int(59));
+    assert_eq!(ncol_r.y + ncol_r.h, Fixed::from_int(844 - 34));
+
+    // 6. Flat rectangular screen (R = 0): FollowContour is a pure no-op.
+    nworld.insert_resource(SafeAreaSignal::new(SafeAreaInsets::ZERO));
+    nworld.insert_resource(ScreenRadiusSignal::new(Fixed::ZERO));
+    try_update_layout(&mut nworld, nroot, &Viewport::new(240, 240, Fixed::ONE)).unwrap();
+    assert_eq!(
+        nworld.get::<super::super::ComputedRect>(ncard).unwrap().0,
+        Rect::new(0, 0, 240, 40)
     );
 }
 

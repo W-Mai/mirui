@@ -616,7 +616,7 @@ fn acknowledge_layout_fallback(
     };
     {
         let mut safe_area = ui::layout::SafeAreaTable::default();
-        safe_area.prepare(&layout_tree, world);
+        safe_area.prepare(&layout_tree, world, logical_w, logical_h);
         let styles = if safe_area.is_empty() {
             LayoutStyleReader::new(world)
         } else {
@@ -1274,6 +1274,7 @@ pub(crate) fn try_collect_dirty_regions_into(
     let snapshot_stale = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
         !snapshot.matches(root, logical_w, logical_h)
             || !snapshot.screen_radius_current(world)
+            || !snapshot.contour_scroll_current(world)
             || !snapshot.maintenance_current(world)
             || snapshot.bindings_pending
             || !snapshot.scroll_config_current(world)

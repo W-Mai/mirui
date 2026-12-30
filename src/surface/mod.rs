@@ -148,6 +148,8 @@ pub use rotation::{
     DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
     DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
 };
+pub mod contour;
+pub use contour::DisplayContour;
 pub mod power;
 pub use power::{PowerControl, PowerError, PowerHost, PowerRequest, PowerState};
 #[cfg(feature = "std")]
@@ -218,24 +220,28 @@ impl SafeAreaInsets {
         }
     }
 
-    /// Minimum uniform safe-area inset that keeps rectangular content clear of a
-    /// display with physical corner radius `radius`: `ceil(radius * (1 - sqrt(2)/2))`.
-    pub const fn from_corner_radius(radius: Fixed) -> Self {
-        if radius.to_bits() <= 0 {
-            return Self::ZERO;
+    /// Maximum-area inscribed safe-area insets for a rounded-rectangle display of size
+    /// `(width, height)` and physical corner radius `corner_radius`.
+    pub fn inscribed_in(width: Fixed, height: Fixed, corner_radius: Fixed) -> Self {
+        DisplayContour::new(width, height, corner_radius).inscribed_safe_area()
+    }
+
+    /// Per-edge maximum of two inset rects.
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            top: self.top.max(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+            left: self.left.max(other.left),
         }
-        // 1 - sqrt(2)/2 ≈ 0.292893; 300 / 1024 = 0.292969 gives a tight, conservative
-        // pure-integer upper bound with zero float arithmetic.
-        let bits = ((radius.to_bits() as i64 * 300 + 1023) >> 10) as i32;
-        Self::uniform(Fixed::from_bits(bits))
     }
 
     /// Returns `true` when all four edges are zero or negative.
     pub const fn is_zero(&self) -> bool {
-        self.top.to_bits() <= 0
-            && self.right.to_bits() <= 0
-            && self.bottom.to_bits() <= 0
-            && self.left.to_bits() <= 0
+        !self.top.is_positive()
+            && !self.right.is_positive()
+            && !self.bottom.is_positive()
+            && !self.left.is_positive()
     }
 }
 
@@ -533,9 +539,18 @@ pub trait Surface {
     /// platform user-gesture callback (such as browser Fullscreen API requests).
     fn service_user_gesture(&mut self) {}
 
-    /// Current logical safe-area insets. Surfaces without cutouts or system overlays return zero.
+    /// Current logical safe-area insets.
+    ///
+    /// When [`Self::screen_radius`] is non-zero, defaults to the maximum-area inscribed
+    /// rectangle of [`DisplayContour::from_display`] (`(0, 0, 0, 0)` on flat displays).
+    /// Backends with notches, status bars, or custom optical bezel margins override this
+    /// method (typically combining via [`SafeAreaInsets::max`]).
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        SafeAreaInsets::default()
+        let radius = self.screen_radius();
+        if !radius.is_positive() {
+            return SafeAreaInsets::ZERO;
+        }
+        DisplayContour::from_display(self.display_info(), radius).inscribed_safe_area()
     }
 
     /// Logical corner radius of the physical display glass / bezel mask (`0` for rectangular screens).

@@ -11,9 +11,12 @@ use core::ops::{Deref, Range};
 
 use crate::ecs::sparse_set::SparseSet;
 use crate::ecs::{Entity, World};
-use crate::surface::{SafeAreaInsets, SafeAreaSignal};
-use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::{IgnoreSafeArea, SafeAreaMode, SafeAreaPadding, Style};
+use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
+use crate::surface::{DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
+use crate::types::{Dimension, Fixed, Point, Rect};
+use crate::ui::{
+    ConcentricRadius, FollowContour, IgnoreSafeArea, SafeAreaMode, SafeAreaPadding, Style,
+};
 
 use super::node::{LayoutFlags, LayoutStyle, Padding, Position};
 
@@ -830,6 +833,15 @@ impl Deref for ResolvedStyle<'_> {
     }
 }
 
+/// Child corner geometry queried by [`FollowContour`] fitting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ChildCorner {
+    #[default]
+    Sharp,
+    Fixed(Fixed),
+    Concentric(ConcentricRadius),
+}
+
 pub(crate) trait StyleLookup {
     fn style(&self, entity: Entity) -> ResolvedStyle<'_>;
 
@@ -864,6 +876,42 @@ pub(crate) trait StyleLookup {
     #[inline]
     fn commit_safe_expand(&self, _node_idx: usize, _actual_expand: SafeAreaInsets) -> bool {
         false
+    }
+
+    /// Active rounded display contour when `FollowContour` is present on a rounded display.
+    #[inline]
+    fn display_contour(&self) -> Option<DisplayContour> {
+        None
+    }
+
+    /// [`FollowContour`] configuration attached to `node_idx`, if active.
+    #[inline]
+    fn follow_contour(&self, _node_idx: usize) -> Option<FollowContour> {
+        None
+    }
+
+    /// Whether `node_idx` scrolls vertically.
+    #[inline]
+    fn node_scrolls_y(&self, _node_idx: usize) -> bool {
+        false
+    }
+
+    /// Cumulative ancestor scroll offset subtracted from `node_idx` to reach viewport coordinates.
+    #[inline]
+    fn viewport_scroll(&self, _node_idx: usize) -> Point {
+        Point::ZERO
+    }
+
+    /// Cumulative scroll offset subtracted from direct children of `node_idx` to reach viewport coordinates.
+    #[inline]
+    fn children_viewport_scroll(&self, _node_idx: usize) -> Point {
+        Point::ZERO
+    }
+
+    /// Corner rounding source for `entity`.
+    #[inline]
+    fn child_corner(&self, _entity: Entity) -> ChildCorner {
+        ChildCorner::Sharp
     }
 }
 
@@ -956,21 +1004,28 @@ struct NodeSafeMeta {
     entity: Entity,
     first_child: u32,
     child_count: u16,
+    scrolls_y: bool,
     ignore: Option<IgnoreSafeArea>,
     policy: EdgeSafePolicy,
+    follow_contour: Option<FollowContour>,
 }
 
-/// Reusable zero-per-frame-allocation table of propagated safe-area state indexed by
-/// [`SnapshotTree`] BFS node index. Remains empty when surface safe-area insets are zero.
+/// Reusable zero-per-frame-allocation table of propagated safe-area and contour state
+/// indexed by [`SnapshotTree`] BFS node index.
 #[derive(Default)]
 pub(crate) struct SafeAreaTable {
     surface: SafeAreaInsets,
+    contour: DisplayContour,
     meta: Vec<NodeSafeMeta>,
     entries: Vec<Cell<NodeSafeArea>>,
     entity_to_idx: Vec<u32>,
     incoming: Vec<Cell<(SafeAreaInsets, SafeAreaInsets)>>,
+    scroll_in: Vec<Point>,
+    scroll_out: Vec<Point>,
+    contour_scrollers: Vec<Entity>,
     measuring: Cell<bool>,
     has_expand: bool,
+    has_contour: bool,
 }
 
 impl SafeAreaTable {
@@ -985,18 +1040,78 @@ impl SafeAreaTable {
     }
 
     #[inline]
+    pub(crate) fn has_contour(&self) -> bool {
+        self.has_contour
+    }
+
+    #[inline]
+    pub(crate) fn display_contour(&self) -> Option<DisplayContour> {
+        (self.has_contour && self.contour.is_rounded()).then_some(self.contour)
+    }
+
+    #[inline]
+    pub(crate) fn follow_contour(&self, node_idx: usize) -> Option<FollowContour> {
+        self.meta.get(node_idx).and_then(|m| m.follow_contour)
+    }
+
+    #[inline]
+    pub(crate) fn node_scrolls_y(&self, node_idx: usize) -> bool {
+        self.meta.get(node_idx).is_some_and(|m| m.scrolls_y)
+    }
+
+    #[inline]
+    pub(crate) fn viewport_scroll(&self, node_idx: usize) -> Point {
+        self.scroll_in.get(node_idx).copied().unwrap_or(Point::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn children_viewport_scroll(&self, node_idx: usize) -> Point {
+        self.scroll_out
+            .get(node_idx)
+            .copied()
+            .unwrap_or(Point::ZERO)
+    }
+
+    /// Hash of active `ScrollOffset` values affecting any `FollowContour` subtree.
+    /// Returns `0` in O(1) when no `FollowContour` lives inside or on a scroll container.
+    pub(crate) fn contour_scroll_hash(&self, world: &World) -> u64 {
+        if self.contour_scrollers.is_empty() {
+            return 0;
+        }
+        let Some(offsets) = world.storage::<ScrollOffset>() else {
+            return 0;
+        };
+        let mut h = 0x9e37_79b9_7f4a_7c15_u64;
+        for &entity in &self.contour_scrollers {
+            let (x, y) = offsets
+                .get(entity)
+                .map_or((Fixed::ZERO, Fixed::ZERO), |o| (o.x, o.y));
+            let id_word = u64::from(entity.id) | (u64::from(entity.generation) << 32);
+            let off_word = (x.to_bits() as u32 as u64) | ((y.to_bits() as u32 as u64) << 32);
+            h = mix_hash(h, id_word);
+            h = mix_hash(h, off_word);
+        }
+        h
+    }
+
+    #[inline]
     pub(crate) fn set_measuring(&self, measuring: bool) {
         self.measuring.set(measuring);
     }
 
     pub(crate) fn release(&mut self) {
         self.surface = SafeAreaInsets::ZERO;
+        self.contour = DisplayContour::default();
         self.meta = Vec::new();
         self.entries = Vec::new();
         self.entity_to_idx = Vec::new();
         self.incoming = Vec::new();
+        self.scroll_in = Vec::new();
+        self.scroll_out = Vec::new();
+        self.contour_scrollers = Vec::new();
         self.measuring.set(false);
         self.has_expand = false;
+        self.has_contour = false;
     }
 
     #[inline]
@@ -1137,31 +1252,71 @@ impl SafeAreaTable {
         meta.policy.any() && prev.measure_available != next_measure
     }
 
-    /// Propagate surface safe-area insets down `tree` in linear BFS order (`0..len`):
-    /// - Root (`idx == 0`) respects surface safe-area insets by default on every edge not
-    ///   opted out via [`IgnoreSafeArea`].
-    /// - Consumed edges become `0` for descendants (preventing nested double-padding).
-    /// - Descendant [`IgnoreSafeArea`] records eligible expansion bleed; restored insets on
-    ///   an edge are committed only when placement confirms that edge actually abuts the
-    ///   safe-area boundary.
-    pub(crate) fn prepare(&mut self, tree: &SnapshotTree, world: &World) {
+    /// Propagate surface safe-area insets and [`FollowContour`] state down `tree` in BFS order.
+    pub(crate) fn prepare(
+        &mut self,
+        tree: &SnapshotTree,
+        world: &World,
+        logical_w: u16,
+        logical_h: u16,
+    ) {
         self.measuring.set(false);
         let surface = world
             .resource::<SafeAreaSignal>()
             .map_or(SafeAreaInsets::ZERO, SafeAreaSignal::get_untracked);
-        if tree.is_empty() || surface.is_zero() {
+        let screen_radius = world
+            .resource::<ScreenRadiusSignal>()
+            .map_or(Fixed::ZERO, ScreenRadiusSignal::get_untracked);
+        let contour = DisplayContour::new(
+            Fixed::from_int(i32::from(logical_w)),
+            Fixed::from_int(i32::from(logical_h)),
+            screen_radius,
+        );
+        let contour_set = world.storage::<FollowContour>();
+        let any_contour = contour.is_rounded() && contour_set.is_some_and(|s| !s.is_empty());
+
+        if tree.is_empty() || (surface.is_zero() && !any_contour) {
             self.surface = SafeAreaInsets::ZERO;
+            self.contour = DisplayContour::default();
             self.meta.clear();
             self.entries.clear();
             self.entity_to_idx.clear();
             self.incoming.clear();
+            self.scroll_in.clear();
+            self.scroll_out.clear();
+            self.contour_scrollers.clear();
             self.has_expand = false;
+            self.has_contour = false;
             return;
         }
         let padding_set = world.storage::<SafeAreaPadding>();
         let ignore_set = world.storage::<IgnoreSafeArea>();
+        let scroll_offset_set = any_contour
+            .then(|| world.storage::<ScrollOffset>())
+            .flatten();
+        let scroll_config_set = any_contour
+            .then(|| world.storage::<ScrollConfig>())
+            .flatten();
+        let contour_safe = if any_contour {
+            contour.inscribed_safe_area()
+        } else {
+            SafeAreaInsets::ZERO
+        };
+        let contour_auto_ignore = IgnoreSafeArea {
+            top: surface.top <= contour_safe.top.ceil(),
+            right: surface.right <= contour_safe.right.ceil(),
+            bottom: surface.bottom <= contour_safe.bottom.ceil(),
+            left: surface.left <= contour_safe.left.ceil(),
+        };
+
         self.surface = surface;
+        self.contour = if any_contour {
+            contour
+        } else {
+            DisplayContour::default()
+        };
         self.has_expand = false;
+        self.has_contour = false;
         let len = tree.nodes.len();
         self.meta.clear();
         self.meta.resize(
@@ -1173,8 +1328,10 @@ impl SafeAreaTable {
                 },
                 first_child: 0,
                 child_count: 0,
+                scrolls_y: false,
                 ignore: None,
                 policy: EdgeSafePolicy::default(),
+                follow_contour: None,
             },
         );
         self.entries.clear();
@@ -1193,30 +1350,90 @@ impl SafeAreaTable {
             Cell::new((SafeAreaInsets::ZERO, SafeAreaInsets::ZERO))
         });
         self.incoming[0].set((surface, SafeAreaInsets::ZERO));
+        self.scroll_in.clear();
+        self.scroll_out.clear();
+        self.contour_scrollers.clear();
+        if any_contour {
+            self.scroll_in.resize(len, Point::ZERO);
+            self.scroll_out.resize(len, Point::ZERO);
+        }
 
         for idx in 0..len {
             let (rem, bleed) = self.incoming[idx].get();
             let node = &tree.nodes[idx];
-            let ignore = ignore_set.and_then(|s| s.get(node.entity).copied());
+            let explicit_ignore = ignore_set.and_then(|s| s.get(node.entity).copied());
             let padding = padding_set.and_then(|s| s.get(node.entity).copied());
+            let follow_contour = if any_contour {
+                contour_set.and_then(|s| s.get(node.entity).copied())
+            } else {
+                None
+            };
+            if follow_contour.is_some() {
+                self.has_contour = true;
+            }
+            let effective_ignore = match (explicit_ignore, follow_contour) {
+                (Some(ig), Some(_)) => Some(IgnoreSafeArea {
+                    top: ig.top || contour_auto_ignore.top,
+                    right: ig.right || contour_auto_ignore.right,
+                    bottom: ig.bottom || contour_auto_ignore.bottom,
+                    left: ig.left || contour_auto_ignore.left,
+                }),
+                (None, Some(_)) => Some(contour_auto_ignore),
+                (ig, None) => ig,
+            };
             let policy = if idx == 0 {
-                EdgeSafePolicy::for_root(ignore, padding)
+                EdgeSafePolicy::for_root(effective_ignore, padding)
             } else {
                 EdgeSafePolicy::from_padding(padding)
             };
+            let scrolls_y = scroll_offset_set.is_some_and(|s| s.contains(node.entity))
+                && scroll_config_set
+                    .and_then(|s| s.get(node.entity))
+                    .is_none_or(|c| matches!(c.direction, ScrollAxis::Vertical | ScrollAxis::Both));
             self.meta[idx] = NodeSafeMeta {
                 entity: node.entity,
                 first_child: node.first_child,
                 child_count: node.child_count,
-                ignore: if idx == 0 { None } else { ignore },
+                scrolls_y,
+                ignore: if idx == 0 { None } else { effective_ignore },
                 policy,
+                follow_contour,
             };
             self.entity_to_idx[node.entity.id as usize] = idx as u32;
+
+            if any_contour {
+                let anc_scroll = self.scroll_in[idx];
+                let own_scroll = scroll_offset_set
+                    .and_then(|s| s.get(node.entity).copied())
+                    .map_or(Point::ZERO, |o| Point { x: o.x, y: o.y });
+                let child_scroll = Point {
+                    x: anc_scroll.x + own_scroll.x,
+                    y: anc_scroll.y + own_scroll.y,
+                };
+                self.scroll_out[idx] = child_scroll;
+                for child_idx in node.child_indices() {
+                    if let Some(slot) = self.scroll_in.get_mut(child_idx as usize) {
+                        *slot = child_scroll;
+                    }
+                }
+                if follow_contour.is_some()
+                    && let Some(offsets) = scroll_offset_set
+                {
+                    let mut cur = Some(idx as u32);
+                    while let Some(ci) = cur {
+                        let e = tree.node(ci).entity;
+                        if offsets.contains(e) && !self.contour_scrollers.contains(&e) {
+                            self.contour_scrollers.push(e);
+                        }
+                        cur = tree.parent_of(ci).map(|(p, _)| p);
+                    }
+                }
+            }
 
             let (ig_t, ig_r, ig_b, ig_l) = if idx == 0 {
                 (false, false, false, false)
             } else {
-                ignore.map_or((false, false, false, false), |i| {
+                effective_ignore.map_or((false, false, false, false), |i| {
                     (i.top, i.right, i.bottom, i.left)
                 })
             };
@@ -1313,6 +1530,7 @@ struct RawSafeFallback<'w> {
 pub(crate) struct LayoutStyleReader<'w> {
     world: &'w World,
     styles: Option<&'w SparseSet<Style>>,
+    concentric: Option<&'w SparseSet<ConcentricRadius>>,
     raw_safe: Option<RawSafeFallback<'w>>,
     safe_table: Option<&'w SafeAreaTable>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
@@ -1334,6 +1552,7 @@ impl<'w> LayoutStyleReader<'w> {
     #[inline]
     fn build(world: &'w World, safe_table: Option<&'w SafeAreaTable>) -> Self {
         let styles = world.storage::<Style>();
+        let concentric = world.storage::<ConcentricRadius>();
         let raw_safe = if safe_table.is_some() {
             None
         } else {
@@ -1359,6 +1578,7 @@ impl<'w> LayoutStyleReader<'w> {
         Self {
             world,
             styles,
+            concentric,
             raw_safe,
             safe_table,
             view_overrides,
@@ -1503,6 +1723,53 @@ impl StyleLookup for LayoutStyleReader<'_> {
     fn commit_safe_expand(&self, node_idx: usize, actual_expand: SafeAreaInsets) -> bool {
         self.safe_table
             .is_some_and(|table| table.commit_expand(node_idx, actual_expand))
+    }
+
+    #[inline]
+    fn display_contour(&self) -> Option<DisplayContour> {
+        self.safe_table.and_then(SafeAreaTable::display_contour)
+    }
+
+    #[inline]
+    fn follow_contour(&self, node_idx: usize) -> Option<FollowContour> {
+        self.safe_table
+            .and_then(|table| table.follow_contour(node_idx))
+    }
+
+    #[inline]
+    fn node_scrolls_y(&self, node_idx: usize) -> bool {
+        self.safe_table
+            .is_some_and(|table| table.node_scrolls_y(node_idx))
+    }
+
+    #[inline]
+    fn viewport_scroll(&self, node_idx: usize) -> Point {
+        self.safe_table
+            .map_or(Point::ZERO, |table| table.viewport_scroll(node_idx))
+    }
+
+    #[inline]
+    fn children_viewport_scroll(&self, node_idx: usize) -> Point {
+        self.safe_table.map_or(Point::ZERO, |table| {
+            table.children_viewport_scroll(node_idx)
+        })
+    }
+
+    #[inline]
+    fn child_corner(&self, entity: Entity) -> ChildCorner {
+        if let Some(c) = self.concentric.and_then(|s| s.get(entity).copied()) {
+            ChildCorner::Concentric(c)
+        } else {
+            let r = self
+                .styles
+                .and_then(|s| s.get(entity))
+                .map_or(Fixed::ZERO, |s| s.border_radius);
+            if r.is_positive() {
+                ChildCorner::Fixed(r)
+            } else {
+                ChildCorner::Sharp
+            }
+        }
     }
 }
 

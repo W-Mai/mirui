@@ -4,8 +4,9 @@
 //! while keeping zero references to `LayoutNode` or `compute_layout` so Fat LTO
 //! eliminates `compute_layout(&mut LayoutNode)` completely from `App` binaries.
 
-use crate::surface::SafeAreaInsets;
-use crate::types::{Dimension, Fixed, Rect};
+use crate::surface::{DisplayContour, SafeAreaInsets};
+use crate::types::{Dimension, Fixed, Point, Rect};
+use crate::ui::{ContourAxis, FollowContour};
 
 use super::flex::{
     self, FlexAxis, Line, LineLayout, ShrinkCursor, ShrinkPlan, align_offset,
@@ -21,7 +22,9 @@ use super::math;
 use super::node::{
     AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutStyle, Position,
 };
-use super::snapshot::{SnapshotNode, SnapshotTree, StyleLookup, hash_layout_style_with_insets};
+use super::snapshot::{
+    ChildCorner, SnapshotNode, SnapshotTree, StyleLookup, hash_layout_style_with_insets,
+};
 
 const MAX_WRAP_PASSES: usize = 4;
 
@@ -43,6 +46,7 @@ pub(crate) fn compute_snapshot_layout(
     }
     let len = tree.nodes.len();
     let has_safe = styles.has_safe_table();
+    let contour = styles.display_contour();
     for pass in 0..MAX_WRAP_PASSES {
         let reset_wrap_hints = pass == 0;
         if has_safe {
@@ -66,11 +70,316 @@ pub(crate) fn compute_snapshot_layout(
                 };
                 wrap_changed |= styles.commit_safe_expand(idx, actual);
             }
-            wrap_changed |= layout_snapshot_children(&mut tree.nodes, idx, styles, idx == 0);
+            if tree.nodes[idx].is_leaf() {
+                if let (Some(contour), Some(fc)) = (contour, styles.follow_contour(idx)) {
+                    let (fit_x, fit_y) = resolve_contour_axes(fc.axis, FlexDirection::Stack, true);
+                    let scroll = styles.viewport_scroll(idx);
+                    let corner = styles.child_corner(tree.nodes[idx].entity);
+                    fit_rect_to_contour(
+                        &mut tree.nodes[idx].rect,
+                        corner,
+                        fc.margin,
+                        fit_x,
+                        fit_y,
+                        true,
+                        scroll,
+                        contour,
+                    );
+                }
+            } else {
+                wrap_changed |= layout_snapshot_children(&mut tree.nodes, idx, styles, idx == 0);
+            }
         }
         if !wrap_changed {
             break;
         }
+    }
+}
+
+#[inline]
+const fn resolve_contour_axes(
+    axis: ContourAxis,
+    direction: FlexDirection,
+    is_leaf: bool,
+) -> (bool, bool) {
+    match axis {
+        ContourAxis::Horizontal => (true, false),
+        ContourAxis::Vertical => (false, true),
+        ContourAxis::Both => (true, true),
+        ContourAxis::Auto => {
+            if is_leaf {
+                (true, true)
+            } else {
+                match direction {
+                    FlexDirection::Column => (true, false),
+                    FlexDirection::Row => (false, true),
+                    FlexDirection::Stack => (true, true),
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn estimate_child_radius(
+    corner: ChildCorner,
+    contour: DisplayContour,
+    margin: Fixed,
+    band_start: Fixed,
+    band_end: Fixed,
+    axis_extent: Fixed,
+    band_size: Fixed,
+) -> Fixed {
+    let half = (band_size / 2).max(Fixed::ZERO);
+    match corner {
+        ChildCorner::Sharp => Fixed::ZERO,
+        ChildCorner::Fixed(r) => r.max(Fixed::ZERO).min(half),
+        ChildCorner::Concentric(c) => {
+            let d_axis = band_start
+                .max(Fixed::ZERO)
+                .min((axis_extent - band_end).max(Fixed::ZERO));
+            let d_est = margin.max(d_axis);
+            let mut r = (contour.radius - d_est)
+                .max(Fixed::ZERO)
+                .max(c.min_radius.max(Fixed::ZERO));
+            if c.max_radius.is_positive() {
+                r = r.min(c.max_radius);
+            }
+            r.min(half)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_rect_to_contour(
+    rect: &mut Rect,
+    corner: ChildCorner,
+    margin: Fixed,
+    fit_x: bool,
+    fit_y: bool,
+    apply_caps: bool,
+    scroll: Point,
+    contour: DisplayContour,
+) {
+    let g = margin.max(Fixed::ZERO);
+    if apply_caps && fit_x && fit_y {
+        let cap_w = if rect.w >= contour.width - g * 2 {
+            let straight_w = contour.width - contour.radius * 2;
+            if straight_w.is_positive() {
+                Fixed::ZERO
+            } else {
+                contour.width / 2
+            }
+        } else {
+            rect.w
+        };
+        let cap_y = contour.cap_inset_y(cap_w, g);
+        let safe_t = cap_y + scroll.y;
+        let safe_b = (contour.height - cap_y) + scroll.y;
+        let safe_h = (safe_b - safe_t).max(Fixed::ZERO);
+        let new_h = rect.h.min(safe_h);
+        rect.y = rect.y.max(safe_t).min(safe_b - new_h);
+        rect.h = new_h;
+    }
+    if fit_x {
+        let y0 = rect.y - scroll.y;
+        let y1 = y0 + rect.h;
+        let r_child = estimate_child_radius(corner, contour, g, y0, y1, contour.height, rect.h);
+        let inset = contour.horizontal_inset(y0, y1, g, r_child);
+        let safe_l = inset + scroll.x;
+        let safe_r = (contour.width - inset) + scroll.x;
+        let safe_w = (safe_r - safe_l).max(Fixed::ZERO);
+        let new_w = rect.w.min(safe_w);
+        rect.x = rect.x.max(safe_l).min(safe_r - new_w);
+        rect.w = new_w;
+    }
+    if fit_y {
+        let x0 = rect.x - scroll.x;
+        let x1 = x0 + rect.w;
+        let r_child = estimate_child_radius(corner, contour, g, x0, x1, contour.width, rect.w);
+        let inset = contour.vertical_inset(x0, x1, g, r_child);
+        let safe_t = inset + scroll.y;
+        let safe_b = (contour.height - inset) + scroll.y;
+        let safe_h = (safe_b - safe_t).max(Fixed::ZERO);
+        let new_h = rect.h.min(safe_h);
+        rect.y = rect.y.max(safe_t).min(safe_b - new_h);
+        rect.h = new_h;
+    }
+}
+
+fn contour_cap_target_extent(
+    child: &SnapshotNode,
+    child_style: &LayoutStyle,
+    parent_align: AlignItems,
+    inner_cross: Fixed,
+    contour_cross: Fixed,
+    radius: Fixed,
+    is_column: bool,
+) -> Fixed {
+    let (dim, min_dim, max_dim, measured, flex_cross) = if is_column {
+        (
+            child_style.width,
+            child_style.min_width,
+            child_style.max_width,
+            child.measured_width(),
+            child.flags.contains(LayoutFlags::FLEX_WIDTH),
+        )
+    } else {
+        (
+            child_style.height,
+            child_style.min_height,
+            child_style.max_height,
+            child.measured_height(),
+            child.flags.contains(LayoutFlags::FLEX_HEIGHT),
+        )
+    };
+    let is_container = !child.is_leaf();
+    let fills_cross = dim == Dimension::Auto
+        && (parent_align == AlignItems::Stretch
+            || flex_cross
+            || (is_container && parent_align == AlignItems::FlexStart));
+    let explicit = if fills_cross {
+        None
+    } else {
+        resolve_dimension(dim, inner_cross, measured)
+            .map(|v| constrain_size(v, min_dim, max_dim, inner_cross, measured))
+    };
+    if let Some(w) = explicit
+        && w < inner_cross
+    {
+        return w;
+    }
+    let straight = contour_cross - radius * 2;
+    let min_req = static_min_bound(min_dim, measured);
+    if straight.is_positive() {
+        min_req
+    } else {
+        min_req.max((contour_cross / 2).min(inner_cross))
+    }
+}
+
+fn apply_contour_cap_clearance(
+    inner: &mut Rect,
+    children: &[SnapshotNode],
+    styles: &impl StyleLookup,
+    node_style: &LayoutStyle,
+    idx: usize,
+    scrolls_x: bool,
+    (contour, fc): (DisplayContour, FollowContour),
+) {
+    let (fit_x, fit_y) = resolve_contour_axes(fc.axis, node_style.direction, false);
+    let mut first_flow = None;
+    let mut last_flow = None;
+    for child in children {
+        let style = styles.style(child.entity);
+        if style.position == Position::Absolute {
+            continue;
+        }
+        if first_flow.is_none() {
+            first_flow = Some((child, *style));
+        }
+        last_flow = Some((child, *style));
+    }
+    let (Some((first_node, first_style)), Some((last_node, last_style))) = (first_flow, last_flow)
+    else {
+        return;
+    };
+    let anc_scroll = styles.viewport_scroll(idx);
+    match node_style.direction {
+        FlexDirection::Column if fit_x => {
+            let top_w = contour_cap_target_extent(
+                first_node,
+                &first_style,
+                node_style.align,
+                inner.w,
+                contour.width,
+                contour.radius,
+                true,
+            );
+            let cap_top = contour.cap_inset_y(top_w, fc.margin);
+            let screen_top = inner.y - anc_scroll.y;
+            let delta_top = (cap_top - screen_top).max(Fixed::ZERO);
+            if styles.node_scrolls_y(idx) {
+                inner.y += delta_top;
+            } else {
+                let bot_w = contour_cap_target_extent(
+                    last_node,
+                    &last_style,
+                    node_style.align,
+                    inner.w,
+                    contour.width,
+                    contour.radius,
+                    true,
+                );
+                let cap_bot = contour.cap_inset_y(bot_w, fc.margin);
+                let screen_bot = inner.y + inner.h - anc_scroll.y;
+                let delta_bot = (screen_bot - (contour.height - cap_bot)).max(Fixed::ZERO);
+                inner.y += delta_top;
+                inner.h = (inner.h - delta_top - delta_bot).max(Fixed::ZERO);
+            }
+        }
+        FlexDirection::Row if fit_y => {
+            let left_h = contour_cap_target_extent(
+                first_node,
+                &first_style,
+                node_style.align,
+                inner.h,
+                contour.height,
+                contour.radius,
+                false,
+            );
+            let cap_left = contour.cap_inset_x(left_h, fc.margin);
+            let screen_left = inner.x - anc_scroll.x;
+            let delta_left = (cap_left - screen_left).max(Fixed::ZERO);
+            if scrolls_x {
+                inner.x += delta_left;
+            } else {
+                let right_h = contour_cap_target_extent(
+                    last_node,
+                    &last_style,
+                    node_style.align,
+                    inner.h,
+                    contour.height,
+                    contour.radius,
+                    false,
+                );
+                let cap_right = contour.cap_inset_x(right_h, fc.margin);
+                let screen_right = inner.x + inner.w - anc_scroll.x;
+                let delta_right = (screen_right - (contour.width - cap_right)).max(Fixed::ZERO);
+                inner.x += delta_left;
+                inner.w = (inner.w - delta_left - delta_right).max(Fixed::ZERO);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_follow_contour_children(
+    children: &mut [SnapshotNode],
+    idx: usize,
+    direction: FlexDirection,
+    fc: FollowContour,
+    contour: DisplayContour,
+    styles: &impl StyleLookup,
+) {
+    let (fit_x, fit_y) = resolve_contour_axes(fc.axis, direction, false);
+    let child_scroll = styles.children_viewport_scroll(idx);
+    let apply_caps = direction == FlexDirection::Stack;
+    for child in children.iter_mut() {
+        if styles.style(child.entity).position == Position::Absolute {
+            continue;
+        }
+        let corner = styles.child_corner(child.entity);
+        fit_rect_to_contour(
+            &mut child.rect,
+            corner,
+            fc.margin,
+            fit_x,
+            fit_y,
+            apply_caps,
+            child_scroll,
+            contour,
+        );
     }
 }
 
@@ -799,9 +1108,10 @@ fn layout_snapshot_children(
 
     let node_style = styles.style(node.entity);
     let node_insets = styles.insets(node.entity);
-    let inner = node.content_rect(node_style.padding, node_insets);
+    let mut inner = node.content_rect(node_style.padding, node_insets);
     let pad = node.padding_rect(node_insets);
     let mut wrap_changed = false;
+    let follow_contour = styles.display_contour().zip(styles.follow_contour(idx));
 
     for child in children.iter_mut() {
         let child_style = styles.style(child.entity);
@@ -838,7 +1148,22 @@ fn layout_snapshot_children(
             node_style.align,
             node.flags.contains(LayoutFlags::SCROLLS_X),
         );
+        if let Some((contour, fc)) = follow_contour {
+            apply_follow_contour_children(children, idx, FlexDirection::Stack, fc, contour, styles);
+        }
         return false;
+    }
+
+    if let Some(contour_fc) = follow_contour {
+        apply_contour_cap_clearance(
+            &mut inner,
+            children,
+            styles,
+            &node_style,
+            idx,
+            node.flags.contains(LayoutFlags::SCROLLS_X),
+            contour_fc,
+        );
     }
 
     let is_row = node_style.direction == FlexDirection::Row;
@@ -955,6 +1280,9 @@ fn layout_snapshot_children(
         );
         cross_offset += line_cross + cross_gap;
         line_cursor = line.end;
+    }
+    if let Some((contour, fc)) = follow_contour {
+        apply_follow_contour_children(children, idx, node_style.direction, fc, contour, styles);
     }
     wrap_changed
 }

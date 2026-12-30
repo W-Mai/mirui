@@ -90,6 +90,11 @@ enchant_table! {
         false,
         &[arg("min_radius", Fixed), arg("max_radius", Fixed)]
     ),
+    FollowContour => (
+        false,
+        false,
+        &[arg("margin", Fixed), arg("axis", Enum)]
+    ),
     KeepAwake => (false, false, &[]),
     Focusable => (false, false, &[]),
     PointerFocus => (false, false, &[arg("mode", Enum)]),

@@ -223,7 +223,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 | 类别 | 内置附加组件 |
 | --- | --- |
 | 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`FocusScope`、`InitialFocus`、`PointerFocus`、`UserState`、`TouchAction`、`Draggable`、`DropTarget`、`InteractionFeedback`、`Hidden`、`InputBlocked`、`Dirty` |
-| 布局、滚动和导航 | `IgnoreSafeArea`、`SafeAreaPadding`、`ConcentricRadius`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset`、`Scrollbar`、`ListSelection`、`Popover`、`TreeNavigation` |
+| 布局、滚动和导航 | `IgnoreSafeArea`、`SafeAreaPadding`、`ConcentricRadius`、`FollowContour`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset`、`Scrollbar`、`ListSelection`、`Popover`、`TreeNavigation` |
 | 文本 | `Text`、`Placeholder`、`TextEditing` |
 | 合成和特效 | `NodeOpacity`、`Outline`、`OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
 | 变换 | `TransformOrigin`、`WidgetTransform`、`WidgetTransform3D` |

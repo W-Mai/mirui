@@ -146,7 +146,7 @@ impl<B, T: PixelTransport<B>, const N: usize> DmaSlots<B, T, N> {
 pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     storage: S,
     meta: SurfaceMeta,
-    safe_area: SafeAreaInsets,
+    safe_area: Option<SafeAreaInsets>,
     screen_radius: Fixed,
     rotation: DisplayRotation,
     flush: F,
@@ -181,9 +181,11 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
-    /// Declare logical safe-area insets (for rounded screens, notches, or bezel cutouts).
+    /// Explicitly override logical safe-area insets (for notches, status bars, or custom
+    /// optical bezel margins). When omitted, [`Surface::safe_area_insets`] automatically
+    /// derives the maximum-area inscribed rectangle from [`Self::screen_radius`].
     pub const fn safe_area_insets(mut self, insets: SafeAreaInsets) -> Self {
-        self.safe_area = insets;
+        self.safe_area = Some(insets);
         self
     }
 
@@ -341,7 +343,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
 pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     buf: S,
     meta: SurfaceMeta,
-    safe_area: SafeAreaInsets,
+    safe_area: Option<SafeAreaInsets>,
     screen_radius: Fixed,
     rotation: DisplayRotation,
     flush_cb: F,
@@ -406,7 +408,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 ColorFormat::RGBA8888,
                 BackbufferPersistence::Persistent,
             ),
-            safe_area: SafeAreaInsets::default(),
+            safe_area: None,
             screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
@@ -431,7 +433,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
                 format,
                 BackbufferPersistence::Persistent,
             ),
-            safe_area: SafeAreaInsets::default(),
+            safe_area: None,
             screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: flush_cb,
@@ -462,7 +464,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 format,
                 BackbufferPersistence::Persistent,
             ),
-            safe_area: SafeAreaInsets::default(),
+            safe_area: None,
             screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
@@ -495,7 +497,7 @@ impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<
                 format,
                 BackbufferPersistence::DoubleBuffered,
             ),
-            safe_area: SafeAreaInsets::default(),
+            safe_area: None,
             screen_radius: Fixed::ZERO,
             rotation: DisplayRotation::Deg0,
             flush: TransportFlush,
@@ -616,7 +618,17 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.rotation.rotate_safe_area(self.safe_area)
+        match self.safe_area {
+            Some(insets) => self.rotation.rotate_safe_area(insets),
+            None => {
+                let radius = self.screen_radius();
+                if !radius.is_positive() {
+                    return SafeAreaInsets::ZERO;
+                }
+                super::DisplayContour::from_display(self.rotated_display_info(), radius)
+                    .inscribed_safe_area()
+            }
+        }
     }
 
     fn screen_radius(&self) -> Fixed {
@@ -779,7 +791,17 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.rotation.rotate_safe_area(self.safe_area)
+        match self.safe_area {
+            Some(insets) => self.rotation.rotate_safe_area(insets),
+            None => {
+                let radius = self.screen_radius();
+                if !radius.is_positive() {
+                    return SafeAreaInsets::ZERO;
+                }
+                super::DisplayContour::from_display(self.rotated_display_info(), radius)
+                    .inscribed_safe_area()
+            }
+        }
     }
 
     fn screen_radius(&self) -> Fixed {

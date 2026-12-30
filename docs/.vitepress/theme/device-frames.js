@@ -15,7 +15,26 @@ export const DEVICE_FRAMES = {
   watch: {
     en: 'Round watch', zh: '圆形表盘',
     w: 240, h: 240, inset: [21, 21, 21, 21], radius: 141, screen: 120, ring: 5,
+    safeInsets: [35, 35, 35, 35],
     clearance: [8, 62], maxScale: 1.25,
+  },
+  squircle: {
+    en: 'Rounded square', zh: '方圆 AMOLED',
+    w: 240, h: 240, inset: [14, 14, 14, 14], radius: 42, screen: 28, ring: 4,
+    safeInsets: [8, 8, 8, 8],
+    clearance: [6, 6], maxScale: 1.4,
+  },
+  vrunway: {
+    en: 'Vertical pill band', zh: '竖向跑道屏',
+    w: 200, h: 360, inset: [16, 14, 16, 14], radius: 114, screen: 100, ring: 4,
+    safeInsets: [47, 16, 47, 16],
+    clearance: [6, 12], maxScale: 1.15,
+  },
+  hrunway: {
+    en: 'Horizontal pill bar', zh: '横向跑道屏',
+    w: 360, h: 180, inset: [14, 16, 14, 16], radius: 104, screen: 90, ring: 4,
+    safeInsets: [12, 45, 12, 45],
+    clearance: [10, 6], maxScale: 1.2,
   },
   handheld: {
     en: 'Handheld', zh: '掌机',

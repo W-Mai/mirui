@@ -456,9 +456,12 @@ fn structural_matches_active(world: &World, root: Entity, tree: &SnapshotTree) -
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refresh_layout_tree(
     world: &mut World,
     root: Entity,
+    logical_w: u16,
+    logical_h: u16,
     tree: &mut SnapshotTree,
     safe_area: &mut ui::layout::SafeAreaTable,
     staging: &mut Vec<SnapshotNode>,
@@ -472,7 +475,7 @@ pub(super) fn refresh_layout_tree(
         return Ok(false);
     }
     if structural_matches_active(world, root, tree) {
-        safe_area.prepare(tree, world);
+        safe_area.prepare(tree, world, logical_w, logical_h);
         let styles = if safe_area.is_empty() {
             LayoutStyleReader::new(world)
         } else {
@@ -564,7 +567,7 @@ pub(super) fn refresh_layout_tree(
     staging.clear();
 
     tree.rebuild_indices();
-    safe_area.prepare(tree, world);
+    safe_area.prepare(tree, world, logical_w, logical_h);
     {
         let styles = if safe_area.is_empty() {
             LayoutStyleReader::new(world)
@@ -684,10 +687,12 @@ fn prepare_local_layout(
 
     if !snapshot.matches(root, logical_w, logical_h)
         || !snapshot.screen_radius_current(world)
+        || !snapshot.contour_scroll_current(world)
         || snapshot.bindings_pending
         || !snapshot.maintenance_current(world)
         || !snapshot.scroll_config_current(world)
         || snapshot.safe_area.has_expand()
+        || snapshot.safe_area.has_contour()
     {
         return Ok(false);
     }
@@ -716,6 +721,7 @@ fn prepare_local_layout(
         || !node.was_absolute()
         || world.has::<ui::IgnoreSafeArea>(target)
         || world.has::<ui::ConcentricRadius>(target)
+        || world.has::<ui::FollowContour>(target)
     {
         return Ok(false);
     }
@@ -737,8 +743,10 @@ fn prepare_local_layout(
     let mut candidate = *node;
     let mut changes = LayoutTreeChanges::default();
     let solved_or_unchanged = {
-        snapshot.safe_area.prepare(&snapshot.layout_tree, world);
-        if snapshot.safe_area.has_expand() {
+        snapshot
+            .safe_area
+            .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
+        if snapshot.safe_area.has_expand() || snapshot.safe_area.has_contour() {
             return Ok(false);
         }
         let styles = if snapshot.safe_area.is_empty() {
@@ -887,6 +895,7 @@ pub(super) fn try_update_local_leaf_geometry(
         || world.has_pending_component_changes()
         || !snapshot.maintenance_current(world)
         || !snapshot.scroll_config_current(world)
+        || snapshot.safe_area.has_contour()
         || super::damage::needs_geometry_preparation(world)
         || snapshot.seeded_has_transforms_or_clips
         || super::scroll::needs_tracking(world)
@@ -951,6 +960,7 @@ pub(super) fn try_update_local_leaf_geometry(
                 || world.has::<ui::SafeAreaPadding>(entity)
                 || world.has::<ui::IgnoreSafeArea>(entity)
                 || world.has::<ui::ConcentricRadius>(entity)
+                || world.has::<ui::FollowContour>(entity)
             {
                 return Ok(false);
             }
@@ -1329,12 +1339,16 @@ fn begin_text_frame_from_tree(world: &World, root: Entity, entities: &mut Vec<En
 fn refresh_structural_layout_tree(
     world: &mut World,
     root: Entity,
+    logical_w: u16,
+    logical_h: u16,
     snapshot: &mut LayoutSnapshot,
     changes: &mut LayoutTreeChanges,
 ) -> Result<bool, TextLayoutFailure> {
     let refreshed = refresh_layout_tree(
         world,
         root,
+        logical_w,
+        logical_h,
         &mut snapshot.layout_tree,
         &mut snapshot.safe_area,
         &mut snapshot.staging_nodes,
@@ -1385,10 +1399,11 @@ fn build_initial_layout_snapshot(
         logical_w,
         logical_h,
         screen_radius: current_screen_radius(world),
+        contour_scroll_hash: 0,
         valid: false,
         bindings_pending: false,
         scroll_config_revision: [0; 2],
-        maintenance_revisions: [0; 9],
+        maintenance_revisions: [0; 10],
         font_inputs: FontInputs::default(),
         text_inputs: None,
         layout_tree,
@@ -1479,6 +1494,7 @@ pub(super) fn compute_layout_snapshot(
         && previous.as_ref().is_some_and(|snapshot| {
             snapshot.matches(root, logical_w, logical_h)
                 && snapshot.screen_radius_current(world)
+                && snapshot.contour_scroll_current(world)
                 && !snapshot.bindings_pending
         });
     let reuse_inputs = if incremental
@@ -1547,7 +1563,9 @@ pub(super) fn compute_layout_snapshot(
         match previous {
             Some(mut snapshot) if snapshot.root == root => {
                 let refreshed = if stable_entities {
-                    snapshot.safe_area.prepare(&snapshot.layout_tree, world);
+                    snapshot
+                        .safe_area
+                        .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
                     refresh_stable_layout_tree(
                         world,
                         &mut snapshot.layout_tree,
@@ -1556,7 +1574,14 @@ pub(super) fn compute_layout_snapshot(
                     )
                     .map(|()| true)
                 } else {
-                    refresh_structural_layout_tree(world, root, &mut snapshot, &mut changes)
+                    refresh_structural_layout_tree(
+                        world,
+                        root,
+                        logical_w,
+                        logical_h,
+                        &mut snapshot,
+                        &mut changes,
+                    )
                 };
                 match refreshed {
                     Ok(true) => {}
@@ -1593,7 +1618,9 @@ pub(super) fn compute_layout_snapshot(
         }
     });
     crate::core::perf::perf_detail_span!("layout.initial_compute", {
-        snapshot.safe_area.prepare(&snapshot.layout_tree, world);
+        snapshot
+            .safe_area
+            .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
         let styles = if snapshot.safe_area.is_empty() {
             LayoutStyleReader::new(world)
         } else {
@@ -1602,6 +1629,8 @@ pub(super) fn compute_layout_snapshot(
         let solved_locally = local_solve
             && !changes.structure
             && !snapshot.safe_area.has_expand()
+            && !snapshot.safe_area.has_contour()
+            && snapshot.contour_scroll_current(world)
             && changes.solve.apply(&mut snapshot.layout_tree, &styles);
         #[cfg(test)]
         local_layout_tests::record_solve(solved_locally);
@@ -1681,6 +1710,7 @@ pub(super) fn compute_layout_snapshot(
     snapshot.logical_w = logical_w;
     snapshot.logical_h = logical_h;
     snapshot.screen_radius = current_screen_radius(world);
+    snapshot.contour_scroll_hash = snapshot.safe_area.contour_scroll_hash(world);
     snapshot.scroll_config_revision = LayoutSnapshot::scroll_revisions(world);
     snapshot.maintenance_revisions = LayoutSnapshot::maintenance_revisions(world);
     snapshot.font_inputs = font_inputs;
@@ -1735,7 +1765,7 @@ pub(super) fn reconcile_layout_snapshot(
     reuse_visual_layout: bool,
 ) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
     let mut update_budget = layout_update_budget(world);
-    let mut prepared_revision: Option<(u64, u64, [u64; 9])> = None;
+    let mut prepared_revision: Option<(u64, u64, [u64; 10])> = None;
 
     for pass in 0..=MAX_LAYOUT_BINDING_UPDATES {
         let layout_unchanged = if pass == 0 {
@@ -1755,6 +1785,7 @@ pub(super) fn reconcile_layout_snapshot(
             world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
                 snapshot.matches(root, logical_w, logical_h)
                     && snapshot.screen_radius_current(world)
+                    && snapshot.contour_scroll_current(world)
                     && snapshot.maintenance_current(world)
                     && !snapshot.bindings_pending
                     && snapshot.scroll_config_current(world)
@@ -1989,6 +2020,7 @@ pub(crate) fn prepare_input_geometry(
     let layout_current = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
         snapshot.matches(root, width, height)
             && snapshot.screen_radius_current(world)
+            && snapshot.contour_scroll_current(world)
             && snapshot.maintenance_current(world)
             && !snapshot.bindings_pending
             && snapshot.scroll_config_current(world)
@@ -2053,7 +2085,7 @@ fn current_screen_radius(world: &World) -> Fixed {
 /// only for entities that request concentric geometry. Zero per-frame heap allocations.
 pub(super) fn resolve_concentric_radii(
     tree: &SnapshotTree,
-    frames: &mut Vec<(Rect, Fixed)>,
+    frames: &mut Vec<(Rect, Fixed, crate::types::Point)>,
     logical_w: u16,
     logical_h: u16,
     world: &mut World,
@@ -2079,13 +2111,17 @@ pub(super) fn resolve_concentric_radii(
             crate::surface::ScreenRadiusSignal::get_untracked,
         );
     frames.clear();
-    frames.resize(len, (viewport, screen_radius));
+    frames.resize(len, (viewport, screen_radius, crate::types::Point::ZERO));
 
     for idx in 0..len {
-        let (outer_rect, outer_radius) = frames[idx];
+        let (outer_rect, outer_radius, scroll_off) = frames[idx];
         let node = &tree.nodes[idx];
         let entity = node.entity;
-        let rect = node.rect;
+        let rect = Rect {
+            x: node.rect.x - scroll_off.x,
+            y: node.rect.y - scroll_off.y,
+            ..node.rect
+        };
         let effective_radius =
             if let Some(concentric) = world.get::<ui::ConcentricRadius>(entity).copied() {
                 let d_l = (rect.x - outer_rect.x).max(Fixed::ZERO);
@@ -2125,10 +2161,17 @@ pub(super) fn resolve_concentric_radii(
                     .map_or(Fixed::ZERO, |style| style.border_radius.max(Fixed::ZERO))
             };
 
+        let child_scroll = world
+            .get::<ScrollOffset>(entity)
+            .copied()
+            .map_or(scroll_off, |o| crate::types::Point {
+                x: scroll_off.x + o.x,
+                y: scroll_off.y + o.y,
+            });
         let child_frame = if effective_radius > Fixed::ZERO {
-            (rect, effective_radius)
+            (rect, effective_radius, child_scroll)
         } else {
-            (outer_rect, outer_radius)
+            (outer_rect, outer_radius, child_scroll)
         };
         for child_idx in node.child_indices() {
             if let Some(slot) = frames.get_mut(child_idx as usize) {
@@ -2248,15 +2291,16 @@ pub(crate) struct LayoutSnapshot {
     pub(super) logical_w: u16,
     pub(super) logical_h: u16,
     pub(super) screen_radius: Fixed,
+    pub(super) contour_scroll_hash: u64,
     pub(super) valid: bool,
     pub(super) bindings_pending: bool,
     scroll_config_revision: [u64; 2],
-    pub(super) maintenance_revisions: [u64; 9],
+    pub(super) maintenance_revisions: [u64; 10],
     font_inputs: FontInputs,
     text_inputs: Option<TextInputRevisions>,
     pub(crate) layout_tree: SnapshotTree,
     pub(crate) safe_area: ui::layout::SafeAreaTable,
-    pub(super) concentric_frames: Vec<(Rect, Fixed)>,
+    pub(super) concentric_frames: Vec<(Rect, Fixed, crate::types::Point)>,
     pub(super) staging_nodes: Vec<SnapshotNode>,
     pub(super) parked: ParkedArena,
     pub(super) reachable: Vec<Entity>,
@@ -2334,9 +2378,10 @@ impl LayoutSnapshot {
         world.watch_component_revision::<ui::SafeAreaPadding>();
         world.watch_component_revision::<ui::IgnoreSafeArea>();
         world.watch_component_revision::<ui::ConcentricRadius>();
+        world.watch_component_revision::<ui::FollowContour>();
     }
 
-    fn maintenance_revisions(world: &World) -> [u64; 9] {
+    fn maintenance_revisions(world: &World) -> [u64; 10] {
         [
             world.component_revision::<Children>(),
             world.component_revision::<Parent>(),
@@ -2347,6 +2392,7 @@ impl LayoutSnapshot {
             world.component_revision::<ui::SafeAreaPadding>(),
             world.component_revision::<ui::IgnoreSafeArea>(),
             world.component_revision::<ui::ConcentricRadius>(),
+            world.component_revision::<ui::FollowContour>(),
         ]
     }
 
@@ -2381,6 +2427,10 @@ impl LayoutSnapshot {
 
     pub(super) fn screen_radius_current(&self, world: &World) -> bool {
         self.screen_radius == current_screen_radius(world)
+    }
+
+    pub(super) fn contour_scroll_current(&self, world: &World) -> bool {
+        self.contour_scroll_hash == self.safe_area.contour_scroll_hash(world)
     }
 
     pub(super) fn rebuild_entity_index(&mut self) {

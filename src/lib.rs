@@ -417,18 +417,18 @@ pub mod prelude {
     pub use crate::render::{ImageMode, NineSlice, SwQuality, SwRasterizer};
     pub use crate::surface::band::BandSurface;
     pub use crate::surface::framebuf::FramebufSurface;
+    pub use crate::surface::{
+        DisplayContour, DisplayRotation, DisplayRotationControl, DisplayRotationError,
+        DisplayRotationHost, DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
+        HostCapabilities, InputDeviceKind, InputDeviceSignal, PowerControl, PowerError, PowerHost,
+        PowerRequest, PowerState, PresentFilter, PresentationOptions, PresentationSurfaceBuilder,
+        SafeAreaInsets, SafeAreaSignal, ScalePolicy, ScreenRadiusSignal, Surface, VirtualFit,
+    };
     #[cfg(any(
         all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
         all(feature = "nuttx", target_os = "nuttx"),
     ))]
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
-    pub use crate::surface::{
-        DisplayRotation, DisplayRotationControl, DisplayRotationError, DisplayRotationHost,
-        DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState, HostCapabilities,
-        InputDeviceKind, InputDeviceSignal, PowerControl, PowerError, PowerHost, PowerRequest,
-        PowerState, PresentFilter, PresentationOptions, PresentationSurfaceBuilder, SafeAreaInsets,
-        SafeAreaSignal, ScalePolicy, ScreenRadiusSignal, Surface, VirtualFit,
-    };
     #[cfg(feature = "std")]
     pub use crate::surface::{
         Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
@@ -464,9 +464,10 @@ pub mod prelude {
         TreeNavigation, TreeNavigationSelectors, TreeNodeId, TreeProjection, TreeRow, TreeSource,
     };
     pub use crate::ui::{
-        ClassList, ConcentricRadius, FontSize, HitTarget, IgnoreSafeArea, InteractionFeedback,
-        NodeOpacity, Outline, Prop, SafeAreaMode, SafeAreaPadding, Style, StylePreset, StyleSheet,
-        StyleSheetPlugin, Widget, WidgetMut, property,
+        ClassList, ConcentricRadius, ContourAxis, FollowContour, FontSize, HitTarget,
+        IgnoreSafeArea, InteractionFeedback, NodeOpacity, Outline, Prop, SafeAreaMode,
+        SafeAreaPadding, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget, WidgetMut,
+        property,
     };
 
     pub use mirui_macros::{

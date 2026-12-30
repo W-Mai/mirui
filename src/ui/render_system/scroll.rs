@@ -14,6 +14,59 @@ pub(super) struct PaintedScroll {
 
 impl Component for PaintedScroll {}
 
+fn subtree_has_follow_contour(world: &World, root: Entity) -> bool {
+    let Some(contours) = world.storage::<crate::ui::FollowContour>() else {
+        return false;
+    };
+    if contours.is_empty() {
+        return false;
+    }
+    if contours.contains(root) {
+        return true;
+    }
+    if let Some(parents) = world.storage::<crate::ui::Parent>()
+        && !parents.is_empty()
+    {
+        for (entity, _) in contours.iter() {
+            let mut cur = entity;
+            while let Some(parent) = parents.get(cur) {
+                cur = parent.0;
+                if cur == root {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // Synthetic trees without `Parent` components: bounded iterative walk over `Children`.
+    let mut stack = [root; 16];
+    let mut len = 1usize;
+    let mut overflow = alloc::vec::Vec::new();
+    while let Some(cur) = if let Some(e) = overflow.pop() {
+        Some(e)
+    } else if len > 0 {
+        len -= 1;
+        Some(stack[len])
+    } else {
+        None
+    } {
+        if let Some(children) = world.get::<crate::ui::Children>(cur) {
+            for &child in &children.0 {
+                if contours.contains(child) {
+                    return true;
+                }
+                if len < stack.len() {
+                    stack[len] = child;
+                    len += 1;
+                } else {
+                    overflow.push(child);
+                }
+            }
+        }
+    }
+    false
+}
+
 impl PaintedScroll {
     pub fn invalidate_all(world: &mut World) {
         world.for_each_stable::<Self>(|world, entity| {
@@ -42,6 +95,7 @@ impl PaintedScroll {
             parent,
             reusable: affine.is_identity()
                 && projective.is_identity()
+                && !subtree_has_follow_contour(world, entity)
                 && !crate::ui::widgets::scrollbar::has_nontransferable_after_children(
                     world, entity,
                 )
