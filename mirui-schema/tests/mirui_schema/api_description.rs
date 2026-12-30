@@ -479,3 +479,52 @@ fn wire_form_keeps_type_aliases() {
     assert_eq!(decoded.type_aliases, DESC.type_aliases);
     assert_eq!(*decoded, DESC);
 }
+
+#[test]
+fn has_host_singletons_evaluates_in_const() {
+    const EMPTY_HAS_HOST: bool = ApiDescription::EMPTY.has_host_singletons();
+    const DESC_HAS_HOST: bool = DESC.has_host_singletons();
+    assert!(!EMPTY_HAS_HOST);
+    assert!(!DESC_HAS_HOST);
+
+    const WITH_NORMAL_MODEL: ApiDescription = ApiDescription {
+        models: &[ModelDesc {
+            name: "LocalState",
+            generics: &[],
+            fields: &[],
+            methods: &[],
+            constructors: &[],
+            prepared: &[],
+            flags: ModelFlags::NONE,
+        }],
+        ..ApiDescription::EMPTY
+    };
+    const NORMAL_HAS_HOST: bool = WITH_NORMAL_MODEL.has_host_singletons();
+    assert!(!NORMAL_HAS_HOST);
+
+    const WITH_HOST_SINGLETON: ApiDescription = ApiDescription {
+        models: &[
+            ModelDesc {
+                name: "LocalState",
+                generics: &[],
+                fields: &[],
+                methods: &[],
+                constructors: &[],
+                prepared: &[],
+                flags: ModelFlags::NONE,
+            },
+            ModelDesc {
+                name: "HostPanel",
+                generics: &[],
+                fields: &[],
+                methods: &[],
+                constructors: &[],
+                prepared: &[],
+                flags: ModelFlags::HOST_SINGLETON,
+            },
+        ],
+        ..ApiDescription::EMPTY
+    };
+    const HOST_HAS_HOST: bool = WITH_HOST_SINGLETON.has_host_singletons();
+    assert!(HOST_HAS_HOST);
+}

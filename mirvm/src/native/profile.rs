@@ -21,27 +21,34 @@ pub(crate) enum Source {
     Selected(&'static [SelectedApi]),
 }
 
+#[inline(never)]
+fn build_standard_registry() -> ModuleRegistry {
+    let mut registry = ModuleRegistry::new();
+    registry
+        .register_native::<mirui::api::Mirui>()
+        .expect("the mirui API description is consistent");
+    struct Register<'r>(&'r mut ModuleRegistry);
+    impl mirui::api::FeatureApiVisitor for Register<'_> {
+        const INCLUDE_MIRX: bool = cfg!(feature = "mirx-api");
+
+        fn visit<N: mirui::api::NativeApi>(&mut self) {
+            self.0
+                .register_native::<N>()
+                .expect("a feature API description is consistent");
+        }
+    }
+    mirui::api::visit_feature_apis(&mut Register(&mut registry));
+    registry
+}
+
 impl Default for NativeProfile {
     /// All calls from the standard namespaces enabled by this build.
+    // Keep out-of-line so generic downstream callers (such as host attach helpers)
+    // share the single `mirvm` standard-registry instantiation instead of
+    // duplicating all builtin native thunks into the downstream crate.
+    #[inline(never)]
     fn default() -> Self {
-        Self(Source::Standard(|| {
-            let mut registry = ModuleRegistry::new();
-            registry
-                .register_native::<mirui::api::Mirui>()
-                .expect("the mirui API description is consistent");
-            struct Register<'r>(&'r mut ModuleRegistry);
-            impl mirui::api::FeatureApiVisitor for Register<'_> {
-                const INCLUDE_MIRX: bool = cfg!(feature = "mirx-api");
-
-                fn visit<N: mirui::api::NativeApi>(&mut self) {
-                    self.0
-                        .register_native::<N>()
-                        .expect("a feature API description is consistent");
-                }
-            }
-            mirui::api::visit_feature_apis(&mut Register(&mut registry));
-            registry
-        }))
+        Self(Source::Standard(build_standard_registry))
     }
 }
 

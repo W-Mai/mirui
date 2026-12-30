@@ -133,10 +133,14 @@ impl ModuleRegistry {
         &mut self,
     ) -> Result<(), crate::native::NativeLinkError> {
         self.natives.register::<N>()?;
-        self.register_native_host_models(
-            N::BINDING.description,
-            N::thunks::<crate::native::VmAbi>(),
-        );
+        // Gate host-singleton reflection at compile time so namespaces without
+        // `HOST_SINGLETON` models never retain their full `ApiDescription` in `.rodata`.
+        if const { N::BINDING.description.has_host_singletons() } {
+            self.register_native_host_models(
+                N::BINDING.description,
+                N::thunks::<crate::native::VmAbi>(),
+            );
+        }
         for &vtable in N::module_assets() {
             self.register_asset_vtable(vtable);
         }

@@ -791,4 +791,20 @@ impl ApiDescription {
         }
         len
     }
+
+    /// Whether this API description declares at least one host singleton model.
+    ///
+    /// Evaluated as a `const fn` so linkers can skip host-model reflection for
+    /// APIs without host singletons and allow firmware builds to discard their
+    /// full static [`ApiDescription`] tables.
+    pub const fn has_host_singletons(&self) -> bool {
+        let mut i = 0;
+        while i < self.models.len() {
+            if self.models[i].is_host_singleton() {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
 }
