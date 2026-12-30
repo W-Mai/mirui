@@ -754,6 +754,32 @@ pub fn blit_dda(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
+    blit_dda_with_quality(
+        dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, opa,
+        clip_mask, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_dda_with_quality(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: u16,
+    sh: u16,
+    dx0: i32,
+    dy0: i32,
+    dw: i32,
+    dh: i32,
+    clip_x0: i32,
+    clip_y0: i32,
+    clip_x1: i32,
+    clip_y1: i32,
+    opa: u8,
+    clip_mask: Option<&[u8]>,
+    fast_blend_565: bool,
+) {
     if dw <= 0 || dh <= 0 || opa == 0 {
         return;
     }
@@ -765,6 +791,7 @@ pub fn blit_dda(
             (dx0, dy0, dw, dh),
             (clip_x0, clip_y0, clip_x1, clip_y1),
             opa,
+            fast_blend_565,
         )
     {
         return;
@@ -926,7 +953,7 @@ pub fn blit_rounded_source_over(
     if r <= Fixed::ZERO {
         super::blit_dispatch::blit_unrounded_aligned(
             dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, opa,
-            None,
+            None, false,
         );
         return;
     }
@@ -951,6 +978,7 @@ pub fn blit_rounded_source_over(
     if mid_y1 > mid_y0 {
         super::blit_dispatch::blit_unrounded_aligned(
             dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, vx0, mid_y0, vx1, mid_y1, opa, None,
+            false,
         );
     }
 
@@ -987,6 +1015,7 @@ pub fn blit_rounded_source_over(
                     iy + 1,
                     opa,
                     None,
+                    false,
                 );
             }
             let drow = iy.wrapping_sub(dy0);

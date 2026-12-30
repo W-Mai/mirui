@@ -195,6 +195,7 @@ type BlitPreparedProjectiveFn = fn(
     &mut SwRenderer<'_>,
     &DrawRequest<'_, '_>,
     &TexturePixels<'_>,
+    AlphaMode,
     Rect,
     Rect,
     Point,
@@ -237,6 +238,7 @@ type DispatchBlitQuadPixelsFn = fn(
     &mut SwRenderer<'_>,
     &[Point; 4],
     &TexturePixels<'_>,
+    AlphaMode,
     Rect,
     Point,
     &Rect,
@@ -356,6 +358,7 @@ const PROJECTION_OPS: ProjectionOps = ProjectionOps {
     blit_prepared: |renderer,
                     request,
                     pixels,
+                    alpha_mode,
                     resolved_src,
                     area,
                     size,
@@ -366,6 +369,7 @@ const PROJECTION_OPS: ProjectionOps = ProjectionOps {
         renderer.blit_prepared_projective(
             request,
             pixels,
+            alpha_mode,
             resolved_src,
             area,
             size,
@@ -502,14 +506,16 @@ const TRANSFORMED_OPS: TransformedOps = TransformedOps {
     dispatch_blit_quad_pixels: |renderer,
                                 q,
                                 pixels,
+                                alpha_mode,
                                 src_rect,
                                 size,
                                 clip,
                                 radius,
                                 opa,
                                 composite| {
-        renderer
-            .dispatch_blit_quad_pixels_impl(q, pixels, src_rect, size, clip, radius, opa, composite)
+        renderer.dispatch_blit_quad_pixels_impl(
+            q, pixels, alpha_mode, src_rect, size, clip, radius, opa, composite,
+        )
     },
     blit_transformed: |renderer, pixels, src_rect, area, clip, physical, opa| {
         renderer.blit_transformed_impl(pixels, src_rect, area, clip, physical, opa)
@@ -1299,6 +1305,7 @@ impl<'a> SwRenderer<'a> {
         &mut self,
         request: &DrawRequest<'_, '_>,
         pixels: &TexturePixels<'_>,
+        alpha_mode: AlphaMode,
         resolved_src: Rect,
         area: Rect,
         size: Point,
@@ -1317,6 +1324,7 @@ impl<'a> SwRenderer<'a> {
         self.dispatch_blit_quad_pixels_impl(
             &quad,
             pixels,
+            alpha_mode,
             resolved_src,
             size,
             &request.clip,
@@ -2111,7 +2119,15 @@ impl SwRenderer<'_> {
         };
         let resolved = texture.resolve_src_rect(src_rect);
         self.dispatch_blit_quad_pixels_impl(
-            q, &pixels, resolved, size, clip, radius, opa, composite,
+            q,
+            &pixels,
+            texture.alpha_mode,
+            resolved,
+            size,
+            clip,
+            radius,
+            opa,
+            composite,
         );
     }
 
@@ -2120,6 +2136,7 @@ impl SwRenderer<'_> {
         &mut self,
         q: &[Point; 4],
         pixels: &TexturePixels<'_>,
+        src_alpha_mode: AlphaMode,
         src_rect: Rect,
         size: Point,
         clip: &Rect,
@@ -2129,6 +2146,39 @@ impl SwRenderer<'_> {
     ) {
         #[cfg(feature = "perf")]
         let t0 = quad_perf::now();
+        // Axis-aligned scaled/slid blit (e.g. `OffscreenRender` enter/exit spring
+        // slide + scale + fade, or scaled `Image`): route directly to
+        // `blit_pixels_inner` so `snap_pixels` hits hardware `PixelBlitter` /
+        // 32-bit Q16.16 DDA and non-snapped `STANDARD` hits `blit_fractional` /
+        // `blit_rgba::try_fractional` without projective `Transform3D::inverse()`
+        // or per-pixel `i128` multiplies.
+        let local_area = Rect::new(Fixed::ZERO, Fixed::ZERO, size.x, size.y);
+        if let Some((scaled_area, scale_factor)) =
+            Self::axis_aligned_quad_rect(q, &local_area, radius != Fixed::ZERO)
+        {
+            let clamped_local_r = radius
+                .max(Fixed::ZERO)
+                .min(local_area.w / 2)
+                .min(local_area.h / 2);
+            let scaled_r = (crate::types::Fixed64::from_fixed(clamped_local_r) * scale_factor)
+                .to_fixed()
+                .min(scaled_area.w / 2)
+                .min(scaled_area.h / 2);
+            self.blit_pixels_inner(
+                pixels,
+                src_alpha_mode,
+                &src_rect,
+                Point::new(scaled_area.x, scaled_area.y),
+                Point::new(scaled_area.w, scaled_area.h),
+                clip,
+                opa,
+                scaled_r,
+                composite,
+            );
+            #[cfg(feature = "perf")]
+            quad_perf::add_blit(quad_perf::now().wrapping_sub(t0));
+            return;
+        }
         let phys_clip = self.global_target_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),

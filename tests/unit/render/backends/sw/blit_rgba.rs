@@ -69,6 +69,7 @@ fn scaled_row_reuse_preserves_background_alpha_pitch_and_clipping() {
                                             destination,
                                             clip,
                                             opacity,
+                                            false,
                                         ));
                                     }),
                                     0
@@ -410,6 +411,7 @@ fn rgba_to_rgb565_dda_and_1to1_match_masked_reference_bit_for_bit() {
                                                 destination,
                                                 clip,
                                                 opacity,
+                                                false,
                                             ));
                                         }),
                                         0
@@ -554,6 +556,7 @@ fn rgb565_same_format_dda_matches_masked_reference_bit_for_bit() {
                                             destination,
                                             clip,
                                             opacity,
+                                            false,
                                         ));
                                     }),
                                     0
@@ -583,6 +586,145 @@ fn rgb565_same_format_dda_matches_masked_reference_bit_for_bit() {
                             assert_eq!(
                                 actual, expected,
                                 "{fmt:?} mode={mode:?} opa={opacity} rect={rect:?} dst={destination:?} clip={clip:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn try_dda_fast_blend_565_matches_scalar_within_one_rgb565_lsb_with_zero_allocs() {
+    let mut src_rgba = [0u8; 16 * 12 * 4];
+    for y in 0..12 {
+        for x in 0..16 {
+            let i = (y * 16 + x) * 4;
+            src_rgba[i] = (x * 17 + y * 5) as u8;
+            src_rgba[i + 1] = (y * 21 + x * 9) as u8;
+            src_rgba[i + 2] = (255 - x * 11 - y * 7) as u8;
+            // Rows 3..9 are fully opaque (exercises hoisted row_opaque fast path);
+            // outer rows carry mixed 0 / partial / 255 alpha (exercises per-pixel path).
+            src_rgba[i + 3] = if (3..9).contains(&y) {
+                255
+            } else if x < 2 || x >= 14 {
+                0
+            } else if x == 2 || x == 13 {
+                96
+            } else {
+                255
+            };
+        }
+    }
+    let src_tex = Texture::from_ref(&src_rgba, 16, 12, ColorFormat::RGBA8888).unwrap();
+    let src = src_tex.read_pixels().unwrap();
+
+    let mut src_565_buf = [0u8; 16 * 12 * 2];
+    for y in 0..12 {
+        for x in 0..16 {
+            let i = (y * 16 + x) * 2;
+            let p = crate::render::math::rgb565_pack(
+                (x * 15 + 10) as u8,
+                (y * 19 + 12) as u8,
+                (220 - x * 8) as u8,
+            )
+            .to_le_bytes();
+            src_565_buf[i] = p[0];
+            src_565_buf[i + 1] = p[1];
+        }
+    }
+
+    for dst_fmt in [ColorFormat::RGB565, ColorFormat::RGB565Swapped] {
+        let mut src_565_fmt = src_565_buf;
+        if dst_fmt == ColorFormat::RGB565Swapped {
+            for px in src_565_fmt.chunks_exact_mut(2) {
+                px.swap(0, 1);
+            }
+        }
+        let src_565_tex = Texture::from_ref(&src_565_fmt, 16, 12, dst_fmt).unwrap();
+        let src_565 = src_565_tex.read_pixels().unwrap();
+
+        for (label, source) in [("rgba->565", &src), ("565->565", &src_565)] {
+            for opacity in [0u8, 1, 77, 128, 210, 254, 255] {
+                // Covers downscale (0.94x), 1:1, slight spring overshoot (1.06x), and >=2x upscale.
+                for destination in [
+                    (0, 0, 15, 11),
+                    (1, 1, 16, 12),
+                    (0, 0, 17, 13),
+                    (0, 0, 34, 26),
+                ] {
+                    let mut fast_buf = [0u8; 40 * 30 * 2];
+                    for y in 0..30 {
+                        for x in 0..40 {
+                            let i = (y * 40 + x) * 2;
+                            let p = crate::render::math::rgb565_pack(
+                                (x * 6) as u8,
+                                (y * 8) as u8,
+                                ((x + y) * 3) as u8,
+                            );
+                            let bytes = if dst_fmt == ColorFormat::RGB565Swapped {
+                                p.to_be_bytes()
+                            } else {
+                                p.to_le_bytes()
+                            };
+                            fast_buf[i] = bytes[0];
+                            fast_buf[i + 1] = bytes[1];
+                        }
+                    }
+                    let mut exact_buf = fast_buf;
+                    {
+                        let mut fast_tex = Texture::new(&mut fast_buf, 40, 30, dst_fmt).unwrap();
+                        let mut exact_tex = Texture::new(&mut exact_buf, 40, 30, dst_fmt).unwrap();
+                        let allocs = crate::test_support::tracked_allocations(|| {
+                            assert!(try_dda(
+                                &mut fast_tex.pixels_mut().unwrap(),
+                                source,
+                                (0, 0, 16, 12),
+                                destination,
+                                (0, 0, 40, 30),
+                                opacity,
+                                true,
+                            ));
+                        });
+                        assert_eq!(allocs, 0);
+                        assert!(try_dda(
+                            &mut exact_tex.pixels_mut().unwrap(),
+                            source,
+                            (0, 0, 16, 12),
+                            destination,
+                            (0, 0, 40, 30),
+                            opacity,
+                            false,
+                        ));
+                    }
+                    for (px_idx, (f_px, e_px)) in fast_buf
+                        .chunks_exact(2)
+                        .zip(exact_buf.chunks_exact(2))
+                        .enumerate()
+                    {
+                        let fp = if dst_fmt == ColorFormat::RGB565Swapped {
+                            u16::from_be_bytes([f_px[0], f_px[1]])
+                        } else {
+                            u16::from_le_bytes([f_px[0], f_px[1]])
+                        };
+                        let ep = if dst_fmt == ColorFormat::RGB565Swapped {
+                            u16::from_be_bytes([e_px[0], e_px[1]])
+                        } else {
+                            u16::from_le_bytes([e_px[0], e_px[1]])
+                        };
+                        if opacity == 0 || (label == "565->565" && opacity == 255) {
+                            assert_eq!(
+                                fp, ep,
+                                "{label} {dst_fmt:?} opa={opacity} dst={destination:?} px={px_idx}"
+                            );
+                        } else {
+                            let dr = ((fp >> 11) & 0x1F).abs_diff((ep >> 11) & 0x1F);
+                            let dg = ((fp >> 5) & 0x3F).abs_diff((ep >> 5) & 0x3F);
+                            let db = (fp & 0x1F).abs_diff(ep & 0x1F);
+                            assert!(
+                                dr <= 1 && dg <= 1 && db <= 1,
+                                "{label} {dst_fmt:?} opa={opacity} dst={destination:?} px={px_idx} dr={dr} dg={dg} db={db}"
                             );
                         }
                     }

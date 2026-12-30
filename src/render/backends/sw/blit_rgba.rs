@@ -1,7 +1,10 @@
 //! Packed direct-format rows for the existing nearest-neighbor sampling paths.
 use crate::render::math::{rgb565_pack, rgb565_unpack};
 use crate::render::sampling::SampleAxis;
-use crate::render::texture::pixels::{blend_565_pixel, blend_565_span, fill_565_opaque_span};
+use crate::render::texture::pixels::{
+    ROUND_565, blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_a5,
+    blend_565_pixel_fast_packed, blend_565_span, blend_565_span_fast, fill_565_opaque_span,
+};
 use crate::render::texture::{AlphaMode, ColorFormat, TexturePixels, TexturePixelsMut};
 use crate::types::{Color, Fixed, Rect};
 
@@ -58,6 +61,7 @@ pub(super) fn try_dda(
     destination: (i32, i32, i32, i32),
     clip: (i32, i32, i32, i32),
     opacity: u8,
+    fast_blend_565: bool,
 ) -> bool {
     let (sx, sy, sw, sh) = rect;
     let (dx, dy, dw, dh) = destination;
@@ -104,16 +108,60 @@ pub(super) fn try_dda(
             dda_rgba_to_rgba(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
         }
         (ColorFormat::RGBA8888, ColorFormat::RGB565) => {
-            dda_rgba_to_565::<false>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+            dda_rgba_to_565::<false>(
+                dst,
+                src,
+                rect,
+                bounds,
+                first_x,
+                y_acc,
+                xs,
+                ys,
+                opacity,
+                fast_blend_565,
+            );
         }
         (ColorFormat::RGBA8888, ColorFormat::RGB565Swapped) => {
-            dda_rgba_to_565::<true>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+            dda_rgba_to_565::<true>(
+                dst,
+                src,
+                rect,
+                bounds,
+                first_x,
+                y_acc,
+                xs,
+                ys,
+                opacity,
+                fast_blend_565,
+            );
         }
         (ColorFormat::RGB565, ColorFormat::RGB565) => {
-            dda_565_same::<false>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+            dda_565_same::<false>(
+                dst,
+                src,
+                rect,
+                bounds,
+                first_x,
+                y_acc,
+                xs,
+                ys,
+                opacity,
+                fast_blend_565,
+            );
         }
         (ColorFormat::RGB565Swapped, ColorFormat::RGB565Swapped) => {
-            dda_565_same::<true>(dst, src, rect, bounds, first_x, y_acc, xs, ys, opacity);
+            dda_565_same::<true>(
+                dst,
+                src,
+                rect,
+                bounds,
+                first_x,
+                y_acc,
+                xs,
+                ys,
+                opacity,
+                fast_blend_565,
+            );
         }
         _ => return false,
     }
@@ -195,6 +243,7 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
     xs: u32,
     ys: u32,
     opacity: u8,
+    fast_blend_565: bool,
 ) {
     let (sx, sy, sw, _) = rect;
     let (x0, y0, x1, y1) = bounds;
@@ -210,7 +259,13 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
     let target = dst.bytes_mut();
     let width_px = x1 - x0;
     let reuse_rows = opacity == 255 && ys < (1 << 16);
-    let upscale_x = xs < (1 << 16);
+    // Only batch horizontal runs at >= 2x magnification; slight spring
+    // overshoots (e.g. 1.01x..1.12x) have 1-pixel runs where run-length
+    // tracking and per-pixel span calls cost more than a straight loop.
+    let upscale_x = xs <= (1 << 15);
+    let opa_a5 = (u32::from(opacity) + 4) >> 3;
+    let opa_inv = 32 - opa_a5;
+    let fast_opaque_blend = fast_blend_565 && mode == AlphaMode::Opaque && opacity < 255;
     let mut previous_row: Option<(usize, usize, bool)> = None;
 
     for y in y0..y1 {
@@ -236,7 +291,9 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
                     previous_row = Some((row, begin, row_opaque));
                 }
             }
-        } else if opacity == 255 && usize::from(sw) <= width_px {
+        } else if (opacity == 255 && usize::from(sw) <= width_px)
+            || (fast_opaque_blend && usize::from(sw) <= width_px * 2)
+        {
             row_opaque = super::blit_fast::row_all_opaque_rgba(pixels);
         }
 
@@ -259,7 +316,11 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
                 let b = pixels[off + 2];
                 let src_a = pixels[off + 3];
                 let alpha = if row_opaque {
-                    255
+                    opacity
+                } else if src_a == 0 {
+                    continue;
+                } else if src_a == 255 {
+                    opacity
                 } else if opacity == 255 {
                     src_a
                 } else {
@@ -272,12 +333,16 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
                 if alpha == 255 {
                     fill_565_opaque_span(span, pack_565_bytes::<SWAPPED>(r, g, b));
                 } else if mode == AlphaMode::Opaque {
-                    blend_565_span(span, &Color::rgba(r, g, b, src_a), alpha, SWAPPED);
+                    if fast_blend_565 {
+                        blend_565_span_fast(span, &Color::rgba(r, g, b, src_a), alpha, SWAPPED);
+                    } else {
+                        blend_565_span(span, &Color::rgba(r, g, b, src_a), alpha, SWAPPED);
+                    }
                 } else {
                     format.blend_solid_span(span, &Color::rgba(r, g, b, src_a), alpha, mode);
                 }
             }
-        } else if row_opaque {
+        } else if row_opaque && opacity == 255 {
             let mut chunks = dst_row.chunks_exact_mut(4);
             for quad in &mut chunks {
                 let i0 = (x_acc >> 16) as usize * 4;
@@ -297,12 +362,73 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
                     pixels[i0 + 2],
                 ));
             }
+        } else if row_opaque && fast_opaque_blend {
+            if opa_a5 == 0 {
+                continue;
+            }
+            if opa_a5 >= 32 {
+                for pixel in dst_row.chunks_exact_mut(2) {
+                    let off = (x_acc >> 16) as usize * 4;
+                    x_acc = x_acc.wrapping_add(xs);
+                    pixel.copy_from_slice(&pack_565_bytes::<SWAPPED>(
+                        pixels[off],
+                        pixels[off + 1],
+                        pixels[off + 2],
+                    ));
+                }
+            } else {
+                for pixel in dst_row.chunks_exact_mut(2) {
+                    let off = (x_acc >> 16) as usize * 4;
+                    x_acc = x_acc.wrapping_add(xs);
+                    let s = u32::from(rgb565_pack(pixels[off], pixels[off + 1], pixels[off + 2]));
+                    let sp = (s | (s << 16)) & 0x07E0_F81F;
+                    let d = u32::from(if SWAPPED {
+                        u16::from_be_bytes([pixel[0], pixel[1]])
+                    } else {
+                        u16::from_le_bytes([pixel[0], pixel[1]])
+                    });
+                    let dp = (d | (d << 16)) & 0x07E0_F81F;
+                    let out = ((sp * opa_a5 + dp * opa_inv + ROUND_565) >> 5) & 0x07E0_F81F;
+                    let packed = if SWAPPED {
+                        ((out | (out >> 16)) as u16).to_be_bytes()
+                    } else {
+                        ((out | (out >> 16)) as u16).to_le_bytes()
+                    };
+                    pixel[0] = packed[0];
+                    pixel[1] = packed[1];
+                }
+            }
+        } else if fast_opaque_blend {
+            if opa_a5 == 0 {
+                continue;
+            }
+            for pixel in dst_row.chunks_exact_mut(2) {
+                let off = (x_acc >> 16) as usize * 4;
+                x_acc = x_acc.wrapping_add(xs);
+                let src_a = pixels[off + 3];
+                if src_a == 0 {
+                    continue;
+                }
+                let src_le = rgb565_pack(pixels[off], pixels[off + 1], pixels[off + 2]);
+                let a5 = if src_a == 255 {
+                    opa_a5
+                } else {
+                    let alpha = ((u16::from(src_a) * u16::from(opacity)) / 255) as u8;
+                    (u32::from(alpha) + 4) >> 3
+                };
+                blend_565_pixel_fast_a5(pixel, src_le, a5, SWAPPED);
+            }
         } else {
             for pixel in dst_row.chunks_exact_mut(2) {
                 let off = (x_acc >> 16) as usize * 4;
                 x_acc = x_acc.wrapping_add(xs);
                 let src_a = pixels[off + 3];
-                let alpha = if opacity == 255 {
+                if src_a == 0 {
+                    continue;
+                }
+                let alpha = if src_a == 255 {
+                    opacity
+                } else if opacity == 255 {
                     src_a
                 } else {
                     ((u16::from(src_a) * u16::from(opacity)) / 255) as u8
@@ -319,7 +445,11 @@ fn dda_rgba_to_565<const SWAPPED: bool>(
                 } else {
                     let color = Color::rgba(pixels[off], pixels[off + 1], pixels[off + 2], src_a);
                     if mode == AlphaMode::Opaque {
-                        blend_565_pixel(pixel, &color, alpha, SWAPPED);
+                        if fast_blend_565 {
+                            blend_565_pixel_fast(pixel, &color, alpha, SWAPPED);
+                        } else {
+                            blend_565_pixel(pixel, &color, alpha, SWAPPED);
+                        }
                     } else {
                         format.blend_pixel(pixel, 0, &color, alpha, mode);
                     }
@@ -340,6 +470,7 @@ fn dda_565_same<const SWAPPED: bool>(
     xs: u32,
     ys: u32,
     opacity: u8,
+    fast_blend_565: bool,
 ) {
     let (sx, sy, sw, _) = rect;
     let (x0, y0, x1, y1) = bounds;
@@ -432,7 +563,11 @@ fn dda_565_same<const SWAPPED: bool>(
                 let color = Color::rgb(r, g, b);
                 let span = &mut dst_row[run_start * 2..col * 2];
                 if mode == AlphaMode::Opaque {
-                    blend_565_span(span, &color, opacity, SWAPPED);
+                    if fast_blend_565 {
+                        blend_565_span_fast(span, &color, opacity, SWAPPED);
+                    } else {
+                        blend_565_span(span, &color, opacity, SWAPPED);
+                    }
                 } else {
                     format.blend_solid_span(span, &color, opacity, mode);
                 }
@@ -446,15 +581,54 @@ fn dda_565_same<const SWAPPED: bool>(
                 } else {
                     u16::from_le_bytes([pixels[off], pixels[off + 1]])
                 };
-                let (r, g, b) = rgb565_unpack(raw);
-                let color = Color::rgb(r, g, b);
                 if mode == AlphaMode::Opaque {
-                    blend_565_pixel(pixel, &color, opacity, SWAPPED);
+                    if fast_blend_565 {
+                        blend_565_pixel_fast_packed(pixel, raw, opacity, SWAPPED);
+                    } else {
+                        let (r, g, b) = rgb565_unpack(raw);
+                        let color = Color::rgb(r, g, b);
+                        blend_565_pixel(pixel, &color, opacity, SWAPPED);
+                    }
                 } else {
+                    let (r, g, b) = rgb565_unpack(raw);
+                    let color = Color::rgb(r, g, b);
                     format.blend_pixel(pixel, 0, &color, opacity, mode);
                 }
             }
         }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn blend_fractional_edge_run(
+    slice: &mut [u8],
+    pixels: &[u8],
+    xs: &mut SampleAxis,
+    sw: i32,
+    start_x: i32,
+    area_x: Fixed,
+    right: Fixed,
+    opacity: u8,
+    mode: AlphaMode,
+) {
+    for (i, pixel) in slice.chunks_exact_mut(4).enumerate() {
+        let index = xs.next(sw) as usize * 4;
+        let color = &pixels[index..index + 4];
+        let src_a = color[3];
+        if src_a == 0 {
+            continue;
+        }
+        let a = if src_a == 255 {
+            opacity
+        } else if opacity == 255 {
+            src_a
+        } else {
+            ((u16::from(src_a) * u16::from(opacity) + 127) / 255) as u8
+        };
+        let cov = super::rect_fill::pixel_axis_coverage(area_x, right, start_x + i as i32);
+        let alpha = (Fixed::from_int(i32::from(a)) * cov).to_int() as u8;
+        over(pixel, color, alpha, mode);
     }
 }
 
@@ -493,7 +667,7 @@ pub(super) fn try_fractional(
     let mode = dst.alpha_mode();
     let source = src.bytes();
     let target = dst.bytes_mut();
-    let batch_pixels = mode == AlphaMode::Opaque && Fixed::from_int(sw) < area.w;
+    let batch_pixels = mode == AlphaMode::Opaque && Fixed::from_int(sw) * 2 <= area.w;
     let reuse_rows = opacity == 255 && Fixed::from_int(sh) < area.h && ix0 < ix1;
     let interior_bytes = if ix0 < ix1 {
         (ix1 - ix0) as usize * 4
@@ -593,16 +767,54 @@ pub(super) fn try_fractional(
             }
             continue;
         }
-        for (i, pixel) in target[begin..end].chunks_exact_mut(4).enumerate() {
-            let index = xs.next(sw) as usize * 4;
-            let color = &pixels[index..index + 4];
-            let mut alpha = ((u16::from(color[3]) * u16::from(opacity) + 127) / 255) as u8;
-            let x = x0 + i as i32;
-            if coverage_y != Fixed::ONE || x < left_full || x >= right_full {
-                let coverage = super::rect_fill::pixel_axis_coverage(area.x, right, x) * coverage_y;
-                alpha = (Fixed::from_int(i32::from(alpha)) * coverage).to_int() as u8;
+        if coverage_y == Fixed::ONE && ix0 < ix1 {
+            let left_bytes = (ix0 - x0) as usize * 4;
+            let mid_bytes = (ix1 - ix0) as usize * 4;
+            let row_slice = &mut target[begin..end];
+            let (left_sl, rest) = row_slice.split_at_mut(left_bytes);
+            let (mid_sl, right_sl) = rest.split_at_mut(mid_bytes);
+            blend_fractional_edge_run(
+                left_sl, pixels, &mut xs, sw, x0, area.x, right, opacity, mode,
+            );
+            for pixel in mid_sl.chunks_exact_mut(4) {
+                let index = xs.next(sw) as usize * 4;
+                let color = &pixels[index..index + 4];
+                let src_a = color[3];
+                if src_a == 0 {
+                    continue;
+                }
+                let alpha = if src_a == 255 {
+                    opacity
+                } else if opacity == 255 {
+                    src_a
+                } else {
+                    ((u16::from(src_a) * u16::from(opacity) + 127) / 255) as u8
+                };
+                over(pixel, color, alpha, mode);
             }
-            over(pixel, color, alpha, mode);
+            blend_fractional_edge_run(
+                right_sl, pixels, &mut xs, sw, ix1, area.x, right, opacity, mode,
+            );
+        } else {
+            for (i, pixel) in target[begin..end].chunks_exact_mut(4).enumerate() {
+                let index = xs.next(sw) as usize * 4;
+                let color = &pixels[index..index + 4];
+                if color[3] == 0 {
+                    continue;
+                }
+                let mut alpha = if color[3] == 255 {
+                    opacity
+                } else {
+                    ((u16::from(color[3]) * u16::from(opacity) + 127) / 255) as u8
+                };
+                let x = x0 + i as i32;
+                if coverage_y != Fixed::ONE || x < left_full || x >= right_full {
+                    let coverage =
+                        super::rect_fill::pixel_axis_coverage(area.x, right, x) * coverage_y;
+                    alpha = (Fixed::from_int(i32::from(alpha)) * coverage).to_int() as u8;
+                }
+                over(pixel, color, alpha, mode);
+            }
         }
     }
     true

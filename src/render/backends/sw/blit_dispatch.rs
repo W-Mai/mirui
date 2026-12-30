@@ -1,6 +1,7 @@
 use super::SwRenderer;
 use super::blit_fast::{
-    blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda, blit_rounded_source_over,
+    blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda_with_quality,
+    blit_rounded_source_over,
 };
 use crate::render::command::CompositeMode;
 use crate::render::texture::{AlphaMode, ColorFormat, Texture, TexturePixels, TexturePixelsMut};
@@ -63,11 +64,27 @@ pub(super) fn blit_unrounded_aligned(
     clip_y1: i32,
     opa: u8,
     clip_mask: Option<&[u8]>,
+    fast_blend_565: bool,
 ) {
     if opa < 255 || clip_mask.is_some() {
-        blit_dda(
-            target, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1,
-            opa, clip_mask,
+        blit_dda_with_quality(
+            target,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            dw,
+            dh,
+            clip_x0,
+            clip_y0,
+            clip_x1,
+            clip_y1,
+            opa,
+            clip_mask,
+            fast_blend_565,
         );
         return;
     }
@@ -85,9 +102,24 @@ pub(super) fn blit_unrounded_aligned(
             target, src, sx0, sy0, sw, sh, dx0, dy0, clip_x0, clip_y0, clip_x1, clip_y1,
         );
     } else {
-        blit_dda(
-            target, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1,
-            255, None,
+        blit_dda_with_quality(
+            target,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            dw,
+            dh,
+            clip_x0,
+            clip_y0,
+            clip_x1,
+            clip_y1,
+            255,
+            None,
+            fast_blend_565,
         );
     }
 }
@@ -300,6 +332,7 @@ impl SwRenderer<'_> {
                     return;
                 }
                 self.blitter_state.sync();
+                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                 blit_unrounded_aligned(
                     &mut target,
                     src,
@@ -317,11 +350,13 @@ impl SwRenderer<'_> {
                     clip_y1,
                     opa,
                     None,
+                    fast_blend_565,
                 );
                 return;
             }
         }
 
+        let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let Some(mut target) =
             super::write_pixels(&mut self.target, &mut self.failure, &mut self.blitter_state)
         else {
@@ -407,6 +442,7 @@ impl SwRenderer<'_> {
             clip_y1,
             opa,
             clip_mask,
+            fast_blend_565,
         );
     }
 }

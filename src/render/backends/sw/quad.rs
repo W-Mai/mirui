@@ -120,8 +120,15 @@ pub(super) fn blit_quad_with_origin(
         && radius == Fixed::ZERO
         && clip_mask.is_none()
         && composite == CompositeMode::SourceOver
-        && fractional_axis_rect.is_none()
         && dst.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+    let frac_interior_bounds = fractional_axis_rect.map(|rect| {
+        (
+            rect.x.ceil().to_int(),
+            (rect.x + rect.w).floor().to_int(),
+            rect.y.ceil().to_int(),
+            (rect.y + rect.h).floor().to_int(),
+        )
+    });
 
     for py in px_y0..px_y1 {
         let py_f = Fixed::from_int(py) + Fixed::HALF;
@@ -156,7 +163,17 @@ pub(super) fn blit_quad_with_origin(
         let mut row = EdgeRowState::new(&edges, cx, py_f);
 
         if can_fast_interior {
-            let (int_x0, int_x1) = row.interior_span(&edges, x_l_px, x_r_px);
+            let (int_x0, int_x1) = if let Some((fx0, fx1, fy0, fy1)) = frac_interior_bounds {
+                if py >= fy0 && py < fy1 {
+                    let ix0 = fx0.clamp(x_l_px, x_r_px);
+                    let ix1 = fx1.clamp(ix0, x_r_px);
+                    (ix0, ix1)
+                } else {
+                    (x_l_px, x_l_px)
+                }
+            } else {
+                row.interior_span(&edges, x_l_px, x_r_px)
+            };
             if int_x1 > int_x0 {
                 blit_quad_edge_pixels(
                     dst,
@@ -202,6 +219,7 @@ pub(super) fn blit_quad_with_origin(
                     inverse.m00,
                     inverse.m10,
                     affine_mode,
+                    fractional_axis_rect.is_some(),
                     opa,
                     fast_blend_565,
                     ox,
@@ -389,34 +407,125 @@ fn blit_quad_edge_pixels(
     }
 }
 
-#[inline(always)]
-fn sample_affine_coords(
-    big_x: Fixed64,
-    big_y: Fixed64,
-    affine_mode: BlitAffine,
-    sw: i32,
-    sh: i32,
-) -> Option<(i32, i32)> {
-    match affine_mode {
-        BlitAffine::UnitW => {
-            let sx = big_x.to_bits() >> 16;
-            let sy = big_y.to_bits() >> 16;
-            if sx >= 0 && sx < i64::from(sw) && sy >= 0 && sy < i64::from(sh) {
-                Some((sx as i32, sy as i32))
-            } else {
-                None
+/// Exact bit-equivalent Q32.32 row stepper for affine quads (`UnitW` or
+/// `HoistedInvW`). Multiplying `big_x`/`step_x` by `inv_w` ONCE per row in
+/// `i128` yields exact Q32.32 values with zero truncation drift, eliminating
+/// per-pixel 128-bit multiplies inside `blit_quad_interior_span`.
+#[derive(Clone, Copy)]
+enum AffineRowStepper {
+    FastQ32 {
+        nx: i64,
+        ny: i64,
+        step_nx: i64,
+        step_ny: i64,
+    },
+    Wide {
+        bx: Fixed64,
+        by: Fixed64,
+        step_x: Fixed64,
+        step_y: Fixed64,
+        affine_mode: BlitAffine,
+    },
+}
+
+impl AffineRowStepper {
+    #[inline]
+    fn new(
+        bx: Fixed64,
+        by: Fixed64,
+        step_x: Fixed64,
+        step_y: Fixed64,
+        affine_mode: BlitAffine,
+        count: usize,
+    ) -> Self {
+        let (x0, dx, y0, dy) = match affine_mode {
+            BlitAffine::UnitW => (
+                i128::from(bx.to_bits()) << 16,
+                i128::from(step_x.to_bits()) << 16,
+                i128::from(by.to_bits()) << 16,
+                i128::from(step_y.to_bits()) << 16,
+            ),
+            BlitAffine::HoistedInvW(inv_w) => {
+                let w = i128::from(inv_w.to_bits());
+                (
+                    i128::from(bx.to_bits()) * w,
+                    i128::from(step_x.to_bits()) * w,
+                    i128::from(by.to_bits()) * w,
+                    i128::from(step_y.to_bits()) * w,
+                )
+            }
+            BlitAffine::Projective | BlitAffine::Degenerate => unreachable!(),
+        };
+        let n = count as i128;
+        let x_end = x0 + dx * n;
+        let y_end = y0 + dy * n;
+        if let (Ok(nx), Ok(step_nx), Ok(_), Ok(ny), Ok(step_ny), Ok(_)) = (
+            i64::try_from(x0),
+            i64::try_from(dx),
+            i64::try_from(x_end),
+            i64::try_from(y0),
+            i64::try_from(dy),
+            i64::try_from(y_end),
+        ) {
+            Self::FastQ32 {
+                nx,
+                ny,
+                step_nx,
+                step_ny,
+            }
+        } else {
+            Self::Wide {
+                bx,
+                by,
+                step_x,
+                step_y,
+                affine_mode,
             }
         }
-        BlitAffine::HoistedInvW(inv_w) => {
-            let sx = (big_x * inv_w).to_fixed().to_int();
-            let sy = (big_y * inv_w).to_fixed().to_int();
-            if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
-                Some((sx, sy))
-            } else {
-                None
+    }
+
+    #[inline(always)]
+    fn next_coords(&mut self, sw: i32, sh: i32, clamp_coords: bool) -> Option<(i32, i32)> {
+        let (sx, sy) = match self {
+            Self::FastQ32 {
+                nx,
+                ny,
+                step_nx,
+                step_ny,
+            } => {
+                let sx = (*nx >> 32) as i32;
+                let sy = (*ny >> 32) as i32;
+                *nx = nx.wrapping_add(*step_nx);
+                *ny = ny.wrapping_add(*step_ny);
+                (sx, sy)
             }
+            Self::Wide {
+                bx,
+                by,
+                step_x,
+                step_y,
+                affine_mode,
+            } => {
+                let (sx, sy) = match *affine_mode {
+                    BlitAffine::UnitW => ((bx.to_bits() >> 16) as i32, (by.to_bits() >> 16) as i32),
+                    BlitAffine::HoistedInvW(inv_w) => (
+                        (*bx * inv_w).to_fixed().to_int(),
+                        (*by * inv_w).to_fixed().to_int(),
+                    ),
+                    BlitAffine::Projective | BlitAffine::Degenerate => unreachable!(),
+                };
+                *bx += *step_x;
+                *by += *step_y;
+                (sx, sy)
+            }
+        };
+        if clamp_coords {
+            Some((sx.clamp(0, sw - 1), sy.clamp(0, sh - 1)))
+        } else if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+            Some((sx, sy))
+        } else {
+            None
         }
-        BlitAffine::Projective | BlitAffine::Degenerate => unreachable!(),
     }
 }
 
@@ -437,23 +546,23 @@ fn blit_quad_interior_span(
     step_x: Fixed64,
     step_y: Fixed64,
     affine_mode: BlitAffine,
+    clamp_coords: bool,
     opa: u8,
     fast_blend_565: bool,
     ox: i32,
     oy: i32,
 ) {
-    use crate::render::texture::ColorFormat;
     use crate::render::texture::pixels::{
         blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_packed, pack_565,
     };
+    use crate::render::texture::{AlphaMode, ColorFormat};
 
     let dst_fmt = dst.format();
     let src_fmt = src.direct_format();
     let count = (int_x1 - int_x0) as usize;
     let local_y = (py - oy) as usize;
     let local_x0 = (int_x0 - ox) as usize;
-    let mut bx = *big_x;
-    let mut by = *big_y;
+    let mut stepper = AffineRowStepper::new(*big_x, *big_y, step_x, step_y, affine_mode, count);
 
     match (src_fmt, dst_fmt) {
         (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
@@ -465,15 +574,13 @@ fn blit_quad_interior_span(
             let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
-                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                if let Some((sx, sy)) = stepper.next_coords(sw, sh, clamp_coords) {
                     #[cfg(feature = "perf")]
                     quad_perf::inc_blit_pixel_drawn();
                     let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
                     dst_px[0] = src_bytes[so];
                     dst_px[1] = src_bytes[so + 1];
                 }
-                bx += step_x;
-                by += step_y;
             }
         }
         (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
@@ -484,7 +591,7 @@ fn blit_quad_interior_span(
             let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
-                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                if let Some((sx, sy)) = stepper.next_coords(sw, sh, clamp_coords) {
                     #[cfg(feature = "perf")]
                     quad_perf::inc_blit_pixel_drawn();
                     let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
@@ -500,8 +607,6 @@ fn blit_quad_interior_span(
                         blend_565_pixel(dst_px, &Color::rgb(r, g, b), opa, swapped);
                     }
                 }
-                bx += step_x;
-                by += step_y;
             }
         }
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
@@ -511,13 +616,15 @@ fn blit_quad_interior_span(
             let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
-                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                if let Some((sx, sy)) = stepper.next_coords(sw, sh, clamp_coords) {
                     let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 4;
                     let a = src_bytes[so + 3];
                     if a != 0 {
                         #[cfg(feature = "perf")]
                         quad_perf::inc_blit_pixel_drawn();
-                        let eff_a = if opa == 255 {
+                        let eff_a = if a == 255 {
+                            opa
+                        } else if opa == 255 {
                             a
                         } else {
                             ((u16::from(a) * u16::from(opa) + 127) / 255) as u8
@@ -539,19 +646,58 @@ fn blit_quad_interior_span(
                         }
                     }
                 }
-                bx += step_x;
-                by += step_y;
+            }
+        }
+        (Some(ColorFormat::RGBA8888), ColorFormat::RGBA8888) => {
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = local_y * dst.stride() + local_x0 * 4;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 4];
+            for dst_px in dst_row.chunks_exact_mut(4) {
+                if let Some((sx, sy)) = stepper.next_coords(sw, sh, clamp_coords) {
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 4;
+                    let a = src_bytes[so + 3];
+                    if a != 0 {
+                        #[cfg(feature = "perf")]
+                        quad_perf::inc_blit_pixel_drawn();
+                        let eff_a = if a == 255 {
+                            opa
+                        } else if opa == 255 {
+                            a
+                        } else {
+                            ((u16::from(a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a == 255 {
+                            dst_px[0] = src_bytes[so];
+                            dst_px[1] = src_bytes[so + 1];
+                            dst_px[2] = src_bytes[so + 2];
+                            dst_px[3] = 255;
+                        } else if eff_a > 0 {
+                            let c =
+                                Color::rgba(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2], a);
+                            ColorFormat::RGBA8888.blend_pixel(
+                                dst_px,
+                                0,
+                                &c,
+                                eff_a,
+                                AlphaMode::Opaque,
+                            );
+                        }
+                    }
+                }
             }
         }
         _ => {
             let ly = py - oy;
             for px in int_x0..int_x1 {
-                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                if let Some((sx, sy)) = stepper.next_coords(sw, sh, clamp_coords) {
                     let c = src.get_pixel(sx0 + sx, sy0 + sy);
                     if c.a != 0 {
                         #[cfg(feature = "perf")]
                         quad_perf::inc_blit_pixel_drawn();
-                        let eff_a = if opa == 255 {
+                        let eff_a = if c.a == 255 {
+                            opa
+                        } else if opa == 255 {
                             c.a
                         } else {
                             ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
@@ -567,14 +713,20 @@ fn blit_quad_interior_span(
                         }
                     }
                 }
-                bx += step_x;
-                by += step_y;
             }
         }
     }
 
-    *big_x = bx;
-    *big_y = by;
+    *big_x = Fixed64::from_bits(
+        big_x
+            .to_bits()
+            .saturating_add(step_x.to_bits().saturating_mul(count as i64)),
+    );
+    *big_y = Fixed64::from_bits(
+        big_y
+            .to_bits()
+            .saturating_add(step_y.to_bits().saturating_mul(count as i64)),
+    );
 }
 
 #[cfg(test)]

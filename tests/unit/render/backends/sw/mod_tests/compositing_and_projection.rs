@@ -1211,3 +1211,208 @@ fn affine_factory_preserves_quads_and_rejects_projection_before_writes() {
         Color::rgb(5, 10, 200)
     );
 }
+
+#[test]
+fn axis_aligned_scaled_quad_blit_matches_direct_blit_across_qualities_and_formats() {
+    let mut src_rgba = std::vec![0u8; 32 * 16 * 4];
+    for y in 0..16 {
+        for x in 0..32 {
+            let i = (y * 32 + x) * 4;
+            src_rgba[i] = (40 + x * 6) as u8;
+            src_rgba[i + 1] = (30 + y * 12) as u8;
+            src_rgba[i + 2] = (200 - x * 3) as u8;
+            src_rgba[i + 3] = if (x < 2 || x >= 30) && (y < 2 || y >= 14) {
+                0
+            } else if x == 2 || x == 29 {
+                128
+            } else {
+                255
+            };
+        }
+    }
+    let area = Rect::new(
+        Fixed::from_int(4),
+        Fixed::from_int(6),
+        Fixed::from_int(16),
+        Fixed::from_int(8),
+    );
+    let clip = Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(32),
+        Fixed::from_int(24),
+    );
+    let viewport = Viewport::new(64, 48, Fixed::from_int(2));
+
+    for (fmt, quality) in [
+        (ColorFormat::RGB565, SwQuality::CRISP),
+        (ColorFormat::RGBA8888, SwQuality::STANDARD),
+    ] {
+        for (scale_num, tx_num, ty_num, opa) in [
+            (240, 64, 96, 150u8),  // 0.9375x + fractional slide + fade
+            (264, 128, 32, 210u8), // 1.03125x spring overshoot + fade
+            (256, 80, 144, 255u8), // 1.0x fractional slide opaque
+        ] {
+            let tf =
+                Transform::translate(Fixed::from_bits(tx_num), Fixed::from_bits(ty_num)).compose(
+                    &Transform::scale(Fixed::from_bits(scale_num), Fixed::from_bits(scale_num)),
+                );
+            let corners = tf.apply_rect(area);
+            let direct_pos = corners[0];
+            let direct_size = Point::new(corners[1].x - corners[0].x, corners[2].y - corners[0].y);
+
+            let mut quad_buf = std::vec![0x33u8; 64 * 48 * fmt.bytes_per_pixel()];
+            let mut direct_buf = quad_buf.clone();
+            {
+                let quad_surf = Texture::new(&mut quad_buf, 64, 48, fmt).expect("quad target");
+                let direct_surf =
+                    Texture::new(&mut direct_buf, 64, 48, fmt).expect("direct target");
+                let rast = SwRasterizer::AFFINE.with_quality(quality);
+                let mut rq = rast.renderer(quad_surf);
+                rq.viewport = viewport;
+                let mut rd = rast.renderer(direct_surf);
+                rd.viewport = viewport;
+
+                let src_tex = Texture::from_ref(&src_rgba, 32, 16, ColorFormat::RGBA8888).unwrap();
+                let cmd_quad = DrawCommand::Blit {
+                    pos: Point::new(area.x, area.y),
+                    size: Point::new(area.w, area.h),
+                    transform: tf,
+                    quad: Some(corners),
+                    texture: &src_tex,
+                    src_rect: None,
+                    opa,
+                    radius: Fixed::ZERO,
+                    composite: CompositeMode::SourceOver,
+                };
+                let cmd_direct = DrawCommand::Blit {
+                    pos: direct_pos,
+                    size: direct_size,
+                    transform: Transform::IDENTITY,
+                    quad: None,
+                    texture: &src_tex,
+                    src_rect: None,
+                    opa,
+                    radius: Fixed::ZERO,
+                    composite: CompositeMode::SourceOver,
+                };
+                let allocs = crate::test_support::tracked_allocations(|| {
+                    rq.draw_request(&DrawRequest::new(&cmd_quad, clip)).unwrap();
+                });
+                assert_eq!(allocs, 0);
+                rd.draw_request(&DrawRequest::new(&cmd_direct, clip))
+                    .unwrap();
+            }
+            assert_eq!(
+                quad_buf, direct_buf,
+                "axis-aligned quad blit must match direct blit for {fmt:?} quality={quality:?} scale={scale_num} opa={opa}"
+            );
+        }
+    }
+}
+
+#[test]
+fn blit_quad_affine_stepper_and_fractional_interior_match_scalar_reference() {
+    let mut src_rgba = std::vec![0u8; 20 * 14 * 4];
+    for y in 0..14 {
+        for x in 0..20 {
+            let i = (y * 20 + x) * 4;
+            src_rgba[i] = (30 + x * 10) as u8;
+            src_rgba[i + 1] = (20 + y * 15) as u8;
+            src_rgba[i + 2] = (240 - x * 6) as u8;
+            src_rgba[i + 3] = if x == 0 && y == 0 {
+                0
+            } else if x == 19 {
+                140
+            } else {
+                255
+            };
+        }
+    }
+    let src_tex = Texture::from_ref(&src_rgba, 20, 14, ColorFormat::RGBA8888).unwrap();
+    let src = src_tex.read_pixels().unwrap();
+    let src_rect = Rect::new(0, 0, 20, 14);
+    let local_size = Point::new(Fixed::from_int(20), Fixed::from_int(14));
+    let clip = Rect::new(0, 0, 48, 48);
+    let all_opaque_mask = std::vec![255u8; 48 * 48];
+
+    // 1) Rotated affine quad (exercises HoistedInvW AffineRowStepper)
+    let rot = Transform::translate(Fixed::from_int(24), Fixed::from_int(24))
+        .compose(&Transform::rotate_deg(Fixed::from_int(21)))
+        .compose(&Transform::scale(
+            Fixed::from_f32(1.15),
+            Fixed::from_f32(0.92),
+        ))
+        .compose(&Transform::translate(
+            Fixed::from_int(-10),
+            Fixed::from_int(-7),
+        ));
+    let rotated_q = rot.apply_rect(Rect::new(0, 0, 20, 14));
+
+    // 2) Fractional axis-aligned quad (exercises fractional_axis_rect fast interior span)
+    let frac_q = [
+        Point::new(
+            Fixed::from_bits(7 * 256 + 96),
+            Fixed::from_bits(9 * 256 + 160),
+        ),
+        Point::new(
+            Fixed::from_bits(29 * 256 + 48),
+            Fixed::from_bits(9 * 256 + 160),
+        ),
+        Point::new(
+            Fixed::from_bits(29 * 256 + 48),
+            Fixed::from_bits(24 * 256 + 208),
+        ),
+        Point::new(
+            Fixed::from_bits(7 * 256 + 96),
+            Fixed::from_bits(24 * 256 + 208),
+        ),
+    ];
+
+    for fmt in [
+        ColorFormat::RGBA8888,
+        ColorFormat::RGB565,
+        ColorFormat::RGB565Swapped,
+    ] {
+        for (q_name, q) in [("rotated", &rotated_q), ("fractional_axis", &frac_q)] {
+            for opa in [160u8, 255] {
+                let mut fast_buf = std::vec![0x2Au8; 48 * 48 * fmt.bytes_per_pixel()];
+                let mut ref_buf = fast_buf.clone();
+                {
+                    let mut fast_tex = Texture::new(&mut fast_buf, 48, 48, fmt).unwrap();
+                    let mut ref_tex = Texture::new(&mut ref_buf, 48, 48, fmt).unwrap();
+                    // `clip_mask: None` exercises the fast `blit_quad_interior_span` + `AffineRowStepper`;
+                    // `clip_mask: Some(&all_opaque_mask)` forces the scalar `blit_quad_edge_pixels` oracle.
+                    blit_quad(
+                        &mut fast_tex.pixels_mut().unwrap(),
+                        &src,
+                        src_rect,
+                        q,
+                        clip,
+                        local_size,
+                        Fixed::ZERO,
+                        opa,
+                        CompositeMode::SourceOver,
+                        None,
+                    );
+                    blit_quad(
+                        &mut ref_tex.pixels_mut().unwrap(),
+                        &src,
+                        src_rect,
+                        q,
+                        clip,
+                        local_size,
+                        Fixed::ZERO,
+                        opa,
+                        CompositeMode::SourceOver,
+                        Some(&all_opaque_mask),
+                    );
+                }
+                assert_eq!(
+                    fast_buf, ref_buf,
+                    "blit_quad fast interior must be bit-exact with scalar oracle ({fmt:?}, {q_name}, opa={opa})"
+                );
+            }
+        }
+    }
+}
