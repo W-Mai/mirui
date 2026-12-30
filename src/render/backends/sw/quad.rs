@@ -294,7 +294,7 @@ pub(super) fn blit_quad_with_origin(
 }
 
 #[derive(Clone, Copy)]
-enum BlitAffine {
+pub(super) enum BlitAffine {
     UnitW,
     HoistedInvW(Fixed64),
     Projective,
@@ -412,7 +412,7 @@ fn blit_quad_edge_pixels(
 /// `i128` yields exact Q32.32 values with zero truncation drift, eliminating
 /// per-pixel 128-bit multiplies inside `blit_quad_interior_span`.
 #[derive(Clone, Copy)]
-enum AffineRowStepper {
+pub(super) enum AffineRowStepper {
     FastQ32 {
         nx: i64,
         ny: i64,
@@ -430,7 +430,7 @@ enum AffineRowStepper {
 
 impl AffineRowStepper {
     #[inline]
-    fn new(
+    pub(super) fn new(
         bx: Fixed64,
         by: Fixed64,
         step_x: Fixed64,
@@ -485,8 +485,13 @@ impl AffineRowStepper {
     }
 
     #[inline(always)]
-    fn next_coords(&mut self, sw: i32, sh: i32, clamp_coords: bool) -> Option<(i32, i32)> {
-        let (sx, sy) = match self {
+    pub(super) fn next_coords(
+        &mut self,
+        sw: i32,
+        sh: i32,
+        clamp_coords: bool,
+    ) -> Option<(i32, i32)> {
+        match self {
             Self::FastQ32 {
                 nx,
                 ny,
@@ -497,7 +502,13 @@ impl AffineRowStepper {
                 let sy = (*ny >> 32) as i32;
                 *nx = nx.wrapping_add(*step_nx);
                 *ny = ny.wrapping_add(*step_ny);
-                (sx, sy)
+                if clamp_coords {
+                    Some((sx.clamp(0, sw - 1), sy.clamp(0, sh - 1)))
+                } else if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    Some((sx, sy))
+                } else {
+                    None
+                }
             }
             Self::Wide {
                 bx,
@@ -506,25 +517,37 @@ impl AffineRowStepper {
                 step_y,
                 affine_mode,
             } => {
-                let (sx, sy) = match *affine_mode {
-                    BlitAffine::UnitW => ((bx.to_bits() >> 16) as i32, (by.to_bits() >> 16) as i32),
-                    BlitAffine::HoistedInvW(inv_w) => (
-                        (*bx * inv_w).to_fixed().to_int(),
-                        (*by * inv_w).to_fixed().to_int(),
+                // Keep wide i128 coordinates before bounds-checking/clamping so extreme
+                // coordinates never wrap modulo 2^32 or overflow `Fixed64::mul`.
+                let (sx_wide, sy_wide) = match *affine_mode {
+                    BlitAffine::UnitW => (
+                        i128::from(bx.to_bits() >> 16),
+                        i128::from(by.to_bits() >> 16),
                     ),
+                    BlitAffine::HoistedInvW(inv_w) => {
+                        let w = i128::from(inv_w.to_bits());
+                        (
+                            (i128::from(bx.to_bits()) * w) >> 32,
+                            (i128::from(by.to_bits()) * w) >> 32,
+                        )
+                    }
                     BlitAffine::Projective | BlitAffine::Degenerate => unreachable!(),
                 };
-                *bx += *step_x;
-                *by += *step_y;
-                (sx, sy)
+                *bx = Fixed64::from_bits(bx.to_bits().saturating_add(step_x.to_bits()));
+                *by = Fixed64::from_bits(by.to_bits().saturating_add(step_y.to_bits()));
+                let sw_wide = i128::from(sw);
+                let sh_wide = i128::from(sh);
+                if clamp_coords {
+                    Some((
+                        sx_wide.clamp(0, sw_wide - 1) as i32,
+                        sy_wide.clamp(0, sh_wide - 1) as i32,
+                    ))
+                } else if sx_wide >= 0 && sx_wide < sw_wide && sy_wide >= 0 && sy_wide < sh_wide {
+                    Some((sx_wide as i32, sy_wide as i32))
+                } else {
+                    None
+                }
             }
-        };
-        if clamp_coords {
-            Some((sx.clamp(0, sw - 1), sy.clamp(0, sh - 1)))
-        } else if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
-            Some((sx, sy))
-        } else {
-            None
         }
     }
 }

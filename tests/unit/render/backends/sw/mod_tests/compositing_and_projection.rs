@@ -1248,65 +1248,84 @@ fn axis_aligned_scaled_quad_blit_matches_direct_blit_across_qualities_and_format
         (ColorFormat::RGB565, SwQuality::CRISP),
         (ColorFormat::RGBA8888, SwQuality::STANDARD),
     ] {
-        for (scale_num, tx_num, ty_num, opa) in [
-            (240, 64, 96, 150u8),  // 0.9375x + fractional slide + fade
-            (264, 128, 32, 210u8), // 1.03125x spring overshoot + fade
-            (256, 80, 144, 255u8), // 1.0x fractional slide opaque
-        ] {
-            let tf =
-                Transform::translate(Fixed::from_bits(tx_num), Fixed::from_bits(ty_num)).compose(
-                    &Transform::scale(Fixed::from_bits(scale_num), Fixed::from_bits(scale_num)),
-                );
-            let corners = tf.apply_rect(area);
-            let direct_pos = corners[0];
-            let direct_size = Point::new(corners[1].x - corners[0].x, corners[2].y - corners[0].y);
+        for radius in [Fixed::ZERO, Fixed::from_int(3)] {
+            for target_origin in [(0u16, 0u16), (4u16, 6u16)] {
+                for (scale_num, tx_num, ty_num, opa) in [
+                    (240, 64, 96, 150u8),  // 0.9375x + fractional slide + fade
+                    (264, 128, 32, 210u8), // 1.03125x spring overshoot + fade
+                    (256, 80, 144, 255u8), // 1.0x fractional slide opaque
+                ] {
+                    let tf =
+                        Transform::translate(Fixed::from_bits(tx_num), Fixed::from_bits(ty_num))
+                            .compose(&Transform::scale(
+                                Fixed::from_bits(scale_num),
+                                Fixed::from_bits(scale_num),
+                            ));
+                    let corners = tf.apply_rect(area);
+                    let direct_pos = corners[0];
+                    let direct_size =
+                        Point::new(corners[1].x - corners[0].x, corners[2].y - corners[0].y);
+                    let scale_factor = crate::types::Fixed64::from_fixed(direct_size.x)
+                        / crate::types::Fixed64::from_fixed(area.w);
+                    let direct_radius =
+                        (crate::types::Fixed64::from_fixed(radius.min(area.w / 2).min(area.h / 2))
+                            * scale_factor)
+                            .to_fixed()
+                            .min(direct_size.x / 2)
+                            .min(direct_size.y / 2);
 
-            let mut quad_buf = std::vec![0x33u8; 64 * 48 * fmt.bytes_per_pixel()];
-            let mut direct_buf = quad_buf.clone();
-            {
-                let quad_surf = Texture::new(&mut quad_buf, 64, 48, fmt).expect("quad target");
-                let direct_surf =
-                    Texture::new(&mut direct_buf, 64, 48, fmt).expect("direct target");
-                let rast = SwRasterizer::AFFINE.with_quality(quality);
-                let mut rq = rast.renderer(quad_surf);
-                rq.viewport = viewport;
-                let mut rd = rast.renderer(direct_surf);
-                rd.viewport = viewport;
+                    let mut quad_buf = std::vec![0x33u8; 64 * 48 * fmt.bytes_per_pixel()];
+                    let mut direct_buf = quad_buf.clone();
+                    {
+                        let quad_surf =
+                            Texture::new(&mut quad_buf, 64, 48, fmt).expect("quad target");
+                        let direct_surf =
+                            Texture::new(&mut direct_buf, 64, 48, fmt).expect("direct target");
+                        let rast = SwRasterizer::AFFINE.with_quality(quality);
+                        let mut rq = rast.renderer(quad_surf);
+                        rq.viewport = viewport;
+                        rq.target_origin = target_origin;
+                        let mut rd = rast.renderer(direct_surf);
+                        rd.viewport = viewport;
+                        rd.target_origin = target_origin;
 
-                let src_tex = Texture::from_ref(&src_rgba, 32, 16, ColorFormat::RGBA8888).unwrap();
-                let cmd_quad = DrawCommand::Blit {
-                    pos: Point::new(area.x, area.y),
-                    size: Point::new(area.w, area.h),
-                    transform: tf,
-                    quad: Some(corners),
-                    texture: &src_tex,
-                    src_rect: None,
-                    opa,
-                    radius: Fixed::ZERO,
-                    composite: CompositeMode::SourceOver,
-                };
-                let cmd_direct = DrawCommand::Blit {
-                    pos: direct_pos,
-                    size: direct_size,
-                    transform: Transform::IDENTITY,
-                    quad: None,
-                    texture: &src_tex,
-                    src_rect: None,
-                    opa,
-                    radius: Fixed::ZERO,
-                    composite: CompositeMode::SourceOver,
-                };
-                let allocs = crate::test_support::tracked_allocations(|| {
-                    rq.draw_request(&DrawRequest::new(&cmd_quad, clip)).unwrap();
-                });
-                assert_eq!(allocs, 0);
-                rd.draw_request(&DrawRequest::new(&cmd_direct, clip))
-                    .unwrap();
+                        let src_tex =
+                            Texture::from_ref(&src_rgba, 32, 16, ColorFormat::RGBA8888).unwrap();
+                        let cmd_quad = DrawCommand::Blit {
+                            pos: Point::new(area.x, area.y),
+                            size: Point::new(area.w, area.h),
+                            transform: tf,
+                            quad: Some(corners),
+                            texture: &src_tex,
+                            src_rect: None,
+                            opa,
+                            radius,
+                            composite: CompositeMode::SourceOver,
+                        };
+                        let cmd_direct = DrawCommand::Blit {
+                            pos: direct_pos,
+                            size: direct_size,
+                            transform: Transform::IDENTITY,
+                            quad: None,
+                            texture: &src_tex,
+                            src_rect: None,
+                            opa,
+                            radius: direct_radius,
+                            composite: CompositeMode::SourceOver,
+                        };
+                        let allocs = crate::test_support::tracked_allocations(|| {
+                            rq.draw_request(&DrawRequest::new(&cmd_quad, clip)).unwrap();
+                        });
+                        assert_eq!(allocs, 0);
+                        rd.draw_request(&DrawRequest::new(&cmd_direct, clip))
+                            .unwrap();
+                    }
+                    assert_eq!(
+                        quad_buf, direct_buf,
+                        "axis-aligned quad blit must match direct blit for {fmt:?} quality={quality:?} r={radius} origin={target_origin:?} scale={scale_num} opa={opa}"
+                    );
+                }
             }
-            assert_eq!(
-                quad_buf, direct_buf,
-                "axis-aligned quad blit must match direct blit for {fmt:?} quality={quality:?} scale={scale_num} opa={opa}"
-            );
         }
     }
 }
@@ -1369,12 +1388,46 @@ fn blit_quad_affine_stepper_and_fractional_interior_match_scalar_reference() {
         ),
     ];
 
+    // 3) 180-deg + tilt quad (exercises negative step_x / step_y in AffineRowStepper)
+    let rot_neg = Transform::translate(Fixed::from_int(24), Fixed::from_int(24))
+        .compose(&Transform::rotate_deg(Fixed::from_int(157)))
+        .compose(&Transform::translate(
+            Fixed::from_int(-10),
+            Fixed::from_int(-7),
+        ));
+    let rotated_neg_q = rot_neg.apply_rect(Rect::new(0, 0, 20, 14));
+
+    // 4) Sub-1px degenerate fractional rect (fx0 > fx1 / fy0 > fy1 guard)
+    let tiny_frac_q = [
+        Point::new(
+            Fixed::from_bits(12 * 256 + 64),
+            Fixed::from_bits(14 * 256 + 80),
+        ),
+        Point::new(
+            Fixed::from_bits(12 * 256 + 220),
+            Fixed::from_bits(14 * 256 + 80),
+        ),
+        Point::new(
+            Fixed::from_bits(12 * 256 + 220),
+            Fixed::from_bits(14 * 256 + 210),
+        ),
+        Point::new(
+            Fixed::from_bits(12 * 256 + 64),
+            Fixed::from_bits(14 * 256 + 210),
+        ),
+    ];
+
     for fmt in [
         ColorFormat::RGBA8888,
         ColorFormat::RGB565,
         ColorFormat::RGB565Swapped,
     ] {
-        for (q_name, q) in [("rotated", &rotated_q), ("fractional_axis", &frac_q)] {
+        for (q_name, q) in [
+            ("rotated", &rotated_q),
+            ("rotated_neg", &rotated_neg_q),
+            ("fractional_axis", &frac_q),
+            ("tiny_frac", &tiny_frac_q),
+        ] {
             for opa in [160u8, 255] {
                 let mut fast_buf = std::vec![0x2Au8; 48 * 48 * fmt.bytes_per_pixel()];
                 let mut ref_buf = fast_buf.clone();
@@ -1415,4 +1468,65 @@ fn blit_quad_affine_stepper_and_fractional_interior_match_scalar_reference() {
             }
         }
     }
+}
+
+#[test]
+fn affine_row_stepper_wide_fallback_avoids_wrap_and_mul_overflow() {
+    use super::quad::{AffineRowStepper, BlitAffine};
+    use crate::types::Fixed64;
+
+    // 1) UnitW with bx = 2^32 (triggers Wide fallback): must NEVER wrap modulo 2^32 to sx = 0!
+    let mut s_pos = AffineRowStepper::new(
+        Fixed64::from_int(1i64 << 32),
+        Fixed64::from_int(3),
+        Fixed64::ONE,
+        Fixed64::ZERO,
+        BlitAffine::UnitW,
+        4,
+    );
+    assert!(matches!(s_pos, AffineRowStepper::Wide { .. }));
+    assert_eq!(s_pos.next_coords(16, 16, false), None);
+    assert_eq!(s_pos.next_coords(16, 16, true), Some((15, 3)));
+
+    // 2) UnitW with negative huge bx = -(2^32): must return None un-clamped and 0 clamped.
+    let mut s_neg = AffineRowStepper::new(
+        Fixed64::from_int(-(1i64 << 32)),
+        Fixed64::from_int(5),
+        Fixed64::ONE,
+        Fixed64::ZERO,
+        BlitAffine::UnitW,
+        4,
+    );
+    assert!(matches!(s_neg, AffineRowStepper::Wide { .. }));
+    assert_eq!(s_neg.next_coords(16, 16, false), None);
+    assert_eq!(s_neg.next_coords(16, 16, true), Some((0, 5)));
+
+    // 3) HoistedInvW where `bx * inv_w` overflows plain i64 (`Fixed64::mul`):
+    //    must not panic in debug or wrap in release!
+    let huge_inv_w = Fixed64::from_int(1i64 << 24);
+    let mut s_mul = AffineRowStepper::new(
+        Fixed64::from_int(1i64 << 24),
+        Fixed64::from_int(1),
+        Fixed64::ONE,
+        Fixed64::ZERO,
+        BlitAffine::HoistedInvW(huge_inv_w),
+        4,
+    );
+    assert!(matches!(s_mul, AffineRowStepper::Wide { .. }));
+    assert_eq!(s_mul.next_coords(16, 16, false), None);
+    assert_eq!(s_mul.next_coords(16, 16, true), Some((15, 15)));
+
+    // 4) HoistedInvW whose initial coordinate is in-bounds (2, 4) while x_end overflows i64:
+    //    enters Wide and still returns the exact in-bounds coordinate on the first sample.
+    let mut s_in_bounds = AffineRowStepper::new(
+        Fixed64::from_int(2),
+        Fixed64::from_int(4),
+        Fixed64::from_int(1i64 << 31),
+        Fixed64::ZERO,
+        BlitAffine::HoistedInvW(Fixed64::ONE),
+        4,
+    );
+    assert!(matches!(s_in_bounds, AffineRowStepper::Wide { .. }));
+    assert_eq!(s_in_bounds.next_coords(16, 16, false), Some((2, 4)));
+    assert_eq!(s_in_bounds.next_coords(16, 16, false), None);
 }

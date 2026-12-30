@@ -942,6 +942,7 @@ pub fn blit_rounded_source_over(
     clip_y1: i32,
     opa: u8,
     phys_radius: crate::types::Fixed,
+    fast_blend_565: bool,
 ) {
     use crate::types::{Fixed, Rect};
 
@@ -952,8 +953,23 @@ pub fn blit_rounded_source_over(
     let r = phys_radius.min(area.w / 2).min(area.h / 2);
     if r <= Fixed::ZERO {
         super::blit_dispatch::blit_unrounded_aligned(
-            dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, opa,
-            None, false,
+            dst,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            dw,
+            dh,
+            clip_x0,
+            clip_y0,
+            clip_x1,
+            clip_y1,
+            opa,
+            None,
+            fast_blend_565,
         );
         return;
     }
@@ -977,8 +993,23 @@ pub fn blit_rounded_source_over(
     let mid_y1 = dy0.saturating_add(dh - r_px).clamp(mid_y0, vy1);
     if mid_y1 > mid_y0 {
         super::blit_dispatch::blit_unrounded_aligned(
-            dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, vx0, mid_y0, vx1, mid_y1, opa, None,
-            false,
+            dst,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            dw,
+            dh,
+            vx0,
+            mid_y0,
+            vx1,
+            mid_y1,
+            opa,
+            None,
+            fast_blend_565,
         );
     }
 
@@ -1015,7 +1046,7 @@ pub fn blit_rounded_source_over(
                     iy + 1,
                     opa,
                     None,
-                    false,
+                    fast_blend_565,
                 );
             }
             let drow = iy.wrapping_sub(dy0);

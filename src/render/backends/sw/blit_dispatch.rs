@@ -398,6 +398,7 @@ impl SwRenderer<'_> {
                 clip_y1,
                 opa,
                 phys_radius,
+                fast_blend_565,
             );
             return;
         }

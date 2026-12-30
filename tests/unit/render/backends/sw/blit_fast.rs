@@ -367,6 +367,7 @@ fn rounded_source_over_blit_matches_composite_dda_across_circles_scales_and_zero
                             cy1,
                             opa,
                             radius,
+                            false,
                         );
                     });
                     assert_eq!(allocations, 0);

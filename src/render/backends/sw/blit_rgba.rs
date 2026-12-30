@@ -2,8 +2,8 @@
 use crate::render::math::{rgb565_pack, rgb565_unpack};
 use crate::render::sampling::SampleAxis;
 use crate::render::texture::pixels::{
-    ROUND_565, blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_a5,
-    blend_565_pixel_fast_packed, blend_565_span, blend_565_span_fast, fill_565_opaque_span,
+    ROUND_565, blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_a5, blend_565_span,
+    blend_565_span_fast, fill_565_opaque_span,
 };
 use crate::render::texture::{AlphaMode, ColorFormat, TexturePixels, TexturePixelsMut};
 use crate::types::{Color, Fixed, Rect};
@@ -486,7 +486,10 @@ fn dda_565_same<const SWAPPED: bool>(
     let target = dst.bytes_mut();
     let width_px = x1 - x0;
     let reuse_rows = opacity == 255 && ys < (1 << 16);
-    let upscale_x = xs < (1 << 16);
+    let upscale_x = xs <= (1 << 15);
+    let opa_a5 = (u32::from(opacity) + 4) >> 3;
+    let opa_inv = 32 - opa_a5;
+    let fast_opaque_blend = fast_blend_565 && mode == AlphaMode::Opaque && opacity < 255;
     let mut previous_row: Option<(usize, usize)> = None;
 
     for y in y0..y1 {
@@ -572,6 +575,43 @@ fn dda_565_same<const SWAPPED: bool>(
                     format.blend_solid_span(span, &color, opacity, mode);
                 }
             }
+        } else if fast_opaque_blend {
+            if opa_a5 == 0 {
+                continue;
+            }
+            if opa_a5 >= 32 {
+                for pixel in dst_row.chunks_exact_mut(2) {
+                    let off = (x_acc >> 16) as usize * 2;
+                    x_acc = x_acc.wrapping_add(xs);
+                    pixel[0] = pixels[off];
+                    pixel[1] = pixels[off + 1];
+                }
+            } else {
+                for pixel in dst_row.chunks_exact_mut(2) {
+                    let off = (x_acc >> 16) as usize * 2;
+                    x_acc = x_acc.wrapping_add(xs);
+                    let s = u32::from(if SWAPPED {
+                        u16::from_be_bytes([pixels[off], pixels[off + 1]])
+                    } else {
+                        u16::from_le_bytes([pixels[off], pixels[off + 1]])
+                    });
+                    let sp = (s | (s << 16)) & 0x07E0_F81F;
+                    let d = u32::from(if SWAPPED {
+                        u16::from_be_bytes([pixel[0], pixel[1]])
+                    } else {
+                        u16::from_le_bytes([pixel[0], pixel[1]])
+                    });
+                    let dp = (d | (d << 16)) & 0x07E0_F81F;
+                    let out = ((sp * opa_a5 + dp * opa_inv + ROUND_565) >> 5) & 0x07E0_F81F;
+                    let packed = if SWAPPED {
+                        ((out | (out >> 16)) as u16).to_be_bytes()
+                    } else {
+                        ((out | (out >> 16)) as u16).to_le_bytes()
+                    };
+                    pixel[0] = packed[0];
+                    pixel[1] = packed[1];
+                }
+            }
         } else {
             for pixel in dst_row.chunks_exact_mut(2) {
                 let off = (x_acc >> 16) as usize * 2;
@@ -581,17 +621,11 @@ fn dda_565_same<const SWAPPED: bool>(
                 } else {
                     u16::from_le_bytes([pixels[off], pixels[off + 1]])
                 };
+                let (r, g, b) = rgb565_unpack(raw);
+                let color = Color::rgb(r, g, b);
                 if mode == AlphaMode::Opaque {
-                    if fast_blend_565 {
-                        blend_565_pixel_fast_packed(pixel, raw, opacity, SWAPPED);
-                    } else {
-                        let (r, g, b) = rgb565_unpack(raw);
-                        let color = Color::rgb(r, g, b);
-                        blend_565_pixel(pixel, &color, opacity, SWAPPED);
-                    }
+                    blend_565_pixel(pixel, &color, opacity, SWAPPED);
                 } else {
-                    let (r, g, b) = rgb565_unpack(raw);
-                    let color = Color::rgb(r, g, b);
                     format.blend_pixel(pixel, 0, &color, opacity, mode);
                 }
             }
