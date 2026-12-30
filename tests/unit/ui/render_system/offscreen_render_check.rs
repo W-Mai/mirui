@@ -2802,3 +2802,85 @@ fn offscreen_render_under_zero_budget_falls_back_to_propagated_node_opacity() {
         "zero-budget OffscreenRender must fall back to propagated opacity, got {px:?}"
     );
 }
+
+#[test]
+fn transparent_passthrough_occlusion_culls_parent_and_guards_effects() {
+    use crate::test_support::RecordingRenderer;
+    use crate::types::Viewport;
+    use crate::ui::NodeOpacity;
+
+    let vp = Viewport::new(32, 32, Fixed::ONE);
+
+    // 1. Opaque root -> transparent unclipped passthrough wrapper -> opaque child filling viewport:
+    //    parent's redundant full-screen fill must be culled cleanly (1 Fill command total).
+    let mut world = crate::app::App::headless(32, 32).world;
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            bg_color: Some(Color::rgb(0, 0, 255).into()),
+            layout: LayoutStyle {
+                width: Dimension::px(32),
+                height: Dimension::px(32),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let wrapper = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let _cover = spawn(
+        &mut world,
+        Some(wrapper),
+        Style {
+            bg_color: Some(Color::rgb(255, 0, 0).into()),
+            layout: LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let mut rec = RecordingRenderer::new();
+    super::render(&mut world, root, &vp, &mut rec).unwrap();
+    let fills: alloc::vec::Vec<_> = rec.draws.iter().filter(|d| d.kind == "fill").collect();
+    assert_eq!(
+        fills.len(),
+        1,
+        "transparent passthrough wrapper must allow opaque descendant to cull parent fill"
+    );
+    assert_eq!(fills[0].color, Some(Color::rgb(255, 0, 0)));
+
+    // 2. Adding NodeOpacity(128) on the wrapper disables passthrough culling so parent's blue fill runs.
+    world.insert(wrapper, NodeOpacity(128));
+    let mut rec_opa = RecordingRenderer::new();
+    super::render(&mut world, root, &vp, &mut rec_opa).unwrap();
+    let fills_opa = rec_opa.draws.iter().filter(|d| d.kind == "fill").count();
+    assert_eq!(
+        fills_opa, 2,
+        "semi-transparent wrapper must NOT allow descendant to cull parent background"
+    );
+    world.remove::<NodeOpacity>(wrapper);
+
+    // 3. Adding clip_children on the wrapper also disables passthrough culling conservatively.
+    world.get_mut::<Style>(wrapper).unwrap().clip_children = true;
+    let mut rec_clip = RecordingRenderer::new();
+    super::render(&mut world, root, &vp, &mut rec_clip).unwrap();
+    let fills_clip = rec_clip.draws.iter().filter(|d| d.kind == "fill").count();
+    assert_eq!(
+        fills_clip, 2,
+        "clipped wrapper must NOT bypass parent background fill"
+    );
+}

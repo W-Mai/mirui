@@ -912,3 +912,103 @@ fn overwrite_rect_clips_out_of_bounds_coordinates_safely() {
     assert_eq!(px.get_pixel(2, 0), Color::rgba(0x22, 0x22, 0x22, 0x22));
     assert_eq!(px.get_pixel(0, 3), Color::rgba(0x22, 0x22, 0x22, 0x22));
 }
+
+#[test]
+fn small_rounded_monotonic_fast_path_matches_reference_bit_for_bit() {
+    use crate::render::SwQuality;
+    use crate::render::texture::AlphaMode;
+
+    let formats = [
+        ColorFormat::RGB565,
+        ColorFormat::RGB565Swapped,
+        ColorFormat::RGBA8888,
+    ];
+    let bg_seed = [0x37u8, 0x9Au8, 0xC5u8, 0xFFu8];
+    let color = Color::rgba(120, 234, 197, 255);
+    let w = 48u16;
+    let h = 44u16;
+
+    for format in formats {
+        let bpp = format.bytes_per_pixel();
+        let len = usize::from(w) * usize::from(h) * bpp;
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for fast_565 in [false, true] {
+                let quality = SwQuality {
+                    fast_blend_565: fast_565,
+                    ..SwQuality::STANDARD
+                };
+                for (r_px, rect_h) in [(1, 20), (2, 20), (5, 24), (12, 36), (16, 32)] {
+                    let area = Rect::new(4, 3, 38, rect_h);
+                    for clip in [
+                        Rect::new(0, 0, i32::from(w), i32::from(h)),
+                        Rect::new(7, 5, 27, 26),
+                    ] {
+                        for opa in [128u8, 255u8] {
+                            let mut actual = std::vec![0u8; len];
+                            for (i, byte) in actual.iter_mut().enumerate() {
+                                *byte = bg_seed[i % 4];
+                            }
+                            let mut expected = actual.clone();
+
+                            let allocs = {
+                                let mut tex = Texture::new(&mut actual, w, h, format).unwrap();
+                                tex.alpha_mode = alpha_mode;
+                                let mut r = crate::render::sw::SwRasterizer::AFFINE
+                                    .with_quality(quality)
+                                    .renderer(tex);
+                                crate::test_support::tracked_allocations(|| {
+                                    r.fill_rect(&area, &clip, &color, Fixed::from_int(r_px), opa);
+                                })
+                            };
+                            assert_eq!(allocs, 0);
+
+                            // Brute-force per-pixel reference using `rounded_rect_coverage`.
+                            let mut ref_tex = Texture::new(&mut expected, w, h, format).unwrap();
+                            ref_tex.alpha_mode = alpha_mode;
+                            let mut ref_px = ref_tex.pixels_mut().unwrap();
+                            let effective_opa = ((u16::from(color.a) * u16::from(opa)) / 255) as u8;
+                            let opa_norm = Fixed::from_int(i32::from(effective_opa))
+                                .map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+                            let draw = area.intersect(&clip).unwrap();
+                            let (x0, y0, x1, y1) = draw.pixel_bounds();
+                            for py in y0..y1 {
+                                let dy = Fixed::from_int(py) - area.y;
+                                for px in x0..x1 {
+                                    let dx = Fixed::from_int(px) - area.x;
+                                    let cov = rounded_rect_coverage(
+                                        dx,
+                                        dy,
+                                        area.w,
+                                        area.h,
+                                        Fixed::from_int(r_px),
+                                    );
+                                    let final_opa = if cov == Fixed::ONE {
+                                        effective_opa
+                                    } else if cov == Fixed::ZERO {
+                                        0
+                                    } else {
+                                        (cov * opa_norm).map01(255).to_int() as u8
+                                    };
+                                    if final_opa > 0 {
+                                        blend_pixel_with_quality(
+                                            &mut ref_px,
+                                            px,
+                                            py,
+                                            &color,
+                                            final_opa,
+                                            fast_565,
+                                        );
+                                    }
+                                }
+                            }
+                            assert_eq!(
+                                actual, expected,
+                                "mismatch for fmt={format:?} mode={alpha_mode:?} fast565={fast_565} r={r_px} clip={clip:?} opa={opa}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

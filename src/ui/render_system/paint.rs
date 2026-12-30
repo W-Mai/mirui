@@ -2227,6 +2227,48 @@ fn entity_only_style_view(
     saw_style
 }
 
+fn entity_is_transparent_passthrough(
+    world: &World,
+    entity: Entity,
+    position: usize,
+    preparation: Option<&PreparedPaint>,
+) -> bool {
+    if ui::branch::is_effectively_hidden(world, entity)
+        || !entity_only_style_view(world, entity, position, preparation)
+    {
+        return false;
+    }
+    let Some(style) = world.get::<Style>(entity) else {
+        return false;
+    };
+    if style.bg_color.is_some()
+        || style.border_inset() > Fixed::ZERO
+        || ui::style_view::entity_overlay_width(world, entity, style) > Fixed::ZERO
+        || style.clip_children
+    {
+        return false;
+    }
+    if world
+        .get::<ui::NodeOpacity>(entity)
+        .is_some_and(|opacity| opacity.0 != 255)
+    {
+        return false;
+    }
+    if crate::ui::offscreen::config(world, entity).is_some()
+        || world.has::<ui::OffscreenRender>(entity)
+        || world.has::<ui::offscreen::CompositeFallback>(entity)
+        || world.has::<ui::widgets::FollowBounds>(entity)
+        || world.has::<crate::input::event::scroll::ScrollOffset>(entity)
+        || world.has::<crate::ui::widgets::BackgroundBlur>(entity)
+        || world.has::<crate::ui::widgets::transform::WidgetTransform>(entity)
+        || world.has::<crate::ui::widgets::transform_3d::WidgetTransform3D>(entity)
+        || crate::anim::is_exiting(world, entity)
+    {
+        return false;
+    }
+    true
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn first_visible_child_opaquely_covers(
@@ -2243,19 +2285,30 @@ fn first_visible_child_opaquely_covers(
     if !entity_only_style_view(world, parent_entity, parent_idx, preparation) {
         return false;
     }
-    // Check the first visible direct child: no earlier sibling exists to observe
-    // parent's background, and if it covers `clip` opaquely via Style, parent's
+    // Check the first visible direct child (descending through up to 4 transparent
+    // unclipped passthrough wrappers): no earlier sibling exists to observe parent's
+    // background, so if the descendant covers `clip` opaquely via Style, parent's
     // background/border fill inside `clip` is 100% occluded.
-    let mut child_dfs_idx = parent_idx + 1;
-    for child_node_idx in node.child_indices() {
-        if child_dfs_idx >= entities.len() {
+    let mut cur_node = node;
+    let mut cur_dfs = parent_idx;
+    for _depth in 0..4 {
+        let mut child_dfs_idx = cur_dfs + 1;
+        let mut found = None;
+        for child_node_idx in cur_node.child_indices() {
+            if child_dfs_idx >= entities.len() {
+                break;
+            }
+            let child_entity = entities[child_dfs_idx];
+            if ui::branch::is_hidden_in_tree(world, child_entity) {
+                skip_subtree(tree, child_node_idx, &mut child_dfs_idx, preparation, None);
+                continue;
+            }
+            found = Some((child_node_idx, child_dfs_idx, child_entity));
             break;
         }
-        let child_entity = entities[child_dfs_idx];
-        if ui::branch::is_hidden_in_tree(world, child_entity) {
-            skip_subtree(tree, child_node_idx, &mut child_dfs_idx, preparation, None);
-            continue;
-        }
+        let Some((child_node_idx, child_dfs_idx, child_entity)) = found else {
+            return false;
+        };
         let child = tree.node(child_node_idx);
         let child_rect = Rect {
             x: child.rect.x - child_offset.0,
@@ -2263,7 +2316,17 @@ fn first_visible_child_opaquely_covers(
             w: child.rect.w,
             h: child.rect.h,
         };
-        return entity_opaque_covers(world, child_entity, child_rect, clip);
+        if entity_opaque_covers(world, child_entity, child_rect, clip) {
+            return true;
+        }
+        if !child.is_leaf()
+            && entity_is_transparent_passthrough(world, child_entity, child_dfs_idx, preparation)
+        {
+            cur_node = child;
+            cur_dfs = child_dfs_idx;
+            continue;
+        }
+        return false;
     }
     false
 }

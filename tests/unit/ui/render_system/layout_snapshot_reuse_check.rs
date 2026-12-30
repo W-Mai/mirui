@@ -3550,3 +3550,108 @@ fn fixed_box_leaf_resize_and_mixed_text_stay_paint_only_with_zero_allocs_and_no_
         app.world.get::<ComputedRect>(first_sib).unwrap().0.x + Fixed::from_int(50)
     );
 }
+
+#[test]
+fn contour_scroll_only_reuses_text_and_bypasses_when_style_mutates() {
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
+    use crate::surface::{SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
+    use crate::ui::FollowContour;
+    use crate::ui::widgets::Text;
+
+    let mut app = crate::app::App::headless(240, 240);
+    let root = app.spawn_root().id();
+    let scroller = app.world.spawn_empty();
+    app.world.insert(scroller, Widget::default());
+    app.world.insert(
+        scroller,
+        Style {
+            layout: LayoutStyle {
+                direction: crate::ui::layout::FlexDirection::Column,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                row_gap: Dimension::px(6),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world.insert(
+        scroller,
+        ScrollConfig {
+            direction: ScrollAxis::Vertical,
+            ..Default::default()
+        },
+    );
+    app.world.insert(scroller, ScrollOffset::default());
+    app.world.insert(scroller, FollowContour::new());
+    app.world.insert(scroller, Parent(root));
+
+    let mut rows = alloc::vec::Vec::new();
+    for label in [
+        "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta",
+    ] {
+        let row = app.world.spawn_empty();
+        app.world.insert(row, Widget::default());
+        app.world.insert(
+            row,
+            Style {
+                layout: LayoutStyle {
+                    width: Dimension::FULL,
+                    height: Dimension::px(36),
+                    shrink: Fixed::ZERO,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.world.insert(row, Text::from(label));
+        app.world.insert(row, Parent(scroller));
+        rows.push(row);
+    }
+    app.world.insert(scroller, Children(rows.clone()));
+    app.world.insert(root, Children(alloc::vec![scroller]));
+    app.world
+        .insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+            Fixed::from_int(10),
+        )));
+    app.world
+        .insert_resource(ScreenRadiusSignal::new(Fixed::from_int(34)));
+
+    let vp = Viewport::new(240, 240, Fixed::ONE);
+    app.render().unwrap();
+    // Seed incremental layout snapshot + warm text handles.
+    app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(20);
+    app.world.invalidate_visual(scroller);
+    app.render_dirty().unwrap();
+
+    // Middle row (index 3) stays strictly in the straight middle band -> its TextLayoutHandle is reused.
+    let mid_handle_before = text_handle(&app.world, rows[3]);
+    let scroll_allocs = crate::test_support::tracked_allocations(|| {
+        app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(26);
+        app.world.invalidate_visual(scroller);
+        app.render_dirty().unwrap();
+    });
+    assert_eq!(scroll_allocs, 0, "contour_scroll_only must stay zero-alloc");
+    assert_eq!(
+        text_handle(&app.world, rows[3]),
+        mid_handle_before,
+        "straight-band text layout must be reused across contour scroll frames"
+    );
+
+    // Simultaneous raw Style mutation + ScrollOffset change (without Dirty) MUST bypass
+    // contour_scroll_only via style_revision and reflect the new row height accurately.
+    app.world.get_mut::<Style>(rows[2]).unwrap().layout.height = Dimension::px(54);
+    app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(32);
+    app.world.invalidate_visual(scroller);
+    app.render_dirty().unwrap();
+    assert_eq!(
+        app.world
+            .get::<super::super::ComputedRect>(rows[2])
+            .unwrap()
+            .0
+            .h,
+        Fixed::from_int(54),
+        "raw Style mutation on a contour-scroll frame must not be masked by contour_scroll_only"
+    );
+    let _ = vp;
+}

@@ -1281,9 +1281,13 @@ impl SwRenderer<'_> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let step = Fixed::ONE / texel;
+        let step = if let Some(cache) = self.scratch.sdf_cache.as_deref_mut() {
+            cache.step_for(texel)
+        } else {
+            Fixed::ONE / texel
+        };
         let half = Fixed::HALF;
-        if let Some(sampler) = sdf::ByteSdf::new(&field, step) {
+        if sdf::ByteSdf::supports(&field, step) {
             if let Some((surface_id, region, spread)) = cache_meta
                 && self.scratch.sdf_cache.is_some()
                 && let Some(key) = sdf::SdfGlyphKey::new(surface_id, region, spread, step, origin)
@@ -1305,7 +1309,7 @@ impl SwRenderer<'_> {
                         .map(|mask| mask.alpha.as_slice());
                     if let Some(cache) = scratch.sdf_cache.as_deref_mut()
                         && let Some(cached) =
-                            cache.get_or_rasterize(key, &sampler, first_unclipped, gw, gh)
+                            cache.get_or_rasterize(key, &field, step, first_unclipped, gw, gh)
                     {
                         if cached.ink_w == 0 || cached.ink_h == 0 {
                             return;
@@ -1353,15 +1357,17 @@ impl SwRenderer<'_> {
                     }
                 }
             }
-            let Some(mut target) = self.glyph_target(color) else {
+            if let Some(sampler) = sdf::ByteSdf::new(&field, step) {
+                let Some(mut target) = self.glyph_target(color) else {
+                    return;
+                };
+                let first = Point {
+                    x: (Fixed::from_int(x0) + half - origin.x) * step - half,
+                    y: (Fixed::from_int(y0) + half - origin.y) * step - half,
+                };
+                sampler.draw(&mut target, first, x0..x1, y0..y1, opa);
                 return;
-            };
-            let first = Point {
-                x: (Fixed::from_int(x0) + half - origin.x) * step - half,
-                y: (Fixed::from_int(y0) + half - origin.y) * step - half,
-            };
-            sampler.draw(&mut target, first, x0..x1, y0..y1, opa);
-            return;
+            }
         }
         let Some(mut target) = self.glyph_target(color) else {
             return;

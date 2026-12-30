@@ -942,8 +942,9 @@ pub(super) fn pixel_axis_coverage(start: Fixed, end: Fixed, pixel: i32) -> Fixed
 }
 
 /// Fast path for axis-aligned rounded rects with `r_px <= 16` and non-overlapping
-/// corners: bulk-fills the center band(s) in 1–3 calls and mirrors one TL quadrant's
-/// SDF coverage across all four corners without `isqrt`.
+/// corners: bulk-fills the center band via blitter/CPU, then sweeps the top and
+/// bottom corner bands using the monotonic TL quadrant frontier so each row writes
+/// one contiguous solid interior span plus only the ~1–3 AA arc pixels per corner.
 #[allow(clippy::too_many_arguments)]
 fn fill_aligned_rounded_small(
     target: &mut TexturePixelsMut<'_>,
@@ -964,8 +965,6 @@ fn fill_aligned_rounded_small(
     let area_y0 = area.y.to_int();
     let area_x1 = (area.x + area.w).to_int();
     let area_y1 = (area.y + area.h).to_int();
-    let inner_x0 = (area_x0 + r_px).max(px_x0);
-    let inner_x1 = (area_x1 - r_px).min(px_x1);
 
     if mid_y1 > mid_y0 {
         fill_axis_aligned_blitter_or_cpu(
@@ -979,26 +978,51 @@ fn fill_aligned_rounded_small(
             effective_opa,
             fast_blend_565,
         );
+    }
+
+    let has_top = px_y0 < mid_y0;
+    let has_bot = px_y1 > mid_y1;
+    if !has_top && !has_bot {
+        return;
+    }
+
+    if r.fract() != Fixed::ZERO {
+        let inner_x0 = (area_x0 + r_px).max(px_x0);
+        let inner_x1 = (area_x1 - r_px).min(px_x1);
         if inner_x1 > inner_x0 {
-            if mid_y0 > px_y0 {
+            if mid_y1 > mid_y0 {
+                if has_top {
+                    fill_axis_aligned_blitter_or_cpu(
+                        target,
+                        blitter_state,
+                        inner_x0,
+                        area_y0.max(px_y0),
+                        inner_x1,
+                        mid_y0,
+                        color,
+                        effective_opa,
+                        fast_blend_565,
+                    );
+                }
+                if has_bot {
+                    fill_axis_aligned_blitter_or_cpu(
+                        target,
+                        blitter_state,
+                        inner_x0,
+                        mid_y1,
+                        inner_x1,
+                        area_y1.min(px_y1),
+                        color,
+                        effective_opa,
+                        fast_blend_565,
+                    );
+                }
+            } else {
                 fill_axis_aligned_blitter_or_cpu(
                     target,
                     blitter_state,
                     inner_x0,
                     area_y0.max(px_y0),
-                    inner_x1,
-                    mid_y0,
-                    color,
-                    effective_opa,
-                    fast_blend_565,
-                );
-            }
-            if px_y1 > mid_y1 {
-                fill_axis_aligned_blitter_or_cpu(
-                    target,
-                    blitter_state,
-                    inner_x0,
-                    mid_y1,
                     inner_x1,
                     area_y1.min(px_y1),
                     color,
@@ -1007,24 +1031,115 @@ fn fill_aligned_rounded_small(
                 );
             }
         }
-    } else if inner_x1 > inner_x0 {
-        // Horizontal capsule (`h == 2r`): single bulk fill for the entire center.
-        fill_axis_aligned_blitter_or_cpu(
-            target,
-            blitter_state,
-            inner_x0,
-            area_y0.max(px_y0),
-            inner_x1,
-            area_y1.min(px_y1),
-            color,
-            effective_opa,
-            fast_blend_565,
-        );
+        blitter_state.sync();
+        let unclipped =
+            px_x0 <= area_x0 && px_x1 >= area_x1 && px_y0 <= area_y0 && px_y1 >= area_y1;
+        for ly in 0..r_px {
+            let y_top = area_y0 + ly;
+            let y_bot = area_y1 - 1 - ly;
+            let top_in = y_top >= px_y0 && y_top < px_y1;
+            let bot_in = y_bot != y_top && y_bot >= px_y0 && y_bot < px_y1;
+            if !top_in && !bot_in {
+                continue;
+            }
+            let fy = Fixed::from_int(ly);
+            for lx in 0..r_px {
+                let x_left = area_x0 + lx;
+                let x_right = area_x1 - 1 - lx;
+                let left_in = unclipped || (x_left >= px_x0 && x_left < px_x1);
+                let right_in =
+                    x_right != x_left && (unclipped || (x_right >= px_x0 && x_right < px_x1));
+                if !left_in && !right_in {
+                    continue;
+                }
+                let cov = rounded_rect_coverage(Fixed::from_int(lx), fy, area.w, area.h, r);
+                let final_opa = if cov == Fixed::ONE {
+                    effective_opa
+                } else if cov == Fixed::ZERO {
+                    continue;
+                } else {
+                    (cov * opa_norm).map01(255).to_int() as u8
+                };
+                if final_opa == 0 {
+                    continue;
+                }
+                if top_in {
+                    if left_in {
+                        blend_pixel_with_quality(
+                            target,
+                            x_left,
+                            y_top,
+                            color,
+                            final_opa,
+                            fast_blend_565,
+                        );
+                    }
+                    if right_in {
+                        blend_pixel_with_quality(
+                            target,
+                            x_right,
+                            y_top,
+                            color,
+                            final_opa,
+                            fast_blend_565,
+                        );
+                    }
+                }
+                if bot_in {
+                    if left_in {
+                        blend_pixel_with_quality(
+                            target,
+                            x_left,
+                            y_bot,
+                            color,
+                            final_opa,
+                            fast_blend_565,
+                        );
+                    }
+                    if right_in {
+                        blend_pixel_with_quality(
+                            target,
+                            x_right,
+                            y_bot,
+                            color,
+                            final_opa,
+                            fast_blend_565,
+                        );
+                    }
+                }
+            }
+        }
+        return;
     }
 
     blitter_state.sync();
 
+    let format = target.format();
+    let alpha_mode = target.alpha_mode();
+    let stride = target.stride();
+    let swapped_565 = format == ColorFormat::RGB565Swapped;
+    let is_565 = swapped_565 || format == ColorFormat::RGB565;
+    let opaque_565 = is_565 && alpha_mode == crate::render::texture::AlphaMode::Opaque;
+    let use_fast_565 = fast_blend_565 && opaque_565;
+    let (src_le_565, packed_565) = if is_565 {
+        let le = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+        let pair = if swapped_565 {
+            le.to_be_bytes()
+        } else {
+            le.to_le_bytes()
+        };
+        (le, pair)
+    } else {
+        (0, [0, 0])
+    };
     let unclipped = px_x0 <= area_x0 && px_x1 >= area_x1 && px_y0 <= area_y0 && px_y1 >= area_y1;
+
+    // For integer radius `r == r_px`, every sample in `(lx, ly) ∈ [0..r_px)²` lies strictly
+    // inside the top-left corner quadrant (`x_s < r, y_s < r`), so `rounded_rect_coverage` is
+    // monotonically non-decreasing in both `lx` and `ly`. Track the solid interior frontier
+    // `solid_lx` downward across rows: each row fills `[area_x0 + solid_lx .. area_x1 - solid_lx)`
+    // in one contiguous span and evaluates only the ~1–3 AA arc pixels before `cov == 0`.
+    let mut solid_lx = r_px;
     for ly in 0..r_px {
         let y_top = area_y0 + ly;
         let y_bot = area_y1 - 1 - ly;
@@ -1034,7 +1149,77 @@ fn fill_aligned_rounded_small(
             continue;
         }
         let fy = Fixed::from_int(ly);
-        for lx in 0..r_px {
+        while solid_lx > 0
+            && rounded_rect_coverage(Fixed::from_int(solid_lx - 1), fy, area.w, area.h, r)
+                == Fixed::ONE
+        {
+            solid_lx -= 1;
+        }
+
+        let span_x0 = (area_x0 + solid_lx).max(px_x0);
+        let span_x1 = (area_x1 - solid_lx).min(px_x1);
+        if span_x1 > span_x0 {
+            if opaque_565 && effective_opa == 255 {
+                let buf = target.bytes_mut();
+                let x0_b = span_x0 as usize * 2;
+                let x1_b = span_x1 as usize * 2;
+                if top_in {
+                    let row = y_top as usize * stride;
+                    crate::render::texture::pixels::fill_565_opaque_span(
+                        &mut buf[row + x0_b..row + x1_b],
+                        packed_565,
+                    );
+                }
+                if bot_in {
+                    let row = y_bot as usize * stride;
+                    crate::render::texture::pixels::fill_565_opaque_span(
+                        &mut buf[row + x0_b..row + x1_b],
+                        packed_565,
+                    );
+                }
+            } else {
+                if top_in {
+                    fill_axis_aligned_with_quality(
+                        target,
+                        span_x0,
+                        y_top,
+                        span_x1,
+                        y_top + 1,
+                        color,
+                        effective_opa,
+                        fast_blend_565,
+                    );
+                }
+                if bot_in {
+                    fill_axis_aligned_with_quality(
+                        target,
+                        span_x0,
+                        y_bot,
+                        span_x1,
+                        y_bot + 1,
+                        color,
+                        effective_opa,
+                        fast_blend_565,
+                    );
+                }
+            }
+        }
+
+        let mut lx = solid_lx;
+        while lx > 0 {
+            lx -= 1;
+            let cov = rounded_rect_coverage(Fixed::from_int(lx), fy, area.w, area.h, r);
+            if cov == Fixed::ZERO {
+                break;
+            }
+            let final_opa = if cov == Fixed::ONE {
+                effective_opa
+            } else {
+                (cov * opa_norm).map01(255).to_int() as u8
+            };
+            if final_opa == 0 {
+                continue;
+            }
             let x_left = area_x0 + lx;
             let x_right = area_x1 - 1 - lx;
             let left_in = unclipped || (x_left >= px_x0 && x_left < px_x1);
@@ -1043,59 +1228,67 @@ fn fill_aligned_rounded_small(
             if !left_in && !right_in {
                 continue;
             }
-            let cov = rounded_rect_coverage(Fixed::from_int(lx), fy, area.w, area.h, r);
-            let final_opa = if cov == Fixed::ONE {
-                effective_opa
-            } else if cov == Fixed::ZERO {
-                continue;
+            if use_fast_565 {
+                let a5 = (u32::from(final_opa) + 4) >> 3;
+                let buf = target.bytes_mut();
+                if top_in {
+                    let row = y_top as usize * stride;
+                    if left_in {
+                        let off = row + x_left as usize * 2;
+                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
+                            &mut buf[off..off + 2],
+                            src_le_565,
+                            a5,
+                            swapped_565,
+                        );
+                    }
+                    if right_in {
+                        let off = row + x_right as usize * 2;
+                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
+                            &mut buf[off..off + 2],
+                            src_le_565,
+                            a5,
+                            swapped_565,
+                        );
+                    }
+                }
+                if bot_in {
+                    let row = y_bot as usize * stride;
+                    if left_in {
+                        let off = row + x_left as usize * 2;
+                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
+                            &mut buf[off..off + 2],
+                            src_le_565,
+                            a5,
+                            swapped_565,
+                        );
+                    }
+                    if right_in {
+                        let off = row + x_right as usize * 2;
+                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
+                            &mut buf[off..off + 2],
+                            src_le_565,
+                            a5,
+                            swapped_565,
+                        );
+                    }
+                }
             } else {
-                (cov * opa_norm).map01(255).to_int() as u8
-            };
-            if final_opa == 0 {
-                continue;
-            }
-            if top_in {
-                if left_in {
-                    blend_pixel_with_quality(
-                        target,
-                        x_left,
-                        y_top,
-                        color,
-                        final_opa,
-                        fast_blend_565,
-                    );
+                if top_in {
+                    if left_in {
+                        target.blend_pixel_int(x_left, y_top, color, final_opa);
+                    }
+                    if right_in {
+                        target.blend_pixel_int(x_right, y_top, color, final_opa);
+                    }
                 }
-                if right_in {
-                    blend_pixel_with_quality(
-                        target,
-                        x_right,
-                        y_top,
-                        color,
-                        final_opa,
-                        fast_blend_565,
-                    );
-                }
-            }
-            if bot_in {
-                if left_in {
-                    blend_pixel_with_quality(
-                        target,
-                        x_left,
-                        y_bot,
-                        color,
-                        final_opa,
-                        fast_blend_565,
-                    );
-                }
-                if right_in {
-                    blend_pixel_with_quality(
-                        target,
-                        x_right,
-                        y_bot,
-                        color,
-                        final_opa,
-                        fast_blend_565,
-                    );
+                if bot_in {
+                    if left_in {
+                        target.blend_pixel_int(x_left, y_bot, color, final_opa);
+                    }
+                    if right_in {
+                        target.blend_pixel_int(x_right, y_bot, color, final_opa);
+                    }
                 }
             }
         }

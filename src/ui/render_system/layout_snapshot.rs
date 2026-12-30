@@ -1401,6 +1401,8 @@ fn build_initial_layout_snapshot(
         logical_h,
         screen_radius: current_screen_radius(world),
         screen_insets: current_screen_insets(world),
+        safe_area_insets: current_safe_area_insets(world),
+        style_revision: 0,
         contour_scroll_hash: 0,
         valid: false,
         bindings_pending: false,
@@ -1492,24 +1494,25 @@ pub(super) fn compute_layout_snapshot(
     let stable_entities = previous
         .as_ref()
         .is_some_and(|snapshot| snapshot.root == root && snapshot.maintenance_current(world));
-    let local_solve = stable_entities
+    let stable_geometry = stable_entities
         && previous.as_ref().is_some_and(|snapshot| {
             snapshot.matches(root, logical_w, logical_h)
                 && snapshot.screen_radius_current(world)
                 && snapshot.screen_insets_current(world)
-                && snapshot.contour_scroll_current(world)
+                && snapshot.safe_area_current(world)
                 && !snapshot.bindings_pending
         });
-    let reuse_inputs = if incremental
-        && local_solve
-        && stable_entities
-        && previous
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.font_inputs.matches(&font_inputs))
-    {
-        if text_inputs.is_some()
-            && previous.as_ref().and_then(|snapshot| snapshot.text_inputs) == text_inputs
-        {
+    let contour_scroll_current = previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.contour_scroll_current(world));
+    let local_solve = stable_geometry && contour_scroll_current;
+    let font_inputs_match = previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.font_inputs.matches(&font_inputs));
+    let text_inputs_match =
+        previous.as_ref().and_then(|snapshot| snapshot.text_inputs) == text_inputs;
+    let reuse_inputs = if incremental && stable_geometry && font_inputs_match {
+        if text_inputs.is_some() && text_inputs_match {
             TextInputReuse::UnchangedInputs
         } else {
             TextInputReuse::CleanNodes
@@ -1517,6 +1520,20 @@ pub(super) fn compute_layout_snapshot(
     } else {
         TextInputReuse::Disabled
     };
+    let scroll_config_changed = !previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.scroll_config_current(world));
+    let style_revision = world.component_revision::<Style>();
+    let contour_scroll_only = incremental
+        && stable_geometry
+        && !contour_scroll_current
+        && !scroll_config_changed
+        && font_inputs_match
+        && text_inputs_match
+        && previous
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.style_revision == style_revision)
+        && !ui::dirty::has_visible_dirty::<ui::dirty::Dirty>(world, root);
     let initial_demand = (!previous
         .as_ref()
         .is_some_and(|snapshot| snapshot.root == root))
@@ -1549,9 +1566,6 @@ pub(super) fn compute_layout_snapshot(
         begin_text_frame_from_tree(world, root, &mut entities);
         Some(entities)
     };
-    let scroll_config_changed = !previous
-        .as_ref()
-        .is_some_and(|snapshot| snapshot.scroll_config_current(world));
     let mut changes = LayoutTreeChanges {
         scroll_config_changed,
         reuse_inputs,
@@ -1562,13 +1576,21 @@ pub(super) fn compute_layout_snapshot(
         },
         ..Default::default()
     };
+    let mut safe_area_prepared = false;
     let mut snapshot = crate::core::perf::perf_detail_span!("layout.build_tree", {
         match previous {
             Some(mut snapshot) if snapshot.root == root => {
-                let refreshed = if stable_entities {
+                let refreshed = if contour_scroll_only {
                     snapshot
                         .safe_area
                         .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
+                    safe_area_prepared = true;
+                    Ok(true)
+                } else if stable_entities {
+                    snapshot
+                        .safe_area
+                        .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
+                    safe_area_prepared = true;
                     refresh_stable_layout_tree(
                         world,
                         &mut snapshot.layout_tree,
@@ -1621,9 +1643,11 @@ pub(super) fn compute_layout_snapshot(
         }
     });
     crate::core::perf::perf_detail_span!("layout.initial_compute", {
-        snapshot
-            .safe_area
-            .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
+        if !safe_area_prepared {
+            snapshot
+                .safe_area
+                .prepare(&snapshot.layout_tree, world, logical_w, logical_h);
+        }
         let styles = if snapshot.safe_area.is_empty() {
             LayoutStyleReader::new(world)
         } else {
@@ -1714,6 +1738,8 @@ pub(super) fn compute_layout_snapshot(
     snapshot.logical_h = logical_h;
     snapshot.screen_radius = current_screen_radius(world);
     snapshot.screen_insets = current_screen_insets(world);
+    snapshot.safe_area_insets = current_safe_area_insets(world);
+    snapshot.style_revision = style_revision;
     snapshot.contour_scroll_hash = snapshot.safe_area.contour_scroll_hash(world);
     snapshot.scroll_config_revision = LayoutSnapshot::scroll_revisions(world);
     snapshot.maintenance_revisions = LayoutSnapshot::maintenance_revisions(world);
@@ -2097,6 +2123,14 @@ fn current_screen_insets(world: &World) -> crate::surface::SafeAreaInsets {
         .clamp_non_negative()
 }
 
+#[inline]
+fn current_safe_area_insets(world: &World) -> crate::surface::SafeAreaInsets {
+    world.resource::<crate::surface::SafeAreaSignal>().map_or(
+        crate::surface::SafeAreaInsets::ZERO,
+        crate::surface::SafeAreaSignal::get_untracked,
+    )
+}
+
 /// Resolve [`ConcentricRadius`][ui::ConcentricRadius] down the laid-out BFS tree starting
 /// from the visible glass aperture `(viewport inset by screen_insets, surface.screen_radius())`,
 /// writing [`ComputedBorderRadius`][ui::ComputedBorderRadius] only for entities that request
@@ -2311,6 +2345,8 @@ pub(crate) struct LayoutSnapshot {
     pub(super) logical_h: u16,
     pub(super) screen_radius: Fixed,
     pub(super) screen_insets: crate::surface::SafeAreaInsets,
+    pub(super) safe_area_insets: crate::surface::SafeAreaInsets,
+    pub(super) style_revision: u64,
     pub(super) contour_scroll_hash: u64,
     pub(super) valid: bool,
     pub(super) bindings_pending: bool,
@@ -2451,6 +2487,10 @@ impl LayoutSnapshot {
 
     pub(super) fn screen_insets_current(&self, world: &World) -> bool {
         self.screen_insets == current_screen_insets(world)
+    }
+
+    pub(super) fn safe_area_current(&self, world: &World) -> bool {
+        self.safe_area_insets == current_safe_area_insets(world)
     }
 
     pub(super) fn contour_scroll_current(&self, world: &World) -> bool {

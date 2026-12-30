@@ -21,6 +21,17 @@ pub(in crate::render::backends::sw) struct ByteSdf<'a> {
 }
 
 impl<'a> ByteSdf<'a> {
+    #[inline]
+    pub(super) fn supports(field: &SignedDistanceField<'_>, step: Fixed) -> bool {
+        let Some((plane, spread)) = field.byte_plane() else {
+            return false;
+        };
+        let step = step.to_bits();
+        (1..=8).contains(&spread)
+            && (2..=512).contains(&step)
+            && plane.width().max(plane.height()) <= u32::from(u16::MAX)
+    }
+
     pub(super) fn new(field: &SignedDistanceField<'a>, step: Fixed) -> Option<Self> {
         let (field, spread) = field.byte_plane()?;
         let step = step.to_bits();
@@ -420,6 +431,8 @@ pub(in crate::render::backends::sw) struct SdfGlyphCache {
     slots: [SdfCacheSlot; SDF_CACHE_SLOTS],
     cursor: usize,
     tick: u32,
+    last_texel: Fixed,
+    last_step: Fixed,
 }
 
 impl SdfGlyphCache {
@@ -431,7 +444,20 @@ impl SdfGlyphCache {
             slots: [SdfCacheSlot::EMPTY; SDF_CACHE_SLOTS],
             cursor: 0,
             tick: 1,
+            last_texel: Fixed::ZERO,
+            last_step: Fixed::ZERO,
         }
+    }
+
+    #[inline]
+    pub(in crate::render::backends::sw) fn step_for(&mut self, texel: Fixed) -> Fixed {
+        if self.last_texel == texel {
+            return self.last_step;
+        }
+        let step = Fixed::ONE / texel;
+        self.last_texel = texel;
+        self.last_step = step;
+        step
     }
 
     pub(in crate::render::backends::sw) fn clear(&mut self) {
@@ -443,11 +469,12 @@ impl SdfGlyphCache {
     }
 
     /// Look up or rasterize a cached, tight ink-cropped `ByteSdf` glyph mask.
-    /// Returns `None` if the glyph exceeds the cache entry size limit.
+    /// Returns `None` if the glyph exceeds the cache entry size limit or is unsupported.
     pub(in crate::render::backends::sw) fn get_or_rasterize(
         &mut self,
         key: SdfGlyphKey,
-        sampler: &ByteSdf<'_>,
+        field: &SignedDistanceField<'_>,
+        step: Fixed,
         first_unclipped: Point,
         width: usize,
         height: usize,
@@ -489,6 +516,7 @@ impl SdfGlyphCache {
             }
         }
 
+        let sampler = ByteSdf::new(field, step)?;
         let (min_x, min_y, max_x, max_y) = sampler.rasterize_mask(
             first_unclipped,
             width,
