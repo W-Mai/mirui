@@ -688,6 +688,7 @@ fn prepare_local_layout(
     if !snapshot.matches(root, logical_w, logical_h)
         || !snapshot.screen_radius_current(world)
         || !snapshot.screen_insets_current(world)
+        || !snapshot.safe_area_current(world)
         || !snapshot.contour_scroll_current(world)
         || snapshot.bindings_pending
         || !snapshot.maintenance_current(world)
@@ -1402,6 +1403,7 @@ fn build_initial_layout_snapshot(
         screen_radius: current_screen_radius(world),
         screen_insets: current_screen_insets(world),
         safe_area_insets: current_safe_area_insets(world),
+        i18n_fingerprint: current_i18n_fingerprint(world),
         style_revision: 0,
         contour_scroll_hash: 0,
         valid: false,
@@ -1511,7 +1513,11 @@ pub(super) fn compute_layout_snapshot(
         .is_some_and(|snapshot| snapshot.font_inputs.matches(&font_inputs));
     let text_inputs_match =
         previous.as_ref().and_then(|snapshot| snapshot.text_inputs) == text_inputs;
-    let reuse_inputs = if incremental && stable_geometry && font_inputs_match {
+    let i18n_fingerprint = current_i18n_fingerprint(world);
+    let i18n_matches = previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.i18n_fingerprint == i18n_fingerprint);
+    let reuse_inputs = if incremental && stable_geometry && font_inputs_match && i18n_matches {
         if text_inputs.is_some() && text_inputs_match {
             TextInputReuse::UnchangedInputs
         } else {
@@ -1530,9 +1536,14 @@ pub(super) fn compute_layout_snapshot(
         && !scroll_config_changed
         && font_inputs_match
         && text_inputs_match
+        && i18n_matches
         && previous
             .as_ref()
             .is_some_and(|snapshot| snapshot.style_revision == style_revision)
+        && !world.has_any_by_id(core::any::TypeId::of::<crate::ui::widgets::StaticGlyphRun>())
+        && world
+            .resource::<ViewRegistry>()
+            .is_none_or(|registry| registry.active_layout_style_hooks(world).is_empty())
         && !ui::dirty::has_visible_dirty::<ui::dirty::Dirty>(world, root);
     let initial_demand = (!previous
         .as_ref()
@@ -1739,6 +1750,7 @@ pub(super) fn compute_layout_snapshot(
     snapshot.screen_radius = current_screen_radius(world);
     snapshot.screen_insets = current_screen_insets(world);
     snapshot.safe_area_insets = current_safe_area_insets(world);
+    snapshot.i18n_fingerprint = i18n_fingerprint;
     snapshot.style_revision = style_revision;
     snapshot.contour_scroll_hash = snapshot.safe_area.contour_scroll_hash(world);
     snapshot.scroll_config_revision = LayoutSnapshot::scroll_revisions(world);
@@ -1816,6 +1828,7 @@ pub(super) fn reconcile_layout_snapshot(
                 snapshot.matches(root, logical_w, logical_h)
                     && snapshot.screen_radius_current(world)
                     && snapshot.screen_insets_current(world)
+                    && snapshot.safe_area_current(world)
                     && snapshot.contour_scroll_current(world)
                     && snapshot.maintenance_current(world)
                     && !snapshot.bindings_pending
@@ -2052,6 +2065,7 @@ pub(crate) fn prepare_input_geometry(
         snapshot.matches(root, width, height)
             && snapshot.screen_radius_current(world)
             && snapshot.screen_insets_current(world)
+            && snapshot.safe_area_current(world)
             && snapshot.contour_scroll_current(world)
             && snapshot.maintenance_current(world)
             && !snapshot.bindings_pending
@@ -2129,6 +2143,15 @@ fn current_safe_area_insets(world: &World) -> crate::surface::SafeAreaInsets {
         crate::surface::SafeAreaInsets::ZERO,
         crate::surface::SafeAreaSignal::get_untracked,
     )
+}
+
+#[inline]
+fn current_i18n_fingerprint(
+    world: &World,
+) -> Option<(crate::core::i18n::Locale, u64, usize, usize)> {
+    world
+        .resource::<crate::core::i18n::I18n>()
+        .map(crate::core::i18n::I18n::layout_fingerprint)
 }
 
 /// Resolve [`ConcentricRadius`][ui::ConcentricRadius] down the laid-out BFS tree starting
@@ -2346,6 +2369,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) screen_radius: Fixed,
     pub(super) screen_insets: crate::surface::SafeAreaInsets,
     pub(super) safe_area_insets: crate::surface::SafeAreaInsets,
+    pub(super) i18n_fingerprint: Option<(crate::core::i18n::Locale, u64, usize, usize)>,
     pub(super) style_revision: u64,
     pub(super) contour_scroll_hash: u64,
     pub(super) valid: bool,

@@ -1043,6 +1043,7 @@ struct NodeSafeMeta {
     child_outer_radius: Fixed,
     ignore: Option<IgnoreSafeArea>,
     ignore_stop: SafeAreaInsets,
+    consume_cap: SafeAreaInsets,
     policy: EdgeSafePolicy,
     follow_contour: Option<FollowContour>,
 }
@@ -1215,11 +1216,21 @@ impl SafeAreaTable {
         surf: Fixed,
         actual_expand: Fixed,
         apply_pad: bool,
+        consume_cap: Fixed,
     ) -> (Fixed, Fixed, Fixed, Fixed) {
-        let measure_avail = rem.min(surf);
-        let place_avail = (rem + actual_expand).min(surf);
+        let full_place = (rem + actual_expand).min(surf);
+        let measure_avail = if apply_pad {
+            rem.min(consume_cap)
+        } else {
+            rem.min(surf)
+        };
+        let place_avail = if apply_pad {
+            full_place.min(consume_cap)
+        } else {
+            full_place
+        };
         let consumed = if apply_pad { place_avail } else { Fixed::ZERO };
-        let child_rem = (place_avail - consumed).max(Fixed::ZERO);
+        let child_rem = (full_place - consumed).max(Fixed::ZERO);
         let bleed_after = (bleed - actual_expand).max(Fixed::ZERO);
         let child_bleed = (bleed_after + consumed).min(surf);
         (measure_avail, place_avail, child_rem, child_bleed)
@@ -1247,6 +1258,7 @@ impl SafeAreaTable {
             surf.top,
             actual_expand.top,
             meta.policy.top.is_some(),
+            meta.consume_cap.top,
         );
         let (mav_r, pav_r, crem_r, cbl_r) = Self::resolve_edge(
             rem.right,
@@ -1254,6 +1266,7 @@ impl SafeAreaTable {
             surf.right,
             actual_expand.right,
             meta.policy.right.is_some(),
+            meta.consume_cap.right,
         );
         let (mav_b, pav_b, crem_b, cbl_b) = Self::resolve_edge(
             rem.bottom,
@@ -1261,6 +1274,7 @@ impl SafeAreaTable {
             surf.bottom,
             actual_expand.bottom,
             meta.policy.bottom.is_some(),
+            meta.consume_cap.bottom,
         );
         let (mav_l, pav_l, crem_l, cbl_l) = Self::resolve_edge(
             rem.left,
@@ -1268,6 +1282,7 @@ impl SafeAreaTable {
             surf.left,
             actual_expand.left,
             meta.policy.left.is_some(),
+            meta.consume_cap.left,
         );
 
         let next_measure = SafeAreaInsets {
@@ -1430,6 +1445,7 @@ impl SafeAreaTable {
                 child_outer_radius: contour.radius,
                 ignore: None,
                 ignore_stop: SafeAreaInsets::ZERO,
+                consume_cap: SafeAreaInsets::ZERO,
                 policy: EdgeSafePolicy::default(),
                 follow_contour: None,
             },
@@ -1511,10 +1527,50 @@ impl SafeAreaTable {
                     },
                 }
             };
+            let root_bezel_cap =
+                |explicit_ig: bool, auto_ig: bool, explicit_pad: bool, bz: Fixed| {
+                    idx == 0
+                        && follow_contour.is_some()
+                        && !explicit_ig
+                        && auto_ig
+                        && !explicit_pad
+                        && bz.is_positive()
+                };
+            let explicit_pad = EdgeSafePolicy::from_padding(padding);
+            let root_cap_t = root_bezel_cap(
+                explicit_ignore.is_some_and(|ig| ig.top),
+                contour_auto_ignore.top,
+                explicit_pad.top.is_some(),
+                bezel.top,
+            );
+            let root_cap_r = root_bezel_cap(
+                explicit_ignore.is_some_and(|ig| ig.right),
+                contour_auto_ignore.right,
+                explicit_pad.right.is_some(),
+                bezel.right,
+            );
+            let root_cap_b = root_bezel_cap(
+                explicit_ignore.is_some_and(|ig| ig.bottom),
+                contour_auto_ignore.bottom,
+                explicit_pad.bottom.is_some(),
+                bezel.bottom,
+            );
+            let root_cap_l = root_bezel_cap(
+                explicit_ignore.is_some_and(|ig| ig.left),
+                contour_auto_ignore.left,
+                explicit_pad.left.is_some(),
+                bezel.left,
+            );
             let policy = if idx == 0 {
-                EdgeSafePolicy::for_root(effective_ignore, padding)
+                let root_ignore = effective_ignore.map(|ig| IgnoreSafeArea {
+                    top: ig.top && !root_cap_t,
+                    right: ig.right && !root_cap_r,
+                    bottom: ig.bottom && !root_cap_b,
+                    left: ig.left && !root_cap_l,
+                });
+                EdgeSafePolicy::for_root(root_ignore, padding)
             } else {
-                EdgeSafePolicy::from_padding(padding)
+                explicit_pad
             };
             let inherited = self.meta[idx];
             let own_scroll_x = scroll_offset_set.is_some_and(|s| s.contains(node.entity))
@@ -1546,6 +1602,20 @@ impl SafeAreaTable {
             } else {
                 Fixed::ZERO
             };
+            let consume_cap = SafeAreaInsets {
+                top: if root_cap_t { bezel.top } else { surface.top },
+                right: if root_cap_r {
+                    bezel.right
+                } else {
+                    surface.right
+                },
+                bottom: if root_cap_b {
+                    bezel.bottom
+                } else {
+                    surface.bottom
+                },
+                left: if root_cap_l { bezel.left } else { surface.left },
+            };
             self.meta[idx] = NodeSafeMeta {
                 entity: node.entity,
                 first_child: node.first_child,
@@ -1556,6 +1626,7 @@ impl SafeAreaTable {
                 child_outer_radius,
                 ignore: if idx == 0 { None } else { effective_ignore },
                 ignore_stop,
+                consume_cap,
                 policy,
                 follow_contour,
             };
@@ -1637,6 +1708,7 @@ impl SafeAreaTable {
                 surface.top,
                 Fixed::ZERO,
                 policy.top.is_some(),
+                consume_cap.top,
             );
             let (mav_r, pav_r, crem_r, cbl_r) = Self::resolve_edge(
                 rem.right,
@@ -1644,6 +1716,7 @@ impl SafeAreaTable {
                 surface.right,
                 Fixed::ZERO,
                 policy.right.is_some(),
+                consume_cap.right,
             );
             let (mav_b, pav_b, crem_b, cbl_b) = Self::resolve_edge(
                 rem.bottom,
@@ -1651,6 +1724,7 @@ impl SafeAreaTable {
                 surface.bottom,
                 Fixed::ZERO,
                 policy.bottom.is_some(),
+                consume_cap.bottom,
             );
             let (mav_l, pav_l, crem_l, cbl_l) = Self::resolve_edge(
                 rem.left,
@@ -1658,6 +1732,7 @@ impl SafeAreaTable {
                 surface.left,
                 Fixed::ZERO,
                 policy.left.is_some(),
+                consume_cap.left,
             );
 
             self.entries[idx].set(NodeSafeArea {

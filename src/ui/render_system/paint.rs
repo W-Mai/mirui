@@ -2123,6 +2123,7 @@ fn entity_is_opaque_unclipped_bg(
     if ui::branch::is_effectively_hidden(world, entity)
         || world.has::<ui::widgets::transform::WidgetTransform>(entity)
         || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
+        || crate::ui::offscreen::config(world, entity).is_some()
         || world.has::<ui::OffscreenRender>(entity)
         || world
             .get::<ui::NodeOpacity>(entity)

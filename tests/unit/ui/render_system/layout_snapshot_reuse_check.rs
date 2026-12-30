@@ -3554,11 +3554,13 @@ fn fixed_box_leaf_resize_and_mixed_text_stay_paint_only_with_zero_allocs_and_no_
 #[test]
 fn contour_scroll_only_reuses_text_and_bypasses_when_style_mutates() {
     use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
-    use crate::surface::{SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
+    use crate::surface::framebuf::FramebufSurface;
     use crate::ui::FollowContour;
     use crate::ui::widgets::Text;
 
-    let mut app = crate::app::App::headless(240, 240);
+    let mut surface = FramebufSurface::new(240, 240, |_, _| {});
+    surface.set_screen_radius(Fixed::from_int(34));
+    let mut app = crate::app::App::builder(surface).build();
     let root = app.spawn_root().id();
     let scroller = app.world.spawn_empty();
     app.world.insert(scroller, Widget::default());
@@ -3610,15 +3612,25 @@ fn contour_scroll_only_reuses_text_and_bypasses_when_style_mutates() {
     }
     app.world.insert(scroller, Children(rows.clone()));
     app.world.insert(root, Children(alloc::vec![scroller]));
-    app.world
-        .insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
-            Fixed::from_int(10),
-        )));
-    app.world
-        .insert_resource(ScreenRadiusSignal::new(Fixed::from_int(34)));
 
     let vp = Viewport::new(240, 240, Fixed::ONE);
     app.render().unwrap();
+    assert!(
+        app.world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .safe_area
+            .has_contour(),
+        "test must exercise an active FollowContour surface"
+    );
+    assert_ne!(
+        app.world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .contour_scroll_hash,
+        0,
+        "test must track scroller inside contour_scrollers"
+    );
     // Seed incremental layout snapshot + warm text handles.
     app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(20);
     app.world.invalidate_visual(scroller);
@@ -3653,5 +3665,228 @@ fn contour_scroll_only_reuses_text_and_bypasses_when_style_mutates() {
         Fixed::from_int(54),
         "raw Style mutation on a contour-scroll frame must not be masked by contour_scroll_only"
     );
+
+    // Simultaneous raw I18n locale shrink + ScrollOffset change (without Dirty) MUST bypass
+    // contour_scroll_only via i18n_fingerprint so localized Text shrinks cleanly.
+    use crate::core::i18n::{I18n, Locale, Localized};
+    static TRANSLATIONS: &[(Locale, &str, &str)] = &[
+        (Locale::EnUs, "tag", "Very Long Localized Heading Text"),
+        (Locale::ZhCn, "tag", "Hi"),
+    ];
+    app.world
+        .insert_resource(I18n::new(Locale::EnUs).with_translations(TRANSLATIONS));
+    let loc_row = app.world.spawn_empty();
+    app.world.insert(loc_row, Widget::default());
+    app.world.insert(
+        loc_row,
+        Style {
+            layout: LayoutStyle {
+                direction: crate::ui::layout::FlexDirection::Row,
+                width: Dimension::FULL,
+                height: Dimension::px(24),
+                shrink: Fixed::ZERO,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let loc_label = app.world.spawn_empty();
+    app.world.insert(loc_label, Widget::default());
+    app.world.insert(
+        loc_label,
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Content,
+                height: Dimension::px(24),
+                shrink: Fixed::ZERO,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world
+        .insert(loc_label, Text::from(Localized::new("tag")));
+    app.world.insert(loc_label, Parent(loc_row));
+    app.world.insert(loc_row, Children(alloc::vec![loc_label]));
+    app.world.insert(loc_row, Parent(scroller));
+    app.world
+        .get_mut::<Children>(scroller)
+        .unwrap()
+        .0
+        .push(loc_row);
+    app.render_dirty().unwrap();
+    let wide_w = app
+        .world
+        .get::<super::super::ComputedRect>(loc_label)
+        .unwrap()
+        .0
+        .w;
+    // Warm one contour-scroll frame at EnUs so snapshot captures EnUs i18n_fingerprint.
+    app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(36);
+    app.world.invalidate_visual(scroller);
+    app.render_dirty().unwrap();
+
+    // Mutate locale directly (no Dirty) on the next contour-scroll frame.
+    app.world
+        .resource::<I18n>()
+        .unwrap()
+        .set_locale(Locale::ZhCn);
+    app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(40);
+    app.world.invalidate_visual(scroller);
+    app.render_dirty().unwrap();
+    let short_w = app
+        .world
+        .get::<super::super::ComputedRect>(loc_label)
+        .unwrap()
+        .0
+        .w;
+    assert!(
+        short_w < wide_w,
+        "raw I18n locale change on a contour-scroll frame must shrink localized Text ({short_w} < {wide_w})"
+    );
     let _ = vp;
+}
+
+#[test]
+fn root_follow_contour_preserves_screen_insets_bezel_and_notches() {
+    use crate::surface::{SafeAreaInsets, SafeAreaSignal, ScreenInsetsSignal, ScreenRadiusSignal};
+    use crate::ui::{FollowContour, IgnoreSafeArea};
+
+    let spawn_box = |world: &mut World,
+                     direction: crate::ui::layout::FlexDirection,
+                     width: Dimension,
+                     height: Dimension| {
+        let e = world.spawn_empty();
+        world.insert(e, Widget::default());
+        world.insert(
+            e,
+            Style {
+                layout: LayoutStyle {
+                    direction,
+                    width,
+                    height,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        e
+    };
+
+    let vp240 = Viewport::new(240, 240, Fixed::ONE);
+    let bezel = SafeAreaInsets::uniform(Fixed::from_int(1));
+
+    // 1. FollowContour directly on root (no IgnoreSafeArea):
+    // Root releases rounded corner safe area (11 -> 1) while preserving 1 lpx physical bezel
+    // on all four edges (including single-axis FollowContour's perpendicular edges).
+    let mut world = World::new();
+    let root = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    world.get_mut::<Style>(root).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    world.insert(root, FollowContour::new());
+    let top_row = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    let mid_row = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    let filler = spawn_box(
+        &mut world,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::Auto,
+    );
+    world.get_mut::<Style>(filler).unwrap().layout.grow = Fixed::ONE;
+    world.insert(root, Children(vec![top_row, mid_row, filler]));
+    world.insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+        Fixed::from_int(11),
+    )));
+    world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(34)));
+    world.insert_resource(ScreenInsetsSignal::new(bezel));
+    try_update_layout(&mut world, root, &vp240).unwrap();
+
+    let mid_r = world.get::<super::super::ComputedRect>(mid_row).unwrap().0;
+    assert_eq!(
+        mid_r.x,
+        Fixed::from_int(1),
+        "mid row stays inside 1 lpx bezel"
+    );
+    assert_eq!(
+        mid_r.w,
+        Fixed::from_int(238),
+        "mid row fills visible glass width"
+    );
+    let top_r = world.get::<super::super::ComputedRect>(top_row).unwrap().0;
+    assert_eq!(top_r.y, Fixed::from_int(1), "top row starts at 1 lpx bezel");
+    assert!(
+        top_r.x > Fixed::from_int(10) && top_r.w < Fixed::from_int(220),
+        "top row curves inward for R=34 corner arc (got {top_r:?})"
+    );
+    let filler_r = world.get::<super::super::ComputedRect>(filler).unwrap().0;
+    assert_eq!(
+        filler_r.y + filler_r.h,
+        Fixed::from_int(239),
+        "bottom edge on FollowContour root must stop at 1 lpx physical bezel"
+    );
+
+    // 1b. Single-axis FollowContour::vertical() on root Column: perpendicular horizontal edges
+    // must still stay inside the 1 lpx physical bezel (not bleed to 0..240).
+    world.insert(root, FollowContour::new().vertical());
+    try_update_layout(&mut world, root, &vp240).unwrap();
+    let mid_v = world.get::<super::super::ComputedRect>(mid_row).unwrap().0;
+    assert_eq!(mid_v.x, Fixed::from_int(1));
+    assert_eq!(mid_v.w, Fixed::from_int(238));
+    world.insert(root, FollowContour::new());
+
+    // 2. FollowContour on root + deeper top hardware notch (59 lpx):
+    // Top notch stays 59 lpx while left/right/bottom stop at 1 lpx bezel.
+    world.insert_resource(SafeAreaSignal::new(SafeAreaInsets {
+        top: Fixed::from_int(59),
+        right: Fixed::from_int(11),
+        bottom: Fixed::from_int(11),
+        left: Fixed::from_int(11),
+    }));
+    try_update_layout(&mut world, root, &vp240).unwrap();
+    let top_notch_r = world.get::<super::super::ComputedRect>(top_row).unwrap().0;
+    assert_eq!(
+        top_notch_r.y,
+        Fixed::from_int(59),
+        "top hardware notch must remain preserved on FollowContour root"
+    );
+    let filler_notch_r = world.get::<super::super::ComputedRect>(filler).unwrap().0;
+    assert_eq!(filler_notch_r.y + filler_notch_r.h, Fixed::from_int(239));
+
+    // 3. Explicit IgnoreSafeArea::all() + FollowContour on root:
+    // Full FollowContour::new() still keeps flow children inside the 1 lpx glass aperture,
+    // while FollowContour::new().vertical() (fit_x == false) bleeds perpendicular edges to
+    // 0..240 under explicit IgnoreSafeArea::all(), contrasting with case 1b where root
+    // preserved the 1 lpx physical bezel automatically.
+    world.insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+        Fixed::from_int(11),
+    )));
+    world.insert(root, IgnoreSafeArea::all());
+    try_update_layout(&mut world, root, &vp240).unwrap();
+    let top_contour = world.get::<super::super::ComputedRect>(top_row).unwrap().0;
+    assert_eq!(top_contour.y, Fixed::from_int(1));
+    let mid_contour = world.get::<super::super::ComputedRect>(mid_row).unwrap().0;
+    assert_eq!(mid_contour.x, Fixed::from_int(1));
+    assert_eq!(mid_contour.w, Fixed::from_int(238));
+    world.insert(root, FollowContour::new().vertical());
+    try_update_layout(&mut world, root, &vp240).unwrap();
+    let top_bleed = world.get::<super::super::ComputedRect>(top_row).unwrap().0;
+    assert_eq!(top_bleed.x, Fixed::ZERO);
+    assert_eq!(top_bleed.w, Fixed::from_int(240));
+    let mid_bleed = world.get::<super::super::ComputedRect>(mid_row).unwrap().0;
+    assert_eq!(mid_bleed.x, Fixed::ZERO);
+    assert_eq!(mid_bleed.w, Fixed::from_int(240));
 }

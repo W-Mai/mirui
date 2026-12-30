@@ -117,6 +117,16 @@ impl I18n {
         self.revision.get_untracked()
     }
 
+    #[inline]
+    pub(crate) fn layout_fingerprint(&self) -> (Locale, u64, usize, usize) {
+        (
+            self.locale(),
+            self.revision(),
+            self.table.as_ptr() as usize,
+            self.table.len(),
+        )
+    }
+
     /// The current locale, observed: a reactive binding that reads it re-runs on `set_locale`.
     pub fn observe_locale(&self) -> Locale {
         self.locale.get()
