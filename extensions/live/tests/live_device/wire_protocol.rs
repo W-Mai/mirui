@@ -313,6 +313,9 @@ fn all_domain_wire_messages_roundtrip() {
             shell: None,
             active_mirx_len: 0,
             active_mirx_crc32: 0,
+            runtime_mode: mirui_live::wire::RuntimeMode::Mrvm,
+            fw_version: "0.65.0",
+            fw_build: "dev",
         },
         &mut buf,
     );
@@ -350,6 +353,9 @@ fn all_domain_wire_messages_roundtrip() {
             }),
             active_mirx_len: 168_420,
             active_mirx_crc32: 0xDEAD_BEEF,
+            runtime_mode: mirui_live::wire::RuntimeMode::Aot,
+            fw_version: "0.65.0",
+            fw_build: "g1d286b5-release",
         },
         &mut buf,
     );
@@ -1042,6 +1048,9 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
         }),
         active_mirx_len: 12_345,
         active_mirx_crc32: 0x1234_5678,
+        runtime_mode: mirui_live::wire::RuntimeMode::Aot,
+        fw_version: "0.65.0",
+        fw_build: "release",
     };
     let n = encode_message(9, &msg, &mut buf).unwrap();
     assert_eq!(decode_message::<Welcome>(&buf[..n]), Some((9, msg)));
@@ -1098,4 +1107,169 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
     assert_eq!(decode_message::<DisplayChanged>(&buf[..dn]), Some((14, dc)));
     assert!(decode_message::<DisplayChanged>(&buf[..dn - 1]).is_none());
     assert!(encode_message(14, &DisplayChanged { rotation: 4, ..dc }, &mut buf).is_none());
+}
+
+#[test]
+fn diag_wire_messages_and_pixel_rle_roundtrip() {
+    use mirui_live::wire::{
+        ClearCrash, CrashPage, FrameEncoding, FramebufferPage, ModelSchemaPage, NodeDetail,
+        PerfCacheEntry, PerfSnapshot, QueryCrash, QueryFramebuffer, QueryLogHistory,
+        QueryModelSchema, QueryNode, QueryPerf, QueryTracePage, TracePage, TraceStart, TraceStop,
+        WireColorFormat, decode_rle_pixels, stream_rle_pixels,
+    };
+
+    let mut buf = [0u8; 512];
+    assert_roundtrip(1, QueryPerf { reset: true }, &mut buf);
+    assert_roundtrip(
+        2,
+        TraceStart {
+            budget_bytes: 8192,
+            cpu_time: true,
+        },
+        &mut buf,
+    );
+    assert_roundtrip(3, TraceStop, &mut buf);
+    assert_roundtrip(4, QueryTracePage { offset: 128 }, &mut buf);
+    assert_roundtrip(5, QueryLogHistory, &mut buf);
+    assert_roundtrip(6, QueryNode { entity_id: 99 }, &mut buf);
+    assert_roundtrip(
+        7,
+        QueryFramebuffer {
+            token: 3,
+            offset: 256,
+            encoding: FrameEncoding::Rle,
+        },
+        &mut buf,
+    );
+    assert_roundtrip(8, QueryModelSchema { offset: 0 }, &mut buf);
+    assert_roundtrip(9, QueryCrash { offset: 0 }, &mut buf);
+    assert_roundtrip(10, ClearCrash, &mut buf);
+
+    let mut caches = [PerfCacheEntry::default(); mirui_live::wire::MAX_PERF_CACHES];
+    caches[0] = PerfCacheEntry {
+        name: "glyph",
+        len: 42,
+        max_size: 128,
+        hits: 900,
+        misses: 10,
+    };
+    assert_roundtrip(
+        11,
+        PerfSnapshot {
+            phase_mask: 0x1F,
+            phase_us: [120, 450, 800, 2100, 950, 0],
+            stats_count: 60,
+            avg_us: 4400,
+            min_us: 3900,
+            max_us: 6100,
+            p99_us: 5800,
+            jitter_us: 420,
+            entity_count: 88,
+            layout_nodes: 74,
+            free_heap: 91234,
+            has_render_error: false,
+            cache_count: 1,
+            caches,
+        },
+        &mut buf,
+    );
+
+    assert_roundtrip(
+        12,
+        TracePage {
+            offset: 0,
+            total: 12,
+            eof: true,
+            data: b"{\"ph\":\"X\"}\n",
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        13,
+        NodeDetail {
+            entity_id: 42,
+            parent_id: 7,
+            kind: 1,
+            named_id: "status_bar",
+            rect: XrayRect {
+                x: 4,
+                y: 8,
+                w: 120,
+                h: 24,
+            },
+            pad: [2, 4, 2, 4],
+            border_radius: 6,
+            bg_rgba: [10, 20, 30, 255],
+            opacity: 220,
+            flags: 0x0015,
+            scroll_x: -12,
+            scroll_y: 48,
+            text_snippet: "Ready",
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        14,
+        FramebufferPage {
+            token: 5,
+            width: 64,
+            height: 64,
+            color_format: WireColorFormat::Rgb565,
+            encoding: FrameEncoding::Rle,
+            offset: 0,
+            total: 100,
+            crc32c: 0xAABB_CCDD,
+            data: &[0x82, 0x12, 0x34],
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        15,
+        ModelSchemaPage {
+            offset: 0,
+            total: 6,
+            eof: true,
+            data: &[1, 2, 3, 4, 5, 6],
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        16,
+        CrashPage {
+            offset: 0,
+            total: 10,
+            crc32c: 0x1122_3344,
+            data: b"panic: oom",
+        },
+        &mut buf,
+    );
+
+    // Pixel-width RLE round-trips across 2/3/4 BPP (long runs > 128 + mixed literals).
+    for bpp in [2usize, 3, 4] {
+        let mut raw = Vec::new();
+        // 150 identical pixels (splits across 128 + 22 run packets)
+        for _ in 0..150 {
+            raw.extend_from_slice(&[0x11, 0x22, 0x33, 0xFF][..bpp]);
+        }
+        // 135 distinct literal pixels (splits across 128 + 7 literal packets)
+        for i in 0u8..135 {
+            raw.extend_from_slice(&[i, i.wrapping_mul(3), i.wrapping_add(7), 0xFF][..bpp]);
+        }
+        // 5 identical trailing pixels
+        for _ in 0..5 {
+            raw.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD][..bpp]);
+        }
+        let mut encoded = Vec::new();
+        stream_rle_pixels(&raw, bpp, |chunk| encoded.extend_from_slice(chunk));
+        assert!(
+            encoded.len() < raw.len(),
+            "RLE should compress repeated spans for bpp={bpp}"
+        );
+        let mut decoded = vec![0u8; raw.len()];
+        let written = decode_rle_pixels(&encoded, bpp, &mut decoded).expect("decode RLE");
+        assert_eq!(written, raw.len());
+        assert_eq!(decoded, raw);
+        // Truncated RLE stream must be rejected cleanly.
+        assert!(decode_rle_pixels(&encoded[..encoded.len() - 1], bpp, &mut decoded).is_none());
+    }
 }

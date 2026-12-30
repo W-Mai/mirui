@@ -138,6 +138,9 @@ impl LiveLink for Link {
                 shell: None,
                 active_mirx_len: 0,
                 active_mirx_crc32: 0,
+                runtime_mode: mirui_live::wire::RuntimeMode::Mrvm,
+                fw_version: "",
+                fw_build: "",
             };
             self.emit(
                 self.hello,

@@ -2,6 +2,7 @@
 
 mod capabilities;
 pub mod client;
+pub mod diag;
 pub mod events;
 pub mod serial;
 pub mod tcp;
@@ -9,6 +10,10 @@ pub mod transport;
 mod uploader;
 
 pub use client::{HostClient, HostError};
+pub use diag::{
+    CapturedFramebuffer, LogHistoryEntry, ModelSchemaEntry, ModelSchemaField, OwnedNodeDetail,
+    OwnedPerfCacheEntry, OwnedPerfSnapshot, unpack_wire_pixels_to_rgba,
+};
 pub use events::{
     DeviceInfo, DeviceLayoutSnapshot, HostEvent, OwnedWireVal, UploadKind, UploadStats,
 };

@@ -3,14 +3,19 @@
 //! Composes four independent domain services (`session`, `transfer`, `appearance`,
 //! `mirror`) plus user-supplied [`DeviceHandler`] extensions over any [`LiveLink`].
 
+mod aot_models;
 mod appearance;
+#[cfg(feature = "vm")]
 mod capabilities;
 pub mod channel;
+mod diag;
 mod logs;
 mod mirror;
 mod session;
+#[cfg(feature = "vm")]
 mod transfer;
 
+#[cfg(feature = "vm")]
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -19,27 +24,37 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use mirui::app::{App, RendererFactory};
+use mirui::core::model::InspectModel;
+#[cfg(feature = "vm")]
 use mirui::core::resource::SharedBytes;
 use mirui::ecs::MonoClock;
-use mirui::surface::Surface;
+use mirui::render::texture::Texture;
+use mirui::surface::{FramebufferAccess, Surface};
 use mirui::ui::theme::Theme;
+#[cfg(feature = "vm")]
 use mirvm::{ModuleId, NativeProfile, VmRuntime};
 
 pub use channel::{DeviceHandler, DeviceTx};
+pub use diag::CrashStore;
 
+use aot_models::AotModelRegistry;
 use appearance::AppearanceService;
+use diag::DiagService;
 use mirror::MirrorService;
 use session::SessionService;
+#[cfg(feature = "vm")]
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, DeviceShell, LiveLink, ModuleBegin,
-    ModuleCommit, ModuleDeltaBegin, PinModule, PointerEventKind, StatusCode, WireMessage,
-    WireReader, XrayState, decode_header,
+    Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, DeviceShell, FirmwareMeta, LiveLink,
+    PointerEventKind, QueryFramebuffer, RuntimeMode, WireMessage, XrayState, decode_header,
 };
+#[cfg(feature = "vm")]
+use crate::wire::{ModuleBegin, ModuleCommit, ModuleDeltaBegin, PinModule, StatusCode, WireReader};
 
 /// Generic non-volatile storage backend for pinning the active `.mirx` module
 /// so any `mirui-live` device can boot standalone without a connected host.
+#[cfg(feature = "vm")]
 pub trait ModulePinStore {
     /// Persist `mirx_bytes` as the standalone boot module.
     fn save_pinned(&mut self, mirx_bytes: &[u8]) -> Result<(), StatusCode>;
@@ -85,6 +100,8 @@ pub struct LiveLimits {
     pub model_sync: ModelSyncMode,
     pub max_frames_per_poll: u16,
     pub frame_interval_ns: u64,
+    /// Upper bound in bytes for an on-demand `TraceStart` Perfetto capture buffer (`0` disables trace).
+    pub max_trace_budget: usize,
 }
 
 impl LiveLimits {
@@ -103,6 +120,7 @@ impl LiveLimits {
             },
             max_frames_per_poll: 32,
             frame_interval_ns: 16_000_000,
+            max_trace_budget: 8 * 1024,
         }
     }
 
@@ -121,6 +139,7 @@ impl LiveLimits {
             },
             max_frames_per_poll: 64,
             frame_interval_ns: 16_000_000,
+            max_trace_budget: 64 * 1024,
         }
     }
 }
@@ -152,11 +171,13 @@ pub struct LivePollReport {
 /// The last image stays on the display until the next frame. A failed upload
 /// remounts the previous package. Rebuilding preserves compatible scalar
 /// model fields, but resets UI-local state and other World resources.
+#[cfg(feature = "vm")]
 pub struct LivePreview<B: Surface, F, Build> {
     app: Option<App<B, F>>,
     build: Build,
 }
 
+#[cfg(feature = "vm")]
 impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
     /// `build` attaches Live to a fresh app on the same surface without drawing a splash.
     pub fn new(app: App<B, F>, build: Build) -> Self {
@@ -219,8 +240,10 @@ trait Target<B: Surface, F, L> {
     fn app_mut(&mut self) -> &mut App<B, F>;
 
     // General-purpose hosts own resources beyond the Live preview.
+    #[cfg(feature = "vm")]
     fn release_project(&mut self, _host: &mut LiveHost<L>) {}
 
+    #[cfg(feature = "vm")]
     fn retry_begin(
         &mut self,
         _host: &mut LiveHost<L>,
@@ -237,6 +260,7 @@ impl<B: Surface, F, L> Target<B, F, L> for App<B, F> {
     }
 }
 
+#[cfg(feature = "vm")]
 impl<B: Surface, F: RendererFactory<B>, L: LiveLink, Build> Target<B, F, L>
     for LivePreview<B, F, Build>
 where
@@ -299,9 +323,13 @@ pub struct LiveHost<L> {
     link: L,
     limits: LiveLimits,
     session: SessionService,
+    #[cfg(feature = "vm")]
     transfer: TransferService,
     appearance: AppearanceService,
     mirror: MirrorService,
+    diag: DiagService,
+    aot_models: AotModelRegistry,
+    #[cfg(feature = "vm")]
     pin_store: Option<Box<dyn ModulePinStore>>,
     rx_buf: Vec<u8>,
     tx_buf: Vec<u8>,
@@ -314,9 +342,13 @@ impl<L: LiveLink> LiveHost<L> {
             link,
             limits: LiveLimits::default(),
             session: SessionService::new(),
+            #[cfg(feature = "vm")]
             transfer: TransferService::new(),
             appearance: AppearanceService::new(),
             mirror: MirrorService::new(),
+            diag: DiagService::new(),
+            aot_models: AotModelRegistry::new(),
+            #[cfg(feature = "vm")]
             pin_store: None,
             rx_buf: vec![0u8; cap],
             tx_buf: vec![0u8; cap],
@@ -325,6 +357,7 @@ impl<L: LiveLink> LiveHost<L> {
 
     /// Install a persistent standalone module store, advertising [`crate::wire::Caps::PIN_MODULE`]
     /// in `Welcome` and serving [`crate::wire::PinModule`] wire commands.
+    #[cfg(feature = "vm")]
     pub fn with_pin_store(mut self, store: impl ModulePinStore + 'static) -> Self {
         self.pin_store = Some(Box::new(store));
         self.session.set_has_pin_store(true);
@@ -334,6 +367,7 @@ impl<L: LiveLink> LiveHost<L> {
     /// Load and mount a previously pinned `.mirx` module from the installed
     /// [`ModulePinStore`] at startup. Returns `Ok(true)` if a pinned module was
     /// mounted, `Ok(false)` when no pinned module is stored.
+    #[cfg(feature = "vm")]
     pub fn mount_pinned<B: Surface, F: RendererFactory<B>>(
         &mut self,
         app: &mut App<B, F>,
@@ -364,6 +398,32 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
+    /// Advertise static firmware version and build tags in `Welcome` (zero heap allocation).
+    pub fn with_firmware_meta(mut self, meta: FirmwareMeta) -> Self {
+        self.session.set_firmware_meta(meta);
+        self
+    }
+
+    /// Install a persisted crash/panic store, advertising [`Caps::CRASH_LOG`] in `Welcome`.
+    pub fn with_crash_store(mut self, store: impl CrashStore) -> Self {
+        self.diag.set_crash_store(store);
+        self
+    }
+
+    /// Advertise [`Caps::SCREENSHOT`] when driving `LiveHost` via [`Self::poll_with_framebuffer`]
+    /// or [`Self::tick_with_framebuffer`].
+    pub fn with_screenshot_enabled(mut self, enabled: bool) -> Self {
+        self.diag.set_screenshot_enabled(enabled);
+        self
+    }
+
+    /// Register an opt-in zero-VM AOT [`InspectModel`] (e.g. a `#[model(inspect)]` handle)
+    /// for bidirectional `QueryModels` / `SetModelField` / `QueryModelSchema` inspection.
+    /// Returns the assigned deterministic AOT slot ID (`0x4000_0000 + idx`).
+    pub fn register_inspect_model(&mut self, name: &'static str, model: impl InspectModel) -> u32 {
+        self.aot_models.register(name, model)
+    }
+
     /// Advertise an optional outer hardware shell descriptor in `Welcome` so
     /// Studio can wrap the live preview in the device's real bezel/housing.
     pub fn with_shell(mut self, shell: DeviceShell) -> Self {
@@ -376,6 +436,7 @@ impl<L: LiveLink> LiveHost<L> {
     ///
     /// Built-in namespaces (`mirui`, `mirx`, etc.) do not need to be exported
     /// unless a custom extension should be auto-discoverable from Studio.
+    #[cfg(feature = "vm")]
     pub fn export_api<N: mirui::api::NativeApi>(mut self) -> Self {
         self.session.export_api_description(N::BINDING.description);
         self
@@ -383,6 +444,7 @@ impl<L: LiveLink> LiveHost<L> {
 
     /// Advertise and stream a static [`mirui_schema::api::ApiDescription`]
     /// over `QueryApiDesc` with zero steady-state allocations.
+    #[cfg(feature = "vm")]
     pub fn export_api_description(
         mut self,
         desc: &'static mirui_schema::api::ApiDescription,
@@ -391,6 +453,7 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
+    #[cfg(feature = "vm")]
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.transfer.set_default_token(token.into());
         self
@@ -406,6 +469,7 @@ impl<L: LiveLink> LiveHost<L> {
     /// backend owns the private temporary key `mirui-live.incoming` and must
     /// support unlinked snapshots. Provide room for the running version and
     /// the incoming one, each up to `LiveLimits::max_module_bytes`.
+    #[cfg(feature = "vm")]
     pub fn with_module_storage<S>(mut self, store: S, ram_limit: usize) -> Self
     where
         S: mirui::core::storage::Storage + mirui::core::storage::StreamingStorage + 'static,
@@ -438,12 +502,20 @@ impl<L: LiveLink> LiveHost<L> {
         self.mirror.xray_shared()
     }
 
+    #[cfg(feature = "vm")]
     pub fn active_module_id(&self) -> Option<ModuleId> {
         self.transfer.active_module_id()
     }
 
     pub fn reloads(&self) -> u16 {
-        self.transfer.reloads()
+        #[cfg(feature = "vm")]
+        {
+            self.transfer.reloads()
+        }
+        #[cfg(not(feature = "vm"))]
+        {
+            0
+        }
     }
 
     pub fn is_paused(&self) -> bool {
@@ -452,6 +524,18 @@ impl<L: LiveLink> LiveHost<L> {
 
     pub fn record_frame_us(&mut self, frame_us: u32) {
         self.session.record_frame_us(frame_us);
+    }
+
+    /// Attach Live diagnostics to a pure AOT `mirui::app::App` with zero `mirvm` runtime.
+    ///
+    /// Installs [`LiveXray`], enables log relay capture, and advertises [`RuntimeMode::Aot`]
+    /// so `mircc live` / `mirui-live` can inspect layout, nodes, performance, traces, logs,
+    /// theme/locale/power, remote input, and opt-in models without any VM flash footprint.
+    pub fn attach_diagnostics<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        app.add_resource(LiveXray::default());
+        app.request_timings(true);
+        self.session.set_runtime_mode(RuntimeMode::Aot);
+        self.session.attach_logs();
     }
 
     /// Install Live and return the app's VM for setup before the first transfer.
@@ -463,6 +547,7 @@ impl<L: LiveLink> LiveHost<L> {
     /// # Panics
     ///
     /// Attach during setup, outside a running VM callback.
+    #[cfg(feature = "vm")]
     pub fn attach<'a, B: Surface, F: RendererFactory<B>>(
         &mut self,
         app: &'a mut App<B, F>,
@@ -478,12 +563,15 @@ impl<L: LiveLink> LiveHost<L> {
     ///
     /// An explicit selection requires an app without an installed VM. Attach
     /// during setup, outside a running VM callback.
+    #[cfg(feature = "vm")]
     pub fn attach_with_profile<'a, B: Surface, F: RendererFactory<B>>(
         &mut self,
         app: &'a mut App<B, F>,
         profile: NativeProfile,
     ) -> &'a mut VmRuntime {
         app.add_resource(LiveXray::default());
+        app.request_timings(true);
+        self.session.set_runtime_mode(RuntimeMode::Mrvm);
         self.transfer
             .attach_plugin(app, self.limits.max_module_bytes, profile);
         self.session.attach_logs();
@@ -544,6 +632,56 @@ impl<L: LiveLink> LiveHost<L> {
         report
     }
 
+    /// Poll incoming frames with zero-copy framebuffer screenshot readback enabled
+    /// for surfaces implementing [`FramebufferAccess`].
+    pub fn poll_with_framebuffer<B: FramebufferAccess, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ms: u64,
+    ) -> LivePollReport {
+        self.diag.note_fb_hook_available();
+        let allow_fb = self.diag.screenshot_enabled();
+        let report =
+            self.poll_incoming_with_fb::<B, F, NoopHandler>(app, now_ms, &mut [], allow_fb);
+        if !report.transfer_active {
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+            self.session.maybe_emit_display_changed(app, &mut tx);
+            self.session.poll_logs(&mut tx, now_ms);
+        }
+        report
+    }
+
+    /// All-in-one bare-metal / embedded main-loop step with zero-copy framebuffer screenshot readback.
+    pub fn tick_with_framebuffer<B: FramebufferAccess, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ns: u64,
+    ) -> LivePollReport {
+        self.diag.note_fb_hook_available();
+        let allow_fb = self.diag.screenshot_enabled();
+        let report = self.poll_incoming_with_fb::<B, F, NoopHandler>(
+            app,
+            now_ns / 1_000_000,
+            &mut [],
+            allow_fb,
+        );
+        self.finish_tick(app, now_ns, report)
+    }
+
+    fn extra_diag_caps(&self) -> Caps {
+        let mut caps = Caps::empty();
+        if self.diag.screenshot_enabled() {
+            caps = caps.union(Caps::SCREENSHOT);
+        }
+        if self.diag.has_crash_store() {
+            caps = caps.union(Caps::CRASH_LOG);
+        }
+        if !self.aot_models.is_empty() {
+            caps = caps.union(Caps::MODEL_MIRROR).union(Caps::MODEL_SCHEMA);
+        }
+        caps
+    }
+
     fn poll_incoming<B, F, H>(
         &mut self,
         target: &mut impl Target<B, F, L>,
@@ -555,8 +693,46 @@ impl<L: LiveLink> LiveHost<L> {
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
     {
+        self.poll_incoming_inner(target, now_ms, custom, |_, _| None)
+    }
+
+    fn poll_incoming_with_fb<B, F, H>(
+        &mut self,
+        target: &mut impl Target<B, F, L>,
+        now_ms: u64,
+        custom: &mut [H],
+        allow_fb: bool,
+    ) -> LivePollReport
+    where
+        B: FramebufferAccess,
+        F: RendererFactory<B>,
+        H: DeviceHandler<B, F, L>,
+    {
+        self.poll_incoming_inner(target, now_ms, custom, |app, msg_id| {
+            if allow_fb && msg_id == QueryFramebuffer::ID {
+                app.backend.try_framebuffer().ok()
+            } else {
+                None
+            }
+        })
+    }
+
+    fn poll_incoming_inner<B, F, H, Fb>(
+        &mut self,
+        target: &mut impl Target<B, F, L>,
+        now_ms: u64,
+        custom: &mut [H],
+        mut read_fb: Fb,
+    ) -> LivePollReport
+    where
+        B: Surface,
+        F: RendererFactory<B>,
+        H: DeviceHandler<B, F, L>,
+        Fb: for<'a> FnMut(&'a mut App<B, F>, u8) -> Option<Texture<'a>>,
+    {
         let mut report = LivePollReport::default();
 
+        #[cfg(feature = "vm")]
         {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             self.transfer.check_watchdog(&mut tx, now_ms, &self.limits);
@@ -564,7 +740,12 @@ impl<L: LiveLink> LiveHost<L> {
 
         // The board can rebuild the app without invalidating the current wire frame.
         let mut rx = core::mem::take(&mut self.rx_buf);
-        while !self.transfer.needs_resume()
+        #[cfg(feature = "vm")]
+        let transfer_needs_resume = |this: &Self| this.transfer.needs_resume();
+        #[cfg(not(feature = "vm"))]
+        let transfer_needs_resume = |_this: &Self| false;
+
+        while !transfer_needs_resume(self)
             && report.frames_handled < self.limits.max_frames_per_poll
         {
             let frame_len = match self.link.poll_frame(&mut rx) {
@@ -576,6 +757,7 @@ impl<L: LiveLink> LiveHost<L> {
             let Some(hdr) = decode_header(&rx[..frame_len]) else {
                 continue;
             };
+            #[cfg(feature = "vm")]
             if hdr.msg_id == ModuleBegin::ID {
                 let mut r = WireReader::new(hdr.body);
                 let Some(msg) =
@@ -605,6 +787,7 @@ impl<L: LiveLink> LiveHost<L> {
                 tx.ack_transfer(hdr.seq, ModuleBegin::ID, msg.transfer, status, 0);
                 continue;
             }
+            #[cfg(feature = "vm")]
             if hdr.msg_id == ModuleDeltaBegin::ID {
                 let mut r = WireReader::new(hdr.body);
                 let Some(msg) =
@@ -627,6 +810,7 @@ impl<L: LiveLink> LiveHost<L> {
                 tx.ack_transfer(hdr.seq, ModuleDeltaBegin::ID, msg.transfer, status, 0);
                 continue;
             }
+            #[cfg(feature = "vm")]
             if hdr.msg_id == ModuleCommit::ID {
                 self.handle_commit(target, hdr, &mut report);
                 if report.force_full_render {
@@ -634,6 +818,7 @@ impl<L: LiveLink> LiveHost<L> {
                 }
                 continue;
             }
+            #[cfg(feature = "vm")]
             if hdr.msg_id == PinModule::ID {
                 let mut r = WireReader::new(hdr.body);
                 let (status, arg) = if self.transfer.is_active() {
@@ -662,44 +847,85 @@ impl<L: LiveLink> LiveHost<L> {
                 continue;
             }
             let app = target.app_mut();
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+            let extra_caps = self.extra_diag_caps();
+            let free_heap = self.session.free_heap_u32();
+            let has_render_error = self.session.render_error().is_some();
             let previous_session = self.session.session;
-            let handled = self.session.handle(
-                app,
-                &mut tx,
-                hdr,
-                &self.limits,
-                self.transfer.reloads(),
-                self.mirror.xray_enabled(),
-                self.transfer.current_mirx_digest(),
-            ) || self.transfer.handle(
-                app,
-                &mut tx,
-                hdr,
-                now_ms,
-                &self.appearance,
-                &mut self.mirror,
-                &mut report,
-            ) || self.appearance.handle(app, &mut tx, hdr, &mut report)
-                || self.mirror.handle(
+            #[cfg(feature = "vm")]
+            let (reloads, active_mirx) =
+                (self.transfer.reloads(), self.transfer.current_mirx_digest());
+            #[cfg(not(feature = "vm"))]
+            let (reloads, active_mirx) = (0u16, (0u32, 0u32));
+
+            let mut handled = if hdr.msg_id == QueryFramebuffer::ID {
+                let fb_tex = read_fb(app, hdr.msg_id);
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                self.diag.handle_framebuffer(&mut tx, hdr, fb_tex.as_ref());
+                true
+            } else {
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                let mut ok = self.session.handle(
                     app,
                     &mut tx,
                     hdr,
-                    self.transfer.active_module_id(),
-                    &mut report,
+                    &self.limits,
+                    reloads,
+                    self.mirror.xray_enabled(),
+                    active_mirx,
+                    extra_caps,
                 );
+                #[cfg(feature = "vm")]
+                if !ok {
+                    ok = self.transfer.handle(
+                        app,
+                        &mut tx,
+                        hdr,
+                        now_ms,
+                        &self.appearance,
+                        &mut self.mirror,
+                        &mut report,
+                    );
+                }
+                if !ok {
+                    ok = self.appearance.handle(app, &mut tx, hdr, &mut report)
+                        || self.mirror.handle(
+                            app,
+                            &mut self.aot_models,
+                            &mut tx,
+                            hdr,
+                            #[cfg(feature = "vm")]
+                            self.transfer.active_module_id(),
+                            &mut report,
+                        )
+                        || self.diag.handle(
+                            app,
+                            &mut tx,
+                            hdr,
+                            &self.limits,
+                            free_heap,
+                            has_render_error,
+                        );
+                }
+                ok
+            };
 
             if self.session.session != previous_session {
+                self.diag.reset_session();
+                #[cfg(feature = "vm")]
                 self.transfer
                     .new_session(self.session.session, self.session.max_chunk);
             }
+
             if !handled {
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
                 for h in custom.iter_mut() {
                     if h.handle(app, &mut tx, hdr, &mut report) {
+                        handled = true;
                         break;
                     }
                 }
             }
+            let _ = handled;
             // A layout query must observe the new presentation. Leave
             // following packets in the link until this redraw has run.
             if report.force_full_render {
@@ -708,24 +934,33 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         self.rx_buf = rx;
+        #[cfg(feature = "vm")]
         let app = target.app_mut();
-        if self.transfer.needs_resume()
-            && let Err(error) = self.transfer.resume(app, &mut self.mirror, &mut report)
-        {
-            self.send_log(3, &error);
-        }
-        if !self.transfer.is_active() {
+        #[cfg(feature = "vm")]
+        let transfer_active = {
+            if self.transfer.needs_resume()
+                && let Err(error) = self.transfer.resume(app, &mut self.mirror, &mut report)
+            {
+                self.send_log(3, &error);
+            }
+            self.transfer.is_active()
+        };
+        #[cfg(not(feature = "vm"))]
+        let transfer_active = false;
+        if !transfer_active {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             report.model_deltas_sent = self.mirror.maybe_sync_models(
+                #[cfg(feature = "vm")]
                 &app.world,
+                &mut self.aot_models,
                 &mut tx,
+                #[cfg(feature = "vm")]
                 self.transfer.active_module_id(),
                 now_ms,
                 &self.limits,
             );
         }
-
-        report.transfer_active = self.transfer.is_active();
+        report.transfer_active = transfer_active;
         if let Some(step) = report.step {
             self.session.record_step(step);
             self.session
@@ -780,12 +1015,16 @@ impl<L: LiveLink> LiveHost<L> {
             self.session.maybe_emit_display_changed(app, &mut tx);
             self.session.emit_render_status(&mut tx);
         }
+        #[cfg(feature = "vm")]
+        let (reloads, mirx_bytes) = (self.transfer.reloads(), self.transfer.current_mirx_bytes());
+        #[cfg(not(feature = "vm"))]
+        let (reloads, mirx_bytes) = (0u16, 0u32);
         self.session.maybe_emit_telemetry(
             &mut tx,
             now_ms,
             &self.limits,
-            self.transfer.reloads(),
-            self.transfer.current_mirx_bytes(),
+            reloads,
+            mirx_bytes,
             self.mirror.xray_enabled(),
         );
         if !report.transfer_active {

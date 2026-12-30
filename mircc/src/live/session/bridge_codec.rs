@@ -3,8 +3,8 @@
 
 use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot};
 use mirui_live::wire::{
-    Caps, DeviceDisplay, DeviceLayoutNode, DeviceShell, ShellFittings, ShellKind, WireColorFormat,
-    XrayRect,
+    Caps, DeviceDisplay, DeviceLayoutNode, DeviceShell, RuntimeMode, ShellFittings, ShellKind,
+    WireColorFormat, XrayRect,
 };
 use serde_json::Value;
 
@@ -84,6 +84,21 @@ pub(super) fn parse_welcome_json(v: &Value) -> Result<DeviceInfo, String> {
             .get("active_mirx_crc32")
             .and_then(|x| x.as_u64())
             .unwrap_or(0) as u32,
+        runtime_mode: v
+            .get("runtime_mode")
+            .and_then(|x| x.as_u64())
+            .and_then(|m| RuntimeMode::from_u8(m as u8))
+            .unwrap_or(RuntimeMode::Mrvm),
+        fw_version: v
+            .get("fw_version")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        fw_build: v
+            .get("fw_build")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
     })
 }
 

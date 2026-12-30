@@ -1,11 +1,19 @@
 // Binary wire codecs for the `mirui-live` protocol (matching `extensions/live/src/wire/*`).
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
 export const CAP_PIN_MODULE = 1 << 10;
 export const CAP_DELTA_TRANSFER = 1 << 11;
+export const CAP_PERF_STATS = 1 << 12;
+export const CAP_PERF_TRACE = 1 << 13;
+export const CAP_SCREENSHOT = 1 << 14;
+export const CAP_NODE_INSPECT = 1 << 15;
+export const CAP_LOG_HISTORY = 1 << 16;
+export const CAP_CRASH_LOG = 1 << 17;
+export const CAP_MODEL_SCHEMA = 1 << 18;
+export const RUNTIME_MODE = { AOT: 0, MRVM: 1 };
 export const MANIFEST_VERSION = 2;
 export const API_FLAG_HAS_DESC = 1 << 0;
 export const MANIFEST_HEADER = 19;
@@ -77,6 +85,16 @@ export const MSG = {
   PIN_MODULE: 0x15,
   MODULE_DELTA_BEGIN: 0x16,
   QUERY_ACTIVE_CHUNKS: 0x17,
+  QUERY_PERF: 0x18,
+  TRACE_START: 0x19,
+  TRACE_STOP: 0x1a,
+  QUERY_TRACE_PAGE: 0x1b,
+  QUERY_LOG_HISTORY: 0x1c,
+  QUERY_NODE: 0x1d,
+  QUERY_FRAMEBUFFER: 0x1e,
+  QUERY_MODEL_SCHEMA: 0x1f,
+  QUERY_CRASH: 0x20,
+  CLEAR_CRASH: 0x21,
 
   // Device -> Host
   WELCOME: 0x81,
@@ -93,6 +111,12 @@ export const MSG = {
   API_DESC_PAGE: 0x8c,
   DISPLAY_CHANGED: 0x8d,
   ACTIVE_CHUNKS_PAGE: 0x8e,
+  PERF_SNAPSHOT: 0x8f,
+  TRACE_PAGE: 0x90,
+  NODE_DETAIL: 0x91,
+  FRAMEBUFFER_PAGE: 0x92,
+  MODEL_SCHEMA_PAGE: 0x93,
+  CRASH_PAGE: 0x94,
 };
 
 export const STATUS = {
@@ -350,10 +374,14 @@ const DEVICE_DECODERS = {
       const fittings = r.u16();
       shell = { kind, bezel_insets, housing_radius, ring_width, housing_rgba, accent_rgba, fittings };
     }
-    if (!r.has(8)) return null;
+    if (!r.has(9)) return null;
     const active_mirx_len = r.u32();
     const active_mirx_crc32 = r.u32();
-    if (r.pos !== r.bytes.length) return null;
+    const runtime_mode = r.u8();
+    if (runtime_mode === null || runtime_mode > RUNTIME_MODE.MRVM) return null;
+    const fw_version = r.strU8();
+    const fw_build = r.strU8();
+    if (fw_version === null || fw_build === null || r.pos !== r.bytes.length) return null;
     msg.device_name ||= 'mirui-device';
     msg.scale_q8 = scale_q8;
     msg.scale = scale_q8 / 256;
@@ -366,6 +394,10 @@ const DEVICE_DECODERS = {
     msg.shell = shell;
     msg.active_mirx_len = active_mirx_len;
     msg.active_mirx_crc32 = active_mirx_crc32;
+    msg.runtime_mode = runtime_mode;
+    msg.runtime_mode_label = runtime_mode === RUNTIME_MODE.AOT ? 'AOT' : 'MRVM';
+    msg.fw_version = fw_version;
+    msg.fw_build = fw_build;
     return msg;
   },
   [MSG.DISPLAY_CHANGED]: (r) => {

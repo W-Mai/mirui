@@ -20,6 +20,7 @@ pub struct ModelOptions {
     pub persistence: Option<PersistenceOptions>,
     pub export: bool,
     pub singleton: bool,
+    pub inspect: bool,
     pub namespace: Option<String>,
 }
 
@@ -30,6 +31,7 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
         persistence: None,
         export: false,
         singleton: false,
+        inspect: false,
         namespace: None,
     };
     let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
@@ -51,6 +53,15 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
                 return Err(syn::Error::new_spanned(
                     meta,
                     "`#[model(singleton)]` does not take arguments",
+                ));
+            }
+            syn::Meta::Path(path) if path.is_ident("inspect") => {
+                options.inspect = true;
+            }
+            meta if meta.path().is_ident("inspect") => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "`#[model(inspect)]` does not take arguments",
                 ));
             }
             syn::Meta::NameValue(value) if value.path.is_ident("namespace") => {

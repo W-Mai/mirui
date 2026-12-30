@@ -4,7 +4,7 @@ import test from 'node:test';
 import { CobsStreamDecoder, crc16, crc32, crc32c, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
 import { LiveWireClient } from './client.js';
 import {
-  COLOR_FORMAT, MSG, PROTOCOL_VERSION, SHELL_FITTINGS, SHELL_KIND, STATUS,
+  COLOR_FORMAT, MSG, PROTOCOL_VERSION, RUNTIME_MODE, SHELL_FITTINGS, SHELL_KIND, STATUS,
   WireReader, WireWriter, decodeDeviceFrame, encodeFrame,
 } from './wire.js';
 
@@ -95,6 +95,9 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.u8(0); // has_shell = 0
               w.u32(0); // active_mirx_len
               w.u32(0); // active_mirx_crc32
+              w.u8(RUNTIME_MODE.MRVM);
+              w.strU8('', 32);
+              w.strU8('', 32);
             });
           } else if (id === MSG.MODULE_BEGIN) {
             rxTotal = r.u32();
@@ -662,6 +665,9 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
     w.u16(SHELL_FITTINGS.USB_BOTTOM | SHELL_FITTINGS.SIDE_BUTTON_RIGHT);
     w.u32(148000); // active_mirx_len
     w.u32(0xdeadbeef); // active_mirx_crc32
+    w.u8(RUNTIME_MODE.AOT);
+    w.strU8('0.65.0', 32);
+    w.strU8('g1d286b5-release', 32);
   });
 
   const decoded = decodeDeviceFrame(frame);
@@ -669,6 +675,10 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
   assert.equal(decoded.type, 'welcome');
   assert.equal(decoded.active_mirx_len, 148000);
   assert.equal(decoded.active_mirx_crc32, 0xdeadbeef);
+  assert.equal(decoded.runtime_mode, RUNTIME_MODE.AOT);
+  assert.equal(decoded.runtime_mode_label, 'AOT');
+  assert.equal(decoded.fw_version, '0.65.0');
+  assert.equal(decoded.fw_build, 'g1d286b5-release');
   assert.equal(decoded.w, 240);
   assert.equal(decoded.h, 240);
   assert.equal(decoded.scale_q8, 512);
@@ -887,6 +897,9 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
               w.u8(0);
               w.u32(resident ? resident.length : 0);
               w.u32(resident ? crc32c(resident) : 0);
+              w.u8(RUNTIME_MODE.MRVM);
+              w.strU8('', 32);
+              w.strU8('', 32);
             });
           } else if (id === MSG.MODULE_BEGIN) {
             const session = r.u32(); const transfer = r.u32();
@@ -1011,6 +1024,9 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
               w.u8(0);
               w.u32(resident2.length);
               w.u32(crc32c(resident2));
+              w.u8(RUNTIME_MODE.MRVM);
+              w.strU8('', 32);
+              w.strU8('', 32);
             });
           } else if (id === MSG.QUERY_ACTIVE_CHUNKS) {
             queriedChunks++;

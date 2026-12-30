@@ -2,22 +2,26 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+#[cfg(feature = "vm")]
 use alloc::vec::Vec;
 
 use mirui::app::{App, RendererFactory, StepOutcome};
 use mirui::render::RenderError;
 use mirui::surface::Surface;
 use mirui::ui::widgets::text::BoundedSliceWriter;
+#[cfg(feature = "vm")]
 use mirui_schema::api::ApiDescription;
 
 use super::LiveLimits;
 use super::channel::DeviceTx;
 use super::logs::LogRelay;
+#[cfg(feature = "vm")]
+use crate::wire::{ApiDescPage, CapsManifest, QueryApiDesc, QueryCaps};
 use crate::wire::{
-    ApiDescPage, Caps, CapsManifest, DeviceDisplay, DeviceShell, DisplayChanged, FrameHeader,
-    Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryApiDesc, QueryCaps, RenderStatus,
-    SetPlayback, SetPowerLevel, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage,
-    WireReader, encode_message,
+    Caps, DeviceDisplay, DeviceShell, DisplayChanged, FirmwareMeta, FrameHeader, Hello, LiveLink,
+    PROTOCOL_VERSION, Ping, Pong, QueryLogHistory, RenderStatus, RuntimeMode, SetPlayback,
+    SetPowerLevel, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage, WireReader,
+    encode_message,
 };
 
 // Gate every access. An empty Option alone can keep the relay and its
@@ -35,10 +39,14 @@ pub(crate) struct SessionService {
     render_status_pending: bool,
     pub(super) page_limit: u16,
     device_name: String,
+    runtime_mode: RuntimeMode,
+    firmware_meta: FirmwareMeta,
     shell: Option<DeviceShell>,
     last_display: Option<DeviceDisplay>,
     saved_inhibit_deep_sleep: Option<bool>,
+    #[cfg(feature = "vm")]
     has_pin_store: bool,
+    #[cfg(feature = "vm")]
     exported_apis: Vec<&'static ApiDescription>,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -63,10 +71,14 @@ impl SessionService {
             render_status_pending: false,
             page_limit: u16::MAX,
             device_name: String::from("mirui-device"),
+            runtime_mode: RuntimeMode::Aot,
+            firmware_meta: FirmwareMeta::default(),
             shell: None,
             last_display: None,
             saved_inhibit_deep_sleep: None,
+            #[cfg(feature = "vm")]
             has_pin_store: false,
+            #[cfg(feature = "vm")]
             exported_apis: Vec::new(),
             free_heap_fn: None,
             paused: false,
@@ -102,10 +114,23 @@ impl SessionService {
         self.device_name = name;
     }
 
+    pub(crate) fn set_runtime_mode(&mut self, mode: RuntimeMode) {
+        self.runtime_mode = mode;
+    }
+
+    pub(crate) fn set_firmware_meta(&mut self, meta: FirmwareMeta) {
+        self.firmware_meta = meta;
+    }
+
+    pub(crate) fn render_error(&self) -> Option<RenderError> {
+        self.render_error
+    }
+
     pub(crate) fn set_shell(&mut self, shell: DeviceShell) {
         self.shell = Some(shell);
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn set_has_pin_store(&mut self, enabled: bool) {
         self.has_pin_store = enabled;
     }
@@ -133,6 +158,7 @@ impl SessionService {
         }
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn export_api_description(&mut self, desc: &'static ApiDescription) {
         if desc.namespace.is_empty() || desc.namespace == "lang" {
             return;
@@ -304,6 +330,7 @@ impl SessionService {
         reloads: u16,
         xray_on: bool,
         active_mirx: (u32, u32),
+        extra_caps: Caps,
     ) -> bool {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
@@ -319,19 +346,32 @@ impl SessionService {
                         .max_chunk_bytes
                         .min(max_frame.saturating_sub(16).max(32));
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
-                    let mut caps = supported_caps();
+                    let mut caps = supported_caps(self.runtime_mode).union(extra_caps);
+                    if LOGS_ENABLED && self.logs.is_some() {
+                        caps = caps.union(Caps::LOG_HISTORY);
+                    }
+                    if limits.max_trace_budget > 0 {
+                        caps = caps.union(Caps::PERF_TRACE);
+                    }
                     let page_limit = max_frame.min(msg.max_frame);
                     let compatible = msg.compatible();
                     let session = self.session.wrapping_add(1).max(1);
+                    #[cfg(feature = "vm")]
                     if compatible
                         && usize::from(page_limit) > CapsManifest::HEADER
                         && app.world.resource::<mirvm::VmRuntime>().is_some()
                     {
                         caps = caps.union(Caps::NATIVE_MANIFEST);
                     }
+                    #[cfg(feature = "vm")]
                     if self.has_pin_store {
                         caps = caps.union(Caps::PIN_MODULE);
                     }
+                    let max_module_bytes = if self.runtime_mode == RuntimeMode::Mrvm {
+                        limits.max_module_bytes as u32
+                    } else {
+                        0
+                    };
                     let sent = tx.try_send(
                         hdr.seq,
                         &Welcome {
@@ -341,7 +381,7 @@ impl SessionService {
                             viewport_h: display.logical_h,
                             max_frame,
                             max_chunk,
-                            max_module_bytes: limits.max_module_bytes as u32,
+                            max_module_bytes,
                             window_size,
                             caps,
                             free_heap: self.free_heap_u32(),
@@ -355,6 +395,9 @@ impl SessionService {
                             shell: self.shell,
                             active_mirx_len: active_mirx.0,
                             active_mirx_crc32: active_mirx.1,
+                            runtime_mode: self.runtime_mode,
+                            fw_version: self.firmware_meta.version,
+                            fw_build: self.firmware_meta.build,
                         },
                     );
                     if compatible && sent {
@@ -379,6 +422,7 @@ impl SessionService {
                 }
                 true
             }
+            #[cfg(feature = "vm")]
             QueryCaps::ID => {
                 let result = (|| {
                     let query = QueryCaps::decode_body(&mut r).ok_or(StatusCode::InvalidPayload)?;
@@ -407,6 +451,7 @@ impl SessionService {
                 }
                 true
             }
+            #[cfg(feature = "vm")]
             QueryApiDesc::ID => {
                 let result = (|| {
                     let query =
@@ -469,6 +514,16 @@ impl SessionService {
                 }
                 true
             }
+            QueryLogHistory::ID => {
+                if QueryLogHistory::decode_body(&mut r).is_none() {
+                    tx.ack(hdr.seq, QueryLogHistory::ID, StatusCode::InvalidPayload, 0);
+                } else if LOGS_ENABLED && let Some(logs) = &self.logs {
+                    logs.replay_history(tx, hdr.seq);
+                } else {
+                    tx.ack(hdr.seq, QueryLogHistory::ID, StatusCode::Unsupported, 0);
+                }
+                true
+            }
             SetPowerLevel::ID => {
                 let status = match SetPowerLevel::decode_body(&mut r)
                     .and_then(|msg| mirui::app::power::PowerLevel::from_u8(msg.level))
@@ -487,17 +542,23 @@ impl SessionService {
     }
 }
 
-const fn supported_caps() -> Caps {
-    Caps::HOT_RELOAD
-        .union(Caps::XRAY_OVERLAY)
+const fn supported_caps(mode: RuntimeMode) -> Caps {
+    let base = Caps::XRAY_OVERLAY
         .union(Caps::REMOTE_INPUT)
         .union(Caps::COLOR_TOKENS)
-        .union(Caps::MODEL_MIRROR)
         .union(Caps::LAYOUT_MIRROR)
         .union(Caps::PLAYBACK)
         .union(Caps::LOCALE)
         .union(Caps::MULTI_TARGET)
-        .union(Caps::DELTA_TRANSFER)
+        .union(Caps::PERF_STATS)
+        .union(Caps::NODE_INSPECT);
+    match mode {
+        RuntimeMode::Aot => base,
+        RuntimeMode::Mrvm => base
+            .union(Caps::HOT_RELOAD)
+            .union(Caps::MODEL_MIRROR)
+            .union(Caps::DELTA_TRANSFER),
+    }
 }
 
 // Only a transition needs formatting. Keep the scratch off the frame path

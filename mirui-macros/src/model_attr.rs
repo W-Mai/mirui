@@ -115,6 +115,25 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     }
 }
 
+fn is_inspectable_scalar_type(ty: &Type) -> bool {
+    let Type::Path(tp) = ty else {
+        return false;
+    };
+    if tp.qself.is_some() {
+        return false;
+    }
+    let Some(last) = tp.path.segments.last() else {
+        return false;
+    };
+    if !matches!(last.arguments, syn::PathArguments::None) {
+        return false;
+    }
+    matches!(
+        last.ident.to_string().as_str(),
+        "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "Fixed" | "String" | "Color"
+    )
+}
+
 fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Result<TokenStream> {
     let owned_fields = owned::lower_fields(&mut item)?;
     let persisted = persistence::take_fields(&mut item, options.persistence.is_some())?;
@@ -127,9 +146,11 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
     let export_flag = options.export;
     let singleton_flag = options.singleton;
+    let inspect_flag = options.inspect;
     let mut observed = Vec::new();
     let mut exported_fields: Vec<String> = Vec::new();
     let mut native_fields = Vec::new();
+    let mut inspect_fields: Vec<(syn::Ident, String, Type)> = Vec::new();
     for field in &mut item.fields {
         let export_skipped = parse_export_marker(field)?;
         field.attrs.retain(|attr| !attr.path().is_ident("export"));
@@ -149,6 +170,9 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
                         child_ty: owned.ty.clone(),
                     });
                 } else {
+                    if inspect_flag && is_inspectable_scalar_type(&field.ty) {
+                        inspect_fields.push((ident.clone(), ident.to_string(), field.ty.clone()));
+                    }
                     native_fields.push(crate::native_attr::NativeModelField::Value {
                         name: ident.to_string(),
                         ty: field.ty.clone(),
@@ -406,6 +430,90 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         item.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
     }
 
+    let inspect_impl = if inspect_flag {
+        let type_name_str = name.to_string();
+        let field_count = inspect_fields.len() as u16;
+        let info_arms = inspect_fields
+            .iter()
+            .enumerate()
+            .map(|(i, (_, fname, fty))| {
+                let idx = i as u16;
+                quote! {
+                    #idx => ::core::option::Option::Some(::mirui::core::model::InspectFieldInfo {
+                        name: #fname,
+                        kind: <#fty as ::mirui::core::model::inspect::InspectFieldValue>::KIND,
+                        writable: true,
+                    }),
+                }
+            });
+        let read_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
+            let idx = i as u16;
+            quote! {
+                #idx => ::core::option::Option::Some(
+                    ::mirui::core::model::inspect::InspectFieldValue::read_inspect(&m.#fident, scratch)
+                ),
+            }
+        });
+        let write_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
+            let idx = i as u16;
+            quote! {
+                #idx => {
+                    ::mirui::core::model::inspect::InspectFieldValue::write_inspect(&mut m.#fident, val)?;
+                    ::core::result::Result::Ok(::core::default::Default::default())
+                }
+            }
+        });
+        quote! {
+            impl #impl_generics ::mirui::core::model::InspectModel for #handle #type_generics #model_where {
+                fn type_name(&self) -> &'static str {
+                    #type_name_str
+                }
+
+                fn field_count(&self) -> u16 {
+                    #field_count
+                }
+
+                fn field_info(&self, idx: u16) -> ::core::option::Option<::mirui::core::model::InspectFieldInfo> {
+                    match idx {
+                        #(#info_arms)*
+                        _ => ::core::option::Option::None,
+                    }
+                }
+
+                fn read_field<'a>(
+                    &self,
+                    idx: u16,
+                    scratch: &'a mut ::mirui::core::model::inspect::InspectString,
+                ) -> ::core::option::Option<::mirui::core::model::InspectVal<'a>> {
+                    if !::mirui::core::model::ModelHandle::ready(self, false) {
+                        return ::core::option::Option::None;
+                    }
+                    ::mirui::core::model::ModelHandle::read(self, |m| match idx {
+                        #(#read_arms)*
+                        _ => ::core::option::Option::None,
+                    })
+                }
+
+                fn write_field(
+                    &self,
+                    idx: u16,
+                    val: ::mirui::core::model::InspectVal<'_>,
+                ) -> ::core::result::Result<(), ::mirui::core::model::InspectError> {
+                    if !::mirui::core::model::ModelHandle::ready(self, true) {
+                        return ::core::result::Result::Err(::mirui::core::model::InspectError::Unavailable);
+                    }
+                    ::mirui::core::model::ModelHandle::try_update(self, |m| match idx {
+                        #(#write_arms)*
+                        _ => ::core::result::Result::Err(::mirui::core::model::InspectError::NotFound),
+                    })
+                    .map(|_| ())
+                }
+            }
+        }
+    } else {
+        quote!()
+    };
+
     Ok(quote! {
         #item
 
@@ -417,6 +525,8 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         #owned_definition
 
         #persistence
+
+        #inspect_impl
 
         #allow_dead_code
         #visibility struct #handle #generics #where_clause {

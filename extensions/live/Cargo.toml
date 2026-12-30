@@ -10,12 +10,13 @@ keywords = ["ui", "embedded", "no-std", "hot-reload", "mirui"]
 categories = ["gui", "embedded", "development-tools"]
 
 [features]
-default = ["device", "mirvm?/mirx-api"]
+default = ["vm"]
 alloc = []
 device = [
-    "alloc", "dep:mirui", "dep:mirui-schema", "dep:mirvm",
+    "alloc", "dep:mirui", "dep:mirui-schema",
     "dep:critical-section",
 ]
+vm = ["device", "dep:mirvm", "mirvm?/mirx-api"]
 std = ["alloc", "dep:libc"]
 host = ["std"]
 preflight = ["alloc", "dep:mirvm"]

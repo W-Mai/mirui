@@ -5,5 +5,5 @@ pub(crate) mod support;
 
 mod host_manifest;
 mod host_upload;
-#[cfg(feature = "device")]
+#[cfg(feature = "vm")]
 mod loopback_mirror;

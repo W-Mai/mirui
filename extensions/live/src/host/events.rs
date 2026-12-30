@@ -52,6 +52,12 @@ pub struct DeviceInfo {
     pub active_mirx_len: u32,
     /// Castagnoli CRC-32C (`0x82F6_3B78`) of the device's currently resident `.mirx` bundle (`0` if none).
     pub active_mirx_crc32: u32,
+    /// Runtime execution mode (`Aot` or `Mrvm`).
+    pub runtime_mode: crate::wire::RuntimeMode,
+    /// Static firmware version string.
+    pub fw_version: String,
+    /// Static firmware build tag.
+    pub fw_build: String,
 }
 
 impl DeviceInfo {
@@ -215,6 +221,9 @@ impl EventInbox {
                     shell: m.shell,
                     active_mirx_len: m.active_mirx_len,
                     active_mirx_crc32: m.active_mirx_crc32,
+                    runtime_mode: m.runtime_mode,
+                    fw_version: m.fw_version.to_string(),
+                    fw_build: m.fw_build.to_string(),
                 };
                 self.events.push_back(HostEvent::Welcome(info.clone()));
                 Some(info)

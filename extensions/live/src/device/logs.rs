@@ -1,4 +1,5 @@
-//! A process-wide log listener with one bounded queue per attached host.
+//! A process-wide log listener with one bounded live queue and one bounded
+//! pre-connect boot/runtime history ring per attached host.
 //! Format borrowed arguments synchronously, but leave all I/O to the host.
 
 use alloc::collections::VecDeque;
@@ -9,12 +10,13 @@ use critical_section::Mutex;
 use mirui::core::log::{self, Event, Level, Sink, Subscription};
 
 use super::DeviceTx;
-use crate::wire::{LiveLink, Log};
+use crate::wire::{LiveLink, Log, QueryLogHistory, StatusCode, WireMessage};
 
 // Two bytes of framing (length and level) plus UTF-8. Reserve the same
-// storage as four full lines, so short bursts can share the available room.
+// storage as four full lines for live bursts, and 2 KiB for retained boot history.
 const HEADER: usize = 2;
 const QUEUE_BYTES: usize = 4 * (HEADER + Log::MAX_BYTES);
+const HISTORY_BYTES: usize = 2048;
 const BUSY_DELAY_MS: u64 = 250;
 
 pub(super) fn prefix(s: &str, limit: usize) -> &str {
@@ -63,8 +65,9 @@ impl Write for Record {
 
 struct Queue {
     generation: u32,
-    active: bool,
+    live_active: bool,
     records: VecDeque<u8>,
+    history: VecDeque<u8>,
     head: u32,
     dropped: u32,
 }
@@ -76,7 +79,28 @@ impl Queue {
         self.head = self.head.wrapping_add(1);
     }
 
+    fn enqueue_history(&mut self, line: &Record) {
+        let len = usize::from(line.len);
+        let needed = HEADER + len;
+        if needed > HISTORY_BYTES {
+            return;
+        }
+        while self.history.len() + needed > HISTORY_BYTES {
+            let Some(&front_len) = self.history.front() else {
+                break;
+            };
+            let size = HEADER + usize::from(front_len);
+            self.history.drain(..size.min(self.history.len()));
+        }
+        self.history.extend([line.len, line.level]);
+        self.history.extend(&line.bytes[..len]);
+    }
+
     fn enqueue(&mut self, line: &Record) {
+        self.enqueue_history(line);
+        if !self.live_active {
+            return;
+        }
         let len = usize::from(line.len);
         while self.records.len() + HEADER + len > QUEUE_BYTES {
             self.discard_front();
@@ -101,6 +125,28 @@ impl Queue {
             *to = *from;
         }
         Some(line)
+    }
+
+    fn history_record_at(&self, byte_offset: usize) -> Option<(Record, usize)> {
+        if byte_offset + HEADER > self.history.len() {
+            return None;
+        }
+        let len = self.history[byte_offset];
+        let level = self.history[byte_offset + 1];
+        let start = byte_offset + HEADER;
+        let end = start + usize::from(len);
+        if end > self.history.len() {
+            return None;
+        }
+        let mut line = Record {
+            level,
+            len,
+            bytes: [0; Log::MAX_BYTES],
+        };
+        for (to, from) in line.bytes.iter_mut().zip(self.history.range(start..end)) {
+            *to = *from;
+        }
+        Some((line, end))
     }
 }
 
@@ -128,8 +174,9 @@ impl Lease {
     fn new() -> Self {
         let queue = Queue {
             generation: 0,
-            active: false,
+            live_active: false,
             records: VecDeque::with_capacity(QUEUE_BYTES),
+            history: VecDeque::with_capacity(HISTORY_BYTES),
             head: 0,
             dropped: 0,
         };
@@ -158,10 +205,8 @@ impl Drop for Lease {
 
 impl Sink for Listener {
     fn emit(&self, event: &Event<'_>) {
-        let Some(generation) = self.with(|q| q.active.then_some(q.generation)) else {
-            return;
-        };
         // User formatters may log too. Do not hold a queue borrow across them.
+        let generation = self.with(|q| q.generation);
         let mut line = Record::new(event.meta.level);
         if !event.meta.target.is_empty() {
             let _ = write!(line, "[{}] ", prefix(event.meta.target, 48));
@@ -169,6 +214,8 @@ impl Sink for Listener {
         let _ = line.write_fmt(*event.args);
         self.with(|q| {
             if generation != q.generation {
+                // Still retain startup/boot history across generation switches.
+                q.enqueue_history(&line);
                 return;
             }
             q.enqueue(&line);
@@ -193,15 +240,34 @@ impl LogRelay {
         }
     }
 
+    /// Reset the live streaming queue on handshake transitions while preserving
+    /// retained pre-connect boot/runtime log history for `QueryLogHistory`.
     pub(super) fn reset(&mut self, active: bool) {
         self.retry_at = 0;
         self.queue.listener.with(|q| {
             q.generation = q.generation.wrapping_add(1);
-            q.active = active;
+            q.live_active = active;
             q.dropped = 0;
             q.records.clear();
             q.head = q.head.wrapping_add(1);
         });
+    }
+
+    /// Replay retained pre-connect and recent runtime log records in chronological order.
+    pub(super) fn replay_history<L: LiveLink>(&self, tx: &mut DeviceTx<'_, L>, req_seq: u16) {
+        let mut offset = 0usize;
+        let mut count = 0u32;
+        while let Some((record, next_offset)) =
+            self.queue.listener.with(|q| q.history_record_at(offset))
+        {
+            offset = next_offset;
+            if tx.try_log(record.level, record.text()).is_err() {
+                tx.ack(req_seq, QueryLogHistory::ID, StatusCode::Busy, count);
+                return;
+            }
+            count = count.saturating_add(1);
+        }
+        tx.ack(req_seq, QueryLogHistory::ID, StatusCode::Ok, count);
     }
 
     pub(super) fn poll<L: LiveLink>(&mut self, tx: &mut DeviceTx<'_, L>, now_ms: u64) {

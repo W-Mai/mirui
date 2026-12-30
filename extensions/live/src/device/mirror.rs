@@ -2,36 +2,48 @@
 //! live VM `Model` delta sync, and remote/device pointer bridging.
 
 mod layout;
+#[cfg(feature = "vm")]
 mod val;
 
 use alloc::rc::Rc;
+#[cfg(feature = "vm")]
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use mirui::app::{App, RendererFactory};
+#[cfg(feature = "vm")]
 use mirui::ecs::World;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use mirui::types::Fixed;
+#[cfg(feature = "vm")]
 use mirvm::inspect::{
     HostEditError, HostFieldEdit, ModelEditOp, ModelEditTarget, ScalarInput, is_host_model_slot,
     string_field_fingerprint,
 };
+#[cfg(feature = "vm")]
 use mirvm::val::{HandleKind, ValTag};
+#[cfg(feature = "vm")]
 use mirvm::{ModelSlotId, ModuleId, Val, VmRuntime};
 
 use self::layout::collect_layout_nodes;
+#[cfg(feature = "vm")]
 use self::val::{
     WireScratch, field_fingerprint, host_val_to_wire, is_wire_mirrorable, vm_val_to_wire,
     wire_val_to_vm,
 };
+use super::aot_models::AotModelRegistry;
 use super::channel::DeviceTx;
 use super::{LiveLimits, LivePollReport, LiveXray, ModelSyncMode};
 use crate::wire::{
-    DeviceLayoutNode, FrameHeader, LiveLink, ModelDelta, Pointer, PointerEventKind, QueryLayout,
-    QueryModels, SetModelField, SetXray, StatusCode, WireMessage, WireReader, WireVal, XrayState,
+    DeviceLayoutNode, FrameHeader, LiveLink, Pointer, PointerEventKind, QueryLayout,
+    QueryModelSchema, QueryModels, SetModelField, SetXray, StatusCode, WireMessage, WireReader,
+    XrayState,
 };
+#[cfg(feature = "vm")]
+use crate::wire::{ModelDelta, WireVal};
 
+#[cfg(feature = "vm")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CachedField {
     slot: u32,
@@ -41,7 +53,9 @@ struct CachedField {
 
 pub(crate) struct MirrorService {
     xray_shared: Rc<RefCell<XrayState>>,
+    #[cfg(feature = "vm")]
     cached_models: Vec<CachedField>,
+    #[cfg(feature = "vm")]
     host_str_scratch: String,
     last_model_sync_ms: u64,
     input_sync_until_ms: u64,
@@ -54,7 +68,9 @@ impl MirrorService {
     pub(crate) fn new() -> Self {
         Self {
             xray_shared: Rc::new(RefCell::new(XrayState::empty())),
+            #[cfg(feature = "vm")]
             cached_models: Vec::new(),
+            #[cfg(feature = "vm")]
             host_str_scratch: String::new(),
             last_model_sync_ms: 0,
             input_sync_until_ms: 0,
@@ -88,6 +104,7 @@ impl MirrorService {
         self.xray_shared.borrow().enabled()
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn seed_model_cache(&mut self, world: &World, active_module: Option<ModuleId>) {
         self.cached_models.clear();
         let (Some(mid), Some(rt)) = (active_module, world.resource::<VmRuntime>()) else {
@@ -117,9 +134,10 @@ impl MirrorService {
 
     pub(crate) fn maybe_sync_models<L: LiveLink>(
         &mut self,
-        world: &World,
+        #[cfg(feature = "vm")] world: &World,
+        aot_models: &mut AotModelRegistry,
         tx: &mut DeviceTx<'_, L>,
-        active_module: Option<ModuleId>,
+        #[cfg(feature = "vm")] active_module: Option<ModuleId>,
         now_ms: u64,
         limits: &LiveLimits,
     ) -> u16 {
@@ -153,15 +171,19 @@ impl MirrorService {
             return 0;
         }
         self.last_model_sync_ms = now_ms;
-        self.sync_model_deltas(world, tx, active_module, false)
+        let sent = aot_models.sync_deltas(tx, false);
+        #[cfg(feature = "vm")]
+        let sent = sent.saturating_add(self.sync_model_deltas(world, tx, active_module, false));
+        sent
     }
 
     pub(crate) fn handle<B: Surface, F: RendererFactory<B>, L: LiveLink>(
         &mut self,
         app: &mut App<B, F>,
+        aot_models: &mut AotModelRegistry,
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
-        active_module: Option<ModuleId>,
+        #[cfg(feature = "vm")] active_module: Option<ModuleId>,
         report: &mut LivePollReport,
     ) -> bool {
         let mut r = WireReader::new(hdr.body);
@@ -213,45 +235,64 @@ impl MirrorService {
             }
             SetModelField::ID => {
                 if let Some(msg) = SetModelField::decode_body(&mut r) {
-                    let slot_id = ModelSlotId(msg.slot);
-                    let is_host = is_host_model_slot(slot_id);
-                    let status = if is_host {
-                        apply_remote_host_field_edit(
-                            &mut app.world,
-                            active_module,
-                            slot_id,
-                            msg.field_idx,
-                            msg.value,
-                        )
-                    } else {
-                        apply_remote_field_edit(
-                            app,
-                            active_module,
-                            msg.slot,
-                            msg.field_idx,
-                            msg.value,
-                            self,
-                        )
-                    };
-                    if status == StatusCode::Ok {
-                        let _ = app.prepare_text_layout();
-                        app.update_tick();
-                        report.force_full_render = true;
+                    if aot_models.owns_slot(msg.slot) {
+                        let status = aot_models.set_field(msg.slot, msg.field_idx, msg.value);
+                        if status == StatusCode::Ok {
+                            let _ = app.prepare_text_layout();
+                            app.update_tick();
+                            report.force_full_render = true;
+                        }
+                        tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
+                        return true;
                     }
-                    tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
-                    if is_host
-                        && matches!(
-                            status,
-                            StatusCode::Ok | StatusCode::Unsupported | StatusCode::InvalidPayload
-                        )
+                    #[cfg(feature = "vm")]
                     {
-                        self.reconcile_host_field_after_edit(
-                            &app.world,
-                            tx,
-                            slot_id,
-                            msg.field_idx,
-                            msg.value,
-                        );
+                        let slot_id = ModelSlotId(msg.slot);
+                        let is_host = is_host_model_slot(slot_id);
+                        let status = if is_host {
+                            apply_remote_host_field_edit(
+                                &mut app.world,
+                                active_module,
+                                slot_id,
+                                msg.field_idx,
+                                msg.value,
+                            )
+                        } else {
+                            apply_remote_field_edit(
+                                app,
+                                active_module,
+                                msg.slot,
+                                msg.field_idx,
+                                msg.value,
+                                self,
+                            )
+                        };
+                        if status == StatusCode::Ok {
+                            let _ = app.prepare_text_layout();
+                            app.update_tick();
+                            report.force_full_render = true;
+                        }
+                        tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
+                        if is_host
+                            && matches!(
+                                status,
+                                StatusCode::Ok
+                                    | StatusCode::Unsupported
+                                    | StatusCode::InvalidPayload
+                            )
+                        {
+                            self.reconcile_host_field_after_edit(
+                                &app.world,
+                                tx,
+                                slot_id,
+                                msg.field_idx,
+                                msg.value,
+                            );
+                        }
+                    }
+                    #[cfg(not(feature = "vm"))]
+                    {
+                        tx.ack(hdr.seq, SetModelField::ID, StatusCode::NotFound, msg.slot);
                     }
                 }
                 true
@@ -269,18 +310,29 @@ impl MirrorService {
                 true
             }
             QueryModels::ID => {
+                aot_models.sync_deltas(tx, true);
+                #[cfg(feature = "vm")]
                 self.sync_model_deltas(&app.world, tx, active_module, true);
                 tx.ack(hdr.seq, QueryModels::ID, StatusCode::Ok, 0);
+                true
+            }
+            QueryModelSchema::ID => {
+                match QueryModelSchema::decode_body(&mut r) {
+                    Some(query) => aot_models.send_schema_page(tx, hdr.seq, query),
+                    None => tx.ack(hdr.seq, QueryModelSchema::ID, StatusCode::InvalidPayload, 0),
+                }
                 true
             }
             _ => false,
         }
     }
 
+    #[cfg(feature = "vm")]
     fn record_cached_field(&mut self, field: CachedField) -> bool {
         record_cached_field(&mut self.cached_models, field)
     }
 
+    #[cfg(feature = "vm")]
     fn sync_model_deltas<L: LiveLink>(
         &mut self,
         world: &World,
@@ -338,6 +390,7 @@ impl MirrorService {
         sent
     }
 
+    #[cfg(feature = "vm")]
     fn reconcile_host_field_after_edit<L: LiveLink>(
         &mut self,
         world: &World,
@@ -381,6 +434,7 @@ impl MirrorService {
     }
 }
 
+#[cfg(feature = "vm")]
 fn apply_remote_host_field_edit(
     world: &mut World,
     active_module: Option<ModuleId>,
@@ -406,6 +460,7 @@ fn apply_remote_host_field_edit(
     }
 }
 
+#[cfg(feature = "vm")]
 fn record_cached_field(cache: &mut Vec<CachedField>, field: CachedField) -> bool {
     if let Some(entry) = cache
         .iter_mut()
@@ -420,6 +475,7 @@ fn record_cached_field(cache: &mut Vec<CachedField>, field: CachedField) -> bool
     }
 }
 
+#[cfg(feature = "vm")]
 fn apply_remote_field_edit<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     active_module: Option<ModuleId>,
@@ -479,6 +535,7 @@ fn apply_remote_field_edit<B: Surface, F: RendererFactory<B>>(
 
 // Inspect the live slots directly with zero heap allocations. A sync only needs
 // mirrorable scalar/string values and their original indices.
+#[cfg(feature = "vm")]
 fn model_fields(rt: &VmRuntime, mid: ModuleId) -> impl Iterator<Item = (CachedField, Val)> + '_ {
     rt.module_model_slots(mid)
         .unwrap_or_default()

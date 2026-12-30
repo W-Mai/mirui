@@ -9,6 +9,7 @@ use crate::ecs::world::WorldId;
 pub(crate) mod collection;
 mod dynamic;
 mod identity;
+pub mod inspect;
 mod list;
 mod map;
 mod owned;
@@ -18,6 +19,7 @@ mod set;
 mod tree;
 
 pub use collection::{CollectionError, CollectionLoadError, ModelItemEffect, ModelItemId};
+pub use inspect::{InspectError, InspectFieldInfo, InspectFieldKind, InspectModel, InspectVal};
 pub use list::ModelList;
 #[doc(hidden)]
 pub use list::{ModelListEntries, ModelListHandle, ModelListOwned};

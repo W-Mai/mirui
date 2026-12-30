@@ -1,6 +1,6 @@
 //! Core protocol constants, capability flags, status codes, pointer phases, and typed scalars.
 
-pub const PROTOCOL_VERSION: u8 = 3;
+pub const PROTOCOL_VERSION: u8 = 4;
 pub const DEFAULT_MAX_FRAME: usize = 300;
 pub const DEFAULT_MAX_ENCODED_FRAME: usize = super::cobs::max_cobs_len(DEFAULT_MAX_FRAME);
 pub const DEFAULT_MAX_CHUNK: usize = 224;
@@ -25,6 +25,20 @@ impl Caps {
     pub const PIN_MODULE: Self = Self(1 << 10);
     /// The device supports Copy-Literal differential `.mirx` transfer (`ModuleDeltaBegin` / `QueryActiveChunks`).
     pub const DELTA_TRANSFER: Self = Self(1 << 11);
+    /// The device serves live frame timing, statistics, and cache snapshots (`QueryPerf` / `PerfSnapshot`).
+    pub const PERF_STATS: Self = Self(1 << 12);
+    /// The device supports bounded on-demand Perfetto trace capture (`TraceStart` / `TraceStop` / `QueryTracePage`).
+    pub const PERF_TRACE: Self = Self(1 << 13);
+    /// The device supports paged framebuffer screenshot readback (`QueryFramebuffer` / `FramebufferPage`).
+    pub const SCREENSHOT: Self = Self(1 << 14);
+    /// The device serves detailed on-demand per-entity inspection (`QueryNode` / `NodeDetail`).
+    pub const NODE_INSPECT: Self = Self(1 << 15);
+    /// The device retains pre-connect boot/runtime logs replayable via `QueryLogHistory`.
+    pub const LOG_HISTORY: Self = Self(1 << 16);
+    /// The device exposes persisted panic/crash summaries via `QueryCrash` / `ClearCrash`.
+    pub const CRASH_LOG: Self = Self(1 << 17);
+    /// The device streams self-describing AOT model schemas via `QueryModelSchema`.
+    pub const MODEL_SCHEMA: Self = Self(1 << 18);
 
     pub const fn empty() -> Self {
         Self(0)
@@ -114,6 +128,41 @@ impl PointerEventKind {
         const NAMES: [&str; 3] = ["down", "move", "up"];
         NAMES[self as usize]
     }
+}
+
+/// Runtime execution mode advertised by a device in `Welcome`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuntimeMode {
+    /// Pure AOT-compiled `mirui` firmware with zero `mirvm` runtime linked.
+    #[default]
+    Aot = 0,
+    /// Dynamic MRVM bytecode runtime with live hot-reload support.
+    Mrvm = 1,
+}
+
+impl RuntimeMode {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Aot),
+            1 => Some(Self::Mrvm),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Aot => "AOT",
+            Self::Mrvm => "MRVM",
+        }
+    }
+}
+
+/// Static firmware build identity advertised by a device in `Welcome` (zero heap allocation).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FirmwareMeta {
+    pub version: &'static str,
+    pub build: &'static str,
 }
 
 /// Explicitly typed scalar value aligned with `mirvm::Val`.

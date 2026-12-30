@@ -2,7 +2,7 @@
 
 use super::TransferId;
 use super::io::{WireMessage, WireReader, WireWriter};
-use super::types::{Caps, StatusCode};
+use super::types::{Caps, RuntimeMode, StatusCode};
 
 /// Starts a new connection. The device discards any partial upload and
 /// leaves the running preview intact.
@@ -400,6 +400,12 @@ pub struct Welcome<'a> {
     pub active_mirx_len: u32,
     /// Castagnoli CRC-32C (`0x82F6_3B78`) of the currently resident `.mirx` bundle (`0` if none).
     pub active_mirx_crc32: u32,
+    /// Device runtime execution mode (`Aot` or `Mrvm`).
+    pub runtime_mode: RuntimeMode,
+    /// Static firmware version string (up to 32 bytes, e.g. `"0.65.0"`).
+    pub fw_version: &'a str,
+    /// Static firmware build/git tag (up to 32 bytes, e.g. `"g1d286b5-release"`).
+    pub fw_build: &'a str,
 }
 
 impl Welcome<'_> {
@@ -462,7 +468,10 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             }
         }
         w.u32(self.active_mirx_len)?;
-        w.u32(self.active_mirx_crc32)
+        w.u32(self.active_mirx_crc32)?;
+        w.u8(self.runtime_mode as u8)?;
+        w.str_u8(self.fw_version, 32)?;
+        w.str_u8(self.fw_build, 32)
     }
 
     fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
@@ -513,6 +522,12 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
         };
         let active_mirx_len = r.u32()?;
         let active_mirx_crc32 = r.u32()?;
+        let runtime_mode = RuntimeMode::from_u8(r.u8()?)?;
+        let fw_version = r.str_u8()?;
+        let fw_build = r.str_u8()?;
+        if !r.remaining().is_empty() {
+            return None;
+        }
         Some(Self {
             session,
             proto_version,
@@ -534,6 +549,9 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             shell,
             active_mirx_len,
             active_mirx_crc32,
+            runtime_mode,
+            fw_version,
+            fw_build,
         })
     }
 }

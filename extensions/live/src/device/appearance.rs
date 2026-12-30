@@ -21,11 +21,13 @@ use crate::wire::{
 
 pub(crate) type ThemeResolver = Box<dyn Fn(bool) -> Theme>;
 
+#[cfg(feature = "vm")]
 pub(super) struct Appearance {
     theme: Theme,
     locale: Option<Locale>,
 }
 
+#[cfg(feature = "vm")]
 impl Appearance {
     pub(super) fn capture<B: Surface, F: RendererFactory<B>>(app: &App<B, F>) -> Self {
         Self {
@@ -64,6 +66,7 @@ impl AppearanceService {
         self.theme_resolver = Some(Box::new(resolver));
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn clear_overrides(&mut self) {
         self.base_theme = None;
     }
@@ -87,6 +90,7 @@ impl AppearanceService {
         }
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn apply_preview_metadata<B: Surface, F: RendererFactory<B>>(
         &self,
         app: &mut App<B, F>,

@@ -66,6 +66,7 @@ pub struct HostClient<L> {
     rx_buf: Vec<u8>,
     tx_buf: Vec<u8>,
     poll_sleep: Duration,
+    next_fb_token: u16,
     last_uploaded_mirx: Option<Vec<u8>>,
     cached_active_chunks: Option<(u32, u32, Vec<ActiveChunkDigest>)>,
     last_upload_stats: Option<UploadStats>,
@@ -86,6 +87,7 @@ impl<L: LiveLink> HostClient<L> {
             rx_buf: vec![0u8; cap],
             tx_buf: vec![0u8; cap],
             poll_sleep: Duration::from_millis(1),
+            next_fb_token: 1,
             last_uploaded_mirx: None,
             cached_active_chunks: None,
             last_upload_stats: None,
@@ -181,6 +183,12 @@ impl<L: LiveLink> HostClient<L> {
 
     pub(crate) fn poll_sleep(&self) -> Duration {
         self.poll_sleep
+    }
+
+    pub(crate) fn next_fb_token(&mut self) -> u16 {
+        let tok = self.next_fb_token;
+        self.next_fb_token = self.next_fb_token.wrapping_add(1).max(1);
+        tok
     }
 
     pub(crate) fn clear_acks(&mut self) {

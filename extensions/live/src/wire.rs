@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod capabilities;
 pub mod cobs;
 pub mod delta;
+pub mod diag;
 pub mod geometry;
 pub mod io;
 pub mod link;
@@ -31,6 +32,15 @@ pub use delta::{
     encode_delta, encode_delta_from_chunk_digests, encode_delta_from_chunk_digests_if_smaller,
     encode_delta_if_smaller, parse_mirx_chunk_digests,
 };
+pub use diag::{
+    AOT_MODEL_SLOT_BASE, ClearCrash, CrashPage, FrameEncoding, FramebufferPage,
+    MAX_NODE_NAME_BYTES, MAX_NODE_TEXT_BYTES, MAX_PERF_CACHES, ModelSchemaPage, NODE_FLAG_CLIP,
+    NODE_FLAG_DISABLED, NODE_FLAG_FOCUSED, NODE_FLAG_FOLLOW_CONTOUR, NODE_FLAG_HOVERED,
+    NODE_FLAG_IGNORE_SAFE_AREA, NODE_FLAG_PRESSED, NodeDetail, PerfCacheEntry, PerfSnapshot,
+    QueryCrash, QueryFramebuffer, QueryLogHistory, QueryModelSchema, QueryNode, QueryPerf,
+    QueryTracePage, TracePage, TraceStart, TraceStop, decode_rle_pixels, stream_rle_pixels,
+    wire_format_bpp,
+};
 pub use geometry::{
     DEVICE_LAYOUT_NODE_BYTES, DeviceLayoutNode, LayoutNodeSlice, MAX_LAYOUT_NODES_PER_FRAME,
     MAX_XRAY_BOXES, XRAY_BOX_BYTES, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XRAY_FLAG_SHOW_PADDING,
@@ -54,6 +64,6 @@ pub use session::{
     SetPlayback, SetPowerLevel, ShellFittings, ShellKind, Telemetry, Welcome, WireColorFormat,
 };
 pub use types::{
-    Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_ENCODED_FRAME, DEFAULT_MAX_FRAME, PROTOCOL_VERSION,
-    PointerEventKind, StatusCode, WireVal,
+    Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_ENCODED_FRAME, DEFAULT_MAX_FRAME, FirmwareMeta,
+    PROTOCOL_VERSION, PointerEventKind, RuntimeMode, StatusCode, WireVal,
 };

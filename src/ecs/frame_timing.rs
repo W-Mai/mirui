@@ -219,6 +219,19 @@ impl FrameStats {
         phases: FramePhases,
     ) -> Option<PhaseStatistics> {
         let tag = ((operation as u8) << 6) | phases.0;
+        self.summary_for_tag(tag)
+    }
+
+    /// Summary statistics for the phase-set of the most recently recorded completed frame.
+    pub fn latest_summary(&self) -> Option<PhaseStatistics> {
+        if self.len == 0 {
+            return None;
+        }
+        let latest = (self.head + CAP - 1) % CAP;
+        self.summary_for_tag(self.tags[latest])
+    }
+
+    fn summary_for_tag(&self, tag: u8) -> Option<PhaseStatistics> {
         let mut count = 0usize;
         let mut sum = 0u128;
         let mut min = u64::MAX;
