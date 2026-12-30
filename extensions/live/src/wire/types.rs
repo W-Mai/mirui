@@ -23,6 +23,8 @@ impl Caps {
     pub const NATIVE_MANIFEST: Self = Self(1 << 9);
     /// The device can persist the active `.mirx` module for standalone boot via `PinModule`.
     pub const PIN_MODULE: Self = Self(1 << 10);
+    /// The device supports Copy-Literal differential `.mirx` transfer (`ModuleDeltaBegin` / `QueryActiveChunks`).
+    pub const DELTA_TRANSFER: Self = Self(1 << 11);
 
     pub const fn empty() -> Self {
         Self(0)
@@ -54,10 +56,11 @@ pub enum StatusCode {
     Timeout = 10,
     VmError = 11,
     StorageError = 12,
+    BaseMismatch = 13,
 }
 
 impl StatusCode {
-    const TABLE: [Self; 13] = [
+    const TABLE: [Self; 14] = [
         Self::Ok,
         Self::TooLarge,
         Self::OutOfMemory,
@@ -71,6 +74,7 @@ impl StatusCode {
         Self::Timeout,
         Self::VmError,
         Self::StorageError,
+        Self::BaseMismatch,
     ];
 
     pub const fn from_u8(v: u8) -> Self {

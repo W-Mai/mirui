@@ -42,7 +42,10 @@ function device(fault = '') {
         w.u8(0); // rotation
         w.u16(0); w.u16(0); w.u16(0); w.u16(0);
         w.u16(0);
+        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
         w.u8(0);
+        w.u32(0);
+        w.u32(0);
       });
       if (id === MSG.HELLO) {
         welcome(hello, 'stale');
@@ -238,7 +241,10 @@ test('queryApiDesc streams paginated .mrapi bytes with CRC, retry, and rejection
           w.u8(0);
           w.u16(0); w.u16(0); w.u16(0); w.u16(0);
           w.u16(0);
+          w.u16(0); w.u16(0); w.u16(0); w.u16(0);
           w.u8(0);
+          w.u32(0);
+          w.u32(0);
         });
         return;
       }

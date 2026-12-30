@@ -7,15 +7,16 @@ use alloc::vec::Vec;
 use core::fmt;
 use std::time::{Duration, Instant};
 
-use super::events::{DeviceInfo, EventInbox, HostEvent};
+use super::events::{DeviceInfo, EventInbox, HostEvent, UploadStats};
 use super::uploader;
 use crate::wire::{
-    Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DisplayChanged, FrameHeader, Hello, LinkError,
-    LiveLink, Log, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION,
-    PinModule, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus,
-    ResetColorTokens, SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback,
-    SetPowerLevel, SetTheme, SetXray, StatusCode, TransferId, Welcome, WireMessage, WireVal,
-    XrayFrame, XrayState, decode_header, encode_message,
+    Ack, ActiveChunkDigest, ActiveChunksPage, Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME,
+    DisplayChanged, FrameHeader, Hello, LinkError, LiveLink, Log, ModuleAbort, ModuleBegin,
+    ModuleChunk, ModuleCommit, ModuleDeltaBegin, PROTOCOL_VERSION, PinModule, Ping, Pointer,
+    PointerEventKind, QueryActiveChunks, QueryLayout, QueryModels, RenderStatus, ResetColorTokens,
+    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetPowerLevel, SetTheme,
+    SetXray, StatusCode, TransferId, Welcome, WireMessage, WireReader, WireVal, XrayFrame,
+    XrayState, crc32, decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -65,6 +66,9 @@ pub struct HostClient<L> {
     rx_buf: Vec<u8>,
     tx_buf: Vec<u8>,
     poll_sleep: Duration,
+    last_uploaded_mirx: Option<Vec<u8>>,
+    cached_active_chunks: Option<(u32, u32, Vec<ActiveChunkDigest>)>,
+    last_upload_stats: Option<UploadStats>,
 }
 
 impl<L: LiveLink> HostClient<L> {
@@ -82,6 +86,9 @@ impl<L: LiveLink> HostClient<L> {
             rx_buf: vec![0u8; cap],
             tx_buf: vec![0u8; cap],
             poll_sleep: Duration::from_millis(1),
+            last_uploaded_mirx: None,
+            cached_active_chunks: None,
+            last_upload_stats: None,
         }
     }
 
@@ -100,6 +107,68 @@ impl<L: LiveLink> HostClient<L> {
 
     pub fn device_info(&self) -> Option<&DeviceInfo> {
         self.device_info.as_ref()
+    }
+
+    /// Seed the host's local base `.mirx` cache (for example loaded from a local
+    /// CLI disk cache matching `Welcome::active_mirx_len / active_mirx_crc32`).
+    pub fn seed_base_mirx(&mut self, bytes: Vec<u8>) {
+        self.last_uploaded_mirx = (!bytes.is_empty()).then_some(bytes);
+    }
+
+    /// Transfer statistics recorded for the most recent module upload.
+    pub fn last_upload_stats(&self) -> Option<UploadStats> {
+        self.last_upload_stats
+    }
+
+    pub(crate) fn set_last_upload_stats(&mut self, stats: UploadStats) {
+        self.last_upload_stats = Some(stats);
+    }
+
+    pub(crate) fn matching_base_mirx(&self, active_len: u32, active_crc32: u32) -> Option<&[u8]> {
+        let base = self.last_uploaded_mirx.as_deref()?;
+        if base.len() as u32 == active_len && crc32(base) == active_crc32 {
+            Some(base)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn cached_active_chunks(
+        &self,
+        active_len: u32,
+        active_crc32: u32,
+    ) -> Option<&[ActiveChunkDigest]> {
+        let (len, crc, chunks) = self.cached_active_chunks.as_ref()?;
+        (*len == active_len && *crc == active_crc32).then_some(chunks.as_slice())
+    }
+
+    pub(crate) fn set_cached_active_chunks(
+        &mut self,
+        active_len: u32,
+        active_crc32: u32,
+        chunks: Vec<ActiveChunkDigest>,
+    ) {
+        self.cached_active_chunks = Some((active_len, active_crc32, chunks));
+    }
+
+    pub(crate) fn invalidate_base_cache(&mut self, clear_digest: bool) {
+        self.last_uploaded_mirx = None;
+        self.cached_active_chunks = None;
+        if clear_digest && let Some(info) = self.device_info.as_mut() {
+            info.active_mirx_len = 0;
+            info.active_mirx_crc32 = 0;
+        }
+    }
+
+    pub(crate) fn record_active_mirx(&mut self, bytes: Vec<u8>) {
+        let len = bytes.len() as u32;
+        let crc = crc32(&bytes);
+        self.last_uploaded_mirx = Some(bytes);
+        self.cached_active_chunks = None;
+        if let Some(info) = self.device_info.as_mut() {
+            info.active_mirx_len = len;
+            info.active_mirx_crc32 = crc;
+        }
     }
 
     pub(crate) fn negotiated_chunk(&self) -> usize {
@@ -149,6 +218,12 @@ impl<L: LiveLink> HostClient<L> {
             self.hello_seq = Some(seq);
         } else if M::ID == ModuleBegin::ID
             && let Some((_, begin)) = crate::wire::decode_message::<ModuleBegin>(&self.tx_buf[..n])
+        {
+            self.transfer = begin.transfer;
+            self.inbox.pending_commit = None;
+        } else if M::ID == ModuleDeltaBegin::ID
+            && let Some((_, begin)) =
+                crate::wire::decode_message::<ModuleDeltaBegin>(&self.tx_buf[..n])
         {
             self.transfer = begin.transfer;
             self.inbox.pending_commit = None;
@@ -246,7 +321,9 @@ impl<L: LiveLink> HostClient<L> {
     ) -> Result<Ack, HostError<L::Error>> {
         let deadline = Instant::now() + timeout;
         let transfer = match expected_type {
-            ModuleBegin::ID | ModuleChunk::ID | ModuleAbort::ID => self.transfer,
+            ModuleBegin::ID | ModuleDeltaBegin::ID | ModuleChunk::ID | ModuleAbort::ID => {
+                self.transfer
+            }
             SelectPreview::ID => TransferId {
                 session: self.transfer.session,
                 number: 0,
@@ -326,7 +403,149 @@ impl<L: LiveLink> HostClient<L> {
         dark: bool,
         theme: &str,
     ) -> Result<HostEvent, HostError<L::Error>> {
-        uploader::upload_module(self, token, bytes, preview_idx, dark, theme)
+        uploader::upload_module(self, token, bytes, preview_idx, dark, theme, true)
+    }
+
+    /// Force a full `ModuleBegin` upload without attempting differential transfer.
+    pub fn upload_module_full(
+        &mut self,
+        token: &str,
+        bytes: &[u8],
+        preview_idx: u16,
+        dark: bool,
+        theme: &str,
+    ) -> Result<HostEvent, HostError<L::Error>> {
+        uploader::upload_module(self, token, bytes, preview_idx, dark, theme, false)
+    }
+
+    /// Query the device's resident `.mirx` chunk digest table for cross-session
+    /// Stage A differential uploads.
+    pub fn query_active_chunks(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Vec<ActiveChunkDigest>, HostError<L::Error>> {
+        let Some(info) = self.device_info().cloned() else {
+            return Err(HostError::Rejected {
+                status: StatusCode::Unsupported,
+                msg: String::from("Hello required before querying active chunks"),
+            });
+        };
+        if !info.caps.contains(Caps::DELTA_TRANSFER) {
+            return Err(HostError::Rejected {
+                status: StatusCode::Unsupported,
+                msg: String::from("device does not advertise DELTA_TRANSFER"),
+            });
+        }
+        let deadline = Instant::now() + timeout;
+        let page_timeout = (timeout / 3).min(Duration::from_millis(600));
+        let mut out: Vec<ActiveChunkDigest> = Vec::new();
+        let mut expected_identity: Option<(u32, u32, u16)> = None;
+        let mut retries = 0u8;
+
+        struct ActiveChunksReply {
+            base_len: u32,
+            base_crc32: u32,
+            total_chunks: u16,
+            items: Vec<ActiveChunkDigest>,
+        }
+        while Instant::now() < deadline && retries < 3 {
+            let start_index = out.len() as u16;
+            let seq = self.send(&QueryActiveChunks { start_index })?;
+            let until = deadline.min(Instant::now() + page_timeout);
+            let mut reply: Option<Result<ActiveChunksReply, StatusCode>> = None;
+            loop {
+                self.poll_filtered(|hdr| {
+                    if reply.is_none() {
+                        let mut r = WireReader::new(hdr.body);
+                        match hdr.msg_id {
+                            Ack::ID => {
+                                if let Some(ack) = Ack::decode_body(&mut r)
+                                    && ack.req_seq == seq
+                                    && ack.req_type == QueryActiveChunks::ID
+                                    && !ack.status.is_ok()
+                                {
+                                    reply = Some(Err(ack.status));
+                                    return true;
+                                }
+                            }
+                            ActiveChunksPage::ID if hdr.seq == seq => {
+                                reply = Some(match ActiveChunksPage::decode_body(&mut r) {
+                                    Some(page) if page.start_index == start_index => {
+                                        Ok(ActiveChunksReply {
+                                            base_len: page.base_len,
+                                            base_crc32: page.base_crc32,
+                                            total_chunks: page.total_chunks,
+                                            items: page.chunks.iter().collect(),
+                                        })
+                                    }
+                                    Some(_) => Err(StatusCode::OutOfOrder),
+                                    None => Err(StatusCode::InvalidPayload),
+                                });
+                                return true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    hdr.msg_id == ActiveChunksPage::ID
+                })?;
+                if reply.is_some() || Instant::now() >= until {
+                    break;
+                }
+                if !self.poll_sleep.is_zero() {
+                    std::thread::sleep(
+                        self.poll_sleep
+                            .min(until.saturating_duration_since(Instant::now())),
+                    );
+                }
+            }
+            match reply {
+                Some(Ok(ActiveChunksReply {
+                    base_len,
+                    base_crc32,
+                    total_chunks,
+                    items: page_items,
+                })) => {
+                    let id = (base_len, base_crc32, total_chunks);
+                    if *expected_identity.get_or_insert(id) != id {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::BaseMismatch,
+                            msg: String::from("resident module changed during chunk digest query"),
+                        });
+                    }
+                    if total_chunks == 0 {
+                        self.set_cached_active_chunks(base_len, base_crc32, Vec::new());
+                        return Ok(Vec::new());
+                    }
+                    if page_items.is_empty() {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::InvalidPayload,
+                            msg: String::from("empty ActiveChunksPage before total reached"),
+                        });
+                    }
+                    out.extend(page_items);
+                    retries = 0;
+                    if out.len() >= usize::from(total_chunks) {
+                        out.truncate(usize::from(total_chunks));
+                        self.set_cached_active_chunks(base_len, base_crc32, out.clone());
+                        if let Some(dev) = self.device_info.as_mut() {
+                            dev.active_mirx_len = base_len;
+                            dev.active_mirx_crc32 = base_crc32;
+                        }
+                        return Ok(out);
+                    }
+                }
+                Some(Err(StatusCode::Busy)) | None => retries += 1,
+                Some(Err(status)) => {
+                    return Err(HostError::Rejected {
+                        status,
+                        msg: format!("QueryActiveChunks rejected at index {start_index}"),
+                    });
+                }
+            }
+        }
+        Err(HostError::Timeout(String::from(
+            "waiting for ActiveChunksPage",
+        )))
     }
 
     pub fn ping(&mut self, timestamp_ms: u32) -> Result<u16, HostError<L::Error>> {

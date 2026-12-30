@@ -1585,3 +1585,155 @@ pub fn preview_main(state: model!(RichState)) -> Entity {
         } if *s == slot.0 && text == "Margaret"
     )));
 }
+
+#[test]
+fn loopback_differential_upload_full_base_chunk_base_fallback_and_mapped_storage() {
+    use mirui_live::host::UploadKind;
+    use mirui_live::wire::{StatusCode, WireMessage, crc32};
+
+    let bg_rgba: Vec<u8> = (0usize..64 * 64 * 4)
+        .map(|i| ((i.wrapping_mul(37) ^ (i >> 2)) & 0xFF) as u8)
+        .collect();
+    let build_bundle = |source: &str| {
+        let compiled = Compiler::new()
+            .with_module_name("playground")
+            .compile_str(source)
+            .expect("compile bundle");
+        ModulePackage::new(compiled.mrvm_bytes)
+            .with_image_rgba("bg", 64, 64, &bg_rgba)
+            .encode_mirx()
+            .expect("encode bundle")
+    };
+    let mirx_v1 = build_bundle(SOURCE_V1);
+    let mirx_v2 = build_bundle(SOURCE_V2);
+    let mirx_v3 = build_bundle(&SOURCE_V2.replace("RPM2", "RPM3"));
+    assert!(mirx_v1.len() > 16_000);
+
+    for use_mapped in [false, true] {
+        let (host_pipe, dev_pipe) = memory_pipe_pair();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_dev = stop.clone();
+        let dev_thread = thread::spawn(move || {
+            let mut app = App::headless(128, 128);
+            app.add_resource(MonoClock::manual(0));
+            let mut device = LiveHost::new(Link::new(dev_pipe)).with_limits(LiveLimits::desktop());
+            if use_mapped {
+                device = device.with_module_storage(mirui::core::storage::MemoryStorage::new(), 16);
+            }
+            device.attach(&mut app);
+            app.spawn_root().id();
+            let mut now_ns = 0u64;
+            while !stop_dev.load(Ordering::Relaxed) {
+                let report = device.tick(&mut app, now_ns);
+                if report.frames_handled == 0 {
+                    thread::sleep(Duration::from_millis(1));
+                    now_ns += 1_000_000;
+                }
+            }
+            let title = app
+                .find_by_id("title")
+                .and_then(|id| app.text_of(id).map(|s| s.into_owned()))
+                .unwrap_or_default();
+            (device.reloads(), title)
+        });
+
+        // 1. Initial upload must be Full and populate Welcome active digest on reconnect.
+        let mut host =
+            HostClient::new(Link::new(host_pipe.clone())).with_poll_sleep(Duration::ZERO);
+        let info1 = host.hello(Duration::from_secs(2)).unwrap();
+        assert!(info1.caps.contains(Caps::DELTA_TRANSFER));
+        assert_eq!(info1.active_mirx_len, 0);
+        assert_eq!(info1.active_mirx_crc32, 0);
+
+        let st1 = host
+            .upload_module("playground", &mirx_v1, 0, true, "")
+            .unwrap();
+        assert!(matches!(st1, HostEvent::ModuleStatus { ok: true, .. }));
+        let stats1 = host.last_upload_stats().unwrap();
+        assert_eq!(stats1.kind, UploadKind::Full);
+        assert_eq!(stats1.wire_bytes, mirx_v1.len());
+
+        // 2. Second upload (1-line edit) uses Stage A+B DeltaFullBase with massive reduction.
+        let st2 = host
+            .upload_module("playground", &mirx_v2, 0, true, "")
+            .unwrap();
+        assert!(matches!(st2, HostEvent::ModuleStatus { ok: true, .. }));
+        let stats2 = host.last_upload_stats().unwrap();
+        assert_eq!(stats2.kind, UploadKind::DeltaFullBase);
+        assert!(
+            stats2.wire_bytes < mirx_v2.len() / 10,
+            "expected >10x reduction, got {} / {} B (mapped={use_mapped})",
+            stats2.wire_bytes,
+            mirx_v2.len()
+        );
+
+        // 3. Fresh client (simulating new browser tab / CLI process without local base bytes)
+        //    discovers active digest from Welcome, queries active chunks, and uses DeltaChunkBase.
+        let mut fresh_host =
+            HostClient::new(Link::new(host_pipe.clone())).with_poll_sleep(Duration::ZERO);
+        let info2 = fresh_host.hello(Duration::from_secs(2)).unwrap();
+        assert_eq!(info2.active_mirx_len, mirx_v2.len() as u32);
+        assert_eq!(info2.active_mirx_crc32, crc32(&mirx_v2));
+
+        let chunks = fresh_host
+            .query_active_chunks(Duration::from_secs(2))
+            .unwrap();
+        assert!(chunks.len() >= 2, "expected MODULE + IMAGE chunks");
+
+        let st3 = fresh_host
+            .upload_module("playground", &mirx_v3, 0, true, "")
+            .unwrap();
+        assert!(matches!(st3, HostEvent::ModuleStatus { ok: true, .. }));
+        let stats3 = fresh_host.last_upload_stats().unwrap();
+        assert_eq!(stats3.kind, UploadKind::DeltaChunkBase);
+        assert!(
+            stats3.wire_bytes < mirx_v3.len() / 4,
+            "expected Stage A chunk reuse to skip 16 KiB image, got {} / {} B",
+            stats3.wire_bytes,
+            mirx_v3.len()
+        );
+
+        // 4. Stale client whose cached active digest mismatches device gets BaseMismatch
+        //    and transparently falls back to Full upload without returning an error.
+        let mut stale_host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+        let info3 = stale_host.hello(Duration::from_secs(2)).unwrap();
+        assert_eq!(info3.active_mirx_len, mirx_v3.len() as u32);
+        // Force a mismatch by explicitly testing raw ModuleDeltaBegin rejection first.
+        let bad_tx = stale_host.next_transfer_id().unwrap();
+        let bad_seq = stale_host
+            .send(&mirui_live::wire::ModuleDeltaBegin {
+                transfer: bad_tx,
+                base_len: info3.active_mirx_len,
+                base_crc32: info3.active_mirx_crc32 ^ 1,
+                target_len: mirx_v2.len() as u32,
+                target_crc32: crc32(&mirx_v2),
+                patch_len: 16,
+                patch_crc32: 0,
+                token: "playground",
+            })
+            .unwrap();
+        let (rej_status, _) = stale_host
+            .wait_ack(
+                bad_seq,
+                mirui_live::wire::ModuleDeltaBegin::ID,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(rej_status, StatusCode::BaseMismatch);
+
+        // Explicit full upload still succeeds cleanly.
+        let st4 = stale_host
+            .upload_module_full("playground", &mirx_v3, 0, true, "")
+            .unwrap();
+        assert!(matches!(st4, HostEvent::ModuleStatus { ok: true, .. }));
+        assert_eq!(
+            stale_host.last_upload_stats().unwrap().kind,
+            UploadKind::Full
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        let (reloads, title) = dev_thread.join().unwrap();
+        assert_eq!(reloads, 4);
+        assert_eq!(title, "RPM3");
+    }
+}

@@ -3,7 +3,14 @@
 
 import { CobsStreamDecoder, crc32, encodeCobsCrc16 } from './cobs.js';
 import {
+  DELTA_MIN_TARGET_BYTES,
+  encodeMirxDeltaFromChunkDigestsIfSmaller,
+  encodeMirxDeltaIfSmaller,
+  parseMirxChunkDigests,
+} from './delta.js';
+import {
   API_DESC_HEADER,
+  CAP_DELTA_TRANSFER,
   DEFAULT_MAX_CHUNK,
   MAX_API_DESC_BYTES,
   MSG,
@@ -61,6 +68,9 @@ export class LiveWireClient {
     this.writeChain = Promise.resolve();
     this._pendingMove = null;
     this._moveScheduled = false;
+    this.lastUploadedMirx = null;
+    this.cachedActiveChunks = null;
+    this.lastUploadStats = null;
     this.closed = false;
   }
 
@@ -99,10 +109,20 @@ export class LiveWireClient {
       w.resolve(msg);
       return;
     }
+    if (msg.type === 'active_chunks_page' || (msg.type === 'ack' && msg.req_type === MSG.QUERY_ACTIVE_CHUNKS)) {
+      const w = this.pageWaiter;
+      if (!w || w.kind !== 'active_chunks') return;
+      if (msg.type === 'ack' ? w.seq !== msg.req_seq : w.seq !== msg._seq) return;
+      this.pageWaiter = null;
+      clearTimeout(w.timer);
+      w.resolve(msg);
+      return;
+    }
 
     if (msg.type === 'ack') {
       const isTransferReq =
         msg.req_type === MSG.MODULE_BEGIN ||
+        msg.req_type === MSG.MODULE_DELTA_BEGIN ||
         msg.req_type === MSG.MODULE_CHUNK ||
         msg.req_type === MSG.MODULE_ABORT;
       const expectedSession =
@@ -346,6 +366,63 @@ export class LiveWireClient {
     });
   }
 
+  _readActiveChunksPage(startIndex, timeoutMs) {
+    const seq = this.allocSeq();
+    const frame = encodeFrame(MSG.QUERY_ACTIVE_CHUNKS, seq, (w) => {
+      w.u16(startIndex);
+    }, 16);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pageWaiter = null;
+        resolve(null);
+      }, timeoutMs);
+      this.pageWaiter = { kind: 'active_chunks', seq, resolve, reject, timer };
+      this._writeRaw(encodeCobsCrc16(frame));
+    });
+  }
+
+  async queryActiveChunks(timeoutMs = 3000) {
+    const hello = this.welcome;
+    if (!hello?.session || !(hello.caps & CAP_DELTA_TRANSFER)) {
+      throw new Error('Delta transfer unavailable');
+    }
+    if (this.pageWaiter) throw new Error('Page query already in progress');
+    const deadline = performance.now() + timeoutMs;
+    const chunks = [];
+    let identity = null;
+    let attempts = 0;
+    while (attempts < 3 && performance.now() < deadline) {
+      const startIndex = chunks.length;
+      const timeout = Math.min(deadline - performance.now(), this.ackTimeoutMs, timeoutMs / 3);
+      const page = await this._readActiveChunksPage(startIndex, timeout);
+      if (this.closed || hello !== this.welcome) throw new Error('Session changed');
+      if (!page || page.status === STATUS.BUSY) {
+        attempts++;
+        continue;
+      }
+      if (page.type === 'ack') throw new Error(`QueryActiveChunks rejected (status=${page.status})`);
+      if (page.start_index !== startIndex) throw new Error('Invalid ActiveChunksPage index');
+      const key = `${page.base_len}:${page.base_crc32}:${page.total_chunks}`;
+      if (identity === null) identity = key;
+      else if (identity !== key) throw new Error('Resident module changed during chunk query');
+      if (page.total_chunks === 0) {
+        this.cachedActiveChunks = { len: page.base_len, crc32: page.base_crc32, chunks: [] };
+        return [];
+      }
+      if (!page.chunks.length) throw new Error('Empty ActiveChunksPage');
+      chunks.push(...page.chunks);
+      attempts = 0;
+      if (chunks.length >= page.total_chunks) {
+        const result = chunks.slice(0, page.total_chunks);
+        this.cachedActiveChunks = { len: page.base_len, crc32: page.base_crc32, chunks: result };
+        this.welcome.active_mirx_len = page.base_len;
+        this.welcome.active_mirx_crc32 = page.base_crc32;
+        return result;
+      }
+    }
+    throw new Error('Timeout waiting for ActiveChunksPage');
+  }
+
   // Return only the complete, CRC-checked bytes. WASM validates the same
   // namespace and ID representation used by the Rust host.
   async queryCaps(timeoutMs = 6000) {
@@ -502,24 +579,120 @@ export class LiveWireClient {
     await this._writeRaw(new Uint8Array([0x00]));
 
     const sum = crc32(bytes);
-    const beginSeq = await this.sendMessage(MSG.MODULE_BEGIN, (w) => {
-      writeTransfer(w, transfer);
-      w.u32(bytes.length);
-      w.u32(sum);
-      w.strU8(token, 64);
-    }, 320, () => valid() && (!beforeBegin || beforeBegin()));
-    if (beginSeq === null) return null;
-    transfer.started = true;
-    const beginAck = await this._waitAck(beginSeq, MSG.MODULE_BEGIN, Math.max(2500, this.ackTimeoutMs));
-    if (beginAck.status !== STATUS.OK) {
-      transfer.started = false;
-      if (beginAck.status === STATUS.OUT_OF_MEMORY) {
-        throw new ModuleRejected(`Device has insufficient memory to receive the ${bytes.length} B module`);
+    let wireBytes = bytes;
+    let uploadKind = 'full';
+    let useDelta = false;
+    let baseLen = 0;
+    let baseCrc = 0;
+
+    if (
+      !transfer.forceFull
+      && (this.welcome.caps & CAP_DELTA_TRANSFER)
+      && this.welcome.active_mirx_len > 0
+      && bytes.length > DELTA_MIN_TARGET_BYTES
+    ) {
+      baseLen = this.welcome.active_mirx_len;
+      baseCrc = this.welcome.active_mirx_crc32;
+      let patch = null;
+      if (
+        this.lastUploadedMirx
+        && this.lastUploadedMirx.length === baseLen
+        && crc32(this.lastUploadedMirx) === baseCrc
+      ) {
+        patch = encodeMirxDeltaIfSmaller(this.lastUploadedMirx, bytes);
+        if (patch) uploadKind = 'delta_full';
+      } else if (parseMirxChunkDigests(bytes)) {
+        let activeChunks =
+          this.cachedActiveChunks
+          && this.cachedActiveChunks.len === baseLen
+          && this.cachedActiveChunks.crc32 === baseCrc
+            ? this.cachedActiveChunks.chunks
+            : null;
+        if (!activeChunks) {
+          try {
+            activeChunks = await this.queryActiveChunks(1500);
+            baseLen = this.welcome.active_mirx_len;
+            baseCrc = this.welcome.active_mirx_crc32;
+          } catch {
+            activeChunks = null;
+          }
+        }
+        if (activeChunks?.length) {
+          patch = encodeMirxDeltaFromChunkDigestsIfSmaller(activeChunks, bytes);
+          if (patch) uploadKind = 'delta_chunks';
+        }
       }
-      if (beginAck.status === STATUS.TOO_LARGE && this.welcome?.max_module_bytes) {
-        throw new ModuleRejected(`Module size ${bytes.length} B exceeds the device limit of ${this.welcome.max_module_bytes} B`);
+      if (patch) {
+        wireBytes = patch;
+        useDelta = true;
       }
-      throw new ModuleRejected(`ModuleBegin rejected (status=${beginAck.status}, ${bytes.length}B)`);
+    }
+
+    if (useDelta) {
+      const patchCrc = crc32(wireBytes);
+      const deltaSeq = await this.sendMessage(MSG.MODULE_DELTA_BEGIN, (w) => {
+        writeTransfer(w, transfer);
+        w.u32(baseLen);
+        w.u32(baseCrc);
+        w.u32(bytes.length);
+        w.u32(sum);
+        w.u32(wireBytes.length);
+        w.u32(patchCrc);
+        w.strU8(token, 64);
+      }, 320, () => valid() && (!beforeBegin || beforeBegin()));
+      if (deltaSeq === null) return null;
+      transfer.started = true;
+      const deltaAck = await this._waitAck(
+        deltaSeq,
+        MSG.MODULE_DELTA_BEGIN,
+        Math.max(2500, this.ackTimeoutMs),
+      );
+      if (deltaAck.status !== STATUS.OK) {
+        transfer.started = false;
+        if (
+          deltaAck.status === STATUS.BASE_MISMATCH
+          || deltaAck.status === STATUS.OUT_OF_MEMORY
+          || deltaAck.status === STATUS.UNSUPPORTED
+        ) {
+          this.lastUploadedMirx = null;
+          this.cachedActiveChunks = null;
+          if (deltaAck.status === STATUS.BASE_MISMATCH && this.welcome) {
+            this.welcome.active_mirx_len = 0;
+            this.welcome.active_mirx_crc32 = 0;
+          }
+          useDelta = false;
+          wireBytes = bytes;
+          uploadKind = 'full';
+          if (this.transfer === 0xffffffff) throw new ModuleRejected('Reconnect to start a new session');
+          transfer.number = ++this.transfer;
+          this._clearPendingAcks();
+          await this._writeRaw(new Uint8Array([0x00]));
+        } else {
+          throw new ModuleRejected(`ModuleDeltaBegin rejected (status=${deltaAck.status})`);
+        }
+      }
+    }
+
+    if (!useDelta) {
+      const beginSeq = await this.sendMessage(MSG.MODULE_BEGIN, (w) => {
+        writeTransfer(w, transfer);
+        w.u32(bytes.length);
+        w.u32(sum);
+        w.strU8(token, 64);
+      }, 320, () => valid() && (!beforeBegin || beforeBegin()));
+      if (beginSeq === null) return null;
+      transfer.started = true;
+      const beginAck = await this._waitAck(beginSeq, MSG.MODULE_BEGIN, Math.max(2500, this.ackTimeoutMs));
+      if (beginAck.status !== STATUS.OK) {
+        transfer.started = false;
+        if (beginAck.status === STATUS.OUT_OF_MEMORY) {
+          throw new ModuleRejected(`Device has insufficient memory to receive the ${bytes.length} B module`);
+        }
+        if (beginAck.status === STATUS.TOO_LARGE && this.welcome?.max_module_bytes) {
+          throw new ModuleRejected(`Module size ${bytes.length} B exceeds the device limit of ${this.welcome.max_module_bytes} B`);
+        }
+        throw new ModuleRejected(`ModuleBegin rejected (status=${beginAck.status}, ${bytes.length}B)`);
+      }
     }
 
     const chunkSize = this.negotiatedChunk;
@@ -529,11 +702,11 @@ export class LiveWireClient {
     let replays = 0;
     const inFlight = [];
 
-    while (offset < bytes.length || inFlight.length > 0) {
+    while (offset < wireBytes.length || inFlight.length > 0) {
       if (!valid()) return null;
-      while (offset < bytes.length && inFlight.length < windowSize) {
-        const end = Math.min(offset + chunkSize, bytes.length);
-        const slice = bytes.subarray(offset, end);
+      while (offset < wireBytes.length && inFlight.length < windowSize) {
+        const end = Math.min(offset + chunkSize, wireBytes.length);
+        const slice = wireBytes.subarray(offset, end);
         const offNow = offset;
         const seq = await this.sendMessage(
           MSG.MODULE_CHUNK,
@@ -621,6 +794,23 @@ export class LiveWireClient {
       const result = await status;
       if (result === undefined) continue;
       if (result && !result.load_ms) result.load_ms = Math.round(performance.now() - t0);
+      this.lastUploadStats = {
+        kind: uploadKind,
+        target_bytes: bytes.length,
+        wire_bytes: wireBytes.length,
+      };
+      if (result) {
+        result.upload_kind = uploadKind;
+        result.wire_bytes = wireBytes.length;
+        if (result.ok) {
+          this.lastUploadedMirx = bytes.slice();
+          this.cachedActiveChunks = null;
+          if (this.welcome) {
+            this.welcome.active_mirx_len = bytes.length;
+            this.welcome.active_mirx_crc32 = sum;
+          }
+        }
+      }
       return result;
     }
     throw new ModuleRejected('Timeout waiting for ModuleStatus');

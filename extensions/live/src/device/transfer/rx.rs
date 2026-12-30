@@ -7,7 +7,45 @@ use alloc::vec::Vec;
 use mirui::core::resource::SharedBytes;
 
 use super::super::LiveLimits;
-use crate::wire::{StatusCode, crc32};
+use crate::wire::{DeltaDecoder, DeltaError, DeltaFeedError, StatusCode, crc32};
+
+enum RxMode {
+    Full,
+    Delta {
+        base: SharedBytes,
+        decoder: DeltaDecoder,
+        expected_target_len: usize,
+        expected_target_crc32: u32,
+        patch_history: Vec<u8>,
+    },
+}
+
+fn ring_matches(
+    ring: &[u8],
+    received: usize,
+    offset: usize,
+    data: &[u8],
+) -> Result<bool, StatusCode> {
+    if ring.is_empty() || offset < received.saturating_sub(ring.len()) {
+        return Err(StatusCode::OutOfOrder);
+    }
+    let start = offset % ring.len();
+    let n = data.len().min(ring.len() - start);
+    Ok(ring[start..start + n] == data[..n] && ring[..data.len() - n] == data[n..])
+}
+
+fn ring_push(ring: &mut [u8], end: usize, data: &[u8]) {
+    if ring.is_empty() || data.is_empty() {
+        return;
+    }
+    let size = ring.len();
+    let n = size.min(data.len());
+    let start = (end - n) % size;
+    let tail = &data[data.len() - n..];
+    let split = n.min(size - start);
+    ring[start..start + split].copy_from_slice(&tail[..split]);
+    ring[..n - split].copy_from_slice(&tail[split..]);
+}
 
 pub(super) struct RxTransfer {
     active: bool,
@@ -22,6 +60,7 @@ pub(super) struct RxTransfer {
     ram_limit: usize,
     mapped: bool,
     crc: u32,
+    mode: RxMode,
 }
 
 impl RxTransfer {
@@ -39,6 +78,7 @@ impl RxTransfer {
             ram_limit: usize::MAX,
             mapped: false,
             crc: u32::MAX,
+            mode: RxMode::Full,
         }
     }
 
@@ -60,6 +100,10 @@ impl RxTransfer {
         self.active
     }
 
+    pub(super) fn is_loaned(&self) -> bool {
+        self.loaned
+    }
+
     pub(super) fn received(&self) -> usize {
         self.received
     }
@@ -70,6 +114,7 @@ impl RxTransfer {
 
     pub(super) fn abort(&mut self) {
         self.close_writer();
+        self.mode = RxMode::Full;
         self.active = false;
         self.received = 0;
         self.expected_len = 0;
@@ -119,6 +164,7 @@ impl RxTransfer {
             return Err(StatusCode::TooLarge);
         }
         self.close_writer();
+        self.mode = RxMode::Full;
         self.buf.clear();
         self.token.clear();
         self.active = false;
@@ -185,6 +231,106 @@ impl RxTransfer {
         self.expected_crc32 = expected_crc32;
         self.received = 0;
         self.last_activity_ms = now_ms;
+        self.mode = RxMode::Full;
+        self.active = true;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn begin_delta(
+        &mut self,
+        token: &str,
+        base: SharedBytes,
+        target_len: usize,
+        expected_target_crc32: u32,
+        patch_len: usize,
+        expected_patch_crc32: u32,
+        limits: &LiveLimits,
+        free_heap: Option<usize>,
+        now_ms: u64,
+    ) -> Result<(), StatusCode> {
+        if self.loaned {
+            return Err(StatusCode::BaseMismatch);
+        }
+        if target_len == 0
+            || target_len > limits.max_module_bytes
+            || patch_len == 0
+            || patch_len > limits.max_module_bytes
+        {
+            self.abort();
+            return Err(StatusCode::TooLarge);
+        }
+        self.close_writer();
+        self.mode = RxMode::Full;
+        self.buf.clear();
+        self.token.clear();
+        self.active = false;
+        self.received = 0;
+        self.crc = u32::MAX;
+        if self.token.try_reserve_exact(token.len()).is_err() {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        let max_ram = self.ram_limit.min(limits.max_module_bytes);
+        let reserve = limits.min_free_heap_reserve;
+        let capacity = self.buf.capacity();
+        let reuse = Self::fits_slot(target_len, capacity);
+        if !reuse || target_len > max_ram {
+            self.buf = Vec::new();
+        }
+        let available = free_heap.map(|n| n.saturating_add(capacity - self.buf.capacity()));
+        let room =
+            |bytes: usize| available.is_none_or(|free| free >= reserve.saturating_add(bytes));
+        let history_len = patch_len.min(
+            usize::from(limits.window_size.max(1)) * usize::from(limits.max_chunk_bytes.max(1)),
+        );
+        let additional = target_len.saturating_sub(self.buf.capacity());
+        if !room(history_len) {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        let mut patch_history = Vec::new();
+        if patch_history.try_reserve_exact(history_len).is_err() {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        patch_history.resize(history_len, 0);
+
+        if self.buf.capacity() == 0
+            && Self::fits_slot(target_len, max_ram)
+            && available.is_some()
+            && room(max_ram.saturating_add(history_len))
+        {
+            let _ = self.buf.try_reserve_exact(max_ram);
+        }
+        if target_len <= max_ram
+            && room(additional.saturating_add(history_len))
+            && self.buf.try_reserve_exact(target_len).is_ok()
+        {
+            self.buf.resize(target_len, 0);
+        } else if let Some(store) = self.staging.as_mut() {
+            self.buf = Vec::new();
+            if let Err(e) = store.open() {
+                self.abort();
+                return Err(e);
+            }
+            self.mapped = true;
+        } else {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        self.token.push_str(token);
+        self.expected_len = patch_len;
+        self.expected_crc32 = expected_patch_crc32;
+        self.received = 0;
+        self.last_activity_ms = now_ms;
+        self.mode = RxMode::Delta {
+            base,
+            decoder: DeltaDecoder::new(target_len),
+            expected_target_len: target_len,
+            expected_target_crc32,
+            patch_history,
+        };
         self.active = true;
         Ok(())
     }
@@ -211,15 +357,14 @@ impl RxTransfer {
         // A lost ACK may cause a complete prefix to be sent again. Never
         // rewrite it or advance the idle watchdog for a duplicate.
         if end <= self.received {
-            let same = if self.mapped {
-                if offset < self.received.saturating_sub(self.buf.len()) {
-                    return Err(StatusCode::OutOfOrder);
+            let same = match &self.mode {
+                RxMode::Delta { patch_history, .. } => {
+                    ring_matches(patch_history, self.received, offset, data)?
                 }
-                let start = offset % self.buf.len();
-                let n = data.len().min(self.buf.len() - start);
-                self.buf[start..start + n] == data[..n] && self.buf[..data.len() - n] == data[n..]
-            } else {
-                self.buf[offset..end] == *data
+                RxMode::Full if self.mapped => {
+                    ring_matches(&self.buf, self.received, offset, data)?
+                }
+                RxMode::Full => self.buf[offset..end] == *data,
             };
             return if same {
                 Ok(self.received)
@@ -230,21 +375,51 @@ impl RxTransfer {
         if offset != self.received {
             return Err(StatusCode::OutOfOrder);
         }
-        if self.mapped {
-            let store = self.staging.as_mut().ok_or(StatusCode::StorageError)?;
-            if let Err(err) = store.write(data) {
-                self.abort();
-                return Err(err);
+        match &mut self.mode {
+            RxMode::Full => {
+                if self.mapped {
+                    let store = self.staging.as_mut().ok_or(StatusCode::StorageError)?;
+                    if let Err(err) = store.write(data) {
+                        self.abort();
+                        return Err(err);
+                    }
+                    ring_push(&mut self.buf, end, data);
+                } else {
+                    self.buf[offset..end].copy_from_slice(data);
+                }
             }
-            let size = self.buf.len();
-            let n = size.min(data.len());
-            let start = (end - n) % size;
-            let tail = &data[data.len() - n..];
-            let split = n.min(size - start);
-            self.buf[start..start + split].copy_from_slice(&tail[..split]);
-            self.buf[..n - split].copy_from_slice(&tail[split..]);
-        } else {
-            self.buf[offset..end].copy_from_slice(data);
+            RxMode::Delta {
+                base,
+                decoder,
+                patch_history,
+                ..
+            } => {
+                let feed_res = if self.mapped {
+                    let store = self.staging.as_mut().ok_or(StatusCode::StorageError)?;
+                    decoder.feed(data, base.as_slice(), |slice| store.write(slice))
+                } else {
+                    let buf = &mut self.buf;
+                    let mut out_pos = decoder.written();
+                    decoder.feed(data, base.as_slice(), |slice| {
+                        let out_end = out_pos
+                            .checked_add(slice.len())
+                            .ok_or(StatusCode::TooLarge)?;
+                        let dst = buf.get_mut(out_pos..out_end).ok_or(StatusCode::TooLarge)?;
+                        dst.copy_from_slice(slice);
+                        out_pos = out_end;
+                        Ok(())
+                    })
+                };
+                if let Err(err) = feed_res {
+                    let status = match err {
+                        DeltaFeedError::Delta(_) => StatusCode::InvalidPayload,
+                        DeltaFeedError::Sink(s) => s,
+                    };
+                    self.abort();
+                    return Err(status);
+                }
+                ring_push(patch_history, end, data);
+            }
         }
         self.crc = crate::wire::cobs::update_crc32(self.crc, data);
         self.received = end;
@@ -263,6 +438,32 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::CrcMismatch);
         }
+        let (final_len, final_crc) = match core::mem::replace(&mut self.mode, RxMode::Full) {
+            RxMode::Full => (self.expected_len, self.expected_crc32),
+            RxMode::Delta {
+                decoder,
+                expected_target_len,
+                expected_target_crc32,
+                ..
+            } => {
+                let actual_target_crc = match decoder.finish() {
+                    Ok(c) => c,
+                    Err(DeltaError::TargetIncomplete) => {
+                        self.abort();
+                        return Err(StatusCode::Incomplete);
+                    }
+                    Err(_) => {
+                        self.abort();
+                        return Err(StatusCode::InvalidPayload);
+                    }
+                };
+                if actual_target_crc != expected_target_crc32 {
+                    self.abort();
+                    return Err(StatusCode::CrcMismatch);
+                }
+                (expected_target_len, expected_target_crc32)
+            }
+        };
         self.active = false;
         let package = if self.mapped {
             self.mapped = false;
@@ -272,7 +473,7 @@ impl RxTransfer {
                 .as_mut()
                 .ok_or(StatusCode::StorageError)?
                 .finish()?;
-            if bytes.len() != self.expected_len || crc32(&bytes) != self.expected_crc32 {
+            if bytes.len() != final_len || crc32(&bytes) != final_crc {
                 return Err(StatusCode::StorageError);
             }
             bytes

@@ -5,11 +5,27 @@ use alloc::vec::Vec;
 use std::collections::VecDeque;
 
 use crate::wire::{
-    Ack, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell, DisplayChanged,
-    FrameHeader, LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind, Pong,
-    QueryLayout, RenderStatus, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage,
+    Ack, ActiveChunksPage, Caps, DeviceDisplay, DeviceLayoutNode, DevicePointer, DeviceShell,
+    DisplayChanged, FrameHeader, LayoutSnapshot, Log, ModelDelta, ModuleStatus, PointerEventKind,
+    Pong, QueryLayout, RenderStatus, StatusCode, Telemetry, Welcome, WireColorFormat, WireMessage,
     WireReader, WireVal,
 };
+
+/// Wire transfer mode used for the most recent module upload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadKind {
+    Full,
+    DeltaFullBase,
+    DeltaChunkBase,
+}
+
+/// Byte accounting recorded for the most recent completed module upload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadStats {
+    pub kind: UploadKind,
+    pub target_bytes: usize,
+    pub wire_bytes: usize,
+}
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +48,10 @@ pub struct DeviceInfo {
     pub screen_radius: u16,
     pub screen_insets: [u16; 4],
     pub shell: Option<DeviceShell>,
+    /// Byte length of the device's currently resident `.mirx` bundle (`0` if none).
+    pub active_mirx_len: u32,
+    /// IEEE CRC-32 of the device's currently resident `.mirx` bundle (`0` if none).
+    pub active_mirx_crc32: u32,
 }
 
 impl DeviceInfo {
@@ -193,6 +213,8 @@ impl EventInbox {
                     screen_radius: m.screen_radius,
                     screen_insets: m.screen_insets,
                     shell: m.shell,
+                    active_mirx_len: m.active_mirx_len,
+                    active_mirx_crc32: m.active_mirx_crc32,
                 };
                 self.events.push_back(HostEvent::Welcome(info.clone()));
                 Some(info)
@@ -302,6 +324,7 @@ impl EventInbox {
                 });
                 None
             }
+            ActiveChunksPage::ID => None,
             other => {
                 self.events.push_back(HostEvent::Custom {
                     msg_id: other,

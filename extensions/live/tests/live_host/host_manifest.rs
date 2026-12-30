@@ -94,14 +94,14 @@ struct Link {
 impl Link {
     fn emit<'a>(&mut self, seq: u16, msg: impl WireMessage<'a>) {
         self.frames
-            .push_back(crate::support::encode_frame(seq, msg, 64));
+            .push_back(crate::support::encode_frame(seq, msg, 80));
     }
 }
 
 impl LiveLink for Link {
     type Error = ();
     fn max_frame_bytes(&self) -> usize {
-        64
+        80
     }
     fn poll_frame<'a>(&mut self, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, LinkError<()>> {
         let Some(frame) = self.frames.pop_front() else {
@@ -118,7 +118,7 @@ impl LiveLink for Link {
                 proto_version: PROTOCOL_VERSION,
                 viewport_w: 32,
                 viewport_h: 32,
-                max_frame: 64,
+                max_frame: 80,
                 max_chunk: 40,
                 max_module_bytes: 24576,
                 window_size: 4,
@@ -136,6 +136,8 @@ impl LiveLink for Link {
                 screen_radius: 0,
                 screen_insets: [0; 4],
                 shell: None,
+                active_mirx_len: 0,
+                active_mirx_crc32: 0,
             };
             self.emit(
                 self.hello,

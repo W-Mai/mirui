@@ -5,6 +5,7 @@ export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
 export const CAP_PIN_MODULE = 1 << 10;
+export const CAP_DELTA_TRANSFER = 1 << 11;
 export const MANIFEST_VERSION = 2;
 export const API_FLAG_HAS_DESC = 1 << 0;
 export const MANIFEST_HEADER = 19;
@@ -74,6 +75,8 @@ export const MSG = {
   QUERY_API_DESC: 0x13,
   SET_POWER_LEVEL: 0x14,
   PIN_MODULE: 0x15,
+  MODULE_DELTA_BEGIN: 0x16,
+  QUERY_ACTIVE_CHUNKS: 0x17,
 
   // Device -> Host
   WELCOME: 0x81,
@@ -89,6 +92,7 @@ export const MSG = {
   RENDER_STATUS: 0x8b,
   API_DESC_PAGE: 0x8c,
   DISPLAY_CHANGED: 0x8d,
+  ACTIVE_CHUNKS_PAGE: 0x8e,
 };
 
 export const STATUS = {
@@ -105,6 +109,7 @@ export const STATUS = {
   TIMEOUT: 10,
   VM_ERROR: 11,
   STORAGE_ERROR: 12,
+  BASE_MISMATCH: 13,
 };
 
 const POINTER_NAMES = ['down', 'move', 'up'];
@@ -345,6 +350,9 @@ const DEVICE_DECODERS = {
       const fittings = r.u16();
       shell = { kind, bezel_insets, housing_radius, ring_width, housing_rgba, accent_rgba, fittings };
     }
+    if (!r.has(8)) return null;
+    const active_mirx_len = r.u32();
+    const active_mirx_crc32 = r.u32();
     if (r.pos !== r.bytes.length) return null;
     msg.device_name ||= 'mirui-device';
     msg.scale_q8 = scale_q8;
@@ -356,6 +364,8 @@ const DEVICE_DECODERS = {
     msg.screen_radius = screen_radius;
     msg.screen_insets = screen_insets;
     msg.shell = shell;
+    msg.active_mirx_len = active_mirx_len;
+    msg.active_mirx_crc32 = active_mirx_crc32;
     return msg;
   },
   [MSG.DISPLAY_CHANGED]: (r) => {
@@ -497,6 +507,25 @@ const DEVICE_DECODERS = {
       x: r.i16(),
       y: r.i16(),
     };
+  },
+  [MSG.ACTIVE_CHUNKS_PAGE]: (r) => {
+    if (!r.has(13)) return null;
+    const base_len = r.u32();
+    const base_crc32 = r.u32();
+    const total_chunks = r.u16();
+    const start_index = r.u16();
+    const count = r.u8();
+    if (count > 14 || r.bytes.length - r.pos !== count * 14) return null;
+    const chunks = [];
+    for (let i = 0; i < count; i++) {
+      chunks.push({
+        chunk_type: r.u16(),
+        offset: r.u32(),
+        size: r.u32(),
+        crc32: r.u32(),
+      });
+    }
+    return { type: 'active_chunks_page', base_len, base_crc32, total_chunks, start_index, chunks };
   },
 };
 

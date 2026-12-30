@@ -34,7 +34,7 @@ impl LiveLink for UploadLink {
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<()>> {
         let h = decode_header(frame).unwrap();
         self.sent.push(h.msg_id);
-        let mut response = vec![0; 64];
+        let mut response = vec![0; 96];
         let transfer = TransferId {
             session: 17,
             number: 1,
@@ -68,6 +68,8 @@ impl LiveLink for UploadLink {
                     screen_radius: 0,
                     screen_insets: [0; 4],
                     shell: None,
+                    active_mirx_len: 0,
+                    active_mirx_crc32: 0,
                 },
                 &mut response,
             ),

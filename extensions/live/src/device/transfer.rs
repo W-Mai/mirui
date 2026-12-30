@@ -22,8 +22,11 @@ use super::channel::DeviceTx;
 use super::mirror::MirrorService;
 use super::{LiveHost, LiveLimits, LivePollReport, Target};
 use crate::wire::{
-    FrameHeader, LiveLink, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus,
-    SelectPreview, StatusCode, TransferId, WireMessage, WireReader,
+    ACTIVE_CHUNK_DIGEST_BYTES, ActiveChunkDigest, ActiveChunksPage, FrameHeader, LiveLink,
+    MAX_ACTIVE_CHUNKS_PER_PAGE, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit,
+    ModuleDeltaBegin, ModuleStatus, QueryActiveChunks, SelectPreview, StatusCode, TransferId,
+    WireMessage, WireReader, crc32, encode_active_chunks_page, mirx_chunk_count,
+    mirx_chunk_digest_at,
 };
 
 /// Only the last request and its small answer are retained. Replaying a
@@ -76,6 +79,7 @@ pub(crate) struct TransferService {
     suspended: Option<Checkpoint>,
     parked: Option<ParkedPackage>,
     current_mirx: Option<SharedBytes>,
+    current_mirx_crc32: u32,
     reloads: u16,
 }
 
@@ -93,8 +97,14 @@ impl TransferService {
             suspended: None,
             parked: None,
             current_mirx: None,
+            current_mirx_crc32: 0,
             reloads: 0,
         }
+    }
+
+    fn set_current_mirx(&mut self, package: Option<SharedBytes>) -> Option<SharedBytes> {
+        self.current_mirx_crc32 = package.as_ref().map_or(0, |bytes| crc32(bytes.as_slice()));
+        core::mem::replace(&mut self.current_mirx, package)
     }
 
     pub(crate) fn set_storage<S>(&mut self, store: S, ram_limit: usize)
@@ -132,6 +142,18 @@ impl TransferService {
         self.current_mirx.as_ref().map(|package| package.as_slice())
     }
 
+    pub(crate) fn current_mirx_digest(&self) -> (u32, u32) {
+        if self.rx.is_loaned() || self.parked.is_some() {
+            return (0, 0);
+        }
+        match self.current_mirx.as_ref() {
+            Some(package) if !package.as_slice().is_empty() => {
+                (package.as_slice().len() as u32, self.current_mirx_crc32)
+            }
+            _ => (0, 0),
+        }
+    }
+
     /// Mount a local `.mirx` bundle (for example restored from persistent
     /// standalone storage at boot) into `app` using the exact same stage path
     /// as a live upload.
@@ -162,7 +184,7 @@ impl TransferService {
                     old.retire(app);
                 }
                 appearance.clear_overrides();
-                self.current_mirx = Some(package);
+                self.set_current_mirx(Some(package));
                 self.active_token = token;
                 self.faulted = false;
                 self.reloads = self.reloads.saturating_add(1);
@@ -239,6 +261,62 @@ impl TransferService {
             .unwrap_or(StatusCode::Ok)
     }
 
+    pub(super) fn admit_delta(
+        &mut self,
+        msg: ModuleDeltaBegin<'_>,
+        limits: &LiveLimits,
+    ) -> Result<(), StatusCode> {
+        let id = msg.transfer;
+        if id.session == 0 || id.session != self.id.session || id.number <= self.id.number {
+            return Err(StatusCode::OutOfOrder);
+        }
+        if msg.target_len == 0
+            || msg.target_len as usize > limits.max_module_bytes
+            || msg.patch_len == 0
+            || msg.patch_len as usize > limits.max_module_bytes
+        {
+            return Err(StatusCode::TooLarge);
+        }
+        self.id = id;
+        self.receipt = None;
+        let (active_len, active_crc32) = self.current_mirx_digest();
+        if active_len == 0 || active_len != msg.base_len || active_crc32 != msg.base_crc32 {
+            return Err(StatusCode::BaseMismatch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin_delta(
+        &mut self,
+        msg: ModuleDeltaBegin<'_>,
+        limits: &LiveLimits,
+        free: Option<usize>,
+        now_ms: u64,
+    ) -> StatusCode {
+        let Some(base) = self.current_mirx.clone() else {
+            return StatusCode::BaseMismatch;
+        };
+        let token = if msg.token.is_empty() {
+            &self.default_token
+        } else {
+            msg.token
+        };
+        self.rx
+            .begin_delta(
+                token,
+                base,
+                msg.target_len as usize,
+                msg.target_crc32,
+                msg.patch_len as usize,
+                msg.patch_crc32,
+                limits,
+                free,
+                now_ms,
+            )
+            .err()
+            .unwrap_or(StatusCode::Ok)
+    }
+
     pub(super) fn suspend(&mut self, world: &mirui::ecs::World) -> bool {
         let Some(stage) = &self.stage else {
             return false;
@@ -268,14 +346,13 @@ impl TransferService {
             return false;
         };
         match self
-            .current_mirx
-            .take()
+            .set_current_mirx(None)
             .expect("active package")
             .try_into_vec()
         {
             Ok(buffer) => self.rx.lend(buffer),
             Err(package) => {
-                self.current_mirx = Some(package);
+                self.set_current_mirx(Some(package));
                 return false;
             }
         }
@@ -289,11 +366,12 @@ impl TransferService {
 
     fn unpark(&mut self) -> Result<(), String> {
         if let Some(parked) = self.parked.take() {
-            let buffer = match self.current_mirx.take() {
+            let buffer = match self.set_current_mirx(None) {
                 Some(bytes) => bytes.try_into_vec().unwrap_or_default(),
                 _ => self.rx.return_loan(),
             };
-            self.current_mirx = parked.restore(buffer);
+            let restored = parked.restore(buffer);
+            self.set_current_mirx(restored);
             if self.current_mirx.is_none() {
                 self.suspended = None;
                 return Err(String::from("could not restore suspended package"));
@@ -430,6 +508,73 @@ impl TransferService {
                     status,
                     u32::from(msg.index),
                 );
+                true
+            }
+            QueryActiveChunks::ID => {
+                let Some(msg) = QueryActiveChunks::decode_body(&mut r) else {
+                    tx.ack(
+                        hdr.seq,
+                        QueryActiveChunks::ID,
+                        StatusCode::InvalidPayload,
+                        0,
+                    );
+                    return true;
+                };
+                if self.rx.is_active() {
+                    tx.ack(hdr.seq, QueryActiveChunks::ID, StatusCode::Busy, 0);
+                    return true;
+                }
+                let (base_len, base_crc32) = self.current_mirx_digest();
+                let Some(base) = self.current_mirx_slice().filter(|_| base_len > 0) else {
+                    if let Err(status) = tx.send_encoded(|buf| {
+                        encode_active_chunks_page(hdr.seq, 0, 0, 0, 0, &[], buf)
+                            .ok_or(StatusCode::TooLarge)
+                    }) {
+                        tx.ack(hdr.seq, QueryActiveChunks::ID, status, 0);
+                    }
+                    return true;
+                };
+                let total = mirx_chunk_count(base);
+                if total > 0 && msg.start_index >= total {
+                    tx.ack(
+                        hdr.seq,
+                        QueryActiveChunks::ID,
+                        StatusCode::OutOfOrder,
+                        u32::from(total),
+                    );
+                    return true;
+                }
+                let res = tx.send_encoded(|buf| {
+                    let cap = (buf.len().saturating_sub(ActiveChunksPage::HEADER)
+                        / ACTIVE_CHUNK_DIGEST_BYTES)
+                        .min(MAX_ACTIVE_CHUNKS_PER_PAGE);
+                    if cap == 0 && total > 0 {
+                        return Err(StatusCode::TooLarge);
+                    }
+                    let mut page = [ActiveChunkDigest::default(); MAX_ACTIVE_CHUNKS_PER_PAGE];
+                    let mut count = 0usize;
+                    let mut idx = msg.start_index;
+                    while count < cap && idx < total {
+                        let digest =
+                            mirx_chunk_digest_at(base, idx).ok_or(StatusCode::InvalidPayload)?;
+                        page[count] = digest;
+                        count += 1;
+                        idx += 1;
+                    }
+                    encode_active_chunks_page(
+                        hdr.seq,
+                        base_len,
+                        base_crc32,
+                        total,
+                        msg.start_index,
+                        &page[..count],
+                        buf,
+                    )
+                    .ok_or(StatusCode::TooLarge)
+                });
+                if let Err(status) = res {
+                    tx.ack(hdr.seq, QueryActiveChunks::ID, status, 0);
+                }
                 true
             }
             _ => false,
@@ -601,7 +746,7 @@ impl<L: LiveLink> LiveHost<L> {
         if self.transfer.parked.is_some() {
             // This exclusive allocation is the loan used to reconstruct the
             // previous package if admission or presentation fails.
-            self.transfer.current_mirx = Some(package.clone());
+            self.transfer.set_current_mirx(Some(package.clone()));
         }
         let app = preview.app_mut();
         if app.is_suspended() {
@@ -668,7 +813,7 @@ impl<L: LiveLink> LiveHost<L> {
 
         appearance.clear_overrides();
         transfer.parked = None;
-        if let Some(old) = transfer.current_mirx.replace(package)
+        if let Some(old) = transfer.set_current_mirx(Some(package))
             && transfer.suspended.is_none()
             && let Ok(bytes) = old.try_into_vec()
         {

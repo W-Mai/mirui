@@ -92,6 +92,8 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
               w.u16(0); // screen_radius
               w.u16(0); w.u16(0); w.u16(0); w.u16(0); // screen_insets
               w.u8(0); // has_shell = 0
+              w.u32(0); // active_mirx_len
+              w.u32(0); // active_mirx_crc32
             });
           } else if (id === MSG.MODULE_BEGIN) {
             rxTotal = r.u32();
@@ -657,11 +659,15 @@ test('Welcome decodes HiDPI scale, safe-area insets, screen radius, and parametr
     w.bytes(new Uint8Array([232, 228, 216, 255]));
     w.bytes(new Uint8Array([48, 52, 60, 255]));
     w.u16(SHELL_FITTINGS.USB_BOTTOM | SHELL_FITTINGS.SIDE_BUTTON_RIGHT);
+    w.u32(148000); // active_mirx_len
+    w.u32(0xdeadbeef); // active_mirx_crc32
   });
 
   const decoded = decodeDeviceFrame(frame);
   assert.ok(decoded);
   assert.equal(decoded.type, 'welcome');
+  assert.equal(decoded.active_mirx_len, 148000);
+  assert.equal(decoded.active_mirx_crc32, 0xdeadbeef);
   assert.equal(decoded.w, 240);
   assert.equal(decoded.h, 240);
   assert.equal(decoded.scale_q8, 512);
@@ -779,4 +785,164 @@ test('LiveWireClient sends PinModule wire frame and resolves Ack', async () => {
   assert.equal(sent[0].pin, 1);
   assert.equal(sent[1].id, MSG.PIN_MODULE);
   assert.equal(sent[1].pin, 0);
+});
+
+test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireClient auto-deltas with fallback', async () => {
+  const {
+    decodeMirxDelta,
+    encodeMirxDeltaIfSmaller,
+    parseMirxChunkDigests,
+  } = await import('./delta.js');
+  const { CAP_DELTA_TRANSFER } = await import('./wire.js');
+
+  function makeSyntheticMirx(chunks) {
+    const tableOff = 44;
+    let dataOff = tableOff + chunks.length * 16;
+    let total = dataOff;
+    for (const [, p] of chunks) total += p.length;
+    const out = new Uint8Array(total);
+    const view = new DataView(out.buffer);
+    out.set([0x4d, 0x49, 0x52, 0x58, 1, 0, 1, 0], 0);
+    view.setUint16(8, chunks.length, true);
+    view.setUint32(12, tableOff, true);
+    view.setUint32(16, total, true);
+    view.setUint32(40, crc32(out.subarray(0, 40)), true);
+    chunks.forEach(([ty, payload], i) => {
+      const e = tableOff + i * 16;
+      view.setUint16(e, ty, true);
+      view.setUint32(e + 4, dataOff, true);
+      view.setUint32(e + 8, payload.length, true);
+      out.set(payload, dataOff);
+      dataOff += payload.length;
+    });
+    return out;
+  }
+
+  const modV1 = new Uint8Array(4096);
+  for (let i = 0; i < modV1.length; i++) modV1[i] = ((i * 131) ^ (i >> 3)) & 0xff;
+  const img = new Uint8Array(16384);
+  for (let i = 0; i < img.length; i++) img[i] = ((i * 29) ^ 0x5a) & 0xff;
+  const base = makeSyntheticMirx([[0x0010, modV1], [0x0001, img]]);
+
+  const modV2 = modV1.slice();
+  modV2.set([0xde, 0xad, 0xbe, 0xef], 1024);
+  const target = makeSyntheticMirx([[0x0010, modV2], [0x0001, img]]);
+
+  const digests = parseMirxChunkDigests(base);
+  assert.equal(digests.length, 2);
+  const patch = encodeMirxDeltaIfSmaller(base, target);
+  assert.ok(patch && patch.length < 256, `expected tiny patch, got ${patch?.length}`);
+  assert.deepEqual(decodeMirxDelta(patch, base, target.length), target);
+
+  // End-to-end LiveWireClient: full -> delta -> BaseMismatch fallback -> full
+  const dec = new CobsStreamDecoder(2048);
+  const began = [];
+  let resident = null;
+  let rxMode = 'full';
+  let rxTargetLen = 0;
+  let rxPatch = null;
+  let rxWritten = 0;
+  let forceMismatchOnce = false;
+  let client;
+  client = new LiveWireClient(
+    {
+      maxFrameBytes: 300,
+      writeBytes: async (bytes) => {
+        dec.feed(bytes, (frame) => {
+          const r = new WireReader(frame);
+          const id = r.u8();
+          const seq = r.u16();
+          const reply = (msgId, replySeq, bodyFn) =>
+            queueMicrotask(() => client.feedBytes(encodeCobsCrc16(encodeFrame(msgId, replySeq, bodyFn))));
+          if (id === MSG.HELLO) {
+            reply(MSG.WELCOME, seq, (w) => {
+              w.u32(7);
+              w.u8(PROTOCOL_VERSION);
+              w.u16(128); w.u16(128);
+              w.u16(300); w.u16(224);
+              w.u32(65536); w.u8(4);
+              w.u32(CAP_DELTA_TRANSFER);
+              w.u32(200000);
+              w.strU8('DeltaMock', 48);
+              w.u16(256); w.u8(COLOR_FORMAT.RGBA8888); w.u8(0);
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+              w.u16(0);
+              w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+              w.u8(0);
+              w.u32(resident ? resident.length : 0);
+              w.u32(resident ? crc32(resident) : 0);
+            });
+          } else if (id === MSG.MODULE_BEGIN) {
+            const session = r.u32(); const transfer = r.u32();
+            rxMode = 'full';
+            rxTargetLen = r.u32();
+            rxPatch = new Uint8Array(rxTargetLen);
+            rxWritten = 0;
+            began.push('full');
+            reply(MSG.ACK, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.OK); w.u32(0);
+            });
+          } else if (id === MSG.MODULE_DELTA_BEGIN) {
+            const session = r.u32(); const transfer = r.u32();
+            const bLen = r.u32(); const bCrc = r.u32();
+            const tLen = r.u32(); r.u32();
+            const pLen = r.u32(); r.u32();
+            began.push('delta');
+            if (forceMismatchOnce || !resident || resident.length !== bLen || crc32(resident) !== bCrc) {
+              forceMismatchOnce = false;
+              reply(MSG.ACK, seq, (w) => {
+                w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.BASE_MISMATCH); w.u32(0);
+              });
+              return;
+            }
+            rxMode = 'delta';
+            rxTargetLen = tLen;
+            rxPatch = new Uint8Array(pLen);
+            rxWritten = 0;
+            reply(MSG.ACK, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.OK); w.u32(0);
+            });
+          } else if (id === MSG.MODULE_CHUNK) {
+            const session = r.u32(); const transfer = r.u32();
+            const off = r.u32();
+            const data = frame.subarray(r.pos);
+            rxPatch.set(data, off);
+            rxWritten = Math.max(rxWritten, off + data.length);
+            reply(MSG.ACK, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.u16(seq); w.u8(id); w.u8(STATUS.OK); w.u32(rxWritten);
+            });
+          } else if (id === MSG.MODULE_COMMIT) {
+            const session = r.u32(); const transfer = r.u32();
+            resident = rxMode === 'delta' ? decodeMirxDelta(rxPatch, resident, rxTargetLen) : rxPatch.slice();
+            reply(MSG.MODULE_STATUS, seq, (w) => {
+              w.u32(session); w.u32(transfer); w.bool(true); w.u16(4); w.u32(180000); w.u16(1); w.strU8('ok');
+            });
+          }
+        });
+      },
+      close: async () => {},
+    },
+    () => {},
+  );
+
+  await client.hello(1000);
+  const s1 = await client.uploadModule(base);
+  assert.equal(s1.ok, true);
+  assert.equal(s1.upload_kind, 'full');
+  assert.deepEqual(resident, base);
+
+  const s2 = await client.uploadModule(target);
+  assert.equal(s2.ok, true);
+  assert.equal(s2.upload_kind, 'delta_full');
+  assert.ok(s2.wire_bytes < 256);
+  assert.deepEqual(resident, target);
+
+  // Forced BaseMismatch falls back cleanly to full upload without failing.
+  forceMismatchOnce = true;
+  const s3 = await client.uploadModule(base);
+  assert.equal(s3.ok, true);
+  assert.equal(s3.upload_kind, 'full');
+  assert.deepEqual(resident, base);
+  assert.deepEqual(began, ['full', 'delta', 'delta', 'full']);
+  await client.close();
 });

@@ -231,6 +231,61 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(173, SetPowerLevel { level: 4 }, &mut buf);
     assert_roundtrip(174, PinModule { pin: true }, &mut buf);
     assert_roundtrip(175, PinModule { pin: false }, &mut buf);
+    assert_roundtrip(
+        176,
+        mirui_live::wire::ModuleDeltaBegin {
+            transfer: mirui_live::wire::TransferId {
+                session: 4,
+                number: 9,
+            },
+            base_len: 150_000,
+            base_crc32: 0x1122_3344,
+            target_len: 150_128,
+            target_crc32: 0x5566_7788,
+            patch_len: 420,
+            patch_crc32: 0x99AA_BBCC,
+            token: "delta_demo",
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        177,
+        mirui_live::wire::QueryActiveChunks { start_index: 3 },
+        &mut buf,
+    );
+    {
+        let digests = [
+            mirui_live::wire::ActiveChunkDigest {
+                chunk_type: 0x0010,
+                offset: 92,
+                size: 1024,
+                crc32: 0xAABB_CCDD,
+            },
+            mirui_live::wire::ActiveChunkDigest {
+                chunk_type: 0x0002,
+                offset: 1116,
+                size: 40960,
+                crc32: 0x1357_2468,
+            },
+        ];
+        let n = mirui_live::wire::encode_active_chunks_page(
+            178,
+            42_076,
+            0xCAFE_BABE,
+            2,
+            0,
+            &digests,
+            &mut buf,
+        )
+        .unwrap();
+        let (seq, page) = decode_message::<mirui_live::wire::ActiveChunksPage>(&buf[..n]).unwrap();
+        assert_eq!(seq, 178);
+        assert_eq!(page.base_len, 42_076);
+        assert_eq!(page.base_crc32, 0xCAFE_BABE);
+        assert_eq!(page.total_chunks, 2);
+        assert_eq!(page.start_index, 0);
+        assert_eq!(page.chunks.iter().collect::<Vec<_>>(), digests);
+    }
 
     assert_roundtrip(
         18,
@@ -255,6 +310,8 @@ fn all_domain_wire_messages_roundtrip() {
             screen_radius: 0,
             screen_insets: [0, 0, 0, 0],
             shell: None,
+            active_mirx_len: 0,
+            active_mirx_crc32: 0,
         },
         &mut buf,
     );
@@ -269,7 +326,9 @@ fn all_domain_wire_messages_roundtrip() {
             max_chunk: 224,
             max_module_bytes: 256 * 1024,
             window_size: 8,
-            caps: Caps::HOT_RELOAD.union(Caps::MODEL_MIRROR),
+            caps: Caps::HOT_RELOAD
+                .union(Caps::MODEL_MIRROR)
+                .union(Caps::DELTA_TRANSFER),
             free_heap: 2_000_000,
             device_name: "HiDPI Square DevKit",
             scale_q8: 512,
@@ -288,6 +347,8 @@ fn all_domain_wire_messages_roundtrip() {
                 fittings: mirui_live::wire::ShellFittings::USB_BOTTOM
                     .union(mirui_live::wire::ShellFittings::SIDE_BUTTON_RIGHT),
             }),
+            active_mirx_len: 168_420,
+            active_mirx_crc32: 0xDEAD_BEEF,
         },
         &mut buf,
     );
@@ -978,6 +1039,8 @@ fn welcome_rejects_invalid_scale_shell_flag_or_shell_kind() {
             accent_rgba: [48, 52, 60, 255],
             fittings: ShellFittings::USB_BOTTOM,
         }),
+        active_mirx_len: 12_345,
+        active_mirx_crc32: 0x1234_5678,
     };
     let n = encode_message(9, &msg, &mut buf).unwrap();
     assert_eq!(decode_message::<Welcome>(&buf[..n]), Some((9, msg)));

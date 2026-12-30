@@ -34,8 +34,8 @@ use transfer::TransferService;
 
 use crate::wire::{
     DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, DeviceShell, LiveLink, ModuleBegin,
-    ModuleCommit, PinModule, PointerEventKind, StatusCode, WireMessage, WireReader, XrayState,
-    decode_header,
+    ModuleCommit, ModuleDeltaBegin, PinModule, PointerEventKind, StatusCode, WireMessage,
+    WireReader, XrayState, decode_header,
 };
 
 /// Generic non-volatile storage backend for pinning the active `.mirx` module
@@ -605,6 +605,28 @@ impl<L: LiveLink> LiveHost<L> {
                 tx.ack_transfer(hdr.seq, ModuleBegin::ID, msg.transfer, status, 0);
                 continue;
             }
+            if hdr.msg_id == ModuleDeltaBegin::ID {
+                let mut r = WireReader::new(hdr.body);
+                let Some(msg) =
+                    ModuleDeltaBegin::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
+                    let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                    tx.ack(hdr.seq, ModuleDeltaBegin::ID, StatusCode::InvalidPayload, 0);
+                    continue;
+                };
+                let status = match self.transfer.admit_delta(msg, &self.limits) {
+                    Err(e) => e,
+                    Ok(()) => self.transfer.begin_delta(
+                        msg,
+                        &self.limits,
+                        self.session.free_heap_opt(),
+                        now_ms,
+                    ),
+                };
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                tx.ack_transfer(hdr.seq, ModuleDeltaBegin::ID, msg.transfer, status, 0);
+                continue;
+            }
             if hdr.msg_id == ModuleCommit::ID {
                 self.handle_commit(target, hdr, &mut report);
                 if report.force_full_render {
@@ -649,6 +671,7 @@ impl<L: LiveLink> LiveHost<L> {
                 &self.limits,
                 self.transfer.reloads(),
                 self.mirror.xray_enabled(),
+                self.transfer.current_mirx_digest(),
             ) || self.transfer.handle(
                 app,
                 &mut tx,

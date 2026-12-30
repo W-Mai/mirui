@@ -294,6 +294,7 @@ impl SessionService {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle<B: Surface, F: RendererFactory<B>, L: LiveLink>(
         &mut self,
         app: &mut App<B, F>,
@@ -302,6 +303,7 @@ impl SessionService {
         limits: &LiveLimits,
         reloads: u16,
         xray_on: bool,
+        active_mirx: (u32, u32),
     ) -> bool {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
@@ -351,6 +353,8 @@ impl SessionService {
                             screen_radius: display.screen_radius,
                             screen_insets: display.screen_insets,
                             shell: self.shell,
+                            active_mirx_len: active_mirx.0,
+                            active_mirx_crc32: active_mirx.1,
                         },
                     );
                     if compatible && sent {
@@ -493,6 +497,7 @@ const fn supported_caps() -> Caps {
         .union(Caps::PLAYBACK)
         .union(Caps::LOCALE)
         .union(Caps::MULTI_TARGET)
+        .union(Caps::DELTA_TRANSFER)
 }
 
 // Only a transition needs formatting. Keep the scratch off the frame path

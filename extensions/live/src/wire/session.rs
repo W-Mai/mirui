@@ -396,6 +396,10 @@ pub struct Welcome<'a> {
     pub screen_radius: u16,
     pub screen_insets: [u16; 4],
     pub shell: Option<DeviceShell>,
+    /// Byte length of the currently resident `.mirx` bundle (`0` if none).
+    pub active_mirx_len: u32,
+    /// IEEE CRC-32 of the currently resident `.mirx` bundle (`0` if none).
+    pub active_mirx_crc32: u32,
 }
 
 impl Welcome<'_> {
@@ -443,7 +447,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             w.u16(inset)?;
         }
         match self.shell {
-            None => w.u8(0),
+            None => w.u8(0)?,
             Some(shell) => {
                 w.u8(1)?;
                 w.u8(shell.kind as u8)?;
@@ -454,9 +458,11 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
                 w.u8(shell.ring_width)?;
                 w.bytes(&shell.housing_rgba)?;
                 w.bytes(&shell.accent_rgba)?;
-                w.u16(shell.fittings.0)
+                w.u16(shell.fittings.0)?;
             }
         }
+        w.u32(self.active_mirx_len)?;
+        w.u32(self.active_mirx_crc32)
     }
 
     fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
@@ -505,6 +511,8 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             }
             _ => return None,
         };
+        let active_mirx_len = r.u32()?;
+        let active_mirx_crc32 = r.u32()?;
         Some(Self {
             session,
             proto_version,
@@ -524,6 +532,8 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
             screen_radius,
             screen_insets,
             shell,
+            active_mirx_len,
+            active_mirx_crc32,
         })
     }
 }

@@ -1,16 +1,26 @@
-//! Sliding-window `.mirx` module uploader with `seq`-matched ACKs, `OutOfOrder` rewind,
-//! and automatic single retry with `ModuleAbort`.
+//! Sliding-window `.mirx` module uploader with automatic Copy-Literal differential
+//! transfer, `seq`-matched ACKs, `OutOfOrder` rewind, and transparent full fallback.
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::client::{HostClient, HostError};
-use super::events::HostEvent;
+use super::events::{HostEvent, UploadKind, UploadStats};
 use crate::wire::{
-    LiveLink, ModuleBegin, ModuleChunk, ModuleCommit, StatusCode, TransferId, WireMessage, crc32,
+    Caps, DELTA_MIN_TARGET_BYTES, LiveLink, ModuleBegin, ModuleChunk, ModuleCommit,
+    ModuleDeltaBegin, StatusCode, TransferId, WireMessage, crc32,
+    encode_delta_from_chunk_digests_if_smaller, encode_delta_if_smaller, mirx_chunk_count,
 };
+
+struct DeltaPlan {
+    kind: UploadKind,
+    base_len: u32,
+    base_crc32: u32,
+    patch: Vec<u8>,
+}
 
 pub(crate) fn upload_module<L: LiveLink>(
     client: &mut HostClient<L>,
@@ -19,11 +29,15 @@ pub(crate) fn upload_module<L: LiveLink>(
     preview_idx: u16,
     dark: bool,
     theme: &str,
+    allow_delta: bool,
 ) -> Result<HostEvent, HostError<L::Error>> {
-    let info = client.device_info().ok_or_else(|| HostError::Rejected {
-        status: StatusCode::Unsupported,
-        msg: "Hello required before uploading".into(),
-    })?;
+    let info = client
+        .device_info()
+        .cloned()
+        .ok_or_else(|| HostError::Rejected {
+            status: StatusCode::Unsupported,
+            msg: "Hello required before uploading".into(),
+        })?;
     if bytes.is_empty()
         || bytes.len() > info.max_module_bytes as usize
         || token.len() > 64
@@ -37,6 +51,112 @@ pub(crate) fn upload_module<L: LiveLink>(
             ),
         });
     }
+
+    let target_crc = crc32(bytes);
+    if allow_delta
+        && info.caps.contains(Caps::DELTA_TRANSFER)
+        && info.active_mirx_len > 0
+        && bytes.len() > DELTA_MIN_TARGET_BYTES
+        && let Some(plan) =
+            build_delta_plan(client, info.active_mirx_len, info.active_mirx_crc32, bytes)
+    {
+        match attempt_delta_upload(
+            client,
+            token,
+            bytes,
+            target_crc,
+            &plan,
+            preview_idx,
+            dark,
+            theme,
+        ) {
+            Ok(ev) => {
+                client.set_last_upload_stats(UploadStats {
+                    kind: plan.kind,
+                    target_bytes: bytes.len(),
+                    wire_bytes: plan.patch.len(),
+                });
+                if matches!(ev, HostEvent::ModuleStatus { ok: true, .. }) {
+                    client.record_active_mirx(bytes.to_vec());
+                }
+                return Ok(ev);
+            }
+            Err(HostError::Rejected { status, .. })
+                if matches!(
+                    status,
+                    StatusCode::BaseMismatch | StatusCode::OutOfMemory | StatusCode::Unsupported
+                ) =>
+            {
+                client.invalidate_base_cache(status == StatusCode::BaseMismatch);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    let ev = upload_full(client, token, bytes, target_crc, preview_idx, dark, theme)?;
+    client.set_last_upload_stats(UploadStats {
+        kind: UploadKind::Full,
+        target_bytes: bytes.len(),
+        wire_bytes: bytes.len(),
+    });
+    if matches!(ev, HostEvent::ModuleStatus { ok: true, .. }) {
+        client.record_active_mirx(bytes.to_vec());
+    }
+    Ok(ev)
+}
+
+fn build_delta_plan<L: LiveLink>(
+    client: &mut HostClient<L>,
+    active_len: u32,
+    active_crc32: u32,
+    target: &[u8],
+) -> Option<DeltaPlan> {
+    if let Some(base) = client.matching_base_mirx(active_len, active_crc32) {
+        let patch = encode_delta_if_smaller(base, target)?;
+        return Some(DeltaPlan {
+            kind: UploadKind::DeltaFullBase,
+            base_len: active_len,
+            base_crc32: active_crc32,
+            patch,
+        });
+    }
+    if mirx_chunk_count(target) == 0 {
+        return None;
+    }
+    let chunks = if let Some(cached) = client.cached_active_chunks(active_len, active_crc32) {
+        cached.to_vec()
+    } else {
+        client
+            .query_active_chunks(Duration::from_millis(1500))
+            .ok()?
+    };
+    let (base_len, base_crc32) = client
+        .device_info()
+        .map(|d| (d.active_mirx_len, d.active_mirx_crc32))
+        .unwrap_or((active_len, active_crc32));
+    if base_len == 0 || chunks.is_empty() {
+        return None;
+    }
+    let patch = encode_delta_from_chunk_digests_if_smaller(&chunks, target)?;
+    Some(DeltaPlan {
+        kind: UploadKind::DeltaChunkBase,
+        base_len,
+        base_crc32,
+        patch,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attempt_delta_upload<L: LiveLink>(
+    client: &mut HostClient<L>,
+    token: &str,
+    target: &[u8],
+    target_crc: u32,
+    plan: &DeltaPlan,
+    preview_idx: u16,
+    dark: bool,
+    theme: &str,
+) -> Result<HostEvent, HostError<L::Error>> {
     for attempt in 0..2 {
         let transfer = client
             .next_transfer_id()
@@ -44,7 +164,100 @@ pub(crate) fn upload_module<L: LiveLink>(
                 status: StatusCode::OutOfOrder,
                 msg: "new handshake required".into(),
             })?;
-        match upload_bytes(client, token, bytes, transfer) {
+        match begin_and_stream_delta(
+            client,
+            token,
+            target.len() as u32,
+            target_crc,
+            plan,
+            transfer,
+        ) {
+            Ok(()) => {
+                return commit(
+                    client,
+                    ModuleCommit {
+                        transfer,
+                        preview_idx,
+                        dark,
+                        theme,
+                    },
+                );
+            }
+            Err(HostError::Timeout(_)) if attempt == 0 => {
+                let _ = client.abort_module();
+            }
+            Err(e) => {
+                if !matches!(
+                    e,
+                    HostError::Rejected {
+                        status: StatusCode::BaseMismatch
+                            | StatusCode::OutOfMemory
+                            | StatusCode::Unsupported,
+                        ..
+                    }
+                ) {
+                    let _ = client.abort_module();
+                }
+                return Err(e);
+            }
+        }
+    }
+    unreachable!()
+}
+
+fn begin_and_stream_delta<L: LiveLink>(
+    client: &mut HostClient<L>,
+    token: &str,
+    target_len: u32,
+    target_crc32: u32,
+    plan: &DeltaPlan,
+    transfer: TransferId,
+) -> Result<(), HostError<L::Error>> {
+    client.clear_acks();
+    client.link_mut().send_sync_pulse()?;
+
+    let begin_seq = client.send(&ModuleDeltaBegin {
+        transfer,
+        base_len: plan.base_len,
+        base_crc32: plan.base_crc32,
+        target_len,
+        target_crc32,
+        patch_len: plan.patch.len() as u32,
+        patch_crc32: crc32(&plan.patch),
+        token,
+    })?;
+    let (status, _) =
+        client.wait_ack(begin_seq, ModuleDeltaBegin::ID, Duration::from_millis(2500))?;
+    if !status.is_ok() {
+        return Err(HostError::Rejected {
+            status,
+            msg: format!(
+                "ModuleDeltaBegin rejected (patch {} B -> target {} B)",
+                plan.patch.len(),
+                target_len
+            ),
+        });
+    }
+    stream_chunks(client, &plan.patch, transfer)
+}
+
+fn upload_full<L: LiveLink>(
+    client: &mut HostClient<L>,
+    token: &str,
+    bytes: &[u8],
+    bytes_crc: u32,
+    preview_idx: u16,
+    dark: bool,
+    theme: &str,
+) -> Result<HostEvent, HostError<L::Error>> {
+    for attempt in 0..2 {
+        let transfer = client
+            .next_transfer_id()
+            .ok_or_else(|| HostError::Rejected {
+                status: StatusCode::OutOfOrder,
+                msg: "new handshake required".into(),
+            })?;
+        match begin_and_stream_full(client, token, bytes, bytes_crc, transfer) {
             Ok(()) => {
                 return commit(
                     client,
@@ -68,10 +281,11 @@ pub(crate) fn upload_module<L: LiveLink>(
     unreachable!()
 }
 
-fn upload_bytes<L: LiveLink>(
+fn begin_and_stream_full<L: LiveLink>(
     client: &mut HostClient<L>,
     token: &str,
     bytes: &[u8],
+    bytes_crc: u32,
     transfer: TransferId,
 ) -> Result<(), HostError<L::Error>> {
     client.clear_acks();
@@ -80,7 +294,7 @@ fn upload_bytes<L: LiveLink>(
     let begin_seq = client.send(&ModuleBegin {
         transfer,
         total_len: bytes.len() as u32,
-        crc32: crc32(bytes),
+        crc32: bytes_crc,
         token,
     })?;
     let (status, _) = client.wait_ack(begin_seq, ModuleBegin::ID, Duration::from_millis(2500))?;
@@ -90,7 +304,14 @@ fn upload_bytes<L: LiveLink>(
             msg: format!("ModuleBegin rejected ({} B)", bytes.len()),
         });
     }
+    stream_chunks(client, bytes, transfer)
+}
 
+fn stream_chunks<L: LiveLink>(
+    client: &mut HostClient<L>,
+    bytes: &[u8],
+    transfer: TransferId,
+) -> Result<(), HostError<L::Error>> {
     let chunk_size = client.negotiated_chunk().max(32);
     let window = client.negotiated_window().max(1);
     let mut send_offset = 0usize;
