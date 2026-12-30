@@ -113,6 +113,7 @@ pub struct DmaSlots<B, T: PixelTransport<B>, const N: usize> {
     ring: TransportRing<B, T, N>,
     drawing_slot: usize,
     submitted_current: bool,
+    has_submitted_any: bool,
     pending_regions: [PhysicalRect; 16],
     pending_len: usize,
     needs_redraw: bool,
@@ -125,11 +126,18 @@ impl<B, T: PixelTransport<B>, const N: usize> DmaSlots<B, T, N> {
             ring: TransportRing::new(bufs, transport),
             drawing_slot: 0,
             submitted_current: false,
+            has_submitted_any: false,
             pending_regions: [PhysicalRect::EMPTY; 16],
             pending_len: 0,
             needs_redraw: false,
             deferred_error: None,
         }
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        self.needs_redraw = true;
+        self.has_submitted_any = false;
     }
 }
 
@@ -593,12 +601,32 @@ impl<I, B, T: PixelTransport<B>, const N: usize>
     pub fn wait_idle(&mut self) -> Result<(), RenderError> {
         let drain = self.buf.ring.drain_active();
         if drain.is_err() {
-            self.buf.needs_redraw = true;
+            self.buf.invalidate();
         }
         match self.buf.deferred_error.take() {
             Some(err) => Err(err),
             None => drain,
         }
+    }
+
+    #[inline]
+    fn prev_frame_slot(&self) -> Option<usize> {
+        if N != 2
+            || self.meta.persistence != BackbufferPersistence::DoubleBuffered
+            || !self.buf.has_submitted_any
+            || self.buf.needs_redraw
+        {
+            return None;
+        }
+        let slot = if self.buf.submitted_current {
+            self.buf.drawing_slot
+        } else {
+            (self.buf.drawing_slot + 1) % N
+        };
+        self.buf
+            .ring
+            .has_readable_slot(slot, self.meta.frame_bytes())
+            .then_some(slot)
     }
 
     /// Borrow the underlying [`PixelTransport`].
@@ -715,7 +743,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
     fn set_display_rotation(&mut self, rotation: DisplayRotation) -> bool {
         if self.rotation != rotation {
             self.rotation = rotation;
-            self.buf.needs_redraw = true;
+            self.buf.invalidate();
         }
         true
     }
@@ -734,7 +762,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
         };
         let frame_bytes = self.meta.frame_bytes();
         if let Err(err) = self.buf.ring.begin_slot(next_slot, frame_bytes) {
-            self.buf.needs_redraw = true;
+            self.buf.invalidate();
             return Err(err);
         }
         self.buf.drawing_slot = next_slot;
@@ -789,11 +817,12 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
         match res {
             Ok(()) => {
                 self.buf.submitted_current = true;
+                self.buf.has_submitted_any = true;
                 self.buf.needs_redraw = false;
                 Ok(())
             }
             Err(err) => {
-                self.buf.needs_redraw = true;
+                self.buf.invalidate();
                 Err(err)
             }
         }
@@ -808,7 +837,7 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
         match self.buf.ring.poll_done() {
             Ok(_) => Ok(()),
             Err(err) => {
-                self.buf.needs_redraw = true;
+                self.buf.invalidate();
                 self.buf.deferred_error.get_or_insert(err);
                 Err(err)
             }
@@ -878,9 +907,39 @@ impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> FramebufferAccess
         let (bytes, drain_err) = self.buf.ring.slot_slice_mut(self.buf.drawing_slot, len)?;
         if let Some(err) = drain_err {
             self.buf.needs_redraw = true;
+            self.buf.has_submitted_any = false;
             return Err(err);
         }
         Texture::new(bytes, pw, ph, self.meta.format)
+    }
+
+    fn has_prev_framebuffer(&self) -> bool {
+        self.prev_frame_slot().is_some()
+    }
+
+    fn try_framebuffer_with_prev(
+        &mut self,
+    ) -> Result<(Texture<'_>, Option<Texture<'_>>), RenderError> {
+        let len = self.meta.frame_bytes();
+        let (pw, ph) = self.rotated_physical_dims();
+        let prev_slot = self
+            .prev_frame_slot()
+            .filter(|&slot| slot != self.buf.drawing_slot);
+        let (bytes, prev_bytes, drain_err) =
+            self.buf
+                .ring
+                .slot_slice_mut_with_prev(self.buf.drawing_slot, prev_slot, len)?;
+        if let Some(err) = drain_err {
+            self.buf.needs_redraw = true;
+            self.buf.has_submitted_any = false;
+            return Err(err);
+        }
+        let cur = Texture::new(bytes, pw, ph, self.meta.format)?;
+        let prev = match prev_bytes {
+            Some(slice) => Some(Texture::from_ref(slice, pw, ph, self.meta.format)?),
+            None => None,
+        };
+        Ok((cur, prev))
     }
 
     fn all_buffers(&mut self) -> Vec<Texture<'_>> {

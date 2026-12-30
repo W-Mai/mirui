@@ -735,22 +735,20 @@ impl<L: LiveLink> LiveHost<L> {
     ) -> LivePollReport {
         self.session.apply_debug_power_policy(app);
         let now_ms = now_ns / 1_000_000;
-        if !report.transfer_active
-            && report.step.is_none()
-            && self
-                .session
-                .should_step(now_ns, report.force_full_render, &self.limits)
-        {
-            let sim_ns = self.session.advance_sim_clock(now_ns);
-            if let Some(clock) = app.world.resource_mut::<MonoClock>() {
-                clock.set_ns(sim_ns);
+        if !report.transfer_active && report.step.is_none() {
+            let force_step = report.force_full_render || self.mirror.take_pending_input_step();
+            if self.session.should_step(now_ns, force_step, &self.limits) {
+                let sim_ns = self.session.advance_sim_clock(now_ns);
+                if let Some(clock) = app.world.resource_mut::<MonoClock>() {
+                    clock.set_ns(sim_ns);
+                }
+                if report.force_full_render {
+                    app.request_redraw();
+                }
+                let result = app.try_step();
+                self.session.record_step(result);
+                report.step = Some(result);
             }
-            if report.force_full_render {
-                app.request_redraw();
-            }
-            let result = app.try_step();
-            self.session.record_step(result);
-            report.step = Some(result);
         }
 
         let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);

@@ -27,6 +27,52 @@ const DRIVER: ScrollDriver = ScrollDriver {
     },
 };
 
+/// Internal resource set from `RendererFactory::snap_pixels()` so scroll
+/// inertia and elastic drag quantize published `ScrollOffset` values to
+/// integer physical pixels while keeping full `Fixed64` physics state inside
+/// `ScrollMotion`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScrollPixelSnap(pub(crate) bool);
+
+#[inline]
+fn snap_scroll_scale(world: &World) -> Option<Fixed> {
+    world
+        .resource::<ScrollPixelSnap>()
+        .filter(|snap| snap.0)
+        .and_then(|_| {
+            world
+                .resource::<crate::app::RenderViewport>()
+                .map(|vp| vp.0.scale())
+        })
+        .filter(|&scale| scale > Fixed::ZERO)
+}
+
+#[inline]
+fn snap_scroll_axis(value: Fixed, max: Fixed, elastic: bool, scale: Fixed) -> Fixed {
+    let inv = Fixed::ONE / scale;
+    if inv * scale == Fixed::ONE {
+        let s = (value * scale).round() / scale;
+        if !elastic && s > max {
+            (max * scale).floor() / scale
+        } else if !elastic && s < Fixed::ZERO {
+            Fixed::ZERO
+        } else {
+            s
+        }
+    } else if scale.fract() == Fixed::ZERO {
+        let s = value.round();
+        if !elastic && s > max {
+            max.floor()
+        } else if !elastic && s < Fixed::ZERO {
+            Fixed::ZERO
+        } else {
+            s
+        }
+    } else {
+        value
+    }
+}
+
 /// Scroll drag state resource
 pub struct ScrollDragState {
     pub active: bool,
@@ -358,6 +404,7 @@ pub(crate) fn scroll_system_with_target(
             let dir = config.map(|c| c.direction).unwrap_or(ScrollAxis::Vertical);
             let elastic = config.map(|c| c.elastic).unwrap_or(true);
             let bounds = scroll_bounds(world, target).unwrap_or_default();
+            let snap_scale = snap_scroll_scale(world);
             let mut applied_dx = Fixed::ZERO;
             let mut applied_dy = Fixed::ZERO;
             if let Some(scroll) = world.get_mut::<ScrollOffset>(target) {
@@ -366,7 +413,12 @@ pub(crate) fn scroll_system_with_target(
                     ScrollAxis::Horizontal => (-dx, Fixed::ZERO),
                     ScrollAxis::Both => (-dx, -dy),
                 };
-                let (next_x, next_y) = displace((scroll.x, scroll.y), delta, bounds, elastic);
+                let (mut next_x, mut next_y) =
+                    displace((scroll.x, scroll.y), delta, bounds, elastic);
+                if let Some(scale) = snap_scale {
+                    next_x = snap_scroll_axis(next_x, bounds.max_x, elastic, scale);
+                    next_y = snap_scroll_axis(next_y, bounds.max_y, elastic, scale);
+                }
                 applied_dx = next_x - scroll.x;
                 applied_dy = next_y - scroll.y;
                 scroll.x = next_x;
@@ -558,10 +610,15 @@ pub(crate) fn scroll_inertia_system(world: &mut World) -> Result<(), crate::ecs:
         .resource::<crate::ecs::DeltaTimeMs>()
         .map_or(16, |dt| dt.0);
     let now = if has_stream { scroll_time_ms(world) } else { 0 };
+    let snap_scale = snap_scroll_scale(world);
     let Some(motion) = world.resource_mut::<ScrollMotion>() else {
         return Ok(());
     };
-    let (next_x, next_y) = motion.tick((offset.x, offset.y), dt, bounds, elastic, now);
+    let (mut next_x, mut next_y) = motion.tick((offset.x, offset.y), dt, bounds, elastic, now);
+    if let Some(scale) = snap_scale {
+        next_x = snap_scroll_axis(next_x, bounds.max_x, elastic, scale);
+        next_y = snap_scroll_axis(next_y, bounds.max_y, elastic, scale);
+    }
     if let Some(scroll) = world.get_mut::<ScrollOffset>(target) {
         scroll.x = next_x;
         scroll.y = next_y;

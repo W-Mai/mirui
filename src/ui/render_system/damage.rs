@@ -904,6 +904,13 @@ fn collect_dirty_walk(
             ..sop
         };
         push_scroll_strips(&final_shift, plan);
+        if let Some(current) = current_scroll
+            && current.full_area != final_shift.area
+        {
+            for strip in PaintCoverage::frame(current.full_area, final_shift.area).regions() {
+                plan.rects.push(strip);
+            }
+        }
         let style = world.get::<Style>(entity);
         for gutter in
             ui::widgets::scrollbar::gutter_damage_rects(world, entity, shifted_rect, style)
@@ -922,6 +929,45 @@ fn collect_dirty_walk(
             }
         }
         plan.shifts.push(sop);
+    }
+}
+
+pub(crate) fn push_scroll_strips_into_set<const N: usize>(
+    sop: &RegionShift,
+    set: &mut ui::dirty::RegionSet<N>,
+) {
+    let area = sop.area;
+    if sop.dy < Fixed::ZERO {
+        let h = -sop.dy;
+        set.insert(Rect {
+            x: area.x,
+            y: area.y + area.h - h,
+            w: area.w,
+            h,
+        });
+    } else if sop.dy > Fixed::ZERO {
+        set.insert(Rect {
+            x: area.x,
+            y: area.y,
+            w: area.w,
+            h: sop.dy,
+        });
+    }
+    if sop.dx < Fixed::ZERO {
+        let w = -sop.dx;
+        set.insert(Rect {
+            x: area.x + area.w - w,
+            y: area.y,
+            w,
+            h: area.h,
+        });
+    } else if sop.dx > Fixed::ZERO {
+        set.insert(Rect {
+            x: area.x,
+            y: area.y,
+            w: sop.dx,
+            h: area.h,
+        });
     }
 }
 

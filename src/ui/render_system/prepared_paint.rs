@@ -151,6 +151,38 @@ impl PreparedPaint {
 
     /// Lay the rows out for `len` nodes, allocating the per-node affine cache
     /// lazily only once the world actually contains transform components.
+    ///
+    /// When `stable_entities` is true and the existing row layout already matches
+    /// `(len, registry)`, preserves cached per-entity view bitmasks across
+    /// layout recomputes (still verifying every paint view's membership revision
+    /// via `clear_for_frame`).
+    pub(super) fn prepare_for_layout(
+        &mut self,
+        world: &World,
+        registry: Option<&ViewRegistry>,
+        len: usize,
+        has_transforms: bool,
+        stable_entities: bool,
+    ) {
+        let view_count = registry.map_or(0, |r| r.paint_iter().len());
+        let paint_revision = registry.map_or(0, ViewRegistry::paint_revision);
+        let affine_ready = !has_transforms || self.affine.len() == len;
+        if stable_entities
+            && self.nodes.len() == len
+            && self.coverage.len() == len
+            && self.subtree_bounds.len() == len
+            && affine_ready
+            && let Some(registry) = registry
+            && self.laid_out_for(registry)
+        {
+            self.clear_for_frame(world, registry);
+            return;
+        }
+        self.resize_for_world(len, view_count, paint_revision, has_transforms);
+    }
+
+    /// Lay the rows out for `len` nodes, allocating the per-node affine cache
+    /// lazily only once the world actually contains transform components.
     pub(super) fn resize_for_world(
         &mut self,
         len: usize,

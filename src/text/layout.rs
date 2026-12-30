@@ -723,7 +723,7 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let retire = entry
                 .as_ref()
-                .and_then(|entry| entry.key.map(|key| key.owner))
+                .and_then(|entry| entry.owner)
                 .is_some_and(&mut should_retire);
             if retire && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -752,14 +752,47 @@ impl TextLayoutCache {
             return None;
         }
         let entry = self.entries.get_mut(slot)?.as_mut()?;
-        if entry.key?.owner != owner
-            || entry.width != LayoutWidth::Constrained(width)
-            || (needs_carets && !entry.has_carets)
-        {
+        if entry.owner != Some(owner) {
             return None;
         }
-        entry.last_used = self.frame;
-        Some(entry.measure)
+        if entry.width == LayoutWidth::Constrained(width) {
+            if needs_carets && !entry.has_carets {
+                return None;
+            }
+            entry.last_used = self.frame;
+            return Some(entry.measure);
+        }
+        // Single-line unwrapped width-reflow fast path: when container width
+        // changes (for example contour-following scroll cards) while the text
+        // still fits on one line without wrapping or clipping, shift positioned
+        // glyph X origins in place by the exact horizontal alignment delta.
+        // Callers requesting carets / `TextGeometry` fall back to full layout so
+        // `LayoutLine::origin().x` and `CaretStop` positions stay exact.
+        if !needs_carets
+            && let Some(mut reflow) = entry.single_line_reflow
+            && width >= reflow.min_width
+            && let Some(new_offset) = reflow.mode.offset(width, reflow.line_advance)
+            && let Some(delta) = new_offset.checked_sub(reflow.offset_x)
+        {
+            if delta != 0 {
+                let glyphs = self.glyphs.get_mut(entry.glyphs.clone())?;
+                for glyph in glyphs.iter() {
+                    glyph.origin.x.checked_add(delta)?;
+                }
+                for glyph in glyphs.iter_mut() {
+                    glyph.origin.x += delta;
+                }
+                reflow.offset_x = new_offset;
+                entry.single_line_reflow = Some(reflow);
+                entry.ink.set((Fixed::ZERO, Rect::ZERO));
+                entry.has_carets = false;
+            }
+            entry.width = LayoutWidth::Constrained(width);
+            entry.key = None;
+            entry.last_used = self.frame;
+            return Some(entry.measure);
+        }
+        None
     }
 
     pub(crate) fn reuse_measurement(&mut self, owner: u64) -> Option<TextMeasure> {
@@ -949,8 +982,10 @@ impl TextLayoutCache {
         let slot = vacant.unwrap_or(self.entries.len());
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
+            owner: Some(key.owner),
             key: Some(key),
             width: LayoutWidth::Staged,
+            single_line_reflow: None,
             has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
@@ -1171,19 +1206,37 @@ impl TextLayoutCache {
                 .as_ref()
                 .is_some_and(|entry| self.can_promote_staged(entry, request, target_width));
             if promotable {
-                let entry = self.entries[slot].as_mut().unwrap();
-                entry.key = Some(key);
-                entry.width = LayoutWidth::from_option(request.width);
-                entry.last_used = self.frame;
-                return Ok(TextLayoutHandle {
-                    slot: slot as u32,
-                    generation: self.slot_generations[slot],
-                });
+                return Ok(self.promote_staged_slot(slot, key, request));
             }
             self.discard_staged_slot(slot);
             return self.layout_new(Some(key), request, fonts);
         }
         self.layout_cached_inner(owner, font_fingerprint, request, fonts)
+    }
+
+    fn promote_staged_slot(
+        &mut self,
+        slot: usize,
+        key: LayoutKey,
+        request: TextLayoutRequest<'_>,
+    ) -> TextLayoutHandle {
+        let reflow = self.entries[slot].as_ref().and_then(|entry| {
+            compute_single_line_reflow(
+                request,
+                &self.lines[entry.lines.clone()],
+                &self.glyphs[entry.glyphs.clone()],
+            )
+        });
+        let entry = self.entries[slot].as_mut().unwrap();
+        entry.owner = Some(key.owner);
+        entry.key = Some(key);
+        entry.width = LayoutWidth::from_option(request.width);
+        entry.single_line_reflow = reflow;
+        entry.last_used = self.frame;
+        TextLayoutHandle {
+            slot: slot as u32,
+            generation: self.slot_generations[slot],
+        }
     }
 
     pub(crate) fn layout_cached(
@@ -1242,14 +1295,7 @@ impl TextLayoutCache {
                     .as_ref()
                     .is_some_and(|entry| self.can_promote_staged(entry, request, target_width));
                 if promotable {
-                    let entry = self.entries[slot].as_mut().unwrap();
-                    entry.key = Some(key);
-                    entry.width = LayoutWidth::from_option(request.width);
-                    entry.last_used = self.frame;
-                    return Ok(TextLayoutHandle {
-                        slot: slot as u32,
-                        generation: self.slot_generations[slot],
-                    });
+                    return Ok(self.promote_staged_slot(slot, key, request));
                 }
                 self.discard_staged_slot(slot);
             }
@@ -1283,10 +1329,17 @@ impl TextLayoutCache {
             }
         };
         let slot = vacant.unwrap_or(self.entries.len());
+        let single_line_reflow = compute_single_line_reflow(
+            request,
+            &self.lines[starts.lines..],
+            &self.glyphs[starts.glyphs..],
+        );
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
+            owner: key.map(|k| k.owner),
             key,
             width: LayoutWidth::from_option(request.width),
+            single_line_reflow,
             has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
@@ -1833,7 +1886,7 @@ impl TextLayoutCache {
             let keep = entry
                 .as_ref()
                 .filter(|entry| !entry.width.is_staged())
-                .and_then(|entry| entry.key.map(|key| (key.owner, entry.last_used)))
+                .and_then(|entry| entry.owner.map(|owner| (owner, entry.last_used)))
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -2079,12 +2132,108 @@ impl LayoutWidth {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReflowAlign {
+    Zero,
+    Center,
+    End,
+}
+
+impl ReflowAlign {
+    #[inline]
+    const fn offset(self, width: i32, line_advance: i32) -> Option<i32> {
+        let Some(remaining) = width.checked_sub(line_advance) else {
+            return None;
+        };
+        Some(match self {
+            Self::Zero => 0,
+            Self::Center => remaining / 2,
+            Self::End => remaining,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SingleLineReflow {
+    mode: ReflowAlign,
+    min_width: i32,
+    line_advance: i32,
+    offset_x: i32,
+}
+
+fn compute_single_line_reflow(
+    request: TextLayoutRequest<'_>,
+    lines: &[LayoutLine],
+    glyphs: &[PositionedGlyph],
+) -> Option<SingleLineReflow> {
+    let old_width = request.width?;
+    if request.line_widths.is_some()
+        || request.overflow != Overflow::Clip
+        || request.alignment == Alignment::Justify
+        || request.max_lines == 0
+        || request.spacing.letter != 0
+        || request.spacing.word != 0
+        || lines.len() != 1
+        || glyphs.is_empty()
+    {
+        return None;
+    }
+    let line = lines[0];
+    if line.text().start != 0 || line.text().end as usize != request.text.len() {
+        return None;
+    }
+    if request
+        .text
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'\n' | b'\r' | b'\t'))
+        || request
+            .text
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+    {
+        return None;
+    }
+    let mut sum_advance = 0i32;
+    for glyph in glyphs {
+        if glyph.advance.x < 0 || glyph.bidi_level != 0 {
+            return None;
+        }
+        sum_advance = sum_advance.checked_add(glyph.advance.x)?;
+    }
+    let line_advance = line.advance();
+    let min_width = line_advance.max(sum_advance);
+    if min_width < 0 || min_width > old_width || min_width > request.max_width {
+        return None;
+    }
+    let rtl = request.direction == BaseDirection::RightToLeft;
+    let mode = match (request.alignment, rtl) {
+        (Alignment::Start, false) | (Alignment::End, true) => ReflowAlign::Zero,
+        (Alignment::Center, _) => ReflowAlign::Center,
+        (Alignment::End, false) | (Alignment::Start, true) => ReflowAlign::End,
+        (Alignment::Justify, _) => return None,
+    };
+    let expected_offset = mode.offset(old_width, line_advance)?;
+    if expected_offset != line.origin().x {
+        return None;
+    }
+    Some(SingleLineReflow {
+        mode,
+        min_width,
+        line_advance,
+        offset_x: expected_offset,
+    })
+}
+
 struct LayoutEntry {
     // Zero is never a target scale. The layout key already covers the font
     // identities, revisions, text and paragraph geometry.
     ink: Cell<(Fixed, Rect)>,
+    owner: Option<u64>,
     key: Option<LayoutKey>,
     width: LayoutWidth,
+    single_line_reflow: Option<SingleLineReflow>,
     has_carets: bool,
     last_used: u32,
     order: u64,

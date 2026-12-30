@@ -245,6 +245,16 @@ type DispatchBlitQuadPixelsFn = fn(
     CompositeMode,
 );
 
+type DrawSdfRunFn = fn(
+    &mut SwRenderer<'_>,
+    Point,
+    &[textflow::shaping::PositionedGlyph],
+    &crate::render::font::Font,
+    (i32, i32, i32, i32),
+    &Color,
+    u8,
+) -> Option<usize>;
+
 type BlitScaledSdfFn = fn(
     &mut SwRenderer<'_>,
     crate::render::font::FontSurfaceId,
@@ -335,6 +345,7 @@ struct BlurOps {
 }
 
 struct SdfFontOps {
+    draw_sdf_run: DrawSdfRunFn,
     blit_scaled_sdf: BlitScaledSdfFn,
     blit_transformed_sdf: BlitTransformedSdfFn,
 }
@@ -513,6 +524,9 @@ const BLUR_OPS: BlurOps = BlurOps {
 };
 
 const SDF_FONT_OPS: SdfFontOps = SdfFontOps {
+    draw_sdf_run: |renderer, pos, glyphs, font, bounds, color, opa| {
+        renderer.draw_sdf_glyph_run(pos, glyphs, font, bounds, color, opa)
+    },
     blit_scaled_sdf: |renderer,
                       surface_id,
                       samples,

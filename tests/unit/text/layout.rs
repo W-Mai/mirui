@@ -1137,3 +1137,85 @@ fn simple_engine_bounded_cache_uses_zero_workspace_bytes_and_zero_carets() {
     assert_eq!(allocs, 0);
     assert_eq!(cache.resident_bytes(), resident);
 }
+
+#[test]
+fn single_line_reflow_shifts_glyphs_in_place_and_upgrades_carets_on_demand() {
+    let source = Source;
+    let face = textflow::shaping::SimpleTypeface::new(&source);
+    let typefaces: [&dyn Typeface; 1] = [&face];
+    let sources: [&dyn GlyphSource; 1] = [&source];
+
+    for engine in [TextEngine::FULL, TextEngine::SIMPLE] {
+        for alignment in [Alignment::Start, Alignment::Center, Alignment::End] {
+            let mut cache = TextLayoutCache::new(TextLayoutLimits::EMBEDDED, engine);
+            cache.begin_frame();
+
+            let make_req = |width: i32, needs_carets: bool| {
+                let mut req = request("Hello", width);
+                req.alignment = alignment;
+                req.direction = BaseDirection::LeftToRight;
+                req.needs_carets = needs_carets;
+                req
+            };
+
+            let handle = if engine.is_full() {
+                cache
+                    .layout_cached_typefaces(1, 7, make_req(20 * 256, false), &typefaces)
+                    .unwrap()
+            } else {
+                cache
+                    .layout_cached_sources(1, 7, make_req(20 * 256, false), &sources)
+                    .unwrap()
+            };
+
+            for new_width in [30 * 256, 12 * 256, 25 * 256] {
+                let mut reused = None;
+                let allocs = crate::test_support::tracked_allocations(|| {
+                    reused = cache.reuse_layout(handle, 1, new_width, false);
+                });
+                assert_eq!(allocs, 0, "in-place reflow must allocate 0 bytes");
+                assert!(reused.is_some(), "expected single-line reflow hit");
+
+                let actual_origins: Vec<FlowPoint> = cache
+                    .get(handle)
+                    .unwrap()
+                    .glyphs()
+                    .iter()
+                    .map(|g| g.origin)
+                    .collect();
+
+                let mut reference = TextLayoutCache::new(TextLayoutLimits::EMBEDDED, engine);
+                reference.begin_frame();
+                let ref_handle = if engine.is_full() {
+                    reference
+                        .layout_cached_typefaces(2, 7, make_req(new_width, false), &typefaces)
+                        .unwrap()
+                } else {
+                    reference
+                        .layout_cached_sources(2, 7, make_req(new_width, false), &sources)
+                        .unwrap()
+                };
+                let expected_origins: Vec<FlowPoint> = reference
+                    .get(ref_handle)
+                    .unwrap()
+                    .glyphs()
+                    .iter()
+                    .map(|g| g.origin)
+                    .collect();
+                assert_eq!(
+                    actual_origins, expected_origins,
+                    "glyph origins must match full layout for engine={engine:?} alignment={alignment:?} width={new_width}"
+                );
+
+                // Non-Start alignments shift glyph X and clear carets, so a caret request forces full relayout.
+                if alignment != Alignment::Start {
+                    assert!(!cache.entry_has_carets(handle));
+                    assert!(cache.reuse_layout(handle, 1, new_width, true).is_none());
+                }
+            }
+
+            // Shrinking below single-line advance refuses in-place reflow and falls back to full layout.
+            assert!(cache.reuse_layout(handle, 1, 3 * 256, false).is_none());
+        }
+    }
+}

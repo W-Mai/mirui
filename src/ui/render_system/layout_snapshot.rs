@@ -1691,15 +1691,12 @@ pub(super) fn compute_layout_snapshot(
     snapshot.seeded_geometry_revision = None;
     snapshot.seeded_non_style_geometry_revision = None;
     snapshot.paint_only_frame = false;
-    snapshot.prepared_paint.resize_for_world(
+    snapshot.prepared_paint.prepare_for_layout(
+        world,
+        world.resource::<ViewRegistry>(),
         snapshot.entities.len(),
-        world
-            .resource::<ViewRegistry>()
-            .map_or(0, |registry| registry.paint_iter().len()),
-        world
-            .resource::<ViewRegistry>()
-            .map_or(0, ViewRegistry::paint_revision),
         world_has_transforms(world),
+        stable_entities,
     );
     snapshot
         .prepared_paint

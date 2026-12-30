@@ -349,3 +349,112 @@ fn mapped_damage_covers_surviving_pixels_through_ordered_transfers() {
         }
     }
 }
+
+#[test]
+fn follow_contour_vertical_scroll_reuses_straight_band_and_repaints_curved_edges() {
+    use crate::input::event::scroll::ScrollConfig;
+    use crate::prelude::*;
+    use crate::surface::framebuf::FramebufSurface;
+    use crate::surface::{FramebufferAccess, SafeAreaInsets};
+    use crate::ui::{FollowContour, IgnoreSafeArea};
+
+    let surface = FramebufSurface::builder(96, 128, |_, _| {})
+        .scale(Fixed::from_int(2))
+        .screen_radius(Fixed::from_int(12))
+        .screen_insets(SafeAreaInsets::uniform(Fixed::from_int(1)))
+        .build();
+    let mut app = App::builder(surface).manual_clock().build();
+    let root = app.spawn_root().bg_color(Color::rgb(14, 18, 28)).id();
+    app.world.insert(root, IgnoreSafeArea::all());
+    let scroller = app.compose(root, |cx| {
+        ui! {
+            Column (id: "contour_scroll", width: Dimension::FULL, height: Dimension::FULL, gap: 3, clip_children: true) [
+                ScrollConfig::default(),
+                ScrollOffset::default(),
+                FollowContour::new(),
+            ] {
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(120, 234, 197))
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(137, 193, 255))
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(197, 168, 252))
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(255, 168, 128))
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(255, 211, 103))
+                View (width: Dimension::FULL, height: 18, shrink: 0, border_radius: 4, bg_color: Color::rgb(251, 151, 184))
+            }
+        }
+    });
+    app.render().unwrap();
+
+    let painted = *app.world.get::<PaintedScroll>(scroller).unwrap();
+    let expected_band = Rect::new(0, 13, 48, 38);
+    assert!(painted.reusable);
+    assert_eq!(painted.area, expected_band);
+    assert_eq!(painted.full_area, Rect::new(0, 0, 48, 64));
+
+    // Vertical scroll produces a straight-band shift while preserving curved top/bottom damage.
+    app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(5);
+    app.world.invalidate_visual(scroller);
+    let plan = app.dirty_regions().unwrap();
+    assert_eq!(plan.shifts.len(), 1);
+    assert_eq!(plan.shifts[0].area, expected_band);
+    assert_eq!(plan.shifts[0].dx, Fixed::ZERO);
+    assert_eq!(plan.shifts[0].dy, Fixed::from_int(-5));
+    let top_curve = Rect::new(0, 0, 48, 13);
+    let bottom_curve = Rect::new(0, 51, 48, 13);
+    assert!(
+        plan.rects
+            .iter()
+            .any(|r| r.intersect(&top_curve) == Some(top_curve)),
+        "top curved edge must be marked dirty: {:?}",
+        plan.rects
+    );
+    assert!(
+        plan.rects
+            .iter()
+            .any(|r| r.intersect(&bottom_curve) == Some(bottom_curve)),
+        "bottom curved edge must be marked dirty: {:?}",
+        plan.rects
+    );
+
+    // Pixel-exact match against full render across forward and backward steps.
+    for offset in [5, 11, 19, 12, 0] {
+        app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(offset);
+        app.world.invalidate_visual(scroller);
+        app.render_dirty().unwrap();
+        let actual = app
+            .backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .bytes()
+            .to_vec();
+        app.render().unwrap();
+        assert_eq!(
+            actual,
+            app.backend.framebuffer().read_pixels().unwrap().bytes(),
+            "contour straight-band scroll mismatch at offset={offset}"
+        );
+    }
+
+    // Horizontal motion on a VerticalOnly contour scroller refuses scroll-blit shift.
+    let mut moved = painted;
+    moved.offset.x = Fixed::from_int(2);
+    assert!(
+        moved
+            .shift_from(painted, Some(Point::ZERO), Fixed::from_int(2))
+            .is_none()
+    );
+
+    // Steady-state scroll incurs zero heap allocations.
+    let cycle = |app: &mut App<_>| {
+        for offset in [4, 8, 12, 8] {
+            app.world.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(offset);
+            app.world.invalidate_visual(scroller);
+            app.render_dirty().unwrap();
+        }
+    };
+    cycle(&mut app);
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| cycle(&mut app)),
+        0
+    );
+}

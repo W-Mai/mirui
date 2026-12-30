@@ -1414,6 +1414,7 @@ impl Plugin for ModuleResourcesPlugin {
     }
 }
 
+#[inline(never)]
 fn poll_watched_files(world: &mut World) {
     let changed_tokens: Vec<String> = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
@@ -1535,7 +1536,19 @@ fn emit_sync_events(callbacks: &[SyncOutcomeCallback], events: &[ModuleSyncEvent
     }
 }
 
+#[inline(never)]
 fn sync_all_managed_tokens(world: &mut World) {
+    let has_work = world
+        .resource::<RefCell<ModuleSyncState>>()
+        .and_then(|cell| cell.try_borrow().ok())
+        .is_some_and(|sync| {
+            !sync.managed.is_empty()
+                || !sync.pending_mounts.is_empty()
+                || !sync.loader_errors.borrow().is_empty()
+        });
+    if !has_work {
+        return;
+    }
     // 1. Drain any fallible loader errors and snapshot callbacks WITHOUT holding
     //    any RefCell borrow while invoking user `on_sync` callbacks.
     let (error_events, callbacks): (Vec<ModuleSyncEvent>, Vec<SyncOutcomeCallback>) = {

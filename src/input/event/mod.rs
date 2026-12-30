@@ -528,16 +528,41 @@ pub(crate) fn deliver_input(
             dispatch_pending_gestures(world, now_ms);
             return;
         }
-        let viewport = world
-            .resource::<crate::surface::RenderViewport>()
-            .map(|viewport| viewport.0)
-            .unwrap_or_else(|| crate::types::Viewport::new(width, height, Fixed::ONE));
-        if let Err(error) = crate::ui::render_system::prepare_input_geometry(world, root, &viewport)
-        {
-            crate::warn!("input geometry unavailable: {:?}", error);
-            cancel_active_input(world, now_ms, press::PressCancelReason::Unavailable);
-            dispatch_pending_gestures(world, now_ms);
-            return;
+        let skip_scroll_drag_geometry = matches!(
+            event,
+            InputEvent::PointerMove {
+                kind: PointerKind::Touch,
+                id,
+                ..
+            } if !runtime::has_raw_pointer_listener::<PointerMove>(world)
+                && !has_active_raw_pointer_capture(world)
+                && world
+                    .resource::<crate::ui::Outputs<crate::ui::LayoutGeometry>>()
+                    .is_none_or(|outputs| !outputs.has_requests())
+                && world
+                    .resource::<crate::ui::Outputs<crate::text::TextGeometry>>()
+                    .is_none_or(|outputs| !outputs.has_requests())
+                && world.resource::<ScrollDragState>().is_some_and(|state| {
+                    state.active
+                        && state.resolved
+                        && state.pointer == (PointerKind::Touch, *id)
+                        && world.is_alive(state.target)
+                })
+                && !hit_test::geometry_changes(world).0
+        );
+        if !skip_scroll_drag_geometry {
+            let viewport = world
+                .resource::<crate::surface::RenderViewport>()
+                .map(|viewport| viewport.0)
+                .unwrap_or_else(|| crate::types::Viewport::new(width, height, Fixed::ONE));
+            if let Err(error) =
+                crate::ui::render_system::prepare_input_geometry(world, root, &viewport)
+            {
+                crate::warn!("input geometry unavailable: {:?}", error);
+                cancel_active_input(world, now_ms, press::PressCancelReason::Unavailable);
+                dispatch_pending_gestures(world, now_ms);
+                return;
+            }
         }
     }
     if matches!(

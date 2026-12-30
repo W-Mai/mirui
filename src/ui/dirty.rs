@@ -490,6 +490,7 @@ pub struct RegionShift {
 pub struct DirtyRegions {
     pub rects: Vec<Rect>,
     pub shifts: Vec<RegionShift>,
+    pub(crate) shifts_from_prev: bool,
     scratch: Vec<Rect>,
 }
 
@@ -513,6 +514,7 @@ impl Clone for DirtyRegions {
         Self {
             rects: self.rects.clone(),
             shifts: self.shifts.clone(),
+            shifts_from_prev: self.shifts_from_prev,
             scratch: Vec::new(),
         }
     }
@@ -522,6 +524,7 @@ impl Clone for DirtyRegions {
         self.rects.extend_from_slice(&source.rects);
         self.shifts.clear();
         self.shifts.extend_from_slice(&source.shifts);
+        self.shifts_from_prev = source.shifts_from_prev;
     }
 }
 
@@ -534,6 +537,7 @@ impl DirtyRegions {
         Self {
             rects: Vec::with_capacity(capacity),
             shifts: Vec::new(),
+            shifts_from_prev: false,
             scratch: Vec::with_capacity(capacity),
         }
     }
@@ -542,6 +546,7 @@ impl DirtyRegions {
         Self {
             rects: Vec::with_capacity(capacity),
             shifts: Vec::new(),
+            shifts_from_prev: false,
             scratch: Vec::new(),
         }
     }
@@ -553,6 +558,7 @@ impl DirtyRegions {
     pub fn clear(&mut self) {
         self.rects.clear();
         self.shifts.clear();
+        self.shifts_from_prev = false;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -635,6 +641,7 @@ impl DirtyRegions {
         for sop in self.shifts.drain(..) {
             self.rects.push(sop.area);
         }
+        self.shifts_from_prev = false;
         self
     }
 

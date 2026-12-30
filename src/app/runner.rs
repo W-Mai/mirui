@@ -80,9 +80,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "web-canvas")))]
     pub(super) fn dispatch_pending_input(&mut self) -> bool {
+        self.dispatch_pending_input_inner().0
+    }
+
+    fn dispatch_pending_input_inner(&mut self) -> (bool, bool) {
         if self.quitting {
-            return true;
+            return (true, false);
         }
         self.ensure_started();
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
@@ -100,7 +105,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 match event {
                     Some(InputEvent::Quit) => {
                         self.finish_quit();
-                        return true;
+                        return (true, false);
                     }
                     Some(InputEvent::Clipboard(response)) => {
                         crate::ui::clipboard::complete(&mut self.world, &response);
@@ -108,7 +113,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         self.apply_suspend_request();
                         if self.take_exit_request() {
                             self.finish_quit();
-                            return true;
+                            return (true, false);
                         }
                     }
                     Some(event) => {
@@ -123,7 +128,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         self.apply_suspend_request();
                         if self.take_exit_request() {
                             self.finish_quit();
-                            return true;
+                            return (true, false);
                         }
                         if !self.is_suspended() {
                             if !absorbed && !consumed && event.is_user_input() {
@@ -156,14 +161,15 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.apply_suspend_request();
             if self.take_exit_request() {
                 self.finish_quit();
-                return true;
+                return (true, false);
             }
             if self.is_suspended() {
-                return false;
+                return (false, false);
             }
         }
         let mut quit = false;
         let mut had_events = false;
+        let mut flushed_clean = false;
 
         {
             crate::trace_span!("frame.input");
@@ -190,19 +196,20 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
             if quit || self.take_exit_request() {
                 self.finish_quit();
-                return true;
+                return (true, false);
             }
             if had_events || has_gestures {
                 self.flush_event_notifications();
-                self.apply_suspend_request();
+                let changed = self.apply_suspend_request();
                 self.sync_platform_input();
                 if self.take_exit_request() {
                     self.finish_quit();
-                    return true;
+                    return (true, false);
                 }
+                flushed_clean = !changed;
             }
         }
-        false
+        (false, flushed_clean)
     }
 
     #[cold]
@@ -481,7 +488,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     fn update_tick_inner(&mut self) -> bool {
         let frame_start = self.timing_clock_ns();
         self.prune_dead_layers();
-        if self.dispatch_pending_input() {
+        let (quit, flushed_clean) = self.dispatch_pending_input_inner();
+        if quit {
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
             return true;
         }
@@ -497,17 +505,22 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         {
             (ops.check_long_press)(&mut gs.recognizer, now_ms, &mut gs.events);
         }
+        let mut dispatched_long_press = false;
         if self
             .world
             .resource::<GestureSystem>()
             .is_some_and(|system| !system.events.buffer.is_empty())
         {
             self.dispatch_gestures();
+            dispatched_long_press = true;
         }
-        self.flush_event_notifications();
-        self.apply_suspend_request();
-        self.evaluate_power_policy();
-        self.flush_event_notifications();
+        if !flushed_clean || dispatched_long_press {
+            self.flush_event_notifications();
+        }
+        let state_changed = self.apply_suspend_request() | self.evaluate_power_policy();
+        if state_changed {
+            self.flush_event_notifications();
+        }
         if self.take_exit_request() {
             self.finish_quit();
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());

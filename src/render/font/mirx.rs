@@ -398,6 +398,25 @@ impl FontProvider for MirxFontProvider {
             .raster(self.face, glyph, layout_ppem)
     }
 
+    fn visit_rasters(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
+    ) {
+        let Some(strike) = self.selected(output_ppem) else {
+            return;
+        };
+        for (index, glyph) in glyphs.iter().enumerate() {
+            if let Some(raster) = strike.raster(self.face, glyph.glyph_id(), layout_ppem)
+                && !visit(index, raster)
+            {
+                break;
+            }
+        }
+    }
+
     fn metrics(&self, requested_size: u16) -> FontMetrics {
         face_metrics(self.face, requested_size)
     }
@@ -710,6 +729,31 @@ impl FontProvider for OwnedMirxFontProvider {
             glyph,
             layout_ppem,
         )
+    }
+
+    fn visit_rasters(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
+    ) {
+        let face = self.view();
+        let Some(selected) = self.selected_representation(face, output_ppem) else {
+            return;
+        };
+        let Some(strike) =
+            RasterStrike::bind(self.id, selected, DecodedSurfaces::Owned(&self.decoded))
+        else {
+            return;
+        };
+        for (index, glyph) in glyphs.iter().enumerate() {
+            if let Some(raster) = strike.raster(face, glyph.glyph_id(), layout_ppem)
+                && !visit(index, raster)
+            {
+                break;
+            }
+        }
     }
 
     fn metrics(&self, requested_size: u16) -> FontMetrics {

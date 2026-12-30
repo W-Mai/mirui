@@ -1039,3 +1039,27 @@ fn small_rounded_monotonic_fast_path_matches_reference_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn corner_quadrant_hits_int_matches_rounded_rect_coverage_for_all_small_radii() {
+    let box_size = Fixed::from_int(64);
+    for r_px in 1..=16 {
+        let r = Fixed::from_int(r_px);
+        for ly in 0..r_px {
+            for lx in 0..r_px {
+                let fast = Fixed::from_bits(i32::from(corner_quadrant_hits_int(lx, ly, r_px)) << 4);
+                let general = rounded_rect_coverage(
+                    Fixed::from_int(lx),
+                    Fixed::from_int(ly),
+                    box_size,
+                    box_size,
+                    r,
+                );
+                assert_eq!(
+                    fast, general,
+                    "corner_quadrant_hits_int mismatch at r_px={r_px}, lx={lx}, ly={ly}"
+                );
+            }
+        }
+    }
+}

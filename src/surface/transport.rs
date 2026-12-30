@@ -272,7 +272,19 @@ pub trait PixelTransport<Buf> {
     fn is_done(&self, _transfer: &Self::Transfer) -> bool {
         false
     }
+
+    /// Optional read-only pixel view of an in-flight transfer buffer.
+    ///
+    /// Transports that retain safe read-only access to the outgoing buffer
+    /// during asynchronous scanout can expose its slice here so
+    /// double-buffered surfaces can copy unchanged scroll regions directly
+    /// from the previous frame (`N - 1`) into the next frame (`N`).
+    fn transfer_slice(_transfer: &Self::Transfer) -> Option<&[u8]> {
+        None
+    }
 }
+
+pub(crate) type SlotSliceWithPrev<'a> = (&'a mut [u8], Option<&'a [u8]>, Option<RenderError>);
 
 pub(crate) enum RingSlot<B> {
     Ready(B),
@@ -339,6 +351,21 @@ impl<B, T: PixelTransport<B>, const N: usize> TransportRing<B, T, N> {
     #[inline]
     pub(crate) const fn has_active_transfer(&self) -> bool {
         self.active_transfer.is_some()
+    }
+
+    /// Whether `slot` can currently be borrowed read-only for at least
+    /// `required_bytes` (either idle in `Ready` or in-flight with a transport
+    /// that exposes [`PixelTransport::transfer_slice`]).
+    #[inline]
+    pub(crate) fn has_readable_slot(&self, slot: usize, required_bytes: usize) -> bool {
+        match self.slots.get(slot) {
+            Some(RingSlot::Ready(buf)) => T::buffer_slice(buf).len() >= required_bytes,
+            Some(RingSlot::InFlight) => self.active_transfer.as_ref().is_some_and(|(idx, tx)| {
+                usize::from(*idx) == slot
+                    && T::transfer_slice(tx).is_some_and(|slice| slice.len() >= required_bytes)
+            }),
+            _ => false,
+        }
     }
 
     /// Wait for any active transfer to finish and return its buffer to `Ready`.
@@ -448,6 +475,26 @@ impl<B, T: PixelTransport<B>, const N: usize> TransportRing<B, T, N> {
         }
     }
 
+    #[inline]
+    fn mutable_slot_slice(
+        slot: &mut RingSlot<B>,
+        required_bytes: usize,
+        drain_err: Option<RenderError>,
+    ) -> Result<&mut [u8], RenderError> {
+        match slot {
+            RingSlot::CheckedOut { buf, .. } | RingSlot::Ready(buf) => {
+                let slice = T::buffer_slice_mut(buf);
+                if slice.len() < required_bytes {
+                    return Err(RenderError::InvalidGeometry);
+                }
+                Ok(&mut slice[..required_bytes])
+            }
+            RingSlot::Vacant | RingSlot::InFlight => {
+                Err(drain_err.unwrap_or(RenderError::BackendFailure))
+            }
+        }
+    }
+
     /// Borrow `slot`'s mutable pixel slice (`required_bytes`), draining an
     /// in-flight transfer on `slot` if necessary and surfacing any drain error
     /// alongside the recovered slice.
@@ -456,6 +503,20 @@ impl<B, T: PixelTransport<B>, const N: usize> TransportRing<B, T, N> {
         slot: usize,
         required_bytes: usize,
     ) -> Result<(&mut [u8], Option<RenderError>), RenderError> {
+        let (cur, _, drain_err) = self.slot_slice_mut_with_prev(slot, None, required_bytes)?;
+        Ok((cur, drain_err))
+    }
+
+    /// Borrow `slot`'s mutable pixel slice together with an optional read-only
+    /// slice of another slot (`prev_slot`), draining an in-flight transfer on
+    /// `slot` if necessary while leaving an in-flight transfer on `prev_slot`
+    /// untouched.
+    pub(crate) fn slot_slice_mut_with_prev(
+        &mut self,
+        slot: usize,
+        prev_slot: Option<usize>,
+        required_bytes: usize,
+    ) -> Result<SlotSliceWithPrev<'_>, RenderError> {
         if slot >= N {
             return Err(RenderError::InvalidScope);
         }
@@ -465,18 +526,37 @@ impl<B, T: PixelTransport<B>, const N: usize> TransportRing<B, T, N> {
         {
             drain_err = Some(err);
         }
-        match &mut self.slots[slot] {
-            RingSlot::CheckedOut { buf, .. } | RingSlot::Ready(buf) => {
-                let slice = T::buffer_slice_mut(buf);
-                if slice.len() < required_bytes {
-                    return Err(RenderError::InvalidGeometry);
-                }
-                Ok((&mut slice[..required_bytes], drain_err))
-            }
-            RingSlot::Vacant | RingSlot::InFlight => {
-                Err(drain_err.unwrap_or(RenderError::BackendFailure))
-            }
+        let Some(prev) = prev_slot.filter(|&p| p < N && p != slot) else {
+            let cur = Self::mutable_slot_slice(&mut self.slots[slot], required_bytes, drain_err)?;
+            return Ok((cur, None, drain_err));
+        };
+        if matches!(self.slots[prev], RingSlot::InFlight) {
+            let prev_slice = self
+                .active_transfer
+                .as_ref()
+                .filter(|(idx, _)| usize::from(*idx) == prev)
+                .and_then(|(_, tx)| T::transfer_slice(tx))
+                .filter(|slice| slice.len() >= required_bytes)
+                .map(|slice| &slice[..required_bytes]);
+            let cur = Self::mutable_slot_slice(&mut self.slots[slot], required_bytes, drain_err)?;
+            return Ok((cur, prev_slice, drain_err));
         }
+        let (cur_slot, prev_ref) = if slot < prev {
+            let (left, right) = self.slots.split_at_mut(prev);
+            (&mut left[slot], &right[0])
+        } else {
+            let (left, right) = self.slots.split_at_mut(slot);
+            (&mut right[0], &left[prev])
+        };
+        let prev_slice = match prev_ref {
+            RingSlot::Ready(buf) => {
+                let slice = T::buffer_slice(buf);
+                (slice.len() >= required_bytes).then(|| &slice[..required_bytes])
+            }
+            _ => None,
+        };
+        let cur = Self::mutable_slot_slice(cur_slot, required_bytes, drain_err)?;
+        Ok((cur, prev_slice, drain_err))
     }
 
     /// Return a checked-out `slot` to `Ready` without touching any in-flight

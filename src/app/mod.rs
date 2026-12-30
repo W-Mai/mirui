@@ -237,6 +237,7 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     dirty_plan: DirtyRegions,
     paint_scratch: render_system::PaintWalkScratch,
     prev_frame_dirty: crate::ui::dirty::RegionSet<{ render_system::DIRTY_PLAN_RECT_CAPACITY }>,
+    prev_frame_shifts: frame::DoubleBufShifts,
     prev_frame_full: bool,
     timing: timing::OperationTiming,
     needs_full_redraw: bool,
@@ -660,6 +661,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub(super) fn invalidate_all_buffers(&mut self) {
         self.needs_full_redraw = true;
         self.prev_frame_dirty.clear();
+        self.prev_frame_shifts.clear();
         self.prev_frame_full = true;
     }
 
@@ -1195,21 +1197,23 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         false
     }
 
-    pub(super) fn evaluate_power_policy(&mut self) {
+    pub(super) fn evaluate_power_policy(&mut self) -> bool {
         let policy = self.power_policy();
         if policy.dim_after_ms.is_none()
             && policy.ambient_after_ms.is_none()
             && policy.standby_after_ms.is_none()
             && policy.deep_sleep_after_ms.is_none()
         {
-            return;
+            return false;
         }
         let idle_ms = self.clock_ns().saturating_sub(self.last_activity_ns) / 1_000_000;
         let max_allowed = power::effective_max_idle_level(&self.world, &self.layers);
         let target = policy.target_level_for(idle_ms, max_allowed);
         if target > self.power_level {
             self.set_power_level(target);
+            return true;
         }
+        false
     }
 
     /// Current display rotation reported by the backing surface.
@@ -1430,13 +1434,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
-    fn apply_suspend_request(&mut self) {
-        self.apply_pending_display_rotation();
+    fn apply_suspend_request(&mut self) -> bool {
+        let mut changed = self.apply_pending_display_rotation();
         if let Some(pending) = self
             .world
             .remove_resource::<crate::app::power::PendingPowerLevel>()
         {
             self.set_power_level(pending.0);
+            changed = true;
         }
         if let Some(request) = self
             .world
@@ -1446,7 +1451,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 crate::app::lifecycle::SuspendRequest::Suspend => self.suspend(),
                 crate::app::lifecycle::SuspendRequest::Resume => self.resume(),
             }
+            changed = true;
         }
+        changed
     }
 
     fn notify_raw_input(&mut self, event: &InputEvent) -> bool {

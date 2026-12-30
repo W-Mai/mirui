@@ -58,6 +58,23 @@ impl FontProvider for PixelGrid {
         self.inner.provider().raster(glyph, layout, output)
     }
 
+    fn visit_rasters(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
+    ) {
+        let layout = snap(self.step, layout_ppem);
+        let output = u32::from(output_ppem)
+            .saturating_mul(u32::from(layout))
+            .div_ceil(u32::from(layout_ppem.max(1)));
+        let output = snap(self.step, u16::try_from(output).unwrap_or(u16::MAX));
+        self.inner
+            .provider()
+            .visit_rasters(glyphs, layout, output, visit);
+    }
+
     fn metrics(&self, ppem: u16) -> FontMetrics {
         self.inner.provider().metrics(snap(self.step, ppem))
     }

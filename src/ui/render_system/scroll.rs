@@ -4,11 +4,20 @@ use crate::types::{Fixed, Point, Rect, Transform, Transform3D};
 use crate::ui::Style;
 use crate::ui::dirty::RegionShift;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContourShiftAxis {
+    Any,
+    VerticalOnly,
+    HorizontalOnly,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct PaintedScroll {
     pub offset: ScrollOffset,
     area: Rect,
+    pub(super) full_area: Rect,
     parent: Option<Entity>,
+    contour_axis: ContourShiftAxis,
     pub(super) reusable: bool,
 }
 
@@ -76,6 +85,82 @@ fn subtree_has_follow_contour(world: &World, root: Entity) -> bool {
     false
 }
 
+fn contour_straight_band(
+    world: &World,
+    entity: Entity,
+    clipped: Rect,
+) -> Option<(Rect, ContourShiftAxis)> {
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig};
+    use crate::surface::{
+        DisplayContour, DisplayInfo, SafeAreaInsets, ScreenInsetsSignal, ScreenRadiusSignal,
+    };
+
+    let radius = world
+        .resource::<ScreenRadiusSignal>()
+        .map_or(Fixed::ZERO, ScreenRadiusSignal::get_untracked);
+    if !radius.is_positive() {
+        return Some((clipped, ContourShiftAxis::Any));
+    }
+    let info = world.resource::<DisplayInfo>()?;
+    let bezel = world
+        .resource::<ScreenInsetsSignal>()
+        .map_or(SafeAreaInsets::ZERO, ScreenInsetsSignal::get_untracked)
+        .clamp_non_negative();
+    let vis_w =
+        (Fixed::from_int(i32::from(info.width)) - bezel.left - bezel.right).max(Fixed::ZERO);
+    let vis_h =
+        (Fixed::from_int(i32::from(info.height)) - bezel.top - bezel.bottom).max(Fixed::ZERO);
+    let contour = DisplayContour::new(vis_w, vis_h, radius);
+    if !contour.is_rounded() {
+        return Some((clipped, ContourShiftAxis::Any));
+    }
+    let r = contour.radius;
+    let dir = world
+        .get::<ScrollConfig>(entity)
+        .map_or(ScrollAxis::Vertical, |cfg| cfg.direction);
+    let clip_axis = |start: Fixed, extent: Fixed| -> Option<(Fixed, Fixed)> {
+        let lo = start + r;
+        let hi = start + extent - r;
+        (hi > lo).then_some((lo, hi - lo))
+    };
+    let (clip_rect, axis) = match dir {
+        ScrollAxis::Vertical => {
+            let (y, h) = clip_axis(bezel.top, contour.height)?;
+            (
+                Rect {
+                    x: clipped.x,
+                    y,
+                    w: clipped.w,
+                    h,
+                },
+                ContourShiftAxis::VerticalOnly,
+            )
+        }
+        ScrollAxis::Horizontal => {
+            let (x, w) = clip_axis(bezel.left, contour.width)?;
+            (
+                Rect {
+                    x,
+                    y: clipped.y,
+                    w,
+                    h: clipped.h,
+                },
+                ContourShiftAxis::HorizontalOnly,
+            )
+        }
+        ScrollAxis::Both => {
+            let (x, w) = clip_axis(bezel.left, contour.width)?;
+            let (y, h) = clip_axis(bezel.top, contour.height)?;
+            (Rect { x, y, w, h }, ContourShiftAxis::Any)
+        }
+    };
+    let band = clipped.intersect(&clip_rect)?;
+    if band.w <= Fixed::ZERO || band.h <= Fixed::ZERO {
+        return None;
+    }
+    Some((band, axis))
+}
+
 impl PaintedScroll {
     pub fn invalidate_all(world: &mut World) {
         world.for_each_stable::<Self>(|world, entity| {
@@ -96,15 +181,26 @@ impl PaintedScroll {
         let style = world.get::<Style>(entity);
         let content_area =
             crate::ui::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
+        let full_area = clip.map_or(content_area, |clip| {
+            content_area.intersect(&clip).unwrap_or(Rect::ZERO)
+        });
+        let (area, contour_axis, contour_ok) = if subtree_has_follow_contour(world, entity) {
+            match contour_straight_band(world, entity, full_area) {
+                Some((band, axis)) => (band, axis, true),
+                None => (full_area, ContourShiftAxis::Any, false),
+            }
+        } else {
+            (full_area, ContourShiftAxis::Any, true)
+        };
         Some(Self {
             offset,
-            area: clip.map_or(content_area, |clip| {
-                content_area.intersect(&clip).unwrap_or(Rect::ZERO)
-            }),
+            area,
+            full_area,
             parent,
-            reusable: affine.is_identity()
+            contour_axis,
+            reusable: contour_ok
+                && affine.is_identity()
                 && projective.is_identity()
-                && !subtree_has_follow_contour(world, entity)
                 && !crate::ui::widgets::scrollbar::has_nontransferable_after_children(
                     world, entity,
                 )
@@ -133,11 +229,18 @@ impl PaintedScroll {
             || !painted.reusable
             || self.parent != painted.parent
             || self.area != moved_area
+            || self.contour_axis != painted.contour_axis
         {
             return None;
         }
         let dx = painted.offset.x - self.offset.x;
         let dy = painted.offset.y - self.offset.y;
+        match self.contour_axis {
+            ContourShiftAxis::Any => {}
+            ContourShiftAxis::VerticalOnly if dx != Fixed::ZERO => return None,
+            ContourShiftAxis::HorizontalOnly if dy != Fixed::ZERO => return None,
+            _ => {}
+        }
         let physical_x = dx * scale;
         let physical_y = dy * scale;
         if (dx == Fixed::ZERO && dy == Fixed::ZERO)
@@ -169,7 +272,7 @@ pub(super) fn children_are_transferable(world: &World, entity: Entity) -> bool {
 }
 
 /// Project painted fragments through framebuffer transfers in execution order.
-pub(super) fn map_painted_damage(
+pub(crate) fn map_painted_damage(
     rect: Rect,
     shifts: &[RegionShift],
 ) -> crate::ui::dirty::RegionSet<{ super::DIRTY_REGION_CAPACITY }> {

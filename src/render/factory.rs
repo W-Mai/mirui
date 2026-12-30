@@ -347,6 +347,21 @@ pub trait RendererFactory<B: Surface> {
         false
     }
 
+    /// Whether this factory can copy scroll transfers directly from the
+    /// immediately preceding presented frame (`N - 1`) into the current
+    /// backbuffer (`N`) on [`BackbufferPersistence::DoubleBuffered`] surfaces.
+    fn supports_prev_frame_scroll_blit(&self, _backend: &B) -> bool {
+        false
+    }
+
+    /// Whether this factory snaps axis-aligned primitives to integer physical
+    /// pixels (e.g. `SwQuality::CRISP`). Used by scroll motion to align
+    /// published scroll offsets to physical pixels so scroll blits stay active
+    /// during inertial deceleration.
+    fn snap_pixels(&self) -> bool {
+        false
+    }
+
     /// Whether this factory retains a complete frame target capable of
     /// [`crate::app::App::snapshot`]. Defaults to `true`; band factories
     /// override this to `false`.
@@ -464,12 +479,29 @@ pub trait FullFrameFactory<B: Surface>: RendererFactory<B> {
 #[allow(clippy::too_many_arguments)]
 pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
     factory: &mut F,
+    flush: ActiveFlush<'_, B>,
+    viewport: &Viewport,
+    plan: &crate::ui::dirty::DirtyRegions,
+    physical: &[PhysicalRect],
+    clock_ns: Option<fn() -> u64>,
+    paint: &mut FramePaintContext<'_>,
+) -> Result<PresentTimings, PresentError> {
+    present_full_frame_with_shifts(
+        factory, flush, viewport, plan, physical, clock_ns, paint, true,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn present_full_frame_with_shifts<B: Surface, F: FullFrameFactory<B>>(
+    factory: &mut F,
     mut flush: ActiveFlush<'_, B>,
     viewport: &Viewport,
     plan: &crate::ui::dirty::DirtyRegions,
     physical: &[PhysicalRect],
     clock_ns: Option<fn() -> u64>,
     paint: &mut FramePaintContext<'_>,
+    apply_in_place_shifts: bool,
 ) -> Result<PresentTimings, PresentError> {
     {
         let _render_span = crate::core::perf::is_enabled()
@@ -479,8 +511,10 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
             Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
         };
         let render_result = (|| {
-            for sop in &plan.shifts {
-                renderer.scroll_target_region(&sop.area, sop.dx, sop.dy)?;
+            if apply_in_place_shifts {
+                for sop in &plan.shifts {
+                    renderer.scroll_target_region(&sop.area, sop.dx, sop.dy)?;
+                }
             }
             paint.paint_regions(&mut renderer, physical)?;
             Renderer::flush(&mut renderer)
@@ -492,14 +526,19 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
     let render_end_ns = sample_clock(clock_ns);
     let flush_result = (|| {
         crate::trace_span!("frame.flush");
+        let is_visible_shift = |sop: &crate::ui::dirty::RegionShift| {
+            sop.dx != crate::types::Fixed::ZERO || sop.dy != crate::types::Fixed::ZERO
+        };
         // A scrolled area is flushed whole, so damage inside it needs
         // no second transfer, and neither does a scrolled area that
-        // damage around it has already sent.
+        // damage around it has already sent. Zero-delta backbuffer
+        // catch-up copies do not change pixels on the display.
         let in_scrolled = |area: PhysicalRect| {
             plan.shifts.iter().any(|sop| {
-                viewport
-                    .physical_rect(sop.area)
-                    .is_some_and(|scrolled| scrolled.intersection(area) == Some(area))
+                is_visible_shift(sop)
+                    && viewport
+                        .physical_rect(sop.area)
+                        .is_some_and(|scrolled| scrolled.intersection(area) == Some(area))
             })
         };
         for &area in physical {
@@ -509,6 +548,9 @@ pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
             flush.backend_mut().flush(area)?;
         }
         for sop in &plan.shifts {
+            if !is_visible_shift(sop) {
+                continue;
+            }
             if let Some(scrolled) = viewport.physical_rect(sop.area) {
                 let sent = physical.iter().any(|&area| {
                     !in_scrolled(area) && area.intersection(scrolled) == Some(scrolled)
@@ -884,6 +926,14 @@ impl<S: FramebufferAccess, B: PixelBlitter> RendererFactory<S> for SwRendererFac
         true
     }
 
+    fn supports_prev_frame_scroll_blit(&self, backend: &S) -> bool {
+        backend.has_prev_framebuffer()
+    }
+
+    fn snap_pixels(&self) -> bool {
+        self.rasterizer.quality().snap_pixels
+    }
+
     fn mirror_buffers(
         &mut self,
         backend: &mut S,
@@ -961,14 +1011,62 @@ impl<S: FramebufferAccess, B: PixelBlitter> RendererFactory<S> for SwRendererFac
 
     fn present_frame(
         &mut self,
-        flush: ActiveFlush<'_, S>,
+        mut flush: ActiveFlush<'_, S>,
         viewport: &Viewport,
         plan: &crate::ui::dirty::DirtyRegions,
         physical: &[PhysicalRect],
         clock_ns: Option<fn() -> u64>,
         paint: &mut FramePaintContext<'_>,
     ) -> Result<PresentTimings, PresentError> {
-        let result = present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint);
+        let mut apply_in_place_shifts = true;
+        if plan.shifts_from_prev && !plan.shifts.is_empty() {
+            let _render_span = crate::core::perf::is_enabled()
+                .then(|| crate::core::perf::enter(paint.render_span_name()));
+            let copy_res = (|| {
+                let (mut dst_tex, prev_tex) = flush.backend_mut().try_framebuffer_with_prev()?;
+                let prev_tex = prev_tex.ok_or(RenderError::BackendFailure)?;
+                let scale = viewport.scale();
+                let mut blitter_dirty = false;
+                for sop in &plan.shifts {
+                    let Some(area) = viewport.physical_rect(sop.area) else {
+                        continue;
+                    };
+                    let dx_phys = (sop.dx * scale).trunc_to_int();
+                    let dy_phys = (sop.dy * scale).trunc_to_int();
+                    if crate::surface::mirror::texture_scroll_from_prev(
+                        &mut dst_tex,
+                        &prev_tex,
+                        area,
+                        dx_phys,
+                        dy_phys,
+                        &mut self.blitter,
+                    )? {
+                        blitter_dirty = true;
+                    }
+                }
+                if blitter_dirty {
+                    self.blitter.sync();
+                }
+                Ok::<(), RenderError>(())
+            })();
+            if let Err(error) = copy_res {
+                if !self.blitter.is_noop() {
+                    self.blitter.sync();
+                }
+                return Err(PresentError::render(error, sample_clock(clock_ns)));
+            }
+            apply_in_place_shifts = false;
+        }
+        let result = present_full_frame_with_shifts(
+            self,
+            flush,
+            viewport,
+            plan,
+            physical,
+            clock_ns,
+            paint,
+            apply_in_place_shifts,
+        );
         if result.is_err() && !self.blitter.is_noop() {
             self.blitter.sync();
         }
@@ -1171,6 +1269,10 @@ impl<S: BandAccess, B: PixelBlitter> RendererFactory<S> for SwBandRendererFactor
 
     fn supports_scroll_blit(&self) -> bool {
         false
+    }
+
+    fn snap_pixels(&self) -> bool {
+        self.rasterizer.quality().snap_pixels
     }
 
     fn supports_snapshot(&self) -> bool {

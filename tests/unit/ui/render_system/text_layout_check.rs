@@ -1939,3 +1939,78 @@ fn nested_auto_containers_wrap_text_without_manual_grow() {
         Rect::new(8, 40, 32, 16)
     );
 }
+
+#[test]
+fn single_line_reflow_upgrades_carets_when_text_geometry_output_is_requested() {
+    mod demand {
+        use super::*;
+
+        #[crate::component]
+        #[depends_on(TextGeometry)]
+        pub(super) struct CaretDemand;
+
+        #[crate::view(component = CaretDemand, name = "CaretDemand")]
+        pub(super) fn caret_demand() {}
+    }
+
+    let mut app = crate::app::App::headless(120, 40);
+    app.with_widget(demand::caret_demand::view());
+    let root = app.spawn_root().id();
+    let container = app.compose(root, |cx| {
+        crate::ui! {
+            Column (id: "wrap", width: 100, height: 40) {
+                Text (
+                    id: "centered_label",
+                    "Hello",
+                    width: Dimension::FULL,
+                    paragraph: crate::ui::widgets::ParagraphStyle::label(),
+                )
+            }
+        }
+    });
+    let label = app.find_by_id("centered_label").unwrap();
+    app.step();
+
+    // Shrink parent container width while keeping `label` itself clean -> in-place
+    // SingleLineReflow shifts centered glyphs and drops carets until TextGeometry is requested.
+    app.world.get_mut::<Style>(container).unwrap().layout.width = Dimension::px(80);
+    app.world.invalidate(container);
+    app.step();
+    let handle_after_reflow = *app
+        .world
+        .get::<crate::text::TextLayoutHandle>(label)
+        .unwrap();
+    assert!(
+        !app.world
+            .resource::<Outputs<TextGeometry>>()
+            .unwrap()
+            .storage()
+            .layouts
+            .entry_has_carets(handle_after_reflow),
+        "centered single-line reflow should clear carets until TextGeometry is requested"
+    );
+
+    // Request TextGeometry output -> prepare_text_geometry upgrades carets cleanly.
+    app.world.insert(label, demand::CaretDemand);
+    app.step();
+    let handle_upgraded = *app
+        .world
+        .get::<crate::text::TextLayoutHandle>(label)
+        .unwrap();
+    assert!(
+        app.world
+            .resource::<Outputs<TextGeometry>>()
+            .unwrap()
+            .storage()
+            .layouts
+            .entry_has_carets(handle_upgraded),
+        "requesting Outputs<TextGeometry> must upgrade carets after in-place reflow"
+    );
+    let geom = app
+        .world
+        .resource::<Outputs<TextGeometry>>()
+        .unwrap()
+        .get(label)
+        .expect("published TextGeometry");
+    assert!(!geom.layout().carets().is_empty());
+}

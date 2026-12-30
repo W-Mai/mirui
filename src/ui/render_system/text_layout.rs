@@ -534,9 +534,7 @@ pub(super) fn prepare_text_geometry(
     }
     let check_caret_upgrade = world
         .resource::<Outputs<TextGeometry>>()
-        .is_some_and(|outputs| {
-            outputs.has_requests() && !outputs.storage().layouts.engine().is_full()
-        });
+        .is_some_and(|outputs| outputs.has_requests());
     if check_caret_upgrade {
         for &entity in entities {
             let needs_upgrade = world
@@ -798,12 +796,28 @@ pub(super) fn layout_text_tree(
     world: &mut World,
     reuse_inputs: TextInputReuse,
 ) -> Result<bool, TextLayoutFailure> {
+    let has_text = world.has_any_by_id(core::any::TypeId::of::<Text>());
+    let has_text_editing = world.has_any_by_id(core::any::TypeId::of::<ui::widgets::TextEditing>())
+        || world.has_any_by_id(core::any::TypeId::of::<
+            ui::widgets::text_editing::geometry::TextEditingLayoutHandle,
+        >());
+    let has_text_input = world.has_any_by_id(core::any::TypeId::of::<ui::widgets::TextInput>());
+    if !has_text && !has_text_editing && !has_text_input {
+        return Ok(false);
+    }
     let mut intrinsic_changed = false;
     for dfs_pos in 0..tree.dfs_to_node().len() {
         let node_idx = tree.dfs_to_node()[dfs_pos];
         let entity = tree.node(node_idx).entity;
-        intrinsic_changed |=
-            layout_text_node(tree.node_mut(node_idx), world, entity, reuse_inputs)?;
+        intrinsic_changed |= layout_text_node_with_flags(
+            tree.node_mut(node_idx),
+            world,
+            entity,
+            reuse_inputs,
+            has_text,
+            has_text_editing,
+            has_text_input,
+        )?;
     }
     Ok(intrinsic_changed)
 }
@@ -814,11 +828,24 @@ pub(super) fn layout_text_node(
     entity: Entity,
     reuse_inputs: TextInputReuse,
 ) -> Result<bool, TextLayoutFailure> {
+    layout_text_node_with_flags(node, world, entity, reuse_inputs, true, true, true)
+}
+
+fn layout_text_node_with_flags(
+    node: &mut SnapshotNode,
+    world: &mut World,
+    entity: Entity,
+    reuse_inputs: TextInputReuse,
+    has_text: bool,
+    has_text_editing: bool,
+    has_text_input: bool,
+) -> Result<bool, TextLayoutFailure> {
     #[cfg(test)]
     super::local_layout_tests::record_input_visit(true);
 
     let mut intrinsic_changed = false;
-    if let Some(text) = world.get::<Text>(entity)
+    if has_text
+        && let Some(text) = world.get::<Text>(entity)
         && let Some(layout) = (text.layout.resolve)(text, world, entity, node.rect.w, reuse_inputs)?
     {
         let measured = (layout.measure.width, layout.measure.height);
@@ -844,8 +871,11 @@ pub(super) fn layout_text_node(
             world.insert(entity, layout.handle);
         }
     }
-    prepare_input_layout(world, entity, node.rect)?;
-    if let Some(ti) = world.get::<ui::widgets::TextInput>(entity)
+    if has_text_editing {
+        prepare_input_layout(world, entity, node.rect)?;
+    }
+    if has_text_input
+        && let Some(ti) = world.get::<ui::widgets::TextInput>(entity)
         && ti.is_auto_grow()
         && let Some(style) = world.get::<Style>(entity)
         && LayoutStyleReader::new(world)

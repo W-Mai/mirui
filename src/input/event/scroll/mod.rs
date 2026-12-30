@@ -18,6 +18,7 @@ pub use notification::{
 };
 pub use system::scroll_inertia_system::{self};
 
+pub(crate) use system::ScrollPixelSnap;
 pub use system::{ScrollDragState, scroll_system};
 
 pub(crate) use commands::view_declaration;

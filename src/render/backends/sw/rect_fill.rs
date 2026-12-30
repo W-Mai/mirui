@@ -910,8 +910,12 @@ fn fill_first_row_then_replicate<const BPP: usize>(
     }
     let first_start = px_y0 as usize * stride + px_x0 as usize * BPP;
     let first_row = &mut buf[first_start..first_start + row_bytes];
-    for chunk in first_row.chunks_exact_mut(BPP) {
-        chunk.copy_from_slice(&pixel);
+    if BPP == 2 {
+        crate::render::texture::pixels::fill_565_opaque_span(first_row, [pixel[0], pixel[1]]);
+    } else {
+        for chunk in first_row.chunks_exact_mut(BPP) {
+            chunk.copy_from_slice(&pixel);
+        }
     }
     let remaining_rows = (px_y1 - px_y0 - 1) as usize;
     if remaining_rows == 0 {
@@ -1132,13 +1136,20 @@ fn fill_aligned_rounded_small(
     } else {
         (0, [0, 0])
     };
+    let sp_565 = if use_fast_565 {
+        let s = u32::from(src_le_565);
+        (s | (s << 16)) & 0x07E0_F81F
+    } else {
+        0
+    };
     let unclipped = px_x0 <= area_x0 && px_x1 >= area_x1 && px_y0 <= area_y0 && px_y1 >= area_y1;
 
     // For integer radius `r == r_px`, every sample in `(lx, ly) ∈ [0..r_px)²` lies strictly
-    // inside the top-left corner quadrant (`x_s < r, y_s < r`), so `rounded_rect_coverage` is
-    // monotonically non-decreasing in both `lx` and `ly`. Track the solid interior frontier
-    // `solid_lx` downward across rows: each row fills `[area_x0 + solid_lx .. area_x1 - solid_lx)`
-    // in one contiguous span and evaluates only the ~1–3 AA arc pixels before `cov == 0`.
+    // inside the top-left corner quadrant (`x_s < r, y_s < r`), so `corner_quadrant_hits_int` is
+    // monotonically non-decreasing in both `lx` and `ly` and bit-exact with `rounded_rect_coverage`.
+    // Track the solid interior frontier `solid_lx` downward across rows: each row fills
+    // `[area_x0 + solid_lx .. area_x1 - solid_lx)` in one contiguous span and evaluates only the
+    // ~1–3 AA arc pixels before `hits == 0`.
     let mut solid_lx = r_px;
     for ly in 0..r_px {
         let y_top = area_y0 + ly;
@@ -1148,11 +1159,7 @@ fn fill_aligned_rounded_small(
         if !top_in && !bot_in {
             continue;
         }
-        let fy = Fixed::from_int(ly);
-        while solid_lx > 0
-            && rounded_rect_coverage(Fixed::from_int(solid_lx - 1), fy, area.w, area.h, r)
-                == Fixed::ONE
-        {
+        while solid_lx > 0 && corner_quadrant_hits_int(solid_lx - 1, ly, r_px) == 16 {
             solid_lx -= 1;
         }
 
@@ -1208,17 +1215,9 @@ fn fill_aligned_rounded_small(
         let mut lx = solid_lx;
         while lx > 0 {
             lx -= 1;
-            let cov = rounded_rect_coverage(Fixed::from_int(lx), fy, area.w, area.h, r);
-            if cov == Fixed::ZERO {
+            let hits = corner_quadrant_hits_int(lx, ly, r_px);
+            if hits == 0 {
                 break;
-            }
-            let final_opa = if cov == Fixed::ONE {
-                effective_opa
-            } else {
-                (cov * opa_norm).map01(255).to_int() as u8
-            };
-            if final_opa == 0 {
-                continue;
             }
             let x_left = area_x0 + lx;
             let x_right = area_x1 - 1 - lx;
@@ -1229,25 +1228,46 @@ fn fill_aligned_rounded_small(
                 continue;
             }
             if use_fast_565 {
-                let a5 = (u32::from(final_opa) + 4) >> 3;
+                let a5 = if effective_opa == 255 {
+                    u32::from(hits) << 1
+                } else {
+                    let final_opa = if hits == 16 {
+                        effective_opa
+                    } else {
+                        (Fixed::from_bits(i32::from(hits) << 4) * opa_norm)
+                            .map01(255)
+                            .to_int() as u8
+                    };
+                    if final_opa == 0 {
+                        continue;
+                    }
+                    (u32::from(final_opa) + 4) >> 3
+                };
+                if a5 == 0 {
+                    continue;
+                }
+                let inv = 32 - a5;
+                let sp_a5_r = sp_565 * a5 + crate::render::texture::pixels::ROUND_565;
                 let buf = target.bytes_mut();
                 if top_in {
                     let row = y_top as usize * stride;
                     if left_in {
-                        let off = row + x_left as usize * 2;
-                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
-                            &mut buf[off..off + 2],
+                        blend_corner_565_pre(
+                            &mut buf[row + x_left as usize * 2..][..2],
                             src_le_565,
                             a5,
+                            sp_a5_r,
+                            inv,
                             swapped_565,
                         );
                     }
                     if right_in {
-                        let off = row + x_right as usize * 2;
-                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
-                            &mut buf[off..off + 2],
+                        blend_corner_565_pre(
+                            &mut buf[row + x_right as usize * 2..][..2],
                             src_le_565,
                             a5,
+                            sp_a5_r,
+                            inv,
                             swapped_565,
                         );
                     }
@@ -1255,25 +1275,39 @@ fn fill_aligned_rounded_small(
                 if bot_in {
                     let row = y_bot as usize * stride;
                     if left_in {
-                        let off = row + x_left as usize * 2;
-                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
-                            &mut buf[off..off + 2],
+                        blend_corner_565_pre(
+                            &mut buf[row + x_left as usize * 2..][..2],
                             src_le_565,
                             a5,
+                            sp_a5_r,
+                            inv,
                             swapped_565,
                         );
                     }
                     if right_in {
-                        let off = row + x_right as usize * 2;
-                        crate::render::texture::pixels::blend_565_pixel_fast_a5(
-                            &mut buf[off..off + 2],
+                        blend_corner_565_pre(
+                            &mut buf[row + x_right as usize * 2..][..2],
                             src_le_565,
                             a5,
+                            sp_a5_r,
+                            inv,
                             swapped_565,
                         );
                     }
                 }
             } else {
+                let final_opa = if hits == 16 {
+                    effective_opa
+                } else if effective_opa == 255 {
+                    ((u32::from(hits) * 255) >> 4) as u8
+                } else {
+                    (Fixed::from_bits(i32::from(hits) << 4) * opa_norm)
+                        .map01(255)
+                        .to_int() as u8
+                };
+                if final_opa == 0 {
+                    continue;
+                }
                 if top_in {
                     if left_in {
                         target.blend_pixel_int(x_left, y_top, color, final_opa);
@@ -1293,6 +1327,78 @@ fn fill_aligned_rounded_small(
             }
         }
     }
+}
+
+/// Bit-exact 4×4 supersample hit count (`0..=16`) for integer radius `r_px ∈ 1..=16`
+/// inside the top-left corner quadrant `(lx, ly) ∈ [0..r_px)²`.
+///
+/// Dividing both sample offsets and radius by `32` in Q24.8 cancels `32²` identically
+/// so the entire test runs in small `u32` arithmetic (`<= 16384`) with zero branches
+/// outside the `r ± 1` ring.
+#[inline(always)]
+fn corner_quadrant_hits_int(lx: i32, ly: i32, r_px: i32) -> u8 {
+    let dx2 = ((r_px - lx) << 1) - 1;
+    let dy2 = ((r_px - ly) << 1) - 1;
+    let dist2_sq = (dx2 * dx2 + dy2 * dy2) as u32;
+    if r_px > 1 {
+        let r_in2 = ((r_px - 1) << 1) as u32;
+        if dist2_sq <= r_in2 * r_in2 {
+            return 16;
+        }
+    }
+    let r_out2 = ((r_px + 1) << 1) as u32;
+    if dist2_sq >= r_out2 * r_out2 {
+        return 0;
+    }
+    let r8 = (r_px << 3) as u32;
+    let r8_sq = r8 * r8;
+    let ax0 = (((r_px - lx) << 3) - 1) as u32;
+    let ay0 = (((r_px - ly) << 3) - 1) as u32;
+    let mut hits = 0u8;
+    let mut ay = ay0;
+    for _ in 0..4 {
+        let dy_sq = ay * ay;
+        let mut ax = ax0;
+        for _ in 0..4 {
+            if ax * ax + dy_sq <= r8_sq {
+                hits += 1;
+            }
+            ax = ax.wrapping_sub(2);
+        }
+        ay = ay.wrapping_sub(2);
+    }
+    hits
+}
+
+#[inline]
+fn blend_corner_565_pre(
+    pixel: &mut [u8],
+    src_le: u16,
+    a5: u32,
+    sp_a5_r: u32,
+    inv: u32,
+    swapped: bool,
+) {
+    let out = if a5 >= 32 {
+        src_le
+    } else {
+        let raw = if swapped {
+            u16::from_be_bytes([pixel[0], pixel[1]])
+        } else {
+            u16::from_le_bytes([pixel[0], pixel[1]])
+        };
+        let d = u32::from(raw);
+        let dp = (d | (d << 16)) & 0x07E0_F81F;
+        let mixed = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
+        (mixed | (mixed >> 16)) as u16
+    };
+    let packed = if swapped {
+        out.to_be_bytes()
+    } else {
+        out.to_le_bytes()
+    };
+    pixel[0] = packed[0];
+    pixel[1] = packed[1];
 }
 
 /// Exact integer square root of a `u64` clamped to `i32::MAX`, preferring 32-bit

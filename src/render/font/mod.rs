@@ -438,7 +438,124 @@ impl PositionedRaster<'_> {
     }
 }
 
+struct PositionedRasterCursor {
+    first: textflow::shaping::FlowPoint,
+    size: u16,
+    scale: Fixed,
+    base_x: Fixed,
+    base_y: Fixed,
+    unit_scale: bool,
+    cached_texel: Option<(u16, Fixed)>,
+}
+
+impl PositionedRasterCursor {
+    #[inline]
+    fn new(
+        first: textflow::shaping::FlowPoint,
+        pos: Point,
+        ascender: Fixed,
+        scale: Fixed,
+        size: u16,
+    ) -> Self {
+        Self {
+            first,
+            size,
+            scale,
+            base_x: pos.x.floor(),
+            base_y: pos.y.floor() + (ascender * scale).floor(),
+            unit_scale: scale == Fixed::ONE,
+            cached_texel: None,
+        }
+    }
+
+    #[inline(always)]
+    fn resolve<'a>(
+        &mut self,
+        glyph: &textflow::shaping::PositionedGlyph,
+        raster: RasterGlyph<'a>,
+    ) -> Option<PositionedRaster<'a>> {
+        let region = raster
+            .region
+            .filter(|r| r.width() != 0 && r.height() != 0)?;
+        let dx = glyph
+            .origin
+            .x
+            .checked_sub(self.first.x)?
+            .checked_add(glyph.offset.x)?;
+        let dy = glyph
+            .origin
+            .y
+            .checked_sub(self.first.y)?
+            .checked_add(glyph.offset.y)?;
+        let (pen_x, pen_y) = if self.unit_scale {
+            (
+                self.base_x + crate::types::fixed::from_textflow(dx),
+                self.base_y + crate::types::fixed::from_textflow(dy).floor(),
+            )
+        } else {
+            (
+                self.base_x + crate::types::fixed::from_textflow(dx) * self.scale,
+                self.base_y + (crate::types::fixed::from_textflow(dy) * self.scale).floor(),
+            )
+        };
+        let design_ppem = raster.representation.design_ppem().max(1);
+        let texel = match self.cached_texel {
+            Some((cached_design, texel)) if cached_design == design_ppem => texel,
+            _ => {
+                let texel = Fixed::from_int(i32::from(self.size))
+                    / Fixed::from_int(i32::from(design_ppem))
+                    * self.scale;
+                self.cached_texel = Some((design_ppem, texel));
+                texel
+            }
+        };
+        let (offset_x, offset_y) = if self.unit_scale {
+            (raster.offset_x, raster.offset_y)
+        } else {
+            (raster.offset_x * self.scale, raster.offset_y * self.scale)
+        };
+        let origin = if texel == Fixed::ONE {
+            Point::new(pen_x.floor() + offset_x.floor(), pen_y - offset_y.floor())
+        } else {
+            Point::new(pen_x + offset_x, pen_y - offset_y)
+        };
+        Some(PositionedRaster {
+            surface_id: raster.surface.id(),
+            samples: raster.surface.samples(),
+            stride: raster.surface.stride(),
+            region,
+            kind: raster.representation.kind(),
+            origin,
+            texel,
+        })
+    }
+}
+
 impl Font {
+    pub(super) fn visit_positioned_rasters(
+        &self,
+        pos: Point,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        scale: Fixed,
+        size: u16,
+        mut visit: impl FnMut(PositionedRaster<'_>) -> bool,
+    ) {
+        let Some(first) = glyphs.first().map(|g| g.origin) else {
+            return;
+        };
+        let size = size.max(1);
+        let output = output_ppem(size, scale);
+        let mut cursor =
+            PositionedRasterCursor::new(first, pos, self.metrics(size).ascender, scale, size);
+        self.provider()
+            .visit_rasters(glyphs, size, output, &mut |index, raster| match cursor
+                .resolve(&glyphs[index], raster)
+            {
+                Some(positioned) => visit(positioned),
+                None => true,
+            });
+    }
+
     pub(super) fn positioned_rasters<'a>(
         &'a self,
         pos: Point,
@@ -449,67 +566,11 @@ impl Font {
         let first = glyphs.first().map(|g| g.origin).unwrap_or_default();
         let size = size.max(1);
         let output = output_ppem(size, scale);
-        let ascender = self.metrics(size).ascender;
-        let base_x = pos.x.floor();
-        let base_y = pos.y.floor() + (ascender * scale).floor();
-        let unit_scale = scale == Fixed::ONE;
-        let mut cached_texel: Option<(u16, Fixed)> = None;
+        let mut cursor =
+            PositionedRasterCursor::new(first, pos, self.metrics(size).ascender, scale, size);
         glyphs.iter().filter_map(move |glyph| {
             let raster = self.raster_for_output(glyph.glyph_id(), size, output)?;
-            let region = raster
-                .region
-                .filter(|r| r.width() != 0 && r.height() != 0)?;
-            let dx = glyph
-                .origin
-                .x
-                .checked_sub(first.x)?
-                .checked_add(glyph.offset.x)?;
-            let dy = glyph
-                .origin
-                .y
-                .checked_sub(first.y)?
-                .checked_add(glyph.offset.y)?;
-            let (pen_x, pen_y) = if unit_scale {
-                (
-                    base_x + crate::types::fixed::from_textflow(dx),
-                    base_y + crate::types::fixed::from_textflow(dy).floor(),
-                )
-            } else {
-                (
-                    base_x + crate::types::fixed::from_textflow(dx) * scale,
-                    base_y + (crate::types::fixed::from_textflow(dy) * scale).floor(),
-                )
-            };
-            let design_ppem = raster.representation.design_ppem().max(1);
-            let texel = match cached_texel {
-                Some((cached_design, texel)) if cached_design == design_ppem => texel,
-                _ => {
-                    let texel = Fixed::from_int(i32::from(size))
-                        / Fixed::from_int(i32::from(design_ppem))
-                        * scale;
-                    cached_texel = Some((design_ppem, texel));
-                    texel
-                }
-            };
-            let (offset_x, offset_y) = if unit_scale {
-                (raster.offset_x, raster.offset_y)
-            } else {
-                (raster.offset_x * scale, raster.offset_y * scale)
-            };
-            let origin = if texel == Fixed::ONE {
-                Point::new(pen_x.floor() + offset_x.floor(), pen_y - offset_y.floor())
-            } else {
-                Point::new(pen_x + offset_x, pen_y - offset_y)
-            };
-            Some(PositionedRaster {
-                surface_id: raster.surface.id(),
-                samples: raster.surface.samples(),
-                stride: raster.surface.stride(),
-                region,
-                kind: raster.representation.kind(),
-                origin,
-                texel,
-            })
+            cursor.resolve(glyph, raster)
         })
     }
 }
@@ -582,6 +643,24 @@ pub trait FontProvider: 'static {
     /// expressed in logical pixels at `layout_ppem`.
     fn raster(&self, glyph: GlyphId, layout_ppem: u16, output_ppem: u16)
     -> Option<RasterGlyph<'_>>;
+    /// Visit rasters for a positioned glyph slice, allowing strike-backed
+    /// providers to bind the active representation and atlas surface once per run.
+    /// Returning `false` from `visit` stops iteration early.
+    fn visit_rasters(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
+    ) {
+        for (index, glyph) in glyphs.iter().enumerate() {
+            if let Some(raster) = self.raster(glyph.glyph_id(), layout_ppem, output_ppem)
+                && !visit(index, raster)
+            {
+                break;
+            }
+        }
+    }
     fn metrics(&self, ppem: u16) -> FontMetrics;
 
     /// The size this face lays out and draws a text that asks for `ppem`.

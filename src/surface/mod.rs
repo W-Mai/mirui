@@ -935,6 +935,23 @@ pub trait FramebufferAccess: Surface {
         Ok(self.framebuffer())
     }
 
+    /// Whether [`Self::try_framebuffer_with_prev`] can currently expose a
+    /// read-only view of the immediately preceding presented frame (`N - 1`)
+    /// alongside the writable drawing framebuffer (`N`).
+    fn has_prev_framebuffer(&self) -> bool {
+        false
+    }
+
+    /// Fallibly borrow the writable drawing framebuffer together with an
+    /// optional read-only view of the immediately preceding presented frame
+    /// (`N - 1`) when [`BackbufferPersistence::DoubleBuffered`] holds both
+    /// slots concurrently.
+    fn try_framebuffer_with_prev(
+        &mut self,
+    ) -> Result<(Texture<'_>, Option<Texture<'_>>), crate::render::RenderError> {
+        Ok((self.try_framebuffer()?, None))
+    }
+
     /// The completed drawing buffer comes first, followed by writable mirror targets. Called after `end_flush`; a surface must not expose a pending or scanned buffer as a mirror destination.
     fn all_buffers(&mut self) -> alloc::vec::Vec<Texture<'_>> {
         alloc::vec![self.framebuffer()]

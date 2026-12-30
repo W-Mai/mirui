@@ -603,6 +603,9 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             backend.viewport(),
         );
         let fonts = fonts.resolve(&factory);
+        world.insert_resource(crate::input::event::scroll::ScrollPixelSnap(
+            factory.snap_pixels(),
+        ));
         init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
         if config.offscreen_pool_bytes > 0 {
             world.insert_resource(Outputs::<WidgetTexture>::with_budget(
@@ -632,6 +635,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             dirty_plan: DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
             paint_scratch: render_system::PaintWalkScratch::new(),
             prev_frame_dirty: crate::ui::dirty::RegionSet::new(),
+            prev_frame_shifts: super::frame::DoubleBufShifts::new(),
             prev_frame_full: true,
             timing: timing::OperationTiming::default(),
             needs_full_redraw: true,

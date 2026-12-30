@@ -42,7 +42,8 @@ mod text_layout;
 
 pub(crate) use damage::{
     DIRTY_PLAN_RECT_CAPACITY, DIRTY_REGION_CAPACITY, acknowledge_painted_frame,
-    expand_background_blur_damage_in_set, try_collect_dirty_regions_into,
+    expand_background_blur_damage_in_set, push_scroll_strips_into_set,
+    try_collect_dirty_regions_into,
 };
 pub use damage::{LastDirtyRegions, collect_dirty_region, collect_dirty_regions, seed_prev_rects};
 #[cfg(test)]
@@ -82,7 +83,7 @@ use text_layout::{
     prepare_input_layout, prepare_text_geometry, text_layout_owner, visible_text_owner,
 };
 
-pub(crate) use scroll::has_pending_scroll;
+pub(crate) use scroll::{has_pending_scroll, map_painted_damage};
 
 #[cfg(all(test, feature = "std"))]
 #[path = "../../tests/unit/ui/render_system/clip_children_check.rs"]

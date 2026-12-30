@@ -376,3 +376,62 @@ fn live_host_advertises_pin_module_cap_and_handles_pin_and_clear_commands() {
     assert_eq!(ack.status, StatusCode::Ok);
     assert!(backing.borrow().is_none());
 }
+
+#[test]
+fn live_host_pointer_frame_coalesces_step_without_forcing_full_redraw() {
+    use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
+    use mirui::prelude::*;
+    use mirui_live::wire::Pointer;
+
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::headless(128, 128);
+    let root = app.spawn_root().id();
+    let scroller = app.compose(root, |cx| {
+        ui! {
+            Column (width: 128, height: 128, clip_children: true) [
+                ScrollConfig::default(),
+                ScrollOffset::default(),
+            ] {
+                View (width: 128, height: 120, shrink: 0, bg_color: Color::rgb(40, 80, 120))
+                View (width: 128, height: 120, shrink: 0, bg_color: Color::rgb(80, 120, 160))
+            }
+        }
+    });
+
+    let mut link = MemoryLink::new();
+    link.push_hello(1);
+    let mut live = LiveHost::new(link);
+    live.attach(&mut app);
+    // Initial tick at t = 20 ms (>= default 16.6 ms interval) renders initial frame and sets pacing baseline.
+    let init = live.tick(&mut app, 20_000_000);
+    assert!(init.step.is_some());
+
+    // Push a Touch Down + Move burst 4 ms later (< default 16.6 ms frame interval).
+    let mut frame = [0u8; 64];
+    for (seq, kind, y) in [
+        (2u16, PointerEventKind::Down, 100i16),
+        (3u16, PointerEventKind::Move, 60i16),
+    ] {
+        let n = encode_message(seq, &Pointer { kind, x: 64, y }, &mut frame).unwrap();
+        live.link_mut().rx.push_back(frame[..n].to_vec());
+    }
+
+    let report = live.tick(&mut app, 24_000_000);
+    assert_eq!(report.frames_handled, 2);
+    assert!(
+        !report.force_full_render,
+        "Pointer frames must not force full-screen redraw"
+    );
+    assert!(
+        report.step.is_some(),
+        "Pointer frames must schedule one immediate step via pending_input_step"
+    );
+    assert!(
+        app.world.get::<ScrollOffset>(scroller).unwrap().y > Fixed::ZERO,
+        "coalesced Pointer frames must advance scroll offset"
+    );
+
+    // 1 ms later with no new frames: pending_input_step was consumed, so no redundant step runs.
+    let idle = live.tick(&mut app, 25_000_000);
+    assert!(idle.step.is_none());
+}

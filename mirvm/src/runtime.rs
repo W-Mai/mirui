@@ -3749,6 +3749,12 @@ impl VmRuntime {
 
     /// Advances bundled frame timelines and reports whether any texture changed.
     pub fn advance_frames(world: &mut World, dt_ns: u64) -> bool {
+        if !world
+            .resource::<Self>()
+            .is_some_and(|rt| rt.modules.iter().any(|m| !m.assets.frames.is_empty()))
+        {
+            return false;
+        }
         Self::with_runtime_checked(world, |rt, world| {
             let mut changed = false;
             for module in &mut rt.modules {

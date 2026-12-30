@@ -5,10 +5,232 @@ use crate::render::factory::{
 };
 use crate::render::renderer::{RenderError, RenderFeature, Renderer};
 use crate::surface::{BackbufferPersistence, Surface};
-use crate::types::{PhysicalRect, Rect};
-use crate::ui::dirty::{DirtyRegions, RegionSet};
+use crate::types::{Fixed, PhysicalRect, Rect};
+use crate::ui::dirty::{DirtyRegions, RegionSet, RegionShift};
 use crate::ui::render_system::{self, DIRTY_PLAN_RECT_CAPACITY};
 use crate::ui::view::ViewRegistry;
+
+const DOUBLE_BUF_SHIFT_CAP: usize = 4;
+
+/// Inline history of the previous frame's scroll transfers for age-2
+/// double-buffered composition (zero heap allocations).
+#[derive(Clone)]
+pub(super) struct DoubleBufShifts {
+    items: [RegionShift; DOUBLE_BUF_SHIFT_CAP],
+    len: u8,
+}
+
+impl DoubleBufShifts {
+    pub(super) const fn new() -> Self {
+        const EMPTY: RegionShift = RegionShift {
+            area: Rect::ZERO,
+            dx: Fixed::ZERO,
+            dy: Fixed::ZERO,
+        };
+        Self {
+            items: [EMPTY, EMPTY, EMPTY, EMPTY],
+            len: 0,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn as_slice(&self) -> &[RegionShift] {
+        &self.items[..usize::from(self.len)]
+    }
+
+    fn push(&mut self, shift: RegionShift) -> bool {
+        let idx = usize::from(self.len);
+        if idx >= DOUBLE_BUF_SHIFT_CAP {
+            return false;
+        }
+        self.items[idx] = shift;
+        self.len += 1;
+        true
+    }
+}
+
+fn shifts_are_disjoint(shifts: &[RegionShift]) -> bool {
+    for i in 0..shifts.len() {
+        for j in (i + 1)..shifts.len() {
+            if shifts[i].area.intersect(&shifts[j].area).is_some() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn can_compose_shifts(prev_shifts: &[RegionShift], cur_shifts: &[RegionShift]) -> bool {
+    !(prev_shifts.is_empty() && cur_shifts.is_empty())
+        && prev_shifts.len() <= DOUBLE_BUF_SHIFT_CAP
+        && cur_shifts.len() <= DOUBLE_BUF_SHIFT_CAP
+        && shifts_are_disjoint(prev_shifts)
+        && shifts_are_disjoint(cur_shifts)
+}
+
+fn apply_double_buffered_shifts(
+    plan: &mut DirtyRegions,
+    shifts: &DoubleBufShifts,
+    rects: &RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    shifts_from_prev: bool,
+) {
+    plan.rects.clear();
+    plan.rects.extend_from_slice(rects.as_slice());
+    plan.shifts.clear();
+    plan.shifts.extend_from_slice(shifts.as_slice());
+    plan.shifts_from_prev = shifts_from_prev;
+    plan.coalesce_overlaps();
+}
+
+/// Try to compose `(prev_shifts, prev_dirty)` from Frame `N-1` with Frame `N`'s
+/// `(cur_shifts, cur_rects)` into a direct age-2 shift+dirty plan for Frame `N-2`'s
+/// backbuffer. Returns `None` if shifts overlap or exceed area bounds, letting the
+/// caller fall back cleanly to rect-only flattening.
+fn try_compose_age2_shifts(
+    prev_shifts: &[RegionShift],
+    prev_dirty: &RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    cur_shifts: &[RegionShift],
+    cur_rects: &[Rect],
+) -> Option<(DoubleBufShifts, RegionSet<DIRTY_PLAN_RECT_CAPACITY>)> {
+    if !can_compose_shifts(prev_shifts, cur_shifts) {
+        return None;
+    }
+    let mut composed = DoubleBufShifts::new();
+    let mut cur_matched = [false; DOUBLE_BUF_SHIFT_CAP];
+    for p in prev_shifts {
+        let mut matched = false;
+        for (ci, c) in cur_shifts.iter().enumerate() {
+            if p.area == c.area {
+                let dx = p.dx + c.dx;
+                let dy = p.dy + c.dy;
+                if dx.abs() >= p.area.w || dy.abs() >= p.area.h {
+                    return None;
+                }
+                if (dx != Fixed::ZERO || dy != Fixed::ZERO)
+                    && !composed.push(RegionShift {
+                        area: p.area,
+                        dx,
+                        dy,
+                    })
+                {
+                    return None;
+                }
+                cur_matched[ci] = true;
+                matched = true;
+                break;
+            } else if p.area.intersect(&c.area).is_some() {
+                return None;
+            }
+        }
+        if !matched && !composed.push(p.clone()) {
+            return None;
+        }
+    }
+    for (ci, c) in cur_shifts.iter().enumerate() {
+        if !cur_matched[ci] && !composed.push(c.clone()) {
+            return None;
+        }
+    }
+
+    let mut rects = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    for &rect in cur_rects {
+        rects.insert(rect);
+    }
+    for &rect in prev_dirty.as_slice() {
+        for mapped in render_system::map_painted_damage(rect, cur_shifts).as_slice() {
+            rects.insert(*mapped);
+        }
+    }
+    for sop in composed.as_slice() {
+        render_system::push_scroll_strips_into_set(sop, &mut rects);
+    }
+    Some((composed, rects))
+}
+
+fn subtract_shifts_into(
+    rect: Rect,
+    shifts: &[RegionShift],
+    out: &mut RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+) {
+    use crate::ui::dirty::PaintCoverage;
+    let mut current = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    let mut next = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    current.insert(rect);
+    for sop in shifts {
+        next.clear();
+        for &fragment in current.as_slice() {
+            let Some(inside) = fragment.intersect(&sop.area) else {
+                next.insert(fragment);
+                continue;
+            };
+            for outside in PaintCoverage::frame(fragment, inside).regions() {
+                next.insert(outside);
+            }
+        }
+        core::mem::swap(&mut current, &mut next);
+        if current.as_slice().is_empty() {
+            return;
+        }
+    }
+    for &fragment in current.as_slice() {
+        out.insert(fragment);
+    }
+}
+
+/// Plan direct age-1 scroll transfers from the immediately preceding presented
+/// framebuffer (`N - 1`) into the current double-buffered backbuffer (`N`).
+///
+/// Inside every active shift area, pixels come directly from Frame `N - 1`
+/// (with newly exposed strips repainted cleanly), so prior-frame damage inside
+/// those areas is overwritten and only prior-frame damage outside them must be
+/// carried into `rects`.
+fn try_plan_prev_frame_shifts(
+    prev_shifts: &[RegionShift],
+    prev_dirty: &RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    cur_shifts: &[RegionShift],
+    cur_rects: &[Rect],
+) -> Option<(DoubleBufShifts, RegionSet<DIRTY_PLAN_RECT_CAPACITY>)> {
+    if !can_compose_shifts(prev_shifts, cur_shifts) {
+        return None;
+    }
+    let mut active = DoubleBufShifts::new();
+    for c in cur_shifts {
+        if !active.push(c.clone()) {
+            return None;
+        }
+    }
+    for p in prev_shifts {
+        let disjoint = cur_shifts
+            .iter()
+            .all(|c| p.area.intersect(&c.area).is_none());
+        if disjoint {
+            let _ = active.push(RegionShift {
+                area: p.area,
+                dx: Fixed::ZERO,
+                dy: Fixed::ZERO,
+            });
+        }
+    }
+    let mut rects = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    for &rect in cur_rects {
+        rects.insert(rect);
+    }
+    for sop in active.as_slice() {
+        if sop.dx != Fixed::ZERO || sop.dy != Fixed::ZERO {
+            render_system::push_scroll_strips_into_set(sop, &mut rects);
+        }
+    }
+    for &rect in prev_dirty.as_slice() {
+        subtract_shifts_into(rect, active.as_slice(), &mut rects);
+    }
+    for p in prev_shifts {
+        subtract_shifts_into(p.area, active.as_slice(), &mut rects);
+    }
+    Some((active, rects))
+}
 
 /// RAII guard pairing [`crate::ui::PaintPhaseHosts::before_paint`] with
 /// [`crate::ui::PaintPhaseHosts::after_paint`], ensuring `after_paint` runs
@@ -39,55 +261,124 @@ impl Drop for AfterPaintGuard<'_> {
 ///
 /// Kept `#[inline(never)]` so its temporary `RegionSet` frames pop before
 /// entering `present_frame`, keeping the peak render stack flat and allocating
-/// zero heap bytes.
+/// zero heap bytes. When `supports_scroll_blit` is true and no `BackgroundBlur`
+/// requires cross-boundary sampling, composes Frame `N-1` and Frame `N` scroll
+/// shifts directly into an age-2 shift + minimal dirty rects instead of
+/// flattening scroll regions into full-viewport repaints.
 #[inline(never)]
 fn merge_double_buffered_plan(
     world: &World,
     prev_frame_dirty: &RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    prev_frame_shifts: &DoubleBufShifts,
     plan: &mut DirtyRegions,
     apply_merge: bool,
-) -> RegionSet<DIRTY_PLAN_RECT_CAPACITY> {
-    let mut next_prev = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    supports_scroll_blit: bool,
+    supports_prev_frame_scroll_blit: bool,
+) -> (RegionSet<DIRTY_PLAN_RECT_CAPACITY>, DoubleBufShifts) {
+    let has_blur =
+        world.has_any_by_id(core::any::TypeId::of::<crate::ui::widgets::BackgroundBlur>());
+    let retain_cur_shifts = supports_scroll_blit
+        && !has_blur
+        && !plan.shifts.is_empty()
+        && plan.shifts.len() <= DOUBLE_BUF_SHIFT_CAP
+        && shifts_are_disjoint(&plan.shifts);
+
+    let mut next_prev_dirty = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
+    let mut next_prev_shifts = DoubleBufShifts::new();
     for &rect in &plan.rects {
-        next_prev.insert(rect);
+        next_prev_dirty.insert(rect);
     }
-    let had_shifts = !plan.shifts.is_empty();
-    for sop in &plan.shifts {
-        next_prev.insert(sop.area);
+    if retain_cur_shifts {
+        for sop in &plan.shifts {
+            let _ = next_prev_shifts.push(sop.clone());
+        }
+    } else {
+        let had_shifts = !plan.shifts.is_empty();
+        for sop in &plan.shifts {
+            next_prev_dirty.insert(sop.area);
+        }
+        if had_shifts {
+            render_system::expand_background_blur_damage_in_set(world, &mut next_prev_dirty);
+        }
     }
-    if had_shifts {
-        render_system::expand_background_blur_damage_in_set(world, &mut next_prev);
-    }
+
     if apply_merge {
+        if supports_scroll_blit
+            && !has_blur
+            && (retain_cur_shifts || plan.shifts.is_empty())
+            && (!prev_frame_shifts.as_slice().is_empty() || !plan.shifts.is_empty())
+        {
+            if supports_prev_frame_scroll_blit
+                && let Some((prev_shifts, prev_rects)) = try_plan_prev_frame_shifts(
+                    prev_frame_shifts.as_slice(),
+                    prev_frame_dirty,
+                    &plan.shifts,
+                    &plan.rects,
+                )
+            {
+                apply_double_buffered_shifts(plan, &prev_shifts, &prev_rects, true);
+                return (next_prev_dirty, next_prev_shifts);
+            }
+            if let Some((composed_shifts, composed_rects)) = try_compose_age2_shifts(
+                prev_frame_shifts.as_slice(),
+                prev_frame_dirty,
+                &plan.shifts,
+                &plan.rects,
+            ) {
+                apply_double_buffered_shifts(plan, &composed_shifts, &composed_rects, false);
+                return (next_prev_dirty, next_prev_shifts);
+            }
+        }
+
         let mut merged = RegionSet::<DIRTY_PLAN_RECT_CAPACITY>::new();
-        for &rect in next_prev.as_slice() {
+        for &rect in &plan.rects {
             merged.insert(rect);
+        }
+        for sop in &plan.shifts {
+            merged.insert(sop.area);
         }
         for &rect in prev_frame_dirty.as_slice() {
             merged.insert(rect);
+        }
+        for sop in prev_frame_shifts.as_slice() {
+            merged.insert(sop.area);
         }
         render_system::expand_background_blur_damage_in_set(world, &mut merged);
         plan.rects.clear();
         plan.rects.extend_from_slice(merged.as_slice());
         plan.shifts.clear();
+        plan.shifts_from_prev = false;
         plan.coalesce_overlaps();
     }
-    next_prev
+    (next_prev_dirty, next_prev_shifts)
 }
 
-/// Update `prev_frame_dirty` in place for a double-buffered present so no
-/// `RegionSet` copy remains live on `render_dirty_inner`'s stack across
+/// Update `prev_frame_dirty` and `prev_frame_shifts` in place for a double-buffered
+/// present so no `RegionSet` copy remains live on `render_dirty_inner`'s stack across
 /// `present_frame`. Callers set `needs_full_redraw = true` beforehand so a
 /// failed present triggers a full redraw without reading `prev_frame_dirty`.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn update_double_buffered_plan(
     world: &World,
     prev_frame_dirty: &mut RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    prev_frame_shifts: &mut DoubleBufShifts,
     plan: &mut DirtyRegions,
     apply_merge: bool,
+    supports_scroll_blit: bool,
+    supports_prev_frame_scroll_blit: bool,
 ) {
-    let next_prev = merge_double_buffered_plan(world, prev_frame_dirty, plan, apply_merge);
-    *prev_frame_dirty = next_prev;
+    let (next_dirty, next_shifts) = merge_double_buffered_plan(
+        world,
+        prev_frame_dirty,
+        prev_frame_shifts,
+        plan,
+        apply_merge,
+        supports_scroll_blit,
+        supports_prev_frame_scroll_blit,
+    );
+    *prev_frame_dirty = next_dirty;
+    *prev_frame_shifts = next_shifts;
 }
 
 #[inline(never)]
@@ -831,8 +1122,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             let _ = merge_double_buffered_plan(
                 &self.world,
                 &self.prev_frame_dirty,
+                &self.prev_frame_shifts,
                 &mut self.dirty_plan,
                 true,
+                self.factory.supports_scroll_blit(),
+                self.factory.supports_prev_frame_scroll_blit(&self.backend),
             );
         }
         Ok(&self.dirty_plan)
@@ -1021,6 +1315,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if prep.global_full {
             self.prev_frame_full = true;
             self.prev_frame_dirty.clear();
+            self.prev_frame_shifts.clear();
         } else if updated_double_buffered {
             self.prev_frame_full = false;
         }
@@ -1109,8 +1404,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 update_double_buffered_plan(
                     &self.world,
                     &mut self.prev_frame_dirty,
+                    &mut self.prev_frame_shifts,
                     &mut self.dirty_plan,
                     !prep.full_redraw,
+                    self.factory.supports_scroll_blit(),
+                    self.factory
+                        .supports_prev_frame_scroll_blit(active_flush.backend()),
                 );
             }
             if prep.full_redraw {

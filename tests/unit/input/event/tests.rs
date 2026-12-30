@@ -1407,3 +1407,186 @@ fn core_only_gesture_system_upgrades_only_when_extended_listeners_bind() {
             .is_some()
     );
 }
+
+#[crate::event]
+fn on_raw_move(_move: event!(PointerMove)) -> bool {
+    false
+}
+
+#[test]
+fn active_touch_scroll_drag_skips_redundant_geometry_prep_but_respects_guards() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerKind};
+    use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
+    use crate::prelude::*;
+
+    mod demand {
+        use crate::ui::LayoutGeometry;
+
+        #[crate::component]
+        #[depends_on(LayoutGeometry)]
+        pub(super) struct LayoutDemand;
+
+        #[crate::view(component = LayoutDemand, name = "LayoutDemand")]
+        pub(super) fn layout_demand() {}
+    }
+
+    let mut app = App::headless(120, 120);
+    app.with_widget(demand::layout_demand::view());
+    let root = app.spawn_root().id();
+    let scroller = app.compose(root, |cx| {
+        crate::ui! {
+            Column (id: "scroll_box", width: 120, height: 120, clip_children: true) [
+                ScrollConfig::default(),
+                ScrollOffset::default(),
+            ] {
+                View (width: 120, height: 100, shrink: 0, bg_color: Color::rgb(40, 80, 120)) [HitTarget]
+                View (width: 120, height: 100, shrink: 0, bg_color: Color::rgb(80, 120, 160))
+                View (width: 120, height: 100, shrink: 0, bg_color: Color::rgb(120, 160, 200))
+            }
+        }
+    });
+    app.step();
+
+    // Begin touch scroll drag and move past threshold so `ScrollDragState::resolved` is true.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(100),
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(70),
+    });
+    app.step();
+    assert!(
+        app.world
+            .resource::<ScrollDragState>()
+            .is_some_and(|s| s.active && s.resolved)
+    );
+
+    // Move 1 and Move 2 during active touch scroll drag must skip prepare_input_geometry
+    // (leaving `hit_test::geometry_revision` untouched while updating `ScrollOffset`).
+    let rev_before = hit_test::geometry_revision(&app.world);
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(60),
+    });
+    let scroll_after_1 = app.world.get::<ScrollOffset>(scroller).unwrap().y;
+    assert!(scroll_after_1 > Fixed::from_int(30));
+    assert_eq!(
+        hit_test::geometry_revision(&app.world),
+        rev_before,
+        "active touch scroll PointerMove 1 must skip prepare_input_geometry"
+    );
+
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(50),
+    });
+    assert!(app.world.get::<ScrollOffset>(scroller).unwrap().y > scroll_after_1);
+    assert_eq!(
+        hit_test::geometry_revision(&app.world),
+        rev_before,
+        "active touch scroll PointerMove 2 must skip prepare_input_geometry"
+    );
+
+    // Guard 1: Mouse PointerMove still runs prepare_input_geometry.
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(20),
+    });
+    assert!(
+        hit_test::geometry_revision(&app.world) > rev_before,
+        "Mouse PointerMove must not skip prepare_input_geometry"
+    );
+
+    // Scroll again with a touch move, then verify Guard 2: structural layout dirty.
+    let rev_before_struct = hit_test::geometry_revision(&app.world);
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(40),
+    });
+    assert_eq!(hit_test::geometry_revision(&app.world), rev_before_struct);
+    app.world.invalidate(scroller);
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(35),
+    });
+    assert!(
+        hit_test::geometry_revision(&app.world) > rev_before_struct,
+        "structural layout invalidation must force prepare_input_geometry"
+    );
+
+    // Guard 3: Requested Outputs<LayoutGeometry> forces prepare_input_geometry.
+    app.world.insert(scroller, demand::LayoutDemand);
+    app.step();
+    let rev_before_out = hit_test::geometry_revision(&app.world);
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(30),
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(25),
+    });
+    assert!(
+        hit_test::geometry_revision(&app.world) > rev_before_out,
+        "active LayoutGeometry output request must disable scroll-drag geometry skip"
+    );
+    app.world.remove::<demand::LayoutDemand>(scroller);
+    app.step();
+
+    // Guard 4: Raw PointerMove listener forces prepare_input_geometry.
+    let rev_before_raw = hit_test::geometry_revision(&app.world);
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(20),
+    });
+    assert_eq!(hit_test::geometry_revision(&app.world), rev_before_raw);
+    binding::install_entity_event(
+        &mut app.world,
+        scroller,
+        PointerMove::EVENT,
+        on_raw_move::callback::<callback::NodeContext>(),
+    );
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(15),
+    });
+    assert!(
+        hit_test::geometry_revision(&app.world) > rev_before_raw,
+        "raw PointerMove listener must disable scroll-drag geometry skip"
+    );
+
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(60),
+        y: Fixed::from_int(15),
+    });
+}

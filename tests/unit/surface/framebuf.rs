@@ -648,3 +648,364 @@ fn screen_insets_auto_derive_safe_area_and_rotate_with_display() {
         SafeAreaInsets::uniform(Fixed::from_int(1) + uniform_corner.top)
     );
 }
+
+#[test]
+fn ping_pong_prev_framebuffer_age1_scroll_blit_and_age2_fallback_match_full_redraw() {
+    use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
+    use crate::render::backends::sw::PixelBlitter;
+    use crate::render::texture::{TexturePixels, TexturePixelsMut};
+    use crate::render::{SwQuality, SwRendererFactory};
+    use crate::surface::transport::{PixelTransport, TransferFrame};
+    use crate::types::Dimension;
+    use crate::ui::layout::{FlexDirection, LayoutStyle, Position};
+    use crate::ui::{FollowContour, IgnoreSafeArea, Style};
+    use alloc::rc::Rc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::cell::Cell;
+
+    struct CountingBlitter {
+        copies: Rc<Cell<usize>>,
+    }
+
+    impl PixelBlitter for CountingBlitter {
+        fn copy_rect(
+            &mut self,
+            dst: &mut TexturePixelsMut<'_>,
+            dst_origin: (u16, u16),
+            src: &TexturePixels<'_>,
+            src_rect: PhysicalRect,
+        ) -> bool {
+            if src.direct_format() != Some(dst.format()) {
+                return false;
+            }
+            let bpp = dst.format().bytes_per_pixel();
+            let src_stride = src.stride();
+            let dst_stride = dst.stride();
+            let row_bytes = usize::from(src_rect.width()) * bpp;
+            let src_bytes = src.bytes();
+            let dst_bytes = dst.bytes_mut();
+            for row in 0..usize::from(src_rect.height()) {
+                let s0 = (usize::from(src_rect.y()) + row) * src_stride
+                    + usize::from(src_rect.x()) * bpp;
+                let d0 = (usize::from(dst_origin.1) + row) * dst_stride
+                    + usize::from(dst_origin.0) * bpp;
+                dst_bytes[d0..d0 + row_bytes].copy_from_slice(&src_bytes[s0..s0 + row_bytes]);
+            }
+            self.copies.set(self.copies.get() + 1);
+            true
+        }
+    }
+
+    struct Tx {
+        buf: Vec<u8>,
+    }
+
+    struct PrevDma<const EXPOSE_PREV: bool> {
+        frames: Vec<(Vec<PhysicalRect>, Vec<u8>)>,
+        record_frames: bool,
+    }
+
+    impl<const EXPOSE_PREV: bool> PrevDma<EXPOSE_PREV> {
+        fn new() -> Self {
+            Self {
+                frames: Vec::new(),
+                record_frames: true,
+            }
+        }
+    }
+
+    impl<const EXPOSE_PREV: bool> PixelTransport<Vec<u8>> for PrevDma<EXPOSE_PREV> {
+        type Transfer = Tx;
+
+        fn buffer_slice(buf: &Vec<u8>) -> &[u8] {
+            buf
+        }
+
+        fn buffer_slice_mut(buf: &mut Vec<u8>) -> &mut [u8] {
+            buf
+        }
+
+        fn transfer_slice(transfer: &Self::Transfer) -> Option<&[u8]> {
+            EXPOSE_PREV.then_some(transfer.buf.as_slice())
+        }
+
+        fn start(
+            &mut self,
+            buf: Vec<u8>,
+            frame: TransferFrame<'_>,
+        ) -> Result<Self::Transfer, (Vec<u8>, RenderError)> {
+            if self.record_frames {
+                self.frames.push((frame.regions.to_vec(), buf.clone()));
+            }
+            Ok(Tx { buf })
+        }
+
+        fn wait(&mut self, tx: Self::Transfer) -> Result<Vec<u8>, (Vec<u8>, RenderError)> {
+            Ok(tx.buf)
+        }
+    }
+
+    fn run_case<const EXPOSE_PREV: bool>() {
+        let w = 96u16;
+        let h = 128u16;
+        let scale = Fixed::from_int(2);
+        let radius = Fixed::from_int(12);
+        let insets = SafeAreaInsets::uniform(Fixed::from_int(1));
+        let frame_bytes = usize::from(w) * usize::from(h) * ColorFormat::RGB565.bytes_per_pixel();
+
+        let copies = Rc::new(Cell::new(0usize));
+        let pp_surface = FramebufSurface::ping_pong(
+            vec![0u8; frame_bytes],
+            vec![0u8; frame_bytes],
+            w,
+            h,
+            ColorFormat::RGB565,
+            PrevDma::<EXPOSE_PREV>::new(),
+        )
+        .scale(scale)
+        .screen_radius(radius)
+        .screen_insets(insets)
+        .build()
+        .unwrap();
+        let pp_factory = SwRendererFactory::affine()
+            .with_quality(SwQuality::CRISP)
+            .with_blitter(CountingBlitter {
+                copies: Rc::clone(&copies),
+            });
+        let mut pp_app = App::builder(pp_surface)
+            .renderer(pp_factory)
+            .manual_clock()
+            .build();
+
+        let ref_surface = FramebufSurface::builder(w, h, |_, _| {})
+            .format(ColorFormat::RGB565)
+            .scale(scale)
+            .screen_radius(radius)
+            .screen_insets(insets)
+            .build();
+        let ref_factory = SwRendererFactory::affine().with_quality(SwQuality::CRISP);
+        let mut ref_app = App::builder(ref_surface)
+            .renderer(ref_factory)
+            .manual_clock()
+            .build();
+
+        fn build_scene<B: Surface, F: crate::render::RendererFactory<B>>(
+            app: &mut App<B, F>,
+        ) -> (crate::ecs::Entity, crate::ecs::Entity, crate::ecs::Entity) {
+            let root = app.spawn_root().bg_color(Color::rgb(12, 16, 24)).id();
+            app.world.insert(root, IgnoreSafeArea::all());
+            let scroller = app.compose(root, |ui| {
+                ui.spawn(Style {
+                    clip_children: true,
+                    layout: LayoutStyle {
+                        direction: FlexDirection::Column,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        row_gap: Dimension::px(3),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+            });
+            app.world.insert(scroller, ScrollConfig::default());
+            app.world.insert(scroller, ScrollOffset::default());
+            app.world.insert(scroller, FollowContour::new());
+            let palette = [
+                Color::rgb(120, 234, 197),
+                Color::rgb(137, 193, 255),
+                Color::rgb(197, 168, 252),
+                Color::rgb(255, 168, 128),
+                Color::rgb(255, 211, 103),
+                Color::rgb(251, 151, 184),
+            ];
+            let mut inside_card = scroller;
+            for (idx, color) in palette.into_iter().enumerate() {
+                let card = app.compose(scroller, |ui| {
+                    ui.spawn(Style {
+                        bg_color: Some(color.into()),
+                        border_radius: Fixed::from_int(4),
+                        layout: LayoutStyle {
+                            width: Dimension::FULL,
+                            height: Dimension::px(18),
+                            shrink: Fixed::ZERO,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                });
+                if idx == 2 {
+                    inside_card = card;
+                }
+            }
+            let badge = app.compose(root, |ui| {
+                ui.spawn(Style {
+                    bg_color: Some(Color::rgb(240, 60, 60).into()),
+                    layout: LayoutStyle {
+                        position: Position::Absolute,
+                        left: Dimension::px(2),
+                        top: Dimension::px(2),
+                        width: Dimension::px(6),
+                        height: Dimension::px(6),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+            });
+            (scroller, inside_card, badge)
+        }
+
+        let (pp_scroller, pp_card, pp_badge) = build_scene(&mut pp_app);
+        let (ref_scroller, ref_card, ref_badge) = build_scene(&mut ref_app);
+
+        let assert_pixel_exact = |actual: &[u8], expected: &[u8], label: &str| {
+            assert_eq!(
+                actual, expected,
+                "pixel mismatch ({label}, expose_prev={EXPOSE_PREV})"
+            );
+        };
+
+        // Frame 0: initial full render.
+        pp_app.render_dirty().unwrap();
+        ref_app.render_dirty().unwrap();
+        assert_pixel_exact(
+            pp_app
+                .backend
+                .transport()
+                .frames
+                .last()
+                .unwrap()
+                .1
+                .as_slice(),
+            ref_app.backend.pixels(),
+            "frame0",
+        );
+
+        // Forward scroll steps, reversals, large jump, and return to 0.
+        let offsets = [3, 7, 12, 18, 25, 20, 14, 6, 48, 0, 5, 11];
+        for (step, y) in offsets.into_iter().enumerate() {
+            pp_app.world.get_mut::<ScrollOffset>(pp_scroller).unwrap().y = Fixed::from_int(y);
+            pp_app.world.invalidate_visual(pp_scroller);
+            ref_app
+                .world
+                .get_mut::<ScrollOffset>(ref_scroller)
+                .unwrap()
+                .y = Fixed::from_int(y);
+            ref_app.world.invalidate_visual(ref_scroller);
+            pp_app.render_dirty().unwrap();
+            ref_app.render_dirty().unwrap();
+            assert_pixel_exact(
+                pp_app
+                    .backend
+                    .transport()
+                    .frames
+                    .last()
+                    .unwrap()
+                    .1
+                    .as_slice(),
+                ref_app.backend.pixels(),
+                &alloc::format!("scroll_step_{step}_y={y}"),
+            );
+        }
+
+        if EXPOSE_PREV {
+            assert!(
+                copies.get() >= 8,
+                "Age-1 prev-frame scroll blit must invoke PixelBlitter::copy_rect (got {})",
+                copies.get()
+            );
+        } else {
+            assert_eq!(
+                copies.get(),
+                0,
+                "Age-2 fallback must not invoke cross-buffer PixelBlitter::copy_rect"
+            );
+        }
+
+        // Settle frame: stop scrolling and mutate only the outside badge.
+        let copies_before_settle = copies.get();
+        let next_badge_color = Color::rgb(40, 220, 100);
+        pp_app.world.get_mut::<Style>(pp_badge).unwrap().bg_color = Some(next_badge_color.into());
+        pp_app.world.invalidate_visual(pp_badge);
+        ref_app.world.get_mut::<Style>(ref_badge).unwrap().bg_color = Some(next_badge_color.into());
+        ref_app.world.invalidate_visual(ref_badge);
+        pp_app.render_dirty().unwrap();
+        ref_app.render_dirty().unwrap();
+        assert_pixel_exact(
+            pp_app
+                .backend
+                .transport()
+                .frames
+                .last()
+                .unwrap()
+                .1
+                .as_slice(),
+            ref_app.backend.pixels(),
+            "settle_outside_badge",
+        );
+        if EXPOSE_PREV {
+            assert!(
+                copies.get() > copies_before_settle,
+                "settle frame must catch up the backbuffer scroll band via zero-delta copy"
+            );
+            let flushed = &pp_app.backend.transport().frames.last().unwrap().0;
+            assert_ne!(
+                flushed.as_slice(),
+                &[PhysicalRect::from_size(w, h)],
+                "zero-delta catch-up copy must not flush unchanged full screen"
+            );
+        }
+
+        // Concurrent mutation inside the scrolled container + scroll step.
+        let next_card_color = Color::rgb(255, 255, 255);
+        pp_app.world.get_mut::<Style>(pp_card).unwrap().bg_color = Some(next_card_color.into());
+        pp_app.world.invalidate_visual(pp_card);
+        pp_app.world.get_mut::<ScrollOffset>(pp_scroller).unwrap().y = Fixed::from_int(17);
+        pp_app.world.invalidate_visual(pp_scroller);
+        ref_app.world.get_mut::<Style>(ref_card).unwrap().bg_color = Some(next_card_color.into());
+        ref_app.world.invalidate_visual(ref_card);
+        ref_app
+            .world
+            .get_mut::<ScrollOffset>(ref_scroller)
+            .unwrap()
+            .y = Fixed::from_int(17);
+        ref_app.world.invalidate_visual(ref_scroller);
+        pp_app.render_dirty().unwrap();
+        ref_app.render_dirty().unwrap();
+        assert_pixel_exact(
+            pp_app
+                .backend
+                .transport()
+                .frames
+                .last()
+                .unwrap()
+                .1
+                .as_slice(),
+            ref_app.backend.pixels(),
+            "concurrent_inside_card_and_scroll",
+        );
+
+        // Steady-state zero-allocation check (disable test harness frame Vec cloning).
+        pp_app.backend.buf.ring.transport_mut().record_frames = false;
+        for y in [21, 25] {
+            pp_app.world.get_mut::<ScrollOffset>(pp_scroller).unwrap().y = Fixed::from_int(y);
+            pp_app.world.invalidate_visual(pp_scroller);
+            pp_app.render_dirty().unwrap();
+        }
+        let allocs = crate::test_support::tracked_allocations(|| {
+            for y in [29, 24, 19, 14] {
+                pp_app.world.get_mut::<ScrollOffset>(pp_scroller).unwrap().y = Fixed::from_int(y);
+                pp_app.world.invalidate_visual(pp_scroller);
+                pp_app.render_dirty().unwrap();
+            }
+        });
+        assert_eq!(
+            allocs, 0,
+            "steady-state double-buffered scroll must allocate 0 bytes (expose_prev={EXPOSE_PREV})"
+        );
+        pp_app.backend.wait_idle().unwrap();
+    }
+
+    run_case::<true>();
+    run_case::<false>();
+}

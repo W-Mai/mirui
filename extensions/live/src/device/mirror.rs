@@ -46,6 +46,7 @@ pub(crate) struct MirrorService {
     last_model_sync_ms: u64,
     input_sync_until_ms: u64,
     local_input_pending: bool,
+    pending_input_step: bool,
     layout_scratch: Vec<DeviceLayoutNode>,
 }
 
@@ -58,8 +59,13 @@ impl MirrorService {
             last_model_sync_ms: 0,
             input_sync_until_ms: 0,
             local_input_pending: false,
+            pending_input_step: false,
             layout_scratch: Vec::new(),
         }
+    }
+
+    pub(crate) fn take_pending_input_step(&mut self) -> bool {
+        core::mem::take(&mut self.pending_input_step)
     }
 
     pub(crate) fn mark_local_input_pending(&mut self) {
@@ -200,8 +206,8 @@ impl MirrorService {
                         },
                     };
                     app.send_input(ev);
-                    app.update_tick();
-                    report.force_full_render = true;
+                    self.pending_input_step = true;
+                    self.local_input_pending = true;
                 }
                 true
             }

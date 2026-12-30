@@ -468,6 +468,40 @@ impl SdfGlyphCache {
         }
     }
 
+    /// Fast-path lookup for a cached, tight ink-cropped `ByteSdf` glyph mask.
+    /// Avoids constructing `SignedDistanceField` or validating stride/planes on cache hits.
+    #[inline]
+    pub(in crate::render::backends::sw) fn get_cached(
+        &mut self,
+        key: SdfGlyphKey,
+        width: usize,
+        height: usize,
+    ) -> Option<CachedSdfMask<'_>> {
+        let set_base = (key.hash() & (SDF_CACHE_SETS - 1)) * SDF_CACHE_WAYS;
+        let tick = self.tick.wrapping_add(1).max(1);
+        for idx in set_base..set_base + SDF_CACHE_WAYS {
+            let slot = &mut self.slots[idx];
+            if slot.valid
+                && slot.key == key
+                && usize::from(slot.full_w) == width
+                && usize::from(slot.full_h) == height
+            {
+                self.tick = tick;
+                slot.last_used = tick;
+                let start = slot.offset as usize;
+                let end = start + slot.len as usize;
+                return Some(CachedSdfMask {
+                    bytes: &self.arena[start..end],
+                    ink_x0: i32::from(slot.ink_x0),
+                    ink_y0: i32::from(slot.ink_y0),
+                    ink_w: usize::from(slot.ink_w),
+                    ink_h: usize::from(slot.ink_h),
+                });
+            }
+        }
+        None
+    }
+
     /// Look up or rasterize a cached, tight ink-cropped `ByteSdf` glyph mask.
     /// Returns `None` if the glyph exceeds the cache entry size limit or is unsupported.
     pub(in crate::render::backends::sw) fn get_or_rasterize(
@@ -595,6 +629,40 @@ fn blend_565_native_pair_solid(dst4: &mut [u8], sp_a5_r: u32, inv: u32) {
     dst4.copy_from_slice(&(p0 | (p1 << 16)).to_le_bytes());
 }
 
+#[inline(always)]
+fn blend_565_pixel_fast_sp<const SWAPPED: bool>(
+    pixel: &mut [u8],
+    sp: u32,
+    packed: [u8; 2],
+    a5: u32,
+) {
+    if a5 == 0 {
+        return;
+    }
+    if a5 >= 32 {
+        pixel[0] = packed[0];
+        pixel[1] = packed[1];
+        return;
+    }
+    let inv = 32 - a5;
+    let raw = if SWAPPED {
+        u16::from_be_bytes([pixel[0], pixel[1]])
+    } else {
+        u16::from_le_bytes([pixel[0], pixel[1]])
+    };
+    let d = u32::from(raw);
+    let dp = (d | (d << 16)) & 0x07E0_F81F;
+    let out = ((sp * a5 + dp * inv + ROUND_565) >> 5) & 0x07E0_F81F;
+    let out16 = (out | (out >> 16)) as u16;
+    let bytes = if SWAPPED {
+        out16.to_be_bytes()
+    } else {
+        out16.to_le_bytes()
+    };
+    pixel[0] = bytes[0];
+    pixel[1] = bytes[1];
+}
+
 #[allow(clippy::too_many_arguments)]
 fn blit_cached_565_fast<const SWAPPED: bool, const OPAQUE: bool>(
     mask: &[u8],
@@ -618,13 +686,15 @@ fn blit_cached_565_fast<const SWAPPED: bool, const OPAQUE: bool>(
     let s32 = u32::from(src_le);
     let sp = (s32 | (s32 << 16)) & 0x07E0_F81F;
     let sp_solid_r = sp * solid_a5 + ROUND_565;
+    let len = col_end - col_start;
+    let dst_row_bytes = len * 2;
 
     for r in row_start..row_end {
         let py = (dst_y0 + (r - row_start) as i32) as usize;
         let dst_row_base = py * stride + dst_x0 * 2;
+        let dst_row = &mut buf[dst_row_base..dst_row_base + dst_row_bytes];
         let src_row = &mask[r * ink_w + col_start..r * ink_w + col_end];
         let mut i = 0usize;
-        let len = src_row.len();
 
         // 4-pixel word fast loop: skips 4 transparent pixels in 1 check and blasts
         // 4 solid interior pixels in 2 u32 stores (opaque) or 2 u32 SWAR pairs (faded).
@@ -635,30 +705,34 @@ fn blit_cached_565_fast<const SWAPPED: bool, const OPAQUE: bool>(
                 i += 4;
                 continue;
             }
-            let off = dst_row_base + i * 2;
+            let off = i * 2;
             if word == u32::MAX {
                 if OPAQUE {
-                    buf[off..off + 4].copy_from_slice(&quad);
-                    buf[off + 4..off + 8].copy_from_slice(&quad);
+                    dst_row[off..off + 4].copy_from_slice(&quad);
+                    dst_row[off + 4..off + 8].copy_from_slice(&quad);
                 } else if !SWAPPED && solid_a5 > 0 {
                     if solid_a5 >= 32 {
-                        buf[off..off + 4].copy_from_slice(&quad);
-                        buf[off + 4..off + 8].copy_from_slice(&quad);
+                        dst_row[off..off + 4].copy_from_slice(&quad);
+                        dst_row[off + 4..off + 8].copy_from_slice(&quad);
                     } else {
-                        blend_565_native_pair_solid(&mut buf[off..off + 4], sp_solid_r, inv_solid);
                         blend_565_native_pair_solid(
-                            &mut buf[off + 4..off + 8],
+                            &mut dst_row[off..off + 4],
+                            sp_solid_r,
+                            inv_solid,
+                        );
+                        blend_565_native_pair_solid(
+                            &mut dst_row[off + 4..off + 8],
                             sp_solid_r,
                             inv_solid,
                         );
                     }
                 } else {
                     for k in 0..4 {
-                        blend_565_pixel_fast_a5(
-                            &mut buf[off + k * 2..off + k * 2 + 2],
-                            src_le,
+                        blend_565_pixel_fast_sp::<SWAPPED>(
+                            &mut dst_row[off + k * 2..off + k * 2 + 2],
+                            sp,
+                            packed,
                             solid_a5,
-                            SWAPPED,
                         );
                     }
                 }
@@ -666,61 +740,62 @@ fn blit_cached_565_fast<const SWAPPED: bool, const OPAQUE: bool>(
                 continue;
             }
             for k in 0..4 {
-                let cov = src_row[i + k];
-                if cov == 0 {
-                    continue;
-                }
-                let po = off + k * 2;
-                if OPAQUE {
-                    if cov == 255 {
-                        buf[po] = p0;
-                        buf[po + 1] = p1;
-                    } else {
-                        let alpha = cov - 1;
-                        if alpha != 0 {
-                            let a5 = (u32::from(alpha) + 4) >> 3;
-                            blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, a5, SWAPPED);
-                        }
-                    }
-                } else if cov == 255 {
-                    blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, solid_a5, SWAPPED);
-                } else {
-                    let alpha = ((u16::from(cov) * u16::from(opacity)) >> 8) as u8;
-                    if alpha != 0 {
-                        let a5 = (u32::from(alpha) + 4) >> 3;
-                        blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, a5, SWAPPED);
-                    }
-                }
+                blend_cached_565_pixel::<SWAPPED, OPAQUE>(
+                    &mut dst_row[off + k * 2..off + k * 2 + 2],
+                    src_row[i + k],
+                    sp,
+                    packed,
+                    solid_a5,
+                    opacity,
+                );
             }
             i += 4;
         }
 
         while i < len {
-            let cov = src_row[i];
-            if cov != 0 {
-                let po = dst_row_base + i * 2;
-                if OPAQUE {
-                    if cov == 255 {
-                        buf[po] = p0;
-                        buf[po + 1] = p1;
-                    } else {
-                        let alpha = cov - 1;
-                        if alpha != 0 {
-                            let a5 = (u32::from(alpha) + 4) >> 3;
-                            blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, a5, SWAPPED);
-                        }
-                    }
-                } else if cov == 255 {
-                    blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, solid_a5, SWAPPED);
-                } else {
-                    let alpha = ((u16::from(cov) * u16::from(opacity)) >> 8) as u8;
-                    if alpha != 0 {
-                        let a5 = (u32::from(alpha) + 4) >> 3;
-                        blend_565_pixel_fast_a5(&mut buf[po..po + 2], src_le, a5, SWAPPED);
-                    }
-                }
-            }
+            blend_cached_565_pixel::<SWAPPED, OPAQUE>(
+                &mut dst_row[i * 2..i * 2 + 2],
+                src_row[i],
+                sp,
+                packed,
+                solid_a5,
+                opacity,
+            );
             i += 1;
+        }
+    }
+}
+
+#[inline(always)]
+fn blend_cached_565_pixel<const SWAPPED: bool, const OPAQUE: bool>(
+    dst_px: &mut [u8],
+    cov: u8,
+    sp: u32,
+    packed: [u8; 2],
+    solid_a5: u32,
+    opacity: u8,
+) {
+    if cov == 0 {
+        return;
+    }
+    if OPAQUE {
+        if cov == 255 {
+            dst_px[0] = packed[0];
+            dst_px[1] = packed[1];
+        } else {
+            let alpha = cov - 1;
+            if alpha != 0 {
+                let a5 = (u32::from(alpha) + 4) >> 3;
+                blend_565_pixel_fast_sp::<SWAPPED>(dst_px, sp, packed, a5);
+            }
+        }
+    } else if cov == 255 {
+        blend_565_pixel_fast_sp::<SWAPPED>(dst_px, sp, packed, solid_a5);
+    } else {
+        let alpha = ((u16::from(cov) * u16::from(opacity)) >> 8) as u8;
+        if alpha != 0 {
+            let a5 = (u32::from(alpha) + 4) >> 3;
+            blend_565_pixel_fast_sp::<SWAPPED>(dst_px, sp, packed, a5);
         }
     }
 }
