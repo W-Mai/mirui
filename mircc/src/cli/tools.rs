@@ -83,6 +83,12 @@ struct PreviewJson<'a> {
     theme: Option<&'a str>,
     locale: Option<&'a str>,
     install: Option<&'a str>,
+    dpr: f32,
+    scale_q8: u16,
+    radius: u16,
+    screen_insets: [u16; 4],
+    safe_insets: Option<[u16; 4]>,
+    format: Option<&'a str>,
 }
 
 pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
@@ -91,18 +97,32 @@ pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
         return run_preview_list(&target, args.json);
     }
 
-    let Some(input) = args.input else {
-        eprintln!("error: missing preview input path");
-        return ExitCode::FAILURE;
+    let mut config = match args.input {
+        Some(input) => mircc::preview::PreviewConfig::new(input),
+        None if args.device.is_some() || args.bridge.is_some() => {
+            mircc::preview::PreviewConfig::live_device(
+                args.device.clone().unwrap_or_else(|| "auto".to_string()),
+            )
+        }
+        None => {
+            eprintln!(
+                "error: missing preview input path (or pass `--device` to mirror live hardware)"
+            );
+            return ExitCode::FAILURE;
+        }
     };
 
-    let mut config = mircc::preview::PreviewConfig::new(input)
-        .with_format(args.format)
+    let has_local_input = !config.input.as_os_str().is_empty();
+    config = config
         .with_strict_extensions(args.strict_extensions)
-        .with_watch(!args.no_watch)
+        .with_watch(!args.no_watch && has_local_input)
         .with_hud(!args.no_hud)
+        .with_mask_corners(args.mask_corners)
         .with_at_ms(args.at_ms);
 
+    if let Some(format) = args.format {
+        config = config.with_format(format);
+    }
     if let Some(entry) = args.entry {
         config = config.with_entry(entry);
     }
@@ -111,6 +131,24 @@ pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
     }
     if let Some(scale) = args.scale {
         config = config.with_scale(scale);
+    }
+    if let Some(dpr_q8) = args.dpr {
+        config = config.with_dpr_q8(dpr_q8);
+    }
+    if let Some(radius) = args.radius {
+        config = config.with_screen_radius(radius);
+    }
+    if let Some(insets) = args.screen_insets {
+        config = config.with_screen_insets(insets);
+    }
+    if let Some(insets) = args.safe_insets {
+        config = config.with_safe_insets(insets);
+    }
+    if let Some(device) = args.device {
+        config = config.with_device(device);
+    }
+    if let Some(bridge) = args.bridge {
+        config = config.with_bridge(bridge);
     }
     if let Some(theme) = args.theme {
         config = config.with_theme(theme);
@@ -231,17 +269,30 @@ fn run_preview_list(target: &Path, as_json: bool) -> ExitCode {
     if as_json {
         let items: Vec<PreviewJson<'_>> = discovered
             .iter()
-            .map(|item| PreviewJson {
-                file: &item.file,
-                line: item.line,
-                col: item.col,
-                fn_name: &item.fn_name,
-                name: &item.name,
-                width: item.width,
-                height: item.height,
-                theme: item.theme.as_deref(),
-                locale: item.locale.as_deref(),
-                install: item.install.as_deref(),
+            .map(|item| {
+                let effective_q8 = if item.scale_q8 > 0 {
+                    item.scale_q8
+                } else {
+                    256
+                };
+                PreviewJson {
+                    file: &item.file,
+                    line: item.line,
+                    col: item.col,
+                    fn_name: &item.fn_name,
+                    name: &item.name,
+                    width: item.width,
+                    height: item.height,
+                    theme: item.theme.as_deref(),
+                    locale: item.locale.as_deref(),
+                    install: item.install.as_deref(),
+                    dpr: f32::from(effective_q8) / 256.0,
+                    scale_q8: item.scale_q8,
+                    radius: item.screen_radius,
+                    screen_insets: item.screen_insets,
+                    safe_insets: item.safe_insets,
+                    format: item.format.map(|f| f.as_str()),
+                }
             })
             .collect();
         match serde_json::to_string(&items) {

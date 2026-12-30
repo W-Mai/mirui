@@ -8,6 +8,7 @@
 mod chrome;
 mod controls;
 mod device_art;
+mod explode3d;
 mod icons;
 mod models;
 pub(crate) mod stage;
@@ -26,6 +27,7 @@ pub(crate) use controls::{
     StudioButton, StudioButtonTone, StudioHostFlushSlot, StudioHoverTracker, studio_button_view,
     studio_elevation_view, studio_host_flush_system, studio_hover_sync_system,
 };
+pub(crate) use explode3d::explode_3d_view;
 pub(crate) use models::ModelUiAction;
 #[cfg(test)]
 pub(crate) use models::RowTapOp;
@@ -46,6 +48,10 @@ pub use style::{
 pub struct StudioSnapshotOptions {
     pub scale: u8,
     pub diag_expanded: bool,
+    pub device_popover_open: bool,
+    pub show_safe_area: bool,
+    pub xray_2d: bool,
+    pub explode_3d: bool,
     pub inspector_open: bool,
     pub models_open: bool,
     pub help_open: bool,
@@ -115,6 +121,14 @@ pub fn render_studio_chrome_snapshot_with_options(
 
     let mut host_state = SharedHostState::new(session, initial_frame, stage_size, opts.scale, true);
     host_state.diag_expanded = opts.diag_expanded;
+    host_state.device_popover_open = opts.device_popover_open;
+    host_state.show_safe_area = opts.show_safe_area;
+    host_state.xray_2d = opts.xray_2d;
+    host_state.explode_3d = opts.explode_3d;
+    if opts.xray_2d || opts.explode_3d {
+        host_state.session.refresh_inspect_nodes();
+        host_state.explode_rev = host_state.explode_rev.wrapping_add(1);
+    }
     host_state.inspector_open = opts.inspector_open;
     host_state.models_open = opts.models_open;
     host_state.help_open = opts.help_open;
@@ -139,6 +153,7 @@ pub fn render_studio_chrome_snapshot_with_options(
 
     let fonts = super::session::build_preview_font_manager(&[])?;
     let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
+        .renderer(mirui::render::factory::SwRendererFactory::projective())
         .fonts(fonts)
         .config(AppConfig::default())
         .build();
@@ -147,6 +162,7 @@ pub fn render_studio_chrome_snapshot_with_options(
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
+    app.with_widget(explode_3d_view::view());
     app.with_widget(preview_tile_thumb_view::view());
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());

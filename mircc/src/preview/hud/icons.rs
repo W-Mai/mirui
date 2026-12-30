@@ -140,6 +140,47 @@ static FRAME_BAR_PATH: VectorPath = path!(
     M 2.0 7.2 L 22.0 7.2 L 22.0 16.8 L 2.0 16.8 Z
     M 4.0 9.2 L 20.0 9.2 L 20.0 14.8 L 4.0 14.8 Z
 );
+static FRAME_SQUIRCLE_PATH: VectorPath = path!(
+    M 6.5 3.2 L 17.5 3.2 A 3.3 3.3 0 0 1 20.8 6.5 L 20.8 17.5 A 3.3 3.3 0 0 1 17.5 20.8 L 6.5 20.8 A 3.3 3.3 0 0 1 3.2 17.5 L 3.2 6.5 A 3.3 3.3 0 0 1 6.5 3.2 Z
+    M 7.4 5.2 L 16.6 5.2 A 2.2 2.2 0 0 1 18.8 7.4 L 18.8 16.6 A 2.2 2.2 0 0 1 16.6 18.8 L 7.4 18.8 A 2.2 2.2 0 0 1 5.2 16.6 L 5.2 7.4 A 2.2 2.2 0 0 1 7.4 5.2 Z
+);
+static FRAME_VRUNWAY_PATH: VectorPath = path!(
+    M 12 2.2 A 5.6 5.6 0 0 1 17.6 7.8 L 17.6 16.2 A 5.6 5.6 0 0 1 6.4 16.2 L 6.4 7.8 A 5.6 5.6 0 0 1 12 2.2 Z
+    M 12 4.2 A 3.6 3.6 0 0 0 8.4 7.8 L 8.4 16.2 A 3.6 3.6 0 0 0 15.6 16.2 L 15.6 7.8 A 3.6 3.6 0 0 0 12 4.2 Z
+);
+static FRAME_HRUNWAY_PATH: VectorPath = path!(
+    M 7.8 6.4 L 16.2 6.4 A 5.6 5.6 0 0 1 16.2 17.6 L 7.8 17.6 A 5.6 5.6 0 0 1 7.8 6.4 Z
+    M 7.8 8.4 A 3.6 3.6 0 0 0 7.8 15.6 L 16.2 15.6 A 3.6 3.6 0 0 0 16.2 8.4 Z
+);
+static DEVICE_LIVE_PATH: VectorPath = path!(
+    M 5.5 3.5 L 18.5 3.5 A 2 2 0 0 1 20.5 5.5 L 20.5 18.5 A 2 2 0 0 1 18.5 20.5 L 5.5 20.5 A 2 2 0 0 1 3.5 18.5 L 3.5 5.5 A 2 2 0 0 1 5.5 3.5 Z
+    M 6.5 5.5 L 17.5 5.5 L 17.5 18.5 L 6.5 18.5 Z
+    M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9 Z
+);
+static XRAY_2D_PATH: VectorPath = path!(
+    M 3 3 L 8.5 3 L 8.5 5 L 5 5 L 5 8.5 L 3 8.5 Z
+    M 15.5 3 L 21 3 L 21 8.5 L 19 8.5 L 19 5 L 15.5 5 Z
+    M 3 15.5 L 5 15.5 L 5 19 L 8.5 19 L 8.5 21 L 3 21 Z
+    M 19 15.5 L 21 15.5 L 21 21 L 15.5 21 L 15.5 19 L 19 19 Z
+    M 9.5 9.5 L 16.5 12.2 L 13.4 13.4 L 12.2 16.5 Z
+);
+static EXPLODE_3D_PATH: VectorPath = path!(
+    M 12 2.5 L 21.5 7.5 L 12 12.5 L 2.5 7.5 Z
+    M 2.5 11.8 L 12 16.8 L 21.5 11.8 L 21.5 13.8 L 12 18.8 L 2.5 13.8 Z
+    M 2.5 16.2 L 12 21.2 L 21.5 16.2 L 21.5 18.2 L 12 23.2 L 2.5 18.2 Z
+);
+static SAFE_AREA_PATH: VectorPath = path!(
+    M 3 3 L 21 3 L 21 21 L 3 21 Z
+    M 5 5 L 19 5 L 19 19 L 5 19 Z
+    M 7.5 7.5 L 16.5 7.5 L 16.5 16.5 L 7.5 16.5 Z
+    M 9.2 9.2 L 14.8 9.2 L 14.8 14.8 L 9.2 14.8 Z
+);
+static WIREFRAME_PATH: VectorPath = path!(
+    M 3 3 L 21 3 L 21 21 L 3 21 Z
+    M 5 5 L 19 5 L 19 19 L 5 19 Z
+    M 11 5 L 13 5 L 13 19 L 11 19 Z
+    M 5 11 L 19 11 L 19 13 L 5 13 Z
+);
 
 pub(crate) const ICON_STEP: IconAsset = IconAsset::new(&STEP_PATH);
 pub(crate) const ICON_REFRESH: IconAsset = IconAsset::new(&REFRESH_PATH);
@@ -163,3 +204,11 @@ pub(crate) const ICON_FRAME_COMPACT: IconAsset = IconAsset::new(&FRAME_COMPACT_P
 pub(crate) const ICON_FRAME_WATCH: IconAsset = IconAsset::new(&FRAME_WATCH_PATH);
 pub(crate) const ICON_FRAME_HANDHELD: IconAsset = IconAsset::new(&FRAME_HANDHELD_PATH);
 pub(crate) const ICON_FRAME_BAR: IconAsset = IconAsset::new(&FRAME_BAR_PATH);
+pub(crate) const ICON_FRAME_SQUIRCLE: IconAsset = IconAsset::new(&FRAME_SQUIRCLE_PATH);
+pub(crate) const ICON_FRAME_VRUNWAY: IconAsset = IconAsset::new(&FRAME_VRUNWAY_PATH);
+pub(crate) const ICON_FRAME_HRUNWAY: IconAsset = IconAsset::new(&FRAME_HRUNWAY_PATH);
+pub(crate) const ICON_DEVICE_LIVE: IconAsset = IconAsset::new(&DEVICE_LIVE_PATH);
+pub(crate) const ICON_XRAY_2D: IconAsset = IconAsset::new(&XRAY_2D_PATH);
+pub(crate) const ICON_EXPLODE_3D: IconAsset = IconAsset::new(&EXPLODE_3D_PATH);
+pub(crate) const ICON_SAFE_AREA: IconAsset = IconAsset::new(&SAFE_AREA_PATH);
+pub(crate) const ICON_WIREFRAME: IconAsset = IconAsset::new(&WIREFRAME_PATH);

@@ -9,14 +9,16 @@ use mirui::core::model::ModelList;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, PhysicalRect, Rect};
 
+use super::explode3d::Explode3DState;
 use super::models::{ModelTreeController, ModelUiAction};
 use super::stage::{StageFrameKind, snap_stage_rect};
 use super::style::{
-    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, DOCK_KEY_GAP, DOCK_KEY_WIDTH,
-    FREE_CARD_MARGIN, MODELS_PANEL_WIDTH, STAGE_PADDING, TOP_STRIP_HEIGHT,
+    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, FREE_CARD_MARGIN, MODELS_PANEL_WIDTH,
+    STAGE_PADDING, TOP_STRIP_HEIGHT,
 };
 use crate::preview::assets::{AssetBackdrop, AssetPixelSample, AssetZoom};
 use crate::preview::config::{AssetKind, PreviewColorFormat, PreviewTheme};
+use crate::preview::device_sync::InspectNode;
 use crate::preview::session::{PreviewMatrixTile, PreviewSession, ViewMode};
 use crate::preview::watcher::FileWatcher;
 
@@ -29,10 +31,24 @@ pub enum HudAction {
     JumpFirstEntry,
     JumpLastEntry,
     ToggleLock,
+    ToggleDevicePopover,
     SelectFrame(StageFrameKind),
     ApplyPreset(u16, u16),
+    SetDprQ8(u16),
+    StepScreenRadius(i16),
+    SetFormat(PreviewColorFormat),
+    ToggleSafeAreaGuide,
+    ToggleMaskCorners,
+    ReapplySyncedDevice,
     RotateOrientation,
     TogglePixelGrid,
+    ToggleXray2D,
+    ToggleExplode3D,
+    Explode3DStepSpread(i16),
+    Explode3DToggleOrtho,
+    Explode3DToggleWireframe,
+    Explode3DResetCamera,
+    Explode3DRefresh,
     ToggleInspector,
     ToggleModels,
     CancelModelEdit,
@@ -157,6 +173,7 @@ pub(crate) struct StageTargets {
 }
 
 impl StageTargets {
+    #[allow(clippy::too_many_arguments)]
     fn from_kind(
         vis_x: Fixed,
         vis_y: Fixed,
@@ -165,8 +182,34 @@ impl StageTargets {
         grid_alpha: Fixed,
         bezel_alpha: Fixed,
         kind: StageFrameKind,
+        logical_w: u16,
+        logical_h: u16,
+        physical_screen_radius: u16,
     ) -> Self {
-        let g = kind.chassis_geometry(vis_w.to_f32(), vis_h.to_f32());
+        let mut g = kind.chassis_geometry(vis_w.to_f32(), vis_h.to_f32());
+        // Always reflect the Guest's real physical glass corner radius on screen so
+        // bezel clipping matches `DisplayContour` / `FollowContour` / `ConcentricRadius` 1:1.
+        if physical_screen_radius > 0 && logical_w > 0 && logical_h > 0 {
+            let scale_x = vis_w.to_f32() / f32::from(logical_w);
+            let scale_y = vis_h.to_f32() / f32::from(logical_h);
+            let eff_scale = scale_x.min(scale_y);
+            let max_r = vis_w.to_f32().min(vis_h.to_f32()) * 0.5;
+            let visual_r = (f32::from(physical_screen_radius) * eff_scale).clamp(0.0, max_r);
+            g.screen_radius = Fixed::from_f32(visual_r);
+            if matches!(
+                kind,
+                StageFrameKind::Squircle
+                    | StageFrameKind::LiveDevice
+                    | StageFrameKind::Custom
+                    | StageFrameKind::VRunway
+                    | StageFrameKind::HRunway
+            ) {
+                g.shell_radius = Fixed::from_f32(visual_r + g.inset_l.to_f32());
+            }
+        } else if matches!(kind, StageFrameKind::LiveDevice) {
+            g.screen_radius = Fixed::ZERO;
+            g.shell_radius = Fixed::from_f32(g.inset_l.to_f32().max(8.0));
+        }
         let active = |k: StageFrameKind| {
             if kind == k && bezel_alpha > Fixed::ZERO {
                 Fixed::ONE
@@ -221,7 +264,29 @@ pub(crate) struct PreviewHudSnapshot {
     pub matrix_tiles: Vec<PreviewMatrixTileItem>,
     pub size_label: String,
     pub scale_label: String,
+    pub format_label: String,
+    pub active_format: PreviewColorFormat,
     pub is_rgb565: bool,
+    pub device_trigger_label: String,
+    pub device_popover_open: bool,
+    pub has_synced_device: bool,
+    pub synced_device_label: String,
+    pub is_live_device: bool,
+    pub dpr_q8: u16,
+    pub dpr_label: String,
+    pub screen_radius: u16,
+    pub radius_label: String,
+    pub safe_area_label: String,
+    pub show_safe_area: bool,
+    pub mask_corners: bool,
+    pub xray_2d: bool,
+    pub explode_3d: bool,
+    pub explode_layer_count: usize,
+    pub explode_spread: u16,
+    pub explode_ortho: bool,
+    pub explode_wireframe: bool,
+    pub explode_rev: u64,
+    pub inspect_node_label: String,
     pub stub_badge: String,
     pub flash_note: String,
     pub hover_label: String,
@@ -257,8 +322,6 @@ pub(crate) struct PreviewHudSnapshot {
     pub eyedropper_b: u8,
     pub eyedropper_active: bool,
     pub stage: StageTargets,
-    pub picker_slider_visible: bool,
-    pub picker_slider_x: Fixed,
 }
 
 /// Reactive host chrome state driven through mirui's high-level `#[model]` API.
@@ -289,7 +352,51 @@ pub struct PreviewHud {
     #[observe]
     pub scale_label: String,
     #[observe]
+    pub format_label: String,
+    #[observe]
+    pub active_format: PreviewColorFormat,
+    #[observe]
     pub is_rgb565: bool,
+    #[observe]
+    pub device_trigger_label: String,
+    #[observe]
+    pub device_popover_open: bool,
+    #[observe]
+    pub has_synced_device: bool,
+    #[observe]
+    pub synced_device_label: String,
+    #[observe]
+    pub is_live_device: bool,
+    #[observe]
+    pub dpr_q8: u16,
+    #[observe]
+    pub dpr_label: String,
+    #[observe]
+    pub screen_radius: u16,
+    #[observe]
+    pub radius_label: String,
+    #[observe]
+    pub safe_area_label: String,
+    #[observe]
+    pub show_safe_area: bool,
+    #[observe]
+    pub mask_corners: bool,
+    #[observe]
+    pub xray_2d: bool,
+    #[observe]
+    pub explode_3d: bool,
+    #[observe]
+    pub explode_layer_count: usize,
+    #[observe]
+    pub explode_spread: u16,
+    #[observe]
+    pub explode_ortho: bool,
+    #[observe]
+    pub explode_wireframe: bool,
+    #[observe]
+    pub explode_rev: u64,
+    #[observe]
+    pub inspect_node_label: String,
     #[observe]
     pub stub_badge: String,
     #[observe]
@@ -413,10 +520,6 @@ pub struct PreviewHud {
     #[observe]
     pub frame_kind: StageFrameKind,
     #[observe]
-    pub picker_slider_visible: bool,
-    #[observe]
-    pub picker_slider_x: Fixed,
-    #[observe]
     pub frame_rev: u64,
 }
 
@@ -447,7 +550,29 @@ impl PreviewHud {
             matrix_tiles: matrix_list.into(),
             size_label: snap.size_label,
             scale_label: snap.scale_label,
+            format_label: snap.format_label,
+            active_format: snap.active_format,
             is_rgb565: snap.is_rgb565,
+            device_trigger_label: snap.device_trigger_label,
+            device_popover_open: snap.device_popover_open,
+            has_synced_device: snap.has_synced_device,
+            synced_device_label: snap.synced_device_label,
+            is_live_device: snap.is_live_device,
+            dpr_q8: snap.dpr_q8,
+            dpr_label: snap.dpr_label,
+            screen_radius: snap.screen_radius,
+            radius_label: snap.radius_label,
+            safe_area_label: snap.safe_area_label,
+            show_safe_area: snap.show_safe_area,
+            mask_corners: snap.mask_corners,
+            xray_2d: snap.xray_2d,
+            explode_3d: snap.explode_3d,
+            explode_layer_count: snap.explode_layer_count,
+            explode_spread: snap.explode_spread,
+            explode_ortho: snap.explode_ortho,
+            explode_wireframe: snap.explode_wireframe,
+            explode_rev: snap.explode_rev,
+            inspect_node_label: snap.inspect_node_label,
             stub_badge: snap.stub_badge,
             flash_note: snap.flash_note,
             hover_label: snap.hover_label,
@@ -509,8 +634,6 @@ impl PreviewHud {
             stage_handheld_alpha: snap.stage.handheld_alpha,
             stage_bar_alpha: snap.stage.bar_alpha,
             frame_kind: snap.stage.frame_kind,
-            picker_slider_visible: snap.picker_slider_visible,
-            picker_slider_x: snap.picker_slider_x,
             frame_rev: 0,
         }
     }
@@ -534,7 +657,29 @@ impl PreviewHud {
         set_if_changed!(matrix_rev);
         set_if_changed!(size_label);
         set_if_changed!(scale_label);
+        set_if_changed!(format_label);
+        set_if_changed!(active_format);
         set_if_changed!(is_rgb565);
+        set_if_changed!(device_trigger_label);
+        set_if_changed!(device_popover_open);
+        set_if_changed!(has_synced_device);
+        set_if_changed!(synced_device_label);
+        set_if_changed!(is_live_device);
+        set_if_changed!(dpr_q8);
+        set_if_changed!(dpr_label);
+        set_if_changed!(screen_radius);
+        set_if_changed!(radius_label);
+        set_if_changed!(safe_area_label);
+        set_if_changed!(show_safe_area);
+        set_if_changed!(mask_corners);
+        set_if_changed!(xray_2d);
+        set_if_changed!(explode_3d);
+        set_if_changed!(explode_layer_count);
+        set_if_changed!(explode_spread);
+        set_if_changed!(explode_ortho);
+        set_if_changed!(explode_wireframe);
+        set_if_changed!(explode_rev);
+        set_if_changed!(inspect_node_label);
         set_if_changed!(stub_badge);
         set_if_changed!(flash_note);
         set_if_changed!(hover_label);
@@ -569,8 +714,6 @@ impl PreviewHud {
         set_if_changed!(eyedropper_g);
         set_if_changed!(eyedropper_b);
         set_if_changed!(eyedropper_active);
-        set_if_changed!(picker_slider_visible);
-        set_if_changed!(picker_slider_x);
         self.set_stage_targets(next.stage);
 
         let same_tabs = self.preview_tabs.len() == next.tabs.len()
@@ -772,6 +915,14 @@ pub(crate) struct SharedHostState {
     pub(crate) frame_kind: StageFrameKind,
     pub(crate) hud_visible: bool,
     pub(crate) diag_expanded: bool,
+    pub(crate) device_popover_open: bool,
+    pub(crate) show_safe_area: bool,
+    pub(crate) xray_2d: bool,
+    pub(crate) xray_hovered_entity: Option<u32>,
+    pub(crate) xray_selected_entity: Option<u32>,
+    pub(crate) explode_3d: bool,
+    pub(crate) explode3d: Explode3DState,
+    pub(crate) explode_rev: u64,
     pub(crate) inspector_open: bool,
     pub(crate) models_open: bool,
     pub(crate) help_open: bool,
@@ -814,8 +965,11 @@ impl SharedHostState {
         hud_visible: bool,
     ) -> Self {
         let (gw, gh) = session.logical_size();
-        let frame_kind = if session.is_size_locked() && !session.is_asset_mode() {
-            StageFrameKind::Custom
+        let is_live_mirror = session.is_live_device_mirror();
+        let frame_kind = if is_live_mirror || session.synced_device().is_some() {
+            StageFrameKind::LiveDevice
+        } else if session.is_size_locked() && !session.is_asset_mode() {
+            StageFrameKind::from_physical(gw, gh, session.physical().screen_radius)
         } else {
             StageFrameKind::Free
         };
@@ -837,6 +991,14 @@ impl SharedHostState {
             frame_kind,
             hud_visible,
             diag_expanded: false,
+            device_popover_open: false,
+            show_safe_area: false,
+            xray_2d: is_live_mirror,
+            xray_hovered_entity: None,
+            xray_selected_entity: None,
+            explode_3d: false,
+            explode3d: Explode3DState::default(),
+            explode_rev: 0,
             inspector_open: false,
             models_open: false,
             help_open: false,
@@ -906,10 +1068,11 @@ impl SharedHostState {
             return None;
         }
         let (gw, gh) = self.session.logical_size();
+        let (pw, ph) = self.session.physical().physical_size(gw, gh);
         let vw = vw_fixed.to_f32();
         let vh = vh_fixed.to_f32();
-        let sx = vw / f32::from(gw.max(1));
-        let sy = vh / f32::from(gh.max(1));
+        let sx = vw / f32::from(pw.max(1));
+        let sy = vh / f32::from(ph.max(1));
         let x0 = (f32::from(damage.x()) * sx - 1.0).floor().max(0.0);
         let y0 = (f32::from(damage.y()) * sy - 1.0).floor().max(0.0);
         let x1 = (f32::from(damage.right()) * sx + 1.0).ceil().min(vw);
@@ -1212,6 +1375,39 @@ impl SharedHostState {
         }
     }
 
+    pub(crate) fn update_xray_hover(&mut self, guest_pos: Option<(Fixed, Fixed)>) {
+        if !self.xray_2d && !self.session.is_live_device_mirror() {
+            return;
+        }
+        let next = guest_pos.and_then(|(gx, gy)| {
+            let x = gx.to_f32();
+            let y = gy.to_f32();
+            let mut best: Option<(u16, u32, u32)> = None;
+            for node in self.session.inspect_nodes() {
+                let nx = f32::from(node.x);
+                let ny = f32::from(node.y);
+                let nw = f32::from(node.w);
+                let nh = f32::from(node.h);
+                if x >= nx && x <= nx + nw && y >= ny && y <= ny + nh {
+                    let area = u32::from(node.w).saturating_mul(u32::from(node.h));
+                    let better = match best {
+                        None => true,
+                        Some((bd, ba, _)) => node.depth > bd || (node.depth == bd && area <= ba),
+                    };
+                    if better {
+                        best = Some((node.depth, area, node.entity_id));
+                    }
+                }
+            }
+            best.map(|(_, _, id)| id)
+        });
+        if self.xray_hovered_entity != next {
+            self.xray_hovered_entity = next;
+            self.frame_dirty = true;
+            self.hud_dirty = true;
+        }
+    }
+
     /// Logical Guest size when unlocked (`Free` mode): reserves comfortable
     /// margin & bottom floating-dock clearance in UI mode when HUD is visible,
     /// and fills 100% of the stage in pure Asset mode or when HUD is hidden (`Tab`).
@@ -1235,6 +1431,9 @@ impl SharedHostState {
         let stage_w = f32::from(self.stage_size.0.max(1));
         let stage_h = f32::from(self.stage_size.1.max(1));
 
+        let (gw, gh) = self.session.logical_size();
+        let phys_radius = self.session.physical().screen_radius;
+
         // Pure Asset mode (`IMAGE` / `FRAMES` / `VECTOR` / `FONT` / Overview):
         // full-bleed checkerboard/canvas behind the frosted floating dock.
         if self.session.is_asset_mode() {
@@ -1246,6 +1445,9 @@ impl SharedHostState {
                 Fixed::ZERO,
                 Fixed::ZERO,
                 StageFrameKind::Free,
+                gw,
+                gh,
+                0,
             );
         }
 
@@ -1259,6 +1461,9 @@ impl SharedHostState {
                     Fixed::ZERO,
                     Fixed::ZERO,
                     StageFrameKind::Free,
+                    gw,
+                    gh,
+                    phys_radius,
                 );
             }
             let (fw, fh) = self.free_guest_target_size();
@@ -1274,15 +1479,17 @@ impl SharedHostState {
                 Fixed::ONE,
                 Fixed::ONE,
                 StageFrameKind::Free,
+                gw,
+                gh,
+                phys_radius,
             );
         }
 
-        // Locked UI frame (`Compact` / `Watch` / `Handheld` / `Bar` / `Custom`).
+        // Locked UI frame (`Compact` / `Watch` / `Squircle` / `VRunway` / `HRunway` / `Handheld` / `Bar` / `LiveDevice` / `Custom`).
         let kind = match self.frame_kind {
             StageFrameKind::Free => StageFrameKind::Custom,
             other => other,
         };
-        let (gw, gh) = self.session.logical_size();
         let gw_f = f32::from(gw.max(1));
         let gh_f = f32::from(gh.max(1));
         let side_pad = STAGE_PADDING as f32;
@@ -1325,6 +1532,9 @@ impl SharedHostState {
             },
             Fixed::ONE,
             kind,
+            gw,
+            gh,
+            phys_radius,
         )
     }
 
@@ -1392,13 +1602,72 @@ impl SharedHostState {
             self.telemetry_labels();
         let (asset_kind_badge, asset_spec_label) = self.asset_badges();
         let stage = self.compute_stage_targets();
-        let (picker_slider_visible, picker_slider_x) = match stage.frame_kind.picker_index() {
-            Some(idx) => (
-                true,
-                Fixed::from_int(2 + (idx as i32) * (DOCK_KEY_WIDTH + DOCK_KEY_GAP)),
-            ),
-            None => (false, Fixed::from_int(2)),
+        let phys = self.session.physical();
+        let dpr_q8 = phys.effective_scale_q8();
+        let dpr_label = phys.dpr_label();
+        let safe = self.session.effective_safe_insets();
+        let safe_area_label = if safe[0] == safe[1] && safe[1] == safe[2] && safe[2] == safe[3] {
+            format!("{}px", safe[0])
+        } else {
+            format!("{}/{}/{}/{}", safe[0], safe[1], safe[2], safe[3])
         };
+        let device_trigger_label = match stage.frame_kind {
+            StageFrameKind::Free => {
+                if dpr_q8 != 256 {
+                    format!("Free @{dpr_label}")
+                } else {
+                    "Free".to_string()
+                }
+            }
+            StageFrameKind::LiveDevice => {
+                let name = self
+                    .session
+                    .synced_device()
+                    .map(|d| d.device_name.as_str())
+                    .unwrap_or("Device");
+                format!("{name} {w}×{h}")
+            }
+            other => {
+                if dpr_q8 != 256 {
+                    format!("{} @{dpr_label}", other.short_label())
+                } else {
+                    format!("{} {w}×{h}", other.short_label())
+                }
+            }
+        };
+        let (has_synced_device, synced_device_label) = match self.session.synced_device() {
+            Some(dev) => (
+                true,
+                format!(
+                    "{} ({}×{} @{} {} R{})",
+                    dev.device_name,
+                    dev.logical_size.0,
+                    dev.logical_size.1,
+                    dev.physical.dpr_label(),
+                    dev.format.short_label(),
+                    dev.physical.screen_radius
+                ),
+            ),
+            None => (false, String::new()),
+        };
+        let active_inspect_id = if self.explode_3d {
+            self.explode3d
+                .hovered_entity
+                .or(self.explode3d.selected_entity)
+        } else if self.xray_2d || self.session.is_live_device_mirror() {
+            self.xray_hovered_entity.or(self.xray_selected_entity)
+        } else {
+            None
+        };
+        let inspect_node_label = active_inspect_id
+            .and_then(|id| {
+                self.session
+                    .inspect_nodes()
+                    .iter()
+                    .find(|n| n.entity_id == id)
+            })
+            .map(format_inspect_node_label)
+            .unwrap_or_default();
         let model_count = if self.session.is_asset_mode() {
             0
         } else {
@@ -1439,6 +1708,7 @@ impl SharedHostState {
         } else {
             Vec::new()
         };
+        let active_format = self.session.format();
         PreviewHudSnapshot {
             entry_label,
             entry_index_badge,
@@ -1453,7 +1723,29 @@ impl SharedHostState {
             matrix_tiles,
             size_label: format!("{w}×{h}"),
             scale_label: format!("{}×", self.scale),
-            is_rgb565: self.session.format() == PreviewColorFormat::Rgb565,
+            format_label: active_format.short_label().to_string(),
+            active_format,
+            is_rgb565: active_format.is_rgb565(),
+            device_trigger_label,
+            device_popover_open: self.device_popover_open && !self.session.is_asset_mode(),
+            has_synced_device,
+            synced_device_label,
+            is_live_device: self.session.is_live_device_mirror(),
+            dpr_q8,
+            dpr_label,
+            screen_radius: phys.screen_radius,
+            radius_label: format!("{}px", phys.screen_radius),
+            safe_area_label,
+            show_safe_area: self.show_safe_area,
+            mask_corners: self.session.mask_corners(),
+            xray_2d: self.xray_2d,
+            explode_3d: self.explode_3d && !self.session.is_asset_mode(),
+            explode_layer_count: self.session.inspect_nodes().len(),
+            explode_spread: self.explode3d.spread.round().max(0.0) as u16,
+            explode_ortho: self.explode3d.ortho,
+            explode_wireframe: self.explode3d.wireframe,
+            explode_rev: self.explode_rev,
+            inspect_node_label,
             stub_badge: if self.session.stubbed_extensions().is_empty() {
                 String::new()
             } else {
@@ -1497,8 +1789,6 @@ impl SharedHostState {
             eyedropper_b: eb,
             eyedropper_active: eye_active,
             stage,
-            picker_slider_visible,
-            picker_slider_x,
         }
     }
 
@@ -1597,8 +1887,16 @@ impl SharedHostState {
     fn sync_frame_kind_after_entry_switch(&mut self) {
         if self.session.is_asset_mode() || !self.session.is_size_locked() {
             self.frame_kind = StageFrameKind::Free;
+        } else if self.session.is_live_device_mirror() {
+            self.frame_kind = StageFrameKind::LiveDevice;
         } else {
-            self.frame_kind = StageFrameKind::Custom;
+            let (w, h) = self.session.logical_size();
+            self.frame_kind =
+                StageFrameKind::from_physical(w, h, self.session.physical().screen_radius);
+        }
+        if self.xray_2d || self.explode_3d {
+            self.session.refresh_inspect_nodes();
+            self.explode_rev = self.explode_rev.wrapping_add(1);
         }
     }
 
@@ -1669,6 +1967,17 @@ impl SharedHostState {
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
+            HudAction::ToggleDevicePopover => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.device_popover_open = !self.device_popover_open;
+                if self.device_popover_open {
+                    self.inspector_open = false;
+                    self.help_open = false;
+                }
+                self.hud_dirty = true;
+            }
             HudAction::SelectFrame(kind) => {
                 if self.session.is_asset_mode() {
                     return;
@@ -1679,16 +1988,33 @@ impl SharedHostState {
                         if self.session.is_size_locked() {
                             self.session.toggle_size_lock();
                         }
+                        self.session.set_screen_radius(0);
+                        self.session.set_screen_insets([0; 4]);
+                        self.session.set_safe_insets(None);
                         let (fw, fh) = self.free_guest_target_size();
                         self.session.resize_guest(fw, fh);
                         self.sync_guest_pixels();
                     }
                     StageFrameKind::Compact
                     | StageFrameKind::Watch
+                    | StageFrameKind::Squircle
+                    | StageFrameKind::VRunway
+                    | StageFrameKind::HRunway
                     | StageFrameKind::Handheld
                     | StageFrameKind::Bar => {
                         if let Some((w, h)) = kind.preset_size() {
-                            self.session.set_locked_size(w, h);
+                            self.session.apply_physical_preset(
+                                w,
+                                h,
+                                kind.physical_radius(),
+                                [0; 4],
+                                None,
+                            );
+                            self.sync_guest_pixels();
+                        }
+                    }
+                    StageFrameKind::LiveDevice => {
+                        if self.session.reapply_synced_device() {
                             self.sync_guest_pixels();
                         }
                     }
@@ -1698,25 +2024,170 @@ impl SharedHostState {
                         }
                     }
                 }
+                if self.xray_2d || self.explode_3d {
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
             HudAction::ApplyPreset(w, h) => {
                 self.frame_kind = StageFrameKind::from_preset_size(w, h);
-                self.session.set_locked_size(w, h);
+                self.session.apply_physical_preset(
+                    w,
+                    h,
+                    self.frame_kind.physical_radius(),
+                    [0; 4],
+                    None,
+                );
                 self.sync_guest_pixels();
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
+            HudAction::SetDprQ8(scale_q8) => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.session.set_dpr_q8(scale_q8);
+                self.sync_guest_pixels();
+                if self.xray_2d || self.explode_3d {
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
+            HudAction::StepScreenRadius(delta) => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                let cur = i32::from(self.session.physical().screen_radius);
+                let (w, h) = self.session.logical_size();
+                let max_r = i32::from(w.min(h) / 2);
+                let next = (cur + i32::from(delta)).clamp(0, max_r) as u16;
+                self.session.set_screen_radius(next);
+                self.sync_guest_pixels();
+                if self.xray_2d || self.explode_3d {
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
+                self.hud_dirty = true;
+            }
+            HudAction::SetFormat(fmt) => {
+                if self.session.set_format(fmt).is_ok() {
+                    self.sync_guest_pixels();
+                    self.ensure_matrix_tiles_fresh();
+                    self.hud_dirty = true;
+                    self.title_dirty = true;
+                }
+            }
+            HudAction::ToggleSafeAreaGuide => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.show_safe_area = !self.show_safe_area;
+                self.frame_dirty = true;
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
+            }
+            HudAction::ToggleMaskCorners => {
+                let next = !self.session.mask_corners();
+                self.session.set_mask_corners(next);
+                self.flash_note = Some((
+                    if next {
+                        "PNG Mask: Rounded Glass ON".to_string()
+                    } else {
+                        "PNG Mask: Raw Framebuffer".to_string()
+                    },
+                    1_500_000_000,
+                ));
+                self.hud_dirty = true;
+            }
+            HudAction::ReapplySyncedDevice => {
+                if self.session.reapply_synced_device() {
+                    self.frame_kind = StageFrameKind::LiveDevice;
+                    self.sync_guest_pixels();
+                    if self.xray_2d || self.explode_3d {
+                        self.session.refresh_inspect_nodes();
+                        self.explode_rev = self.explode_rev.wrapping_add(1);
+                    }
+                    self.flash_note = Some(("Synced Hardware Display".to_string(), 1_400_000_000));
+                    self.hud_dirty = true;
+                    self.title_dirty = true;
+                }
+            }
             HudAction::RotateOrientation => {
                 self.session.rotate_orientation();
                 let (w, h) = self.session.logical_size();
-                if self.session.is_size_locked() {
-                    self.frame_kind = StageFrameKind::from_preset_size(w, h);
+                if self.session.is_size_locked() && self.frame_kind != StageFrameKind::LiveDevice {
+                    self.frame_kind =
+                        StageFrameKind::from_physical(w, h, self.session.physical().screen_radius);
                 }
                 self.sync_guest_pixels();
+                if self.xray_2d || self.explode_3d {
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
                 self.hud_dirty = true;
                 self.title_dirty = true;
+            }
+            HudAction::ToggleXray2D => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.xray_2d = !self.xray_2d;
+                if self.xray_2d {
+                    self.explode_3d = false;
+                    self.session.refresh_inspect_nodes();
+                    self.session.set_live_xray(true);
+                } else {
+                    self.xray_hovered_entity = None;
+                    self.xray_selected_entity = None;
+                    self.session.set_live_xray(false);
+                }
+                self.frame_dirty = true;
+                self.hud_dirty = true;
+            }
+            HudAction::ToggleExplode3D => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.explode_3d = !self.explode_3d;
+                if self.explode_3d {
+                    self.xray_2d = false;
+                    self.device_popover_open = false;
+                    self.inspector_open = false;
+                    self.help_open = false;
+                    self.preview_matrix_open = false;
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
+                self.hud_dirty = true;
+            }
+            HudAction::Explode3DStepSpread(delta) => {
+                self.explode3d.step_spread(delta);
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
+            }
+            HudAction::Explode3DToggleOrtho => {
+                self.explode3d.ortho = !self.explode3d.ortho;
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
+            }
+            HudAction::Explode3DToggleWireframe => {
+                self.explode3d.wireframe = !self.explode3d.wireframe;
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
+            }
+            HudAction::Explode3DResetCamera => {
+                self.explode3d.reset_camera();
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
+            }
+            HudAction::Explode3DRefresh => {
+                self.session.refresh_inspect_nodes();
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.hud_dirty = true;
             }
             HudAction::TogglePixelGrid => {
                 self.pixel_grid = !self.pixel_grid;
@@ -1733,6 +2204,10 @@ impl SharedHostState {
             }
             HudAction::ToggleInspector => {
                 self.inspector_open = !self.inspector_open;
+                if self.inspector_open {
+                    self.device_popover_open = false;
+                    self.help_open = false;
+                }
                 self.hud_dirty = true;
             }
             HudAction::ToggleModels => {
@@ -1755,6 +2230,10 @@ impl SharedHostState {
             }
             HudAction::ToggleHelp => {
                 self.help_open = !self.help_open;
+                if self.help_open {
+                    self.device_popover_open = false;
+                    self.inspector_open = false;
+                }
                 self.hud_dirty = true;
             }
             HudAction::ZoomIn => {
@@ -1918,6 +2397,10 @@ impl SharedHostState {
                 }
                 self.sync_guest_pixels();
                 self.ensure_matrix_tiles_fresh();
+                if self.xray_2d || self.explode_3d || self.session.is_live_device_mirror() {
+                    self.session.refresh_inspect_nodes();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                }
                 self.model_tree.invalidate();
                 self.models_dirty = true;
                 self.hud_dirty = true;
@@ -1941,11 +2424,17 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::DismissOverlay => {
-                if self.help_open {
+                if self.device_popover_open {
+                    self.device_popover_open = false;
+                    self.hud_dirty = true;
+                } else if self.help_open {
                     self.help_open = false;
                     self.hud_dirty = true;
                 } else if self.inspector_open {
                     self.inspector_open = false;
+                    self.hud_dirty = true;
+                } else if self.explode_3d {
+                    self.explode_3d = false;
                     self.hud_dirty = true;
                 } else if self.preview_matrix_open {
                     self.preview_matrix_open = false;
@@ -2028,4 +2517,26 @@ fn format_diag(err: Option<&str>) -> (String, String) {
     };
     let details: Vec<&str> = err.lines().take(5).collect();
     (summary, details.join("\n"))
+}
+
+fn format_inspect_node_label(node: &InspectNode) -> String {
+    let mut out = format!("{} ", node.kind.label());
+    if !node.id_label.is_empty() {
+        out.push('#');
+        out.push_str(&node.id_label);
+        out.push(' ');
+    } else {
+        out.push_str(&format!("#{} ", node.entity_id));
+    }
+    out.push_str(&format!("{}×{}  L{}", node.w, node.h, node.depth));
+    if node.pad.iter().any(|&p| p > 0) {
+        out.push_str(&format!(
+            "  pad {}/{}/{}/{}",
+            node.pad[0], node.pad[1], node.pad[2], node.pad[3]
+        ));
+    }
+    if !node.text_snippet.is_empty() {
+        out.push_str(&format!("  \"{}\"", node.text_snippet));
+    }
+    out
 }

@@ -571,7 +571,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         480,
         2,
         false,
-        Some((500, 451)),
+        Some((516, 451)),
         &locked_png,
     )
     .expect("render locked studio chrome with hover");
@@ -607,7 +607,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         mircc::preview::hud::StudioSnapshotOptions {
             scale: 2,
             studio_light: true,
-            hover_pos: Some((500, 451)),
+            hover_pos: Some((516, 451)),
             ..Default::default()
         },
         &light_hover_png,
@@ -1420,4 +1420,372 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
     )
     .expect("render hover child section card (light)");
     assert_valid_png(&hover_light_png);
+}
+
+fn decode_stored_png_rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    mirui_test_support::png::assert_valid_png_bytes(bytes);
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    let mut pos = 8usize;
+    let mut zlib = Vec::new();
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        let payload = &bytes[pos + 8..pos + 8 + len];
+        if kind == b"IDAT" {
+            zlib.extend_from_slice(payload);
+        }
+        pos += 12 + len;
+    }
+    assert!(zlib.len() >= 6, "IDAT zlib stream too short");
+    let mut zpos = 2usize;
+    let mut raw = Vec::new();
+    loop {
+        assert!(zpos + 5 <= zlib.len(), "truncated stored deflate block");
+        let bfinal = zlib[zpos] & 1;
+        let btype = (zlib[zpos] >> 1) & 3;
+        assert_eq!(btype, 0, "expected uncompressed stored deflate block");
+        let blen = u16::from_le_bytes([zlib[zpos + 1], zlib[zpos + 2]]) as usize;
+        zpos += 5;
+        raw.extend_from_slice(&zlib[zpos..zpos + blen]);
+        zpos += blen;
+        if bfinal != 0 {
+            break;
+        }
+    }
+    let stride = 1 + (w as usize) * 4;
+    assert_eq!(raw.len(), stride * (h as usize));
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    for row in 0..(h as usize) {
+        assert_eq!(raw[row * stride], 0, "expected None PNG filter");
+        rgba.extend_from_slice(&raw[row * stride + 1..(row + 1) * stride]);
+    }
+    (w, h, rgba)
+}
+
+const CURVED_PHYSICAL_PREVIEW_RS: &str = r#"
+use mirui::prelude::*;
+
+#[model]
+pub struct Gauge {
+    pub value: i32,
+}
+
+#[preview(
+    name = "Curved HiDPI",
+    size = (240, 240),
+    theme = "dark",
+    dpr = 2.0,
+    radius = 34,
+    screen_insets = 1,
+    format = "rgb565"
+)]
+#[preview(
+    name = "Explicit Safe Area",
+    size = (320, 180),
+    theme = "light",
+    dpr = 1.5,
+    radius = 20,
+    screen_insets = (2, 2, 2, 2),
+    safe_insets = (14, 10, 14, 10),
+    format = "bgra8888"
+)]
+pub fn curved_preview(g: model!(Gauge)) -> Entity {
+    ui! {
+        Column (
+            id: "root",
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 12,
+            gap: 8,
+            bg_color: Color::rgb(28, 42, 72)
+        ) [IgnoreSafeArea::all()] {
+            Column (
+                id: "safe_panel",
+                width: Dimension::FULL,
+                grow: 1,
+                padding: 10,
+                gap: 6,
+                border_radius: 14,
+                bg_color: Color::rgb(18, 26, 44)
+            ) {
+                Text (id: "title", "Physical Display", font_size: 16, text_color: Color::rgb(235, 242, 255))
+                Text (id: "val", format!("Gauge {}", g.value), font_size: 13, text_color: Color::rgb(104, 214, 255))
+                Row (id: "chips", gap: 6) {
+                    Button ("Mode", padding: 6, border_radius: 8)
+                    Button ("Sync", padding: 6, border_radius: 8)
+                }
+            }
+        }
+    }
+}
+"#;
+
+#[test]
+fn preview_physical_display_attrs_cli_flags_and_corner_mask_opt_in() {
+    let dir = temp_dir("physical-display");
+    let src = dir.join("curved.rs");
+    std::fs::write(&src, CURVED_PHYSICAL_PREVIEW_RS).unwrap();
+
+    // 1. `--list --json` exposes physical display attributes declared on `#[preview(...)]`
+    let list_out = Command::new(mircc_bin())
+        .args(["preview", "--list", "--json"])
+        .arg(&src)
+        .output()
+        .expect("run mircc preview --list --json");
+    assert!(
+        list_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&list_out.stdout).expect("valid preview list json");
+    assert_eq!(parsed[0]["name"], "Curved HiDPI");
+    assert_eq!(parsed[0]["scale_q8"], 512);
+    assert_eq!(parsed[0]["radius"], 34);
+    assert_eq!(parsed[0]["screen_insets"], serde_json::json!([1, 1, 1, 1]));
+    assert!(parsed[0]["safe_insets"].is_null());
+    assert_eq!(parsed[0]["format"], "rgb565");
+
+    assert_eq!(parsed[1]["name"], "Explicit Safe Area");
+    assert_eq!(parsed[1]["scale_q8"], 384);
+    assert_eq!(parsed[1]["radius"], 20);
+    assert_eq!(
+        parsed[1]["safe_insets"],
+        serde_json::json!([14, 10, 14, 10])
+    );
+    assert_eq!(parsed[1]["format"], "bgra8888");
+
+    // 2. Default `--snapshot` renders 2x physical resolution (480x480) with OPAQUE corners
+    //    because `--mask-corners` defaults to OFF!
+    let unmasked_png = dir.join("curved-unmasked.png");
+    let out_unmasked = Command::new(mircc_bin())
+        .args(["preview"])
+        .arg(&src)
+        .args(["--snapshot"])
+        .arg(&unmasked_png)
+        .output()
+        .expect("snapshot unmasked");
+    assert!(
+        out_unmasked.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_unmasked.stderr)
+    );
+    let (uw, uh, urgba) = decode_stored_png_rgba(&std::fs::read(&unmasked_png).unwrap());
+    assert_eq!((uw, uh), (480, 480));
+    assert_eq!(
+        urgba[3], 255,
+        "default --snapshot without --mask-corners must keep corner alpha opaque"
+    );
+
+    // 3. Opt-in `--mask-corners` sets outside-glass corners transparent (alpha == 0) while
+    //    keeping center pixels opaque (alpha == 255)
+    let masked_png = dir.join("curved-masked.png");
+    let out_masked = Command::new(mircc_bin())
+        .args(["preview"])
+        .arg(&src)
+        .args(["--mask-corners", "--snapshot"])
+        .arg(&masked_png)
+        .output()
+        .expect("snapshot masked");
+    assert!(
+        out_masked.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_masked.stderr)
+    );
+    let (mw, mh, mrgba) = decode_stored_png_rgba(&std::fs::read(&masked_png).unwrap());
+    assert_eq!((mw, mh), (480, 480));
+    assert_eq!(
+        mrgba[3], 0,
+        "opt-in --mask-corners must mask corner (0,0) transparent"
+    );
+    let center_idx = ((240 * 480 + 240) * 4) as usize;
+    assert_eq!(
+        mrgba[center_idx + 3],
+        255,
+        "center pixel must remain opaque under --mask-corners"
+    );
+
+    // 4. All 5 `--format` values snapshot cleanly with explicit CLI physical overrides
+    for fmt in ["rgba8888", "bgra8888", "rgb888", "rgb565", "rgb565-swapped"] {
+        let out_fmt = dir.join(format!("fmt-{fmt}.png"));
+        let res = Command::new(mircc_bin())
+            .args(["preview"])
+            .arg(&src)
+            .args([
+                "--size",
+                "160x120",
+                "--dpr",
+                "1.5",
+                "--radius",
+                "16",
+                "--screen-insets",
+                "2",
+                "--safe-insets",
+                "8,8,8,8",
+                "--format",
+                fmt,
+                "--snapshot",
+            ])
+            .arg(&out_fmt)
+            .output()
+            .expect("snapshot format");
+        assert!(
+            res.status.success(),
+            "format `{fmt}` failed: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let (fw, fh, _) = decode_stored_png_rgba(&std::fs::read(&out_fmt).unwrap());
+        assert_eq!((fw, fh), (240, 180), "160x120 @ 1.5x must render 240x180");
+    }
+}
+
+#[test]
+fn studio_physical_display_popover_safe_area_xray_and_explode_3d() {
+    let dump_dir = std::env::var_os("MIRCC_STUDIO_DUMP_DIR").map(PathBuf::from);
+    let temp = temp_dir("studio-physical-ux");
+    let out_dir = match &dump_dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).expect("create dump dir");
+            dir.clone()
+        }
+        None => temp.path().to_path_buf(),
+    };
+
+    let src = temp.join("curved.rs");
+    std::fs::write(&src, CURVED_PHYSICAL_PREVIEW_RS).unwrap();
+
+    // 18. Device & Display Popover open (Dark Studio, 960x640)
+    let pop_dark = out_dir.join("18-studio-device-popover-dark-960x640.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        960,
+        640,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            device_popover_open: true,
+            show_safe_area: true,
+            frame_kind: Some(mircc::preview::hud::StageFrameKind::Squircle),
+            ..Default::default()
+        },
+        &pop_dark,
+    )
+    .expect("render device popover dark");
+    assert_valid_png(&pop_dark);
+
+    // 19. Device & Display Popover open (Light Studio, 960x640)
+    let pop_light = out_dir.join("19-studio-device-popover-light-960x640.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        960,
+        640,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            studio_light: true,
+            device_popover_open: true,
+            show_safe_area: true,
+            frame_kind: Some(mircc::preview::hud::StageFrameKind::Squircle),
+            ..Default::default()
+        },
+        &pop_light,
+    )
+    .expect("render device popover light");
+    assert_valid_png(&pop_light);
+
+    // 20. Watch form factor with Safe-Area Guide + 2D X-Ray overlay active
+    let watch_xray = out_dir.join("20-studio-watch-safe-xray-900x600.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        900,
+        600,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            show_safe_area: true,
+            xray_2d: true,
+            frame_kind: Some(mircc::preview::hud::StageFrameKind::Watch),
+            ..Default::default()
+        },
+        &watch_xray,
+    )
+    .expect("render watch safe-area + 2d xray");
+    assert_valid_png(&watch_xray);
+
+    // 21. VRunway & HRunway form factors with Safe-Area Guide
+    for (fname, kind) in [
+        (
+            "21a-studio-vrunway-safe-900x600.png",
+            mircc::preview::hud::StageFrameKind::VRunway,
+        ),
+        (
+            "21b-studio-hrunway-safe-900x600.png",
+            mircc::preview::hud::StageFrameKind::HRunway,
+        ),
+    ] {
+        let png = out_dir.join(fname);
+        mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+            PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+            900,
+            600,
+            mircc::preview::hud::StudioSnapshotOptions {
+                scale: 1,
+                show_safe_area: true,
+                frame_kind: Some(kind),
+                ..Default::default()
+            },
+            &png,
+        )
+        .expect("render runway form factor");
+        assert_valid_png(&png);
+    }
+
+    // 22. Native 3D Exploded View (Dark Studio, 960x640)
+    let explode_dark = out_dir.join("22-studio-explode3d-dark-960x640.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        960,
+        640,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            explode_3d: true,
+            ..Default::default()
+        },
+        &explode_dark,
+    )
+    .expect("render 3D exploded view dark");
+    assert_valid_png(&explode_dark);
+
+    // 23. Native 3D Exploded View (Light Studio, 960x640)
+    let explode_light = out_dir.join("23-studio-explode3d-light-960x640.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        960,
+        640,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            studio_light: true,
+            explode_3d: true,
+            ..Default::default()
+        },
+        &explode_light,
+    )
+    .expect("render 3D exploded view light");
+    assert_valid_png(&explode_light);
+
+    // 24. Narrow 680x440 window with Device Popover open (verify no clipping/overflow)
+    let narrow_pop = out_dir.join("24-studio-narrow-popover-680x440.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open session"),
+        680,
+        440,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            device_popover_open: true,
+            frame_kind: Some(mircc::preview::hud::StageFrameKind::Squircle),
+            ..Default::default()
+        },
+        &narrow_pop,
+    )
+    .expect("render narrow device popover");
+    assert_valid_png(&narrow_pop);
 }

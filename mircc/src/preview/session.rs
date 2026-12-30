@@ -32,13 +32,16 @@ use crate::pack::{PackOptions, pack_manifest_in_memory};
 
 use super::assets::{
     AssetBackdrop, AssetBuildParams, AssetCanvasControl, AssetCanvasState, AssetEntry,
-    AssetPixelSample, AssetZoom, GuestApp, GuestFlushDamage, build_asset_app,
-    export_clean_asset_png, list_mirx_assets, new_guest_surface, select_asset,
+    AssetPixelSample, AssetZoom, GuestApp, GuestFlushDamage, apply_physical_corner_mask_rgba,
+    build_asset_app, export_clean_asset_png, list_mirx_assets, new_guest_surface, select_asset,
 };
 use super::config::{
-    AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
-    PreviewTarget, PreviewTheme,
+    AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PhysicalDisplaySpec,
+    PreviewColorFormat, PreviewConfig, PreviewTarget, PreviewTheme,
 };
+#[cfg(feature = "live")]
+use super::device_sync::LiveDeviceBridge;
+use super::device_sync::{InspectNode, SyncedDeviceInfo, collect_world_inspect_nodes};
 use super::stub::{StubbedExtension, load_stubbed_extension};
 
 /// Default preview UI font embedded ONLY in `mircc`'s `preview` feature (248 KB raw).
@@ -54,6 +57,8 @@ pub struct PreviewEntry {
     pub theme: Option<PreviewTheme>,
     pub locale: Option<String>,
     pub install: Option<String>,
+    pub physical: PhysicalDisplaySpec,
+    pub format: Option<PreviewColorFormat>,
     pub is_preview_attr: bool,
 }
 
@@ -119,6 +124,12 @@ pub struct PreviewSession {
     width: u16,
     height: u16,
     locked_size: Option<(u16, u16)>,
+    physical: PhysicalDisplaySpec,
+    mask_corners: bool,
+    synced_device: Option<SyncedDeviceInfo>,
+    inspect_nodes: Vec<InspectNode>,
+    #[cfg(feature = "live")]
+    live_device: Option<LiveDeviceBridge>,
     theme: PreviewTheme,
     locale: Option<String>,
     format: PreviewColorFormat,
@@ -161,6 +172,128 @@ impl PreviewSession {
         };
         #[cfg(not(feature = "audio"))]
         let _ = enable_desktop_audio;
+
+        let wants_device = config.device.is_some() || config.bridge.is_some();
+        #[cfg(feature = "live")]
+        let mut live_device = if wants_device {
+            Some(LiveDeviceBridge::connect(
+                config.device.as_deref(),
+                config.bridge.as_deref(),
+                config.device_timeout_ms,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "live"))]
+        if wants_device {
+            return Err(
+                "this `mircc` build does not include the `live` feature required for `--device`"
+                    .to_string(),
+            );
+        }
+        #[cfg(feature = "live")]
+        let synced_device = live_device.as_ref().map(|d| d.synced_info().clone());
+        #[cfg(not(feature = "live"))]
+        let synced_device: Option<SyncedDeviceInfo> = None;
+
+        // Pure live hardware mirror mode (`mircc preview --device [URI]` without `<INPUT>`).
+        if config.input.as_os_str().is_empty() {
+            let synced = synced_device.clone().ok_or_else(|| {
+                "missing preview input path (or pass `--device` to mirror a connected device)"
+                    .to_string()
+            })?;
+            let (width, height) = config.size.unwrap_or(synced.logical_size);
+            let physical = PhysicalDisplaySpec {
+                scale_q8: config.dpr_q8.unwrap_or(synced.physical.scale_q8),
+                screen_radius: config
+                    .screen_radius
+                    .unwrap_or(synced.physical.screen_radius),
+                screen_insets: config
+                    .screen_insets
+                    .unwrap_or(synced.physical.screen_insets),
+                safe_insets: config.safe_insets.or(synced.physical.safe_insets),
+            };
+            let format = if config.format_override {
+                config.format
+            } else {
+                synced.format
+            };
+            let theme = config.theme.unwrap_or(PreviewTheme::Dark);
+            let guest_flushed: GuestFlushDamage = Rc::new(Cell::new(PhysicalRect::EMPTY));
+            let surface = new_guest_surface(
+                width,
+                height,
+                format.color_format(),
+                physical,
+                Rc::clone(&guest_flushed),
+            );
+            let fonts = build_preview_font_manager(&config.fonts)?;
+            let mut app = App::builder(surface)
+                .fonts(fonts)
+                .config(AppConfig::default())
+                .build();
+            app.add_resource(MonoClock::manual(0));
+            let _ = app.set_theme(match theme {
+                PreviewTheme::Light => Theme::light(),
+                PreviewTheme::Dark => Theme::dark(),
+            });
+            let root = app.spawn_root().id();
+            app.request_redraw();
+            let _ = app.try_step();
+
+            #[cfg_attr(not(feature = "live"), allow(unused_mut))]
+            let mut inspect_nodes = Vec::new();
+            #[cfg(feature = "live")]
+            if let Some(dev) = live_device.as_mut() {
+                let _ = dev.query_inspect_nodes(&mut inspect_nodes);
+            }
+            let status_label = format!("{} (Live)", synced.device_name);
+            let target = PreviewTarget::LiveDevice {
+                label: synced.device_name.clone(),
+            };
+            return Ok(Self {
+                format,
+                mask_corners: config.mask_corners,
+                config,
+                target,
+                guest: app,
+                guest_flushed,
+                active_module_id: None,
+                guest_root: Some(root),
+                active_mount_id: None,
+                mirx_bytes: Vec::new(),
+                watched_paths: Vec::new(),
+                resolved_extensions: Vec::new(),
+                entries: Vec::new(),
+                active_entry: 0,
+                assets: Vec::new(),
+                view_mode: ViewMode::Module,
+                width,
+                height,
+                locked_size: Some((width, height)),
+                physical,
+                synced_device: Some(synced),
+                inspect_nodes,
+                #[cfg(feature = "live")]
+                live_device,
+                theme,
+                locale: None,
+                paused: false,
+                stubbed_extensions: Vec::new(),
+                last_error: None,
+                status_label,
+                last_render_us: 0,
+                reload_count: 1,
+                rgba_scratch: Vec::new(),
+                asset_control: Rc::new(std::cell::RefCell::new(AssetCanvasState::default())),
+                asset_overview: false,
+                embedded_asset_chrome,
+                overview_cols: 4,
+                #[cfg(feature = "audio")]
+                audio,
+            });
+        }
+
         let target = PreviewTarget::detect(&config.input)?;
         let payload = load_payload(&target, &config)?;
 
@@ -187,17 +320,49 @@ impl PreviewSession {
         };
 
         let selected_entry = payload.entries.get(active_entry);
-        let locked_size = config.size.or_else(|| {
-            selected_entry
-                .filter(|e| e.is_preview_attr && e.width > 0 && e.height > 0)
-                .map(|e| (e.width, e.height))
-        });
+        let locked_size = config
+            .size
+            .or_else(|| synced_device.as_ref().map(|d| d.logical_size))
+            .or_else(|| {
+                selected_entry
+                    .filter(|e| e.is_preview_attr && e.width > 0 && e.height > 0)
+                    .map(|e| (e.width, e.height))
+            });
         let default_size = if !embedded_asset_chrome && matches!(view_mode, ViewMode::Asset(_)) {
             (800, 520)
         } else {
             (DEFAULT_LOGICAL_WIDTH, DEFAULT_LOGICAL_HEIGHT)
         };
         let (width, height) = locked_size.unwrap_or(default_size);
+        let entry_phys = selected_entry.map(|e| e.physical).unwrap_or_default();
+        let dev_phys = synced_device.as_ref().map(|d| d.physical);
+        let physical = PhysicalDisplaySpec {
+            scale_q8: config
+                .dpr_q8
+                .or_else(|| dev_phys.map(|p| p.scale_q8).filter(|&v| v > 0))
+                .unwrap_or(entry_phys.scale_q8),
+            screen_radius: config
+                .screen_radius
+                .or_else(|| dev_phys.map(|p| p.screen_radius))
+                .unwrap_or(entry_phys.screen_radius),
+            screen_insets: config
+                .screen_insets
+                .or_else(|| dev_phys.map(|p| p.screen_insets))
+                .unwrap_or(entry_phys.screen_insets),
+            safe_insets: config
+                .safe_insets
+                .or_else(|| dev_phys.and_then(|p| p.safe_insets))
+                .or(entry_phys.safe_insets),
+        };
+        let format = if config.format_override {
+            config.format
+        } else if let Some(dev) = synced_device.as_ref() {
+            dev.format
+        } else {
+            selected_entry
+                .and_then(|e| e.format)
+                .unwrap_or(config.format)
+        };
         let theme = config
             .theme
             .or_else(|| selected_entry.and_then(|e| e.theme))
@@ -223,7 +388,8 @@ impl PreviewSession {
             Rc::clone(&asset_control),
             width,
             height,
-            config.format,
+            format,
+            physical,
             theme,
             locale.as_deref(),
             &config.fonts,
@@ -238,8 +404,17 @@ impl PreviewSession {
         let _ = built.app.try_step();
         let initial_render_us = render_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
 
+        // Release serial port after one-shot spec sync when running a local `<INPUT>` preview
+        // so the user can still upload with `mircc live upload` simultaneously.
+        #[cfg(feature = "live")]
+        let live_device = {
+            drop(live_device);
+            None
+        };
+
         Ok(Self {
-            format: config.format,
+            format,
+            mask_corners: config.mask_corners,
             config,
             target,
             guest: built.app,
@@ -257,6 +432,11 @@ impl PreviewSession {
             width,
             height,
             locked_size,
+            physical,
+            synced_device,
+            inspect_nodes: Vec::new(),
+            #[cfg(feature = "live")]
+            live_device,
             theme,
             locale,
             paused: false,
@@ -278,6 +458,11 @@ impl PreviewSession {
     /// Transactional hot-reload: compiles and renders the new Guest before swapping.
     /// On error, preserves the previous working Guest frame and records `last_error`.
     pub fn reload(&mut self) -> Result<(), String> {
+        if self.target.is_live_device() {
+            self.refresh_inspect_nodes();
+            self.reload_count = self.reload_count.saturating_add(1);
+            return Ok(());
+        }
         let target = match PreviewTarget::detect(&self.config.input) {
             Ok(t) => t,
             Err(err) => {
@@ -426,6 +611,7 @@ impl PreviewSession {
             self.width,
             self.height,
             self.format,
+            self.physical,
             self.theme,
             self.locale.as_deref(),
             &self.config.fonts,
@@ -534,13 +720,228 @@ impl PreviewSession {
         self.reload_count
     }
 
-    /// Exact framebuffer RAM footprint in bytes for the active color format.
+    /// Exact physical framebuffer RAM footprint in bytes for the active DPR and color format.
     pub fn framebuffer_bytes(&self) -> usize {
-        let bpp = match self.format {
-            PreviewColorFormat::Rgb565 => 2usize,
-            PreviewColorFormat::Rgba8888 => 4usize,
+        let (pw, ph) = self.physical.physical_size(self.width, self.height);
+        usize::from(pw) * usize::from(ph) * self.format.color_format().bytes_per_pixel()
+    }
+
+    pub fn physical(&self) -> PhysicalDisplaySpec {
+        self.physical
+    }
+
+    /// Resolved logical safe-area insets currently visible to Guest widgets (`[T, R, B, L]`).
+    pub fn effective_safe_insets(&self) -> [u16; 4] {
+        use mirui::surface::Surface;
+        let insets = self.guest.backend.safe_area_insets();
+        let to_u16 =
+            |v: mirui::types::Fixed| v.round().to_int().clamp(0, i32::from(u16::MAX)) as u16;
+        [
+            to_u16(insets.top),
+            to_u16(insets.right),
+            to_u16(insets.bottom),
+            to_u16(insets.left),
+        ]
+    }
+
+    pub fn mask_corners(&self) -> bool {
+        self.mask_corners
+    }
+
+    pub fn set_mask_corners(&mut self, mask: bool) {
+        self.mask_corners = mask;
+    }
+
+    pub fn synced_device(&self) -> Option<&SyncedDeviceInfo> {
+        self.synced_device.as_ref()
+    }
+
+    pub fn is_live_device_mirror(&self) -> bool {
+        self.target.is_live_device()
+    }
+
+    pub fn inspect_nodes(&self) -> &[InspectNode] {
+        &self.inspect_nodes
+    }
+
+    /// Refresh the flat layout node snapshot from either the local Guest `World`
+    /// or the connected `--device` hardware (`QueryLayout`), reusing scratch memory.
+    pub fn refresh_inspect_nodes(&mut self) -> &[InspectNode] {
+        if self.target.is_live_device() {
+            #[cfg(feature = "live")]
+            if let Some(dev) = self.live_device.as_mut() {
+                let _ = dev.query_inspect_nodes(&mut self.inspect_nodes);
+            }
+        } else if let Some(root) = self.guest_root {
+            collect_world_inspect_nodes(&self.guest.world, root, &mut self.inspect_nodes);
+        } else {
+            self.inspect_nodes.clear();
+        }
+        &self.inspect_nodes
+    }
+
+    /// Forward a logical pointer event directly to a live connected `--device` (no-op locally).
+    pub fn forward_live_pointer(&mut self, event: &InputEvent) {
+        #[cfg(feature = "live")]
+        if let Some(dev) = self.live_device.as_mut() {
+            use mirui_live::wire::PointerEventKind;
+            let mapped = match *event {
+                InputEvent::PointerDown { x, y, .. } => Some((
+                    PointerEventKind::Down,
+                    x.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    y.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                )),
+                InputEvent::PointerMove { x, y, .. } => Some((
+                    PointerEventKind::Move,
+                    x.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    y.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                )),
+                InputEvent::PointerUp { x, y, .. } => Some((
+                    PointerEventKind::Up,
+                    x.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    y.round()
+                        .to_int()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                )),
+                _ => None,
+            };
+            if let Some((kind, x, y)) = mapped {
+                let _ = dev.send_pointer(kind, x, y);
+                if kind == PointerEventKind::Up {
+                    let _ = dev.query_inspect_nodes(&mut self.inspect_nodes);
+                }
+            }
+        }
+        #[cfg(not(feature = "live"))]
+        let _ = event;
+    }
+
+    pub fn set_live_xray(&mut self, enabled: bool) {
+        #[cfg(feature = "live")]
+        if let Some(dev) = self.live_device.as_mut() {
+            let _ = dev.set_xray(enabled);
+        }
+        #[cfg(not(feature = "live"))]
+        let _ = enabled;
+    }
+
+    fn apply_surface_physical_in_place(&mut self) {
+        let (pw, ph) = self.physical.physical_size(self.width, self.height);
+        self.guest.backend.reconfigure(
+            pw,
+            ph,
+            self.physical.scale_fixed(),
+            self.format.color_format(),
+        );
+        self.guest
+            .backend
+            .set_screen_radius(mirui::types::Fixed::from_int(i32::from(
+                self.physical.screen_radius,
+            )));
+        self.guest
+            .backend
+            .set_screen_insets(mirui::surface::SafeAreaInsets {
+                top: mirui::types::Fixed::from_int(i32::from(self.physical.screen_insets[0])),
+                right: mirui::types::Fixed::from_int(i32::from(self.physical.screen_insets[1])),
+                bottom: mirui::types::Fixed::from_int(i32::from(self.physical.screen_insets[2])),
+                left: mirui::types::Fixed::from_int(i32::from(self.physical.screen_insets[3])),
+            });
+        self.guest
+            .backend
+            .set_safe_area_insets(self.physical.safe_insets.map(|safe| {
+                mirui::surface::SafeAreaInsets {
+                    top: mirui::types::Fixed::from_int(i32::from(safe[0])),
+                    right: mirui::types::Fixed::from_int(i32::from(safe[1])),
+                    bottom: mirui::types::Fixed::from_int(i32::from(safe[2])),
+                    left: mirui::types::Fixed::from_int(i32::from(safe[3])),
+                }
+            }));
+        self.guest.request_redraw();
+        let _ = self.guest.try_step();
+    }
+
+    /// Update simulated Guest HiDPI scale (`scale_q8`, e.g. `256 = 1x`, `512 = 2x`) in place.
+    pub fn set_dpr_q8(&mut self, scale_q8: u16) {
+        let clamped = scale_q8.clamp(64, 2048);
+        if self.physical.effective_scale_q8() == clamped {
+            return;
+        }
+        self.physical.scale_q8 = clamped;
+        self.apply_surface_physical_in_place();
+    }
+
+    /// Update simulated Guest physical display glass corner radius in logical pixels.
+    pub fn set_screen_radius(&mut self, radius: u16) {
+        let max_r = self.width.min(self.height) / 2;
+        let clamped = radius.min(max_r);
+        if self.physical.screen_radius == clamped && self.physical.safe_insets.is_none() {
+            return;
+        }
+        self.physical.screen_radius = clamped;
+        self.physical.safe_insets = None;
+        self.apply_surface_physical_in_place();
+    }
+
+    /// Update simulated Guest physical cover-glass straight-edge occlusion insets.
+    pub fn set_screen_insets(&mut self, insets: [u16; 4]) {
+        if self.physical.screen_insets == insets {
+            return;
+        }
+        self.physical.screen_insets = insets;
+        self.apply_surface_physical_in_place();
+    }
+
+    /// Update explicit safe-area override (`None` restores automatic `DisplayContour` derivation).
+    pub fn set_safe_insets(&mut self, insets: Option<[u16; 4]>) {
+        if self.physical.safe_insets == insets {
+            return;
+        }
+        self.physical.safe_insets = insets;
+        self.apply_surface_physical_in_place();
+    }
+
+    /// Lock size and apply physical glass geometry from a form-factor preset in place.
+    pub fn apply_physical_preset(
+        &mut self,
+        width: u16,
+        height: u16,
+        screen_radius: u16,
+        screen_insets: [u16; 4],
+        safe_insets: Option<[u16; 4]>,
+    ) {
+        let w = width.max(1);
+        let h = height.max(1);
+        self.width = w;
+        self.height = h;
+        self.locked_size = Some((w, h));
+        self.physical.screen_radius = screen_radius;
+        self.physical.screen_insets = screen_insets;
+        self.physical.safe_insets = safe_insets;
+        self.apply_surface_physical_in_place();
+    }
+
+    /// Re-apply the connected `--device` hardware display profile (size, DPR, radius, insets, format).
+    pub fn reapply_synced_device(&mut self) -> bool {
+        let Some(dev) = self.synced_device.clone() else {
+            return false;
         };
-        usize::from(self.width) * usize::from(self.height) * bpp
+        self.width = dev.logical_size.0.max(1);
+        self.height = dev.logical_size.1.max(1);
+        self.locked_size = Some((self.width, self.height));
+        self.physical = dev.physical;
+        self.format = dev.format;
+        self.apply_surface_physical_in_place();
+        true
     }
 
     /// Lock the Guest viewport to a specific hardware preset size `(width, height)`.
@@ -565,7 +966,13 @@ impl PreviewSession {
         if gx >= self.width || gy >= self.height {
             return None;
         }
-        let idx = (usize::from(gy) * usize::from(self.width) + usize::from(gx)) * 4;
+        let (pw, ph) = self.physical.physical_size(self.width, self.height);
+        let scale = self.physical.dpr_f32();
+        let px = ((f32::from(gx) + 0.5) * scale).floor() as usize;
+        let py = ((f32::from(gy) + 0.5) * scale).floor() as usize;
+        let px = px.min(usize::from(pw.saturating_sub(1)));
+        let py = py.min(usize::from(ph.saturating_sub(1)));
+        let idx = (py * usize::from(pw) + px) * 4;
         if idx + 3 <= self.rgba_scratch.len() {
             Some((
                 self.rgba_scratch[idx],
@@ -814,9 +1221,7 @@ impl PreviewSession {
                 return;
             }
         }
-        self.guest.backend.resize(w, h);
-        self.guest.request_redraw();
-        let _ = self.guest.try_step();
+        self.apply_surface_physical_in_place();
     }
 
     /// Switch Guest theme live (Light ↔ Dark).
@@ -825,6 +1230,10 @@ impl PreviewSession {
             return;
         }
         self.theme = theme;
+        #[cfg(feature = "live")]
+        if let Some(dev) = self.live_device.as_mut() {
+            let _ = dev.set_theme(matches!(theme, PreviewTheme::Dark));
+        }
         match self.view_mode {
             ViewMode::Module => {
                 let target_theme = match theme {
@@ -849,14 +1258,24 @@ impl PreviewSession {
         next
     }
 
-    /// Toggle simulated framebuffer pixel format (`RGBA8888 ↔ RGB565`) live.
-    pub fn toggle_format(&mut self) -> Result<PreviewColorFormat, String> {
-        self.format = match self.format {
-            PreviewColorFormat::Rgba8888 => PreviewColorFormat::Rgb565,
-            PreviewColorFormat::Rgb565 => PreviewColorFormat::Rgba8888,
-        };
-        self.rebuild_guest_in_place()?;
+    /// Switch simulated framebuffer pixel format in place without restarting VM state.
+    pub fn set_format(&mut self, format: PreviewColorFormat) -> Result<PreviewColorFormat, String> {
+        if self.format == format {
+            return Ok(self.format);
+        }
+        self.format = format;
+        if matches!(self.view_mode, ViewMode::Asset(_)) {
+            self.rebuild_guest_in_place()?;
+        } else {
+            self.apply_surface_physical_in_place();
+        }
         Ok(self.format)
+    }
+
+    /// Cycle simulated framebuffer pixel format live (`RGBA -> RGB888 -> 565 -> 565-BE -> BGRA`).
+    pub fn toggle_format(&mut self) -> Result<PreviewColorFormat, String> {
+        let next = self.format.cycle_next();
+        self.set_format(next)
     }
 
     /// Select a specific embedded `.mirx` asset by index (exiting overview grid if open).
@@ -931,6 +1350,25 @@ impl PreviewSession {
             self.height = entry.height;
             self.locked_size = Some((entry.width, entry.height));
         }
+        if entry.is_preview_attr {
+            if self.config.dpr_q8.is_none() {
+                self.physical.scale_q8 = entry.physical.scale_q8;
+            }
+            if self.config.screen_radius.is_none() {
+                self.physical.screen_radius = entry.physical.screen_radius;
+            }
+            if self.config.screen_insets.is_none() {
+                self.physical.screen_insets = entry.physical.screen_insets;
+            }
+            if self.config.safe_insets.is_none() {
+                self.physical.safe_insets = entry.physical.safe_insets;
+            }
+            if !self.config.format_override
+                && let Some(fmt) = entry.format
+            {
+                self.format = fmt;
+            }
+        }
         if self.config.theme.is_none()
             && let Some(t) = entry.theme
         {
@@ -945,7 +1383,6 @@ impl PreviewSession {
             if let Some(old_mount) = self.active_mount_id.take() {
                 VmRuntime::unmount(&mut self.guest.world, old_mount);
             }
-            self.guest.backend.resize(self.width, self.height);
             let target_theme = match self.theme {
                 PreviewTheme::Light => Theme::light(),
                 PreviewTheme::Dark => Theme::dark(),
@@ -961,8 +1398,7 @@ impl PreviewSession {
                     .map_err(|err| format!("failed to mount preview `{}`: {err}", entry.fn_name))?;
             self.active_mount_id = Some(mount_id);
             self.status_label = format_entry_status(&self.entries, index);
-            self.guest.request_redraw();
-            let _ = self.guest.try_step();
+            self.apply_surface_physical_in_place();
             return Ok(());
         }
 
@@ -1000,6 +1436,7 @@ impl PreviewSession {
             self.width,
             self.height,
             self.format,
+            self.physical,
             self.theme,
             self.locale.as_deref(),
             &self.config.fonts,
@@ -1227,6 +1664,8 @@ impl PreviewSession {
         for (index, entry) in self.entries.iter().enumerate() {
             let tile_theme = entry.theme.unwrap_or(self.theme);
             let tile_locale = entry.locale.as_deref().or(self.locale.as_deref());
+            let tile_format = entry.format.unwrap_or(self.format);
+            let tile_phys = entry.physical;
             let need_rebuild = !matches!(
                 cached_runner.as_ref(),
                 Some((inst, ..)) if inst.as_deref() == entry.install.as_deref()
@@ -1237,7 +1676,8 @@ impl PreviewSession {
                     &self.resolved_extensions,
                     entry.width,
                     entry.height,
-                    self.format,
+                    tile_format,
+                    tile_phys,
                     tile_theme,
                     tile_locale,
                     &self.config.fonts,
@@ -1251,7 +1691,29 @@ impl PreviewSession {
                 continue;
             };
 
-            app.backend.resize(entry.width, entry.height);
+            let (pw, ph) = tile_phys.physical_size(entry.width, entry.height);
+            app.backend
+                .reconfigure(pw, ph, tile_phys.scale_fixed(), tile_format.color_format());
+            app.backend
+                .set_screen_radius(mirui::types::Fixed::from_int(i32::from(
+                    tile_phys.screen_radius,
+                )));
+            app.backend
+                .set_screen_insets(mirui::surface::SafeAreaInsets {
+                    top: mirui::types::Fixed::from_int(i32::from(tile_phys.screen_insets[0])),
+                    right: mirui::types::Fixed::from_int(i32::from(tile_phys.screen_insets[1])),
+                    bottom: mirui::types::Fixed::from_int(i32::from(tile_phys.screen_insets[2])),
+                    left: mirui::types::Fixed::from_int(i32::from(tile_phys.screen_insets[3])),
+                });
+            app.backend
+                .set_safe_area_insets(tile_phys.safe_insets.map(|safe| {
+                    mirui::surface::SafeAreaInsets {
+                        top: mirui::types::Fixed::from_int(i32::from(safe[0])),
+                        right: mirui::types::Fixed::from_int(i32::from(safe[1])),
+                        bottom: mirui::types::Fixed::from_int(i32::from(safe[2])),
+                        left: mirui::types::Fixed::from_int(i32::from(safe[3])),
+                    }
+                }));
             let target_theme = match tile_theme {
                 PreviewTheme::Light => Theme::light(),
                 PreviewTheme::Dark => Theme::dark(),
@@ -1333,6 +1795,10 @@ impl PreviewSession {
     }
 
     /// Advance by `at_ms` and export the current Guest framebuffer to a PNG file.
+    ///
+    /// When `self.mask_corners` is enabled (`--mask-corners` / `Mask PNG`), pixels outside
+    /// the physical glass aperture `(screen_insets, screen_radius)` are alpha-masked to
+    /// transparent; by default raw unclipped framebuffer pixels are saved.
     pub fn snapshot_to_png(&mut self, path: &Path, at_ms: u32) -> Result<(), String> {
         if at_ms > 0 {
             self.advance_ms(at_ms);
@@ -1345,6 +1811,25 @@ impl PreviewSession {
             .snapshot()
             .map_err(|err| format!("failed to render snapshot: {err:?}"))?
             .ok_or_else(|| "preview produced no frame to snapshot".to_string())?;
+        if self.mask_corners && self.physical.has_physical_clip() {
+            let w = tex.width();
+            let h = tex.height();
+            let mut rgba = vec![0u8; usize::from(w) * usize::from(h) * 4];
+            if let Ok(src_pixels) = tex.read_pixels()
+                && let Ok(region) = Region::new(0, 0, u32::from(w), u32::from(h))
+                && let Ok(mut dst_tex) = Texture::new(&mut rgba, w, h, ColorFormat::RGBA8888)
+                && let Ok(mut dst_pixels) = dst_tex.pixels_mut()
+            {
+                dst_pixels
+                    .copy_region_from(&src_pixels, region, [0, 0])
+                    .map_err(|err| format!("failed to unpack snapshot pixels: {err:?}"))?;
+            }
+            apply_physical_corner_mask_rgba(&mut rgba, w, h, self.physical);
+            let masked = Texture::new(&mut rgba, w, h, ColorFormat::RGBA8888)
+                .map_err(|err| format!("failed to wrap masked texture: {err:?}"))?;
+            return mirui::preview::save_png(path, &masked)
+                .map_err(|err| format!("failed to write PNG `{}`: {err}", path.display()));
+        }
         mirui::preview::save_png(path, &tex)
             .map_err(|err| format!("failed to write PNG `{}`: {err}", path.display()))
     }
@@ -1447,6 +1932,7 @@ fn load_payload(target: &PreviewTarget, config: &PreviewConfig) -> Result<Compil
                 is_pure_asset: true,
             })
         }
+        PreviewTarget::LiveDevice { .. } => Err("live device mirror has no local payload".into()),
     }
 }
 
@@ -1490,6 +1976,13 @@ fn extract_module_entries(mrvm_bytes: &[u8]) -> Result<Vec<PreviewEntry>, String
             theme,
             locale: preview.locale,
             install: preview.install,
+            physical: PhysicalDisplaySpec {
+                scale_q8: preview.scale_q8,
+                screen_radius: preview.screen_radius,
+                screen_insets: preview.screen_insets,
+                safe_insets: preview.safe_insets,
+            },
+            format: preview.color_format.and_then(PreviewColorFormat::from_u8),
             is_preview_attr: true,
         });
     }
@@ -1510,6 +2003,8 @@ fn extract_module_entries(mrvm_bytes: &[u8]) -> Result<Vec<PreviewEntry>, String
                     theme: None,
                     locale: None,
                     install: None,
+                    physical: PhysicalDisplaySpec::default(),
+                    format: None,
                     is_preview_attr: false,
                 });
             }
@@ -1581,6 +2076,7 @@ fn build_guest(
     width: u16,
     height: u16,
     format: PreviewColorFormat,
+    physical: PhysicalDisplaySpec,
     theme: PreviewTheme,
     locale: Option<&str>,
     extra_fonts: &[PathBuf],
@@ -1634,7 +2130,7 @@ fn build_guest(
         }
     }
 
-    let surface = new_guest_surface(width, height, format.color_format(), flushed);
+    let surface = new_guest_surface(width, height, format.color_format(), physical, flushed);
     let mut app = App::builder(surface)
         .fonts(fonts)
         .config(AppConfig::default().offscreen_pool_budget(4 * 1024 * 1024))
@@ -1761,6 +2257,7 @@ fn build_matrix_runner(
     width: u16,
     height: u16,
     format: PreviewColorFormat,
+    physical: PhysicalDisplaySpec,
     theme: PreviewTheme,
     locale: Option<&str>,
     extra_fonts: &[PathBuf],
@@ -1780,7 +2277,7 @@ fn build_matrix_runner(
     }
 
     let flushed = Rc::new(Cell::new(PhysicalRect::EMPTY));
-    let surface = new_guest_surface(width, height, format.color_format(), flushed);
+    let surface = new_guest_surface(width, height, format.color_format(), physical, flushed);
     let mut app = App::builder(surface)
         .fonts(fonts)
         .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024))

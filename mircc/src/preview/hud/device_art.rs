@@ -210,7 +210,12 @@ pub(crate) fn build_device_art(
         StageFrameKind::Handheld => paint_handheld_art(&mut canvas, vis_w, vis_h, pal),
         StageFrameKind::Bar => paint_bar_art(&mut canvas, vis_w, vis_h, pal),
         StageFrameKind::Compact => paint_compact_art(&mut canvas, vis_w, vis_h, pal),
-        StageFrameKind::Free | StageFrameKind::Custom => return None,
+        StageFrameKind::Free
+        | StageFrameKind::Custom
+        | StageFrameKind::Squircle
+        | StageFrameKind::VRunway
+        | StageFrameKind::HRunway
+        | StageFrameKind::LiveDevice => return None,
     }
 
     let texture = canvas.into_texture()?;
@@ -270,7 +275,12 @@ fn art_padding(kind: StageFrameKind, vis_w: f32, vis_h: f32) -> (f32, f32, f32, 
             let usb_over = (9.0 * s).ceil();
             (side + 4.0, top + 4.0, side + 4.0, bot + usb_over)
         }
-        StageFrameKind::Free | StageFrameKind::Custom => (2.0, 2.0, 2.0, 2.0),
+        StageFrameKind::Free
+        | StageFrameKind::Custom
+        | StageFrameKind::Squircle
+        | StageFrameKind::VRunway
+        | StageFrameKind::HRunway
+        | StageFrameKind::LiveDevice => (2.0, 2.0, 2.0, 2.0),
     }
 }
 

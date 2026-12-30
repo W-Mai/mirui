@@ -17,9 +17,9 @@ use super::config::PreviewConfig;
 use super::hud::{
     DOCK_CLEARANCE, GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud,
     ModelInspectorHudHandle, PreviewHudHandle, SharedHostState, StudioHostFlushSlot,
-    StudioHoverTracker, guest_viewport_view, preview_host_ui, preview_tile_thumb_view,
-    stage_bezel_view, stage_dot_grid_view, studio_button_view, studio_elevation_view,
-    studio_host_flush_system, studio_hover_sync_system, studio_theme_for,
+    StudioHoverTracker, explode_3d_view, guest_viewport_view, preview_host_ui,
+    preview_tile_thumb_view, stage_bezel_view, stage_dot_grid_view, studio_button_view,
+    studio_elevation_view, studio_host_flush_system, studio_hover_sync_system, studio_theme_for,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -100,6 +100,10 @@ fn host_key_fallback(
             PhysicalKey::Space => Some(HudAction::TogglePause),
             PhysicalKey::Period => Some(HudAction::StepFrame),
             PhysicalKey::KeyL if !asset_mode => Some(HudAction::ToggleLock),
+            PhysicalKey::KeyD if !asset_mode => Some(HudAction::ToggleDevicePopover),
+            PhysicalKey::KeyU if !asset_mode => Some(HudAction::ToggleSafeAreaGuide),
+            PhysicalKey::KeyX if !asset_mode => Some(HudAction::ToggleXray2D),
+            PhysicalKey::Digit3 if !asset_mode => Some(HudAction::ToggleExplode3D),
             PhysicalKey::KeyO if !asset_mode => Some(HudAction::RotateOrientation),
             PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
             PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
@@ -153,6 +157,7 @@ fn install_preview_host<B: Surface, F: RendererFactory<B>>(
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
+    app.with_widget(explode_3d_view::view());
     app.with_widget(preview_tile_thumb_view::view());
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
@@ -256,6 +261,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
             move |surface: SoftbufferSurface, waker| {
                 let fonts = build_preview_font_manager(&[]).expect("embedded Geist preview font");
                 let mut app = App::builder(surface)
+                    .renderer(mirui::render::factory::SwRendererFactory::projective())
                     .fonts(fonts)
                     .config(AppConfig::default())
                     .build();

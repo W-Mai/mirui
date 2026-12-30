@@ -562,17 +562,91 @@ pub type GuestApp = App<FramebufSurface<GuestFlushCb>>;
 pub(crate) type GuestFlushDamage = Rc<Cell<PhysicalRect>>;
 
 pub(crate) fn new_guest_surface(
-    width: u16,
-    height: u16,
+    logical_width: u16,
+    logical_height: u16,
     format: ColorFormat,
+    physical: super::config::PhysicalDisplaySpec,
     flushed: GuestFlushDamage,
 ) -> FramebufSurface<GuestFlushCb> {
     let flush: GuestFlushCb = Box::new(move |_: &[u8], rect: PhysicalRect| {
         flushed.set(flushed.get().union(rect));
     });
-    FramebufSurface::builder(width.max(1), height.max(1), flush)
+    let (phys_w, phys_h) = physical.physical_size(logical_width, logical_height);
+    let mut builder = FramebufSurface::builder(phys_w, phys_h, flush)
         .format(format)
-        .build()
+        .scale(physical.scale_fixed())
+        .screen_radius(mirui::types::Fixed::from_int(i32::from(
+            physical.screen_radius,
+        )))
+        .screen_insets(mirui::surface::SafeAreaInsets {
+            top: mirui::types::Fixed::from_int(i32::from(physical.screen_insets[0])),
+            right: mirui::types::Fixed::from_int(i32::from(physical.screen_insets[1])),
+            bottom: mirui::types::Fixed::from_int(i32::from(physical.screen_insets[2])),
+            left: mirui::types::Fixed::from_int(i32::from(physical.screen_insets[3])),
+        });
+    if let Some(safe) = physical.safe_insets {
+        builder = builder.safe_area_insets(mirui::surface::SafeAreaInsets {
+            top: mirui::types::Fixed::from_int(i32::from(safe[0])),
+            right: mirui::types::Fixed::from_int(i32::from(safe[1])),
+            bottom: mirui::types::Fixed::from_int(i32::from(safe[2])),
+            left: mirui::types::Fixed::from_int(i32::from(safe[3])),
+        });
+    }
+    builder.build()
+}
+
+/// Apply an antialiased rounded-rectangle physical glass aperture mask in place
+/// on tightly-packed RGBA8888 physical pixels (`alpha = 0` outside the visible glass).
+pub(crate) fn apply_physical_corner_mask_rgba(
+    rgba: &mut [u8],
+    phys_w: u16,
+    phys_h: u16,
+    physical: super::config::PhysicalDisplaySpec,
+) {
+    if !physical.has_physical_clip() || phys_w == 0 || phys_h == 0 {
+        return;
+    }
+    let scale = physical.dpr_f32();
+    let in_t = f32::from(physical.screen_insets[0]) * scale;
+    let in_r = f32::from(physical.screen_insets[1]) * scale;
+    let in_b = f32::from(physical.screen_insets[2]) * scale;
+    let in_l = f32::from(physical.screen_insets[3]) * scale;
+    let w = f32::from(phys_w);
+    let h = f32::from(phys_h);
+    let vis_w = (w - in_l - in_r).max(1.0);
+    let vis_h = (h - in_t - in_b).max(1.0);
+    let r = (f32::from(physical.screen_radius) * scale)
+        .min(vis_w * 0.5)
+        .min(vis_h * 0.5);
+    let cx = in_l + vis_w * 0.5;
+    let cy = in_t + vis_h * 0.5;
+    let half_w = vis_w * 0.5 - r;
+    let half_h = vis_h * 0.5 - r;
+
+    let stride = usize::from(phys_w) * 4;
+    for y in 0..usize::from(phys_h) {
+        let py = y as f32 + 0.5;
+        let dy = (py - cy).abs() - half_h;
+        let row = &mut rgba[y * stride..(y + 1) * stride];
+        for x in 0..usize::from(phys_w) {
+            let px = x as f32 + 0.5;
+            let dx = (px - cx).abs() - half_w;
+            let ox = dx.max(0.0);
+            let oy = dy.max(0.0);
+            let sd = (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - r;
+            if sd >= 0.5 {
+                let off = x * 4;
+                row[off] = 0;
+                row[off + 1] = 0;
+                row[off + 2] = 0;
+                row[off + 3] = 0;
+            } else if sd > -0.5 {
+                let cov = (0.5 - sd).clamp(0.0, 1.0);
+                let off = x * 4;
+                row[off + 3] = ((f32::from(row[off + 3]) * cov).round()).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 /// Build a Guest `App<FramebufSurface>` that previews either the selected `.mirx`
@@ -670,7 +744,13 @@ pub(super) fn new_guest_app(
     fonts: FontManager,
     flushed: GuestFlushDamage,
 ) -> GuestApp {
-    let surface = new_guest_surface(width, height, format, flushed);
+    let surface = new_guest_surface(
+        width,
+        height,
+        format,
+        super::config::PhysicalDisplaySpec::default(),
+        flushed,
+    );
     let mut app = App::builder(surface)
         .fonts(fonts)
         .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024))

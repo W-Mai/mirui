@@ -49,21 +49,13 @@ fn stage_morph_curve(t: Fixed) -> Fixed {
     cubic_bezier_sample(0.42, 0.0, 0.18, 1.0, t)
 }
 
-fn dock_slide_curve(t: Fixed) -> Fixed {
-    // Matches Web Playground `.device-picker::before` `340ms cubic-bezier(.22, .75, .18, 1)`.
-    cubic_bezier_sample(0.22, 0.75, 0.18, 1.0, t)
-}
-
 static STAGE_MORPH_EASE: Easing = Easing::new(stage_morph_curve);
-static DOCK_SLIDE_EASE: Easing = Easing::new(dock_slide_curve);
 
 /// Fluid 540ms chassis morph curve matching Web Playground's `MirvmDeviceFrame`.
 pub(crate) const STAGE_MORPH: Transition = Transition::tween(540, &STAGE_MORPH_EASE);
 /// Choreographed 480ms hardware-fittings cross-fade curve paired with [`STAGE_MORPH`]
 /// (outgoing dissolves ~0–150ms; incoming blooms ~245–480ms, matching Web `MirvmDeviceFrame`).
 pub(crate) const FITTINGS_FADE: Transition = Transition::tween(480, &ease::IN_OUT_CUBIC);
-/// Velvety 340ms floating-dock active-pill slide matching Web `MirvmDevicePicker`.
-pub(crate) const DOCK_SLIDE: Transition = Transition::tween(340, &DOCK_SLIDE_EASE);
 /// Critically damped 380ms drawer transition for the right-docked Live State sidebar.
 pub(crate) const SIDEBAR_SLIDE: Transition = Transition::spring(380, Fixed::ZERO);
 
@@ -79,10 +71,8 @@ pub const DOCK_BOTTOM_MARGIN: i32 = 12;
 /// Bottom safety clearance reserved beneath Locked frames and UI Free artboards
 /// so the floating dock never obscures Guest controls (matches Web `62px`).
 pub const DOCK_CLEARANCE: i32 = DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 14;
-/// Fixed width/height of each icon key inside `.mv-stage-dock`.
-pub const DOCK_KEY_WIDTH: i32 = 26;
+/// Fixed height of each icon key inside `.mv-stage-dock`.
 pub const DOCK_KEY_HEIGHT: i32 = 24;
-pub const DOCK_KEY_GAP: i32 = 1;
 pub const DIAG_BAR_HEIGHT: i32 = 30;
 pub const DIAG_DRAWER_EXTRA: i32 = 88;
 pub const MODELS_PANEL_WIDTH: i32 = 284;

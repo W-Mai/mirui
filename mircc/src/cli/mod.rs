@@ -322,7 +322,7 @@ pub(super) struct PreviewArgs {
     #[arg(
         value_name = "INPUT",
         value_hint = ValueHint::AnyPath,
-        required_unless_present = "list"
+        required_unless_present_any = ["list", "device", "bridge"]
     )]
     pub(super) input: Option<PathBuf>,
 
@@ -351,6 +351,56 @@ pub(super) struct PreviewArgs {
     #[arg(long, value_name = "N", help_heading = "Viewport & Entry")]
     pub(super) scale: Option<u8>,
 
+    /// Simulate Guest HiDPI scale factor (e.g. `1`, `1.5`, `2.0`, `3`)
+    #[arg(
+        long,
+        value_name = "SCALE",
+        help_heading = "Physical Display",
+        value_parser = mircc::preview::parse_dpr_q8
+    )]
+    pub(super) dpr: Option<u16>,
+
+    /// Simulate physical display glass corner radius in logical pixels (e.g. `34`, `120`)
+    #[arg(long, value_name = "PX", help_heading = "Physical Display")]
+    pub(super) radius: Option<u16>,
+
+    /// Simulate physical cover-glass straight-edge occlusion insets (`N`, `V,H`, or `T,R,B,L`)
+    #[arg(
+        long = "screen-insets",
+        value_name = "INSETS",
+        help_heading = "Physical Display",
+        value_parser = mircc::preview::parse_insets
+    )]
+    pub(super) screen_insets: Option<[u16; 4]>,
+
+    /// Override logical safe-area insets (`N`, `V,H`, or `T,R,B,L`); omit for automatic DisplayContour derivation
+    #[arg(
+        long = "safe-insets",
+        value_name = "INSETS",
+        help_heading = "Physical Display",
+        value_parser = mircc::preview::parse_insets
+    )]
+    pub(super) safe_insets: Option<[u16; 4]>,
+
+    /// Apply physical cover-glass corner alpha masking when exporting PNG snapshots (default: off)
+    #[arg(long = "mask-corners", help_heading = "Physical Display")]
+    pub(super) mask_corners: bool,
+
+    /// Sync physical specs from a connected `mirui-live` device (or mirror live layout / 3D exploded view when `<INPUT>` is omitted)
+    #[arg(
+        long = "device",
+        visible_alias = "from-device",
+        value_name = "URI",
+        num_args = 0..=1,
+        default_missing_value = "auto",
+        help_heading = "Live Device"
+    )]
+    pub(super) device: Option<String>,
+
+    /// Connect to a local Studio Bridge WebSocket (e.g. `ws://127.0.0.1:4174`) for `--device`
+    #[arg(long, value_name = "WS_URL", help_heading = "Live Device")]
+    pub(super) bridge: Option<String>,
+
     /// Override initial theme (`light` or `dark`)
     #[arg(
         long,
@@ -364,15 +414,14 @@ pub(super) struct PreviewArgs {
     #[arg(long, value_name = "TAG", help_heading = "Appearance")]
     pub(super) locale: Option<String>,
 
-    /// Simulate target framebuffer pixel format (`rgba8888` or `rgb565`)
+    /// Simulate target framebuffer pixel format (`rgba8888`, `bgra8888`, `rgb888`, `rgb565`, `rgb565-swapped`)
     #[arg(
         long,
         value_name = "FORMAT",
-        default_value = "rgba8888",
         help_heading = "Appearance",
         value_parser = mircc::preview::PreviewColorFormat::parse
     )]
-    pub(super) format: mircc::preview::PreviewColorFormat,
+    pub(super) format: Option<mircc::preview::PreviewColorFormat>,
 
     /// Additional pre-encoded `.mirx` font file (may be repeated; takes precedence over built-in Geist)
     #[arg(

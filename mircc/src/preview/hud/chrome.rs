@@ -20,6 +20,7 @@ use mirui::ui::theme::ThemedColor;
 use mirui::ui::widgets::{BackgroundBlur, TextInput};
 
 use super::controls::{StudioButton, StudioButtonTone, StudioElevation, StudioHoverTracker};
+use super::explode3d::{Explode3DView, ExplodeDragMode};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
 use super::stage::{
@@ -28,6 +29,7 @@ use super::stage::{
 use super::state::{HudAction, PreviewHud, PreviewMatrixTileItem, PreviewTabItem, SharedHostState};
 use super::style::*;
 use crate::preview::assets::AssetBackdrop;
+use crate::preview::config::PreviewColorFormat;
 
 type HostRef = Rc<RefCell<SharedHostState>>;
 
@@ -48,19 +50,37 @@ fn guest_viewport_pointer_down(
     inputs: query!(TextInput),
 ) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.device_popover_open {
+        st.device_popover_open = false;
+        st.hud_dirty = true;
+    }
     let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) else {
         return false;
     };
     if focus.focused.is_some_and(|e| inputs.get(e).is_some()) {
         focus.focused = None;
     }
-    st.session.queue_input(InputEvent::PointerDown {
+    if st.xray_2d && !st.session.is_live_device_mirror() {
+        st.update_xray_hover(Some((gx, gy)));
+        st.xray_selected_entity = st.xray_hovered_entity;
+        st.frame_dirty = true;
+        st.hud_dirty = true;
+        return true;
+    }
+    let input = InputEvent::PointerDown {
         kind: ev.kind,
         id: ev.id,
         button: ev.button,
         x: gx,
         y: gy,
-    });
+    };
+    if st.session.is_live_device_mirror() {
+        st.session.forward_live_pointer(&input);
+        st.frame_dirty = true;
+        st.hud_dirty = true;
+        return true;
+    }
+    st.session.queue_input(input);
     st.guest_input_pending = true;
     if st.session.is_asset_spatial() {
         st.eyedropper_dirty = true;
@@ -74,14 +94,20 @@ fn guest_viewport_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHove
     let mut st = tracker.0.borrow_mut();
     let inside = st.is_local_point_inside_viewport(ev.local_x, ev.local_y);
     let mapped = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true);
-    st.update_eyedropper(if inside { mapped } else { None });
+    let hovered_pt = if inside { mapped } else { None };
+    st.update_eyedropper(hovered_pt);
+    st.update_xray_hover(hovered_pt);
     if let Some((gx, gy)) = mapped {
-        st.session.queue_input(InputEvent::PointerMove {
+        let input = InputEvent::PointerMove {
             kind: ev.kind,
             id: ev.id,
             x: gx,
             y: gy,
-        });
+        };
+        if st.session.is_live_device_mirror() {
+            return false;
+        }
+        st.session.queue_input(input);
         st.guest_input_pending = true;
     }
     false
@@ -91,13 +117,20 @@ fn guest_viewport_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHove
 fn guest_viewport_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
     if let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) {
-        st.session.queue_input(InputEvent::PointerUp {
+        let input = InputEvent::PointerUp {
             kind: ev.kind,
             id: ev.id,
             button: ev.button,
             x: gx,
             y: gy,
-        });
+        };
+        if st.session.is_live_device_mirror() {
+            st.session.forward_live_pointer(&input);
+            st.frame_dirty = true;
+            st.hud_dirty = true;
+            return false;
+        }
+        st.session.queue_input(input);
         st.guest_input_pending = true;
         st.models_dirty = true;
     }
@@ -127,6 +160,7 @@ fn guest_viewport_hover_changed(ev: event!(HoverChanged), tracker: res!(StudioHo
     if !ev.hovered {
         let mut st = tracker.0.borrow_mut();
         st.update_eyedropper(None);
+        st.update_xray_hover(None);
         if st.session.is_asset_spatial() && !st.session.guest_wants_pointer() {
             st.session.queue_input(InputEvent::PointerLeave {
                 kind: PointerKind::Mouse,
@@ -135,6 +169,97 @@ fn guest_viewport_hover_changed(ev: event!(HoverChanged), tracker: res!(StudioHo
             st.guest_input_pending = true;
         }
     }
+}
+
+#[mirui::event]
+fn explode_3d_pointer_down(ev: event!(PointerDown), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let mode = if ev.button == mirui::surface::PointerButton::Secondary {
+        ExplodeDragMode::Pan
+    } else {
+        ExplodeDragMode::Orbit
+    };
+    st.explode3d.drag_mode = Some(mode);
+    st.explode3d.last_x = ev.local_x.to_f32();
+    st.explode3d.last_y = ev.local_y.to_f32();
+    st.explode3d.moved_dist = 0.0;
+    true
+}
+
+#[mirui::event]
+fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let lx = ev.local_x.to_f32();
+    let ly = ev.local_y.to_f32();
+    if let Some(mode) = st.explode3d.drag_mode {
+        let dx = lx - st.explode3d.last_x;
+        let dy = ly - st.explode3d.last_y;
+        st.explode3d.last_x = lx;
+        st.explode3d.last_y = ly;
+        st.explode3d.moved_dist += dx.hypot(dy);
+        match mode {
+            ExplodeDragMode::Orbit => {
+                st.explode3d.rot_y += dx * 0.45;
+                st.explode3d.rot_x = (st.explode3d.rot_x - dy * 0.45).clamp(-82.0, 82.0);
+            }
+            ExplodeDragMode::Pan => {
+                st.explode3d.pan_x += dx;
+                st.explode3d.pan_y += dy;
+            }
+        }
+        st.explode_rev = st.explode_rev.wrapping_add(1);
+        st.hud_dirty = true;
+        return true;
+    }
+    let (lw, lh) = st.session.logical_size();
+    let picked = st
+        .explode3d
+        .pick_entity_at(st.session.inspect_nodes(), lw, lh, lx, ly);
+    if st.explode3d.hovered_entity != picked {
+        st.explode3d.hovered_entity = picked;
+        st.explode_rev = st.explode_rev.wrapping_add(1);
+        st.hud_dirty = true;
+    }
+    false
+}
+
+#[mirui::event]
+fn explode_3d_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    if st.explode3d.drag_mode.take().is_some() && st.explode3d.moved_dist <= 5.0 {
+        let (lw, lh) = st.session.logical_size();
+        let picked = st.explode3d.pick_entity_at(
+            st.session.inspect_nodes(),
+            lw,
+            lh,
+            ev.local_x.to_f32(),
+            ev.local_y.to_f32(),
+        );
+        st.explode3d.selected_entity = picked;
+        st.explode_rev = st.explode_rev.wrapping_add(1);
+        st.hud_dirty = true;
+    }
+    true
+}
+
+#[mirui::event]
+fn explode_3d_wheel(ev: event!(Wheel), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let factor = (ev.dy.to_f32() * 0.015).exp();
+    st.explode3d.zoom_by(factor);
+    st.explode_rev = st.explode_rev.wrapping_add(1);
+    st.hud_dirty = true;
+    true
+}
+
+#[mirui::event]
+fn explode_3d_magnify(ev: event!(Magnify), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let factor = (1.0 + ev.delta.to_f32()).clamp(0.5, 2.0);
+    st.explode3d.zoom_by(factor);
+    st.explode_rev = st.explode_rev.wrapping_add(1);
+    st.hud_dirty = true;
+    true
 }
 
 #[mirui::event]
@@ -525,7 +650,7 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     StudioButton (
                         style: TOP_ACTION_BUTTON_STYLE,
                         tone: ${
-                            if hud.is_rgb565() {
+                            if hud.active_format() != PreviewColorFormat::Rgba8888 {
                                 StudioButtonTone::InfoActive
                             } else {
                                 StudioButtonTone::Control
@@ -535,8 +660,14 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         hint_key: "F"
                     ) {
                         Text (
-                            ${ if hud.is_rgb565() { "565" } else { "RGBA" } },
-                            text_color: ${ if hud.is_rgb565() { INFO_SOFT } else { MUTED } },
+                            ${ hud.format_label().clone() },
+                            text_color: ${
+                                if hud.active_format() != PreviewColorFormat::Rgba8888 {
+                                    INFO_SOFT
+                                } else {
+                                    MUTED
+                                }
+                            },
                             font_size: 10,
                             paragraph: label()
                         )
@@ -713,92 +844,651 @@ fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
     }
 }
 
-/// Five-icon abstract form-factor picker matching Web `MirvmDevicePicker.vue`,
-/// with a `DOCK_SLIDE` animated sliding active pill underneath the icons.
+fn frame_kind_icon(kind: StageFrameKind) -> IconAsset {
+    match kind {
+        StageFrameKind::Free | StageFrameKind::Custom => ICON_FRAME_FREE,
+        StageFrameKind::Compact => ICON_FRAME_COMPACT,
+        StageFrameKind::Watch => ICON_FRAME_WATCH,
+        StageFrameKind::Squircle => ICON_FRAME_SQUIRCLE,
+        StageFrameKind::VRunway => ICON_FRAME_VRUNWAY,
+        StageFrameKind::HRunway => ICON_FRAME_HRUNWAY,
+        StageFrameKind::Handheld => ICON_FRAME_HANDHELD,
+        StageFrameKind::Bar => ICON_FRAME_BAR,
+        StageFrameKind::LiveDevice => ICON_DEVICE_LIVE,
+    }
+}
+
+/// Compact active-device trigger pill inside the floating dock that opens the
+/// categorized Device & Display popover (keeps dock width tight as presets grow).
 #[mirui::compose]
-fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_free = Rc::clone(&state);
-    let act_compact = Rc::clone(&state);
-    let act_watch = Rc::clone(&state);
-    let act_handheld = Rc::clone(&state);
-    let act_bar = Rc::clone(&state);
+fn compose_device_trigger(hud: model!(PreviewHud), state: HostRef) -> Entity {
     ui! {
-        Row (style: SEG_GROUP_STYLE) {
-            if ${ hud.picker_slider_visible() } {
+        StudioButton (
+            id: "studio_device_trigger",
+            height: DOCK_KEY_HEIGHT,
+            padding: Padding::hv_px(8, 0),
+            gap: 5,
+            border_radius: 6,
+            tone: ${
+                if hud.device_popover_open() {
+                    StudioButtonTone::PrimaryActive
+                } else {
+                    StudioButtonTone::Control
+                }
+            },
+            hint_label: "Device & Display",
+            hint_key: "D",
+            direction: FlexDirection::Row,
+            align: AlignItems::Center,
+            shrink: Fixed::ZERO
+        ) {
+            Icon (
+                path: ${ frame_kind_icon(hud.frame_kind()) },
+                color: ${ if hud.device_popover_open() { PRIMARY_SOFT } else { INK_SOFT } },
+                size: Dimension::px(12)
+            )
+            if ${ hud.has_synced_device() } {
                 View (
-                    position: Position::Absolute,
-                    left: ${ hud.picker_slider_x() },
-                    top: 2,
-                    width: DOCK_KEY_WIDTH,
-                    height: DOCK_KEY_HEIGHT,
-                    border_radius: 5,
-                    bg_color: ELEVATED,
-                    border: (BORDER, 1),
-                    animate: (left = DOCK_SLIDE)
-                ) [
-                    IgnoreHitTest,
-                ]
+                    width: 5,
+                    height: 5,
+                    border_radius: 3,
+                    bg_color: OK,
+                    shrink: Fixed::ZERO
+                )
             }
-            StudioButton (
-                style: DOCK_ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::DockItem,
-                hint_label: "Free Size",
-                hint_key: "L"
-            ) {
+            Text (
+                ${ hud.device_trigger_label().clone() },
+                text_color: ${ if hud.device_popover_open() { PRIMARY_SOFT } else { INK } },
+                font_size: 10,
+                paragraph: label()
+            )
+            Icon (
+                path: ICON_CHEVRON_DOWN,
+                color: MUTED,
+                size: Dimension::px(9)
+            )
+        } on Tap { push_action(&state, HudAction::ToggleDevicePopover); }
+    }
+}
+
+#[mirui::compose]
+fn compose_preset_card(
+    hud: model!(PreviewHud),
+    kind: StageFrameKind,
+    sub: &'static str,
+    state: HostRef,
+) -> Entity {
+    ui! {
+        StudioButton (
+            width: 88,
+            height: 44,
+            padding: Padding::hv_px(7, 5),
+            gap: 2,
+            border_radius: 7,
+            tone: ${
+                if hud.frame_kind() == kind {
+                    StudioButtonTone::PrimaryActive
+                } else {
+                    StudioButtonTone::SubtleCard
+                }
+            },
+            hint_label: kind.short_label(),
+            hint_key: "",
+            direction: FlexDirection::Column,
+            align: AlignItems::FlexStart,
+            justify: JustifyContent::Center,
+            shrink: Fixed::ZERO
+        ) {
+            Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
                 Icon (
-                    path: ICON_FRAME_FREE,
-                    color: ${ if hud.frame_kind() == StageFrameKind::Free { INK } else { MUTED } },
-                    size: Dimension::px(13)
+                    path: frame_kind_icon(kind),
+                    color: ${ if hud.frame_kind() == kind { PRIMARY_SOFT } else { MUTED } },
+                    size: Dimension::px(12)
                 )
-            } on Tap { push_action(&act_free, HudAction::SelectFrame(StageFrameKind::Free)); }
-            StudioButton (
-                style: DOCK_ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::DockItem,
-                hint_label: "Dev Module 128×128",
-                hint_key: ""
+                Text (
+                    kind.short_label(),
+                    text_color: ${ if hud.frame_kind() == kind { PRIMARY_SOFT } else { INK } },
+                    font_size: 10,
+                    paragraph: label()
+                )
+            }
+            Text (
+                sub,
+                text_color: FAINT,
+                font_size: 8,
+                paragraph: label()
+            )
+        } on Tap { push_action(&state, HudAction::SelectFrame(kind)); }
+    }
+}
+
+/// Categorized frosted Device & Display popover above the stage dock
+/// (`id: "studio_device_popover"`): 2×4 form-factor grid, DPR, corner radius,
+/// color format, Safe Area guide, Rotate, and opt-in PNG Corner Mask.
+#[mirui::compose]
+fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_sync = Rc::clone(&state);
+    let act_dpr1 = Rc::clone(&state);
+    let act_dpr15 = Rc::clone(&state);
+    let act_dpr2 = Rc::clone(&state);
+    let act_dpr3 = Rc::clone(&state);
+    let act_r_dec = Rc::clone(&state);
+    let act_r_inc = Rc::clone(&state);
+    let act_f_rgba = Rc::clone(&state);
+    let act_f_bgra = Rc::clone(&state);
+    let act_f_888 = Rc::clone(&state);
+    let act_f_565 = Rc::clone(&state);
+    let act_f_565be = Rc::clone(&state);
+    let act_safe = Rc::clone(&state);
+    let act_rot = Rc::clone(&state);
+    let act_mask = Rc::clone(&state);
+    ui! {
+        Column (
+            id: "studio_device_popover",
+            width: 394,
+            padding: Padding::hv_px(12, 10),
+            gap: 8,
+            border_radius: 11,
+            border: (BORDER, 1),
+            bg_color: DOCK_GLASS,
+            align: AlignItems::Stretch,
+            shrink: Fixed::ZERO
+        ) [
+            HitTarget,
+            StudioElevation { strength: 1 },
+            BackgroundBlur::new(8),
+        ] {
+            if ${ hud.has_synced_device() } {
+                StudioButton (
+                    width: Dimension::FULL,
+                    height: 28,
+                    padding: Padding::hv_px(8, 0),
+                    gap: 6,
+                    border_radius: 6,
+                    tone: ${
+                        if hud.frame_kind() == StageFrameKind::LiveDevice {
+                            StudioButtonTone::PrimaryActive
+                        } else {
+                            StudioButtonTone::SubtleCard
+                        }
+                    },
+                    hint_label: "Apply Synced Hardware Specs",
+                    hint_key: "",
+                    direction: FlexDirection::Row,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    shrink: Fixed::ZERO
+                ) {
+                    Row (gap: 6, align: AlignItems::Center, grow: Fixed::ONE, clip_children: true) {
+                        View (
+                            width: 6,
+                            height: 6,
+                            border_radius: 3,
+                            bg_color: OK,
+                            shrink: Fixed::ZERO
+                        )
+                        Text (
+                            ${ hud.synced_device_label().clone() },
+                            text_color: INK,
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                    }
+                    Text ("Sync", text_color: OK, font_size: 9, paragraph: label())
+                } on Tap { push_action(&act_sync, HudAction::ReapplySyncedDevice); }
+            }
+
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
             ) {
-                Icon (
-                    path: ICON_FRAME_COMPACT,
-                    color: ${ if hud.frame_kind() == StageFrameKind::Compact { INK } else { MUTED } },
-                    size: Dimension::px(13)
+                Text ("DISPLAY PRESETS", text_color: FAINT, font_size: 8, paragraph: label())
+                Text (
+                    ${ format!("Safe {}", hud.safe_area_label()) },
+                    text_color: MUTED,
+                    font_size: 9,
+                    paragraph: label()
                 )
-            } on Tap { push_action(&act_compact, HudAction::SelectFrame(StageFrameKind::Compact)); }
-            StudioButton (
-                style: DOCK_ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::DockItem,
-                hint_label: "Round Dial 240×240",
-                hint_key: ""
+            }
+
+            // Row 1: Standard rectangular form factors.
+            Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                compose_preset_card (hud.clone(), StageFrameKind::Free, "Responsive", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::Compact, "128×128", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::Handheld, "320×240", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::Bar, "480×160", Rc::clone(&state))
+            }
+
+            // Row 2: Curved & shaped OLED form factors.
+            Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                compose_preset_card (hud.clone(), StageFrameKind::Watch, "240×240 R120", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::Squircle, "240×240 R28", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::VRunway, "200×360 R100", Rc::clone(&state))
+                compose_preset_card (hud.clone(), StageFrameKind::HRunway, "360×180 R90", Rc::clone(&state))
+            }
+
+            View (width: Dimension::FULL, height: 1, bg_color: RULE, shrink: Fixed::ZERO)
+
+            // DPR & Physical Glass Radius controls.
+            Row (
+                width: Dimension::FULL,
+                gap: 8,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
             ) {
-                Icon (
-                    path: ICON_FRAME_WATCH,
-                    color: ${ if hud.frame_kind() == StageFrameKind::Watch { INK } else { MUTED } },
-                    size: Dimension::px(13)
-                )
-            } on Tap { push_action(&act_watch, HudAction::SelectFrame(StageFrameKind::Watch)); }
-            StudioButton (
-                style: DOCK_ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::DockItem,
-                hint_label: "Handheld 320×240",
-                hint_key: ""
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    Text ("DPR", text_color: FAINT, font_size: 9, paragraph: label())
+                    Row (style: SEG_GROUP_STYLE) {
+                        StudioButton (
+                            style: COMPACT_BUTTON_STYLE,
+                            height: 20,
+                            padding: Padding::hv_px(7, 0),
+                            tone: ${ if hud.dpr_q8() == 256 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "1.0x Scale",
+                            hint_key: ""
+                        ) {
+                            Text ("1x", text_color: ${ if hud.dpr_q8() == 256 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        } on Tap { push_action(&act_dpr1, HudAction::SetDprQ8(256)); }
+                        StudioButton (
+                            style: COMPACT_BUTTON_STYLE,
+                            height: 20,
+                            padding: Padding::hv_px(7, 0),
+                            tone: ${ if hud.dpr_q8() == 384 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "1.5x Scale",
+                            hint_key: ""
+                        ) {
+                            Text ("1.5x", text_color: ${ if hud.dpr_q8() == 384 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        } on Tap { push_action(&act_dpr15, HudAction::SetDprQ8(384)); }
+                        StudioButton (
+                            style: COMPACT_BUTTON_STYLE,
+                            height: 20,
+                            padding: Padding::hv_px(7, 0),
+                            tone: ${ if hud.dpr_q8() == 512 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "2.0x Scale",
+                            hint_key: ""
+                        ) {
+                            Text ("2x", text_color: ${ if hud.dpr_q8() == 512 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        } on Tap { push_action(&act_dpr2, HudAction::SetDprQ8(512)); }
+                        StudioButton (
+                            style: COMPACT_BUTTON_STYLE,
+                            height: 20,
+                            padding: Padding::hv_px(7, 0),
+                            tone: ${ if hud.dpr_q8() == 768 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "3.0x Scale",
+                            hint_key: ""
+                        ) {
+                            Text ("3x", text_color: ${ if hud.dpr_q8() == 768 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        } on Tap { push_action(&act_dpr3, HudAction::SetDprQ8(768)); }
+                    }
+                }
+
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    Text ("RADIUS", text_color: FAINT, font_size: 9, paragraph: label())
+                    Row (style: SEG_GROUP_STYLE) {
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            width: 20,
+                            height: 20,
+                            tone: StudioButtonTone::DockItem,
+                            hint_label: "Decrease Radius (-2px)",
+                            hint_key: ""
+                        ) {
+                            Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(9))
+                        } on Tap { push_action(&act_r_dec, HudAction::StepScreenRadius(-2)); }
+                        Row (
+                            min_width: 34,
+                            padding: Padding::hv_px(4, 0),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            shrink: Fixed::ZERO
+                        ) {
+                            Text (
+                                ${ hud.radius_label().clone() },
+                                text_color: INK,
+                                font_size: 9,
+                                paragraph: label()
+                            )
+                        }
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            width: 20,
+                            height: 20,
+                            tone: StudioButtonTone::DockItem,
+                            hint_label: "Increase Radius (+2px)",
+                            hint_key: ""
+                        ) {
+                            Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(9))
+                        } on Tap { push_action(&act_r_inc, HudAction::StepScreenRadius(2)); }
+                    }
+                }
+            }
+
+            // Pixel Format selector.
+            Row (
+                width: Dimension::FULL,
+                gap: 8,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
             ) {
-                Icon (
-                    path: ICON_FRAME_HANDHELD,
-                    color: ${ if hud.frame_kind() == StageFrameKind::Handheld { INK } else { MUTED } },
-                    size: Dimension::px(13)
-                )
-            } on Tap { push_action(&act_handheld, HudAction::SelectFrame(StageFrameKind::Handheld)); }
-            StudioButton (
-                style: DOCK_ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::DockItem,
-                hint_label: "Wide Bar 480×160",
-                hint_key: ""
+                Text ("FORMAT", text_color: FAINT, font_size: 9, paragraph: label())
+                Row (style: SEG_GROUP_STYLE) {
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
+                        height: 20,
+                        padding: Padding::hv_px(6, 0),
+                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgba8888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "32-bit RGBA8888",
+                        hint_key: ""
+                    ) {
+                        Text ("RGBA", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgba8888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                    } on Tap { push_action(&act_f_rgba, HudAction::SetFormat(PreviewColorFormat::Rgba8888)); }
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
+                        height: 20,
+                        padding: Padding::hv_px(6, 0),
+                        tone: ${ if hud.active_format() == PreviewColorFormat::Bgra8888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "32-bit BGRA8888",
+                        hint_key: ""
+                    ) {
+                        Text ("BGRA", text_color: ${ if hud.active_format() == PreviewColorFormat::Bgra8888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                    } on Tap { push_action(&act_f_bgra, HudAction::SetFormat(PreviewColorFormat::Bgra8888)); }
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
+                        height: 20,
+                        padding: Padding::hv_px(6, 0),
+                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "24-bit RGB888",
+                        hint_key: ""
+                    ) {
+                        Text ("RGB888", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                    } on Tap { push_action(&act_f_888, HudAction::SetFormat(PreviewColorFormat::Rgb888)); }
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
+                        height: 20,
+                        padding: Padding::hv_px(6, 0),
+                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb565 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "16-bit RGB565",
+                        hint_key: ""
+                    ) {
+                        Text ("565", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                    } on Tap { push_action(&act_f_565, HudAction::SetFormat(PreviewColorFormat::Rgb565)); }
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
+                        height: 20,
+                        padding: Padding::hv_px(6, 0),
+                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb565Swapped { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "16-bit Big-Endian RGB565",
+                        hint_key: ""
+                    ) {
+                        Text ("565-BE", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565Swapped { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                    } on Tap { push_action(&act_f_565be, HudAction::SetFormat(PreviewColorFormat::Rgb565Swapped)); }
+                }
+            }
+
+            View (width: Dimension::FULL, height: 1, bg_color: RULE, shrink: Fixed::ZERO)
+
+            // Quick display toggles.
+            Row (
+                width: Dimension::FULL,
+                gap: 6,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
             ) {
-                Icon (
-                    path: ICON_FRAME_BAR,
-                    color: ${ if hud.frame_kind() == StageFrameKind::Bar { INK } else { MUTED } },
-                    size: Dimension::px(13)
-                )
-            } on Tap { push_action(&act_bar, HudAction::SelectFrame(StageFrameKind::Bar)); }
+                StudioButton (
+                    style: COMPACT_BUTTON_STYLE,
+                    height: 22,
+                    padding: Padding::hv_px(8, 0),
+                    gap: 5,
+                    tone: ${ if hud.show_safe_area() { StudioButtonTone::InfoActive } else { StudioButtonTone::Control } },
+                    hint_label: "Safe Area Guide",
+                    hint_key: "U"
+                ) {
+                    Icon (
+                        path: ICON_SAFE_AREA,
+                        color: ${ if hud.show_safe_area() { INFO_SOFT } else { MUTED } },
+                        size: Dimension::px(11)
+                    )
+                    Text (
+                        "Safe Area",
+                        text_color: ${ if hud.show_safe_area() { INFO_SOFT } else { INK_SOFT } },
+                        font_size: 9,
+                        paragraph: label()
+                    )
+                } on Tap { push_action(&act_safe, HudAction::ToggleSafeAreaGuide); }
+
+                StudioButton (
+                    style: COMPACT_BUTTON_STYLE,
+                    height: 22,
+                    padding: Padding::hv_px(8, 0),
+                    gap: 5,
+                    tone: StudioButtonTone::Control,
+                    hint_label: "Rotate 90°",
+                    hint_key: "O"
+                ) {
+                    Icon (path: ICON_ROTATE, color: MUTED, size: Dimension::px(11))
+                    Text ("Rotate", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                } on Tap { push_action(&act_rot, HudAction::RotateOrientation); }
+
+                StudioButton (
+                    style: COMPACT_BUTTON_STYLE,
+                    height: 22,
+                    padding: Padding::hv_px(8, 0),
+                    gap: 5,
+                    tone: ${ if hud.mask_corners() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Control } },
+                    hint_label: "Clip PNG Snapshot to Physical Glass (Default: Off)",
+                    hint_key: ""
+                ) {
+                    Text (
+                        ${ if hud.mask_corners() { "PNG Mask: On" } else { "PNG Mask: Off" } },
+                        text_color: ${ if hud.mask_corners() { PRIMARY_SOFT } else { MUTED } },
+                        font_size: 9,
+                        paragraph: label()
+                    )
+                } on Tap { push_action(&act_mask, HudAction::ToggleMaskCorners); }
+            }
+        }
+    }
+}
+
+/// Top compact frosted control bar inside the 3D Exploded View overlay.
+#[mirui::compose]
+fn compose_explode_3d_hud(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_dec = Rc::clone(&state);
+    let act_inc = Rc::clone(&state);
+    let act_ortho = Rc::clone(&state);
+    let act_wire = Rc::clone(&state);
+    let act_ref = Rc::clone(&state);
+    let act_rst = Rc::clone(&state);
+    let act_exit = Rc::clone(&state);
+    ui! {
+        Row (
+            id: "studio_explode_3d_bar",
+            position: Position::Absolute,
+            left: 0,
+            top: 10,
+            width: Dimension::FULL,
+            height: 32,
+            justify: JustifyContent::Center,
+            align: AlignItems::Center
+        ) [
+            IgnoreHitTest,
+        ] {
+            Row (
+                height: 30,
+                padding: Padding::hv_px(8, 3),
+                gap: 6,
+                border_radius: 10,
+                border: (BORDER, 1),
+                bg_color: DOCK_GLASS,
+                align: AlignItems::Center,
+                shrink: Fixed::ZERO
+            ) [
+                HitTarget,
+                StudioElevation { strength: 1 },
+                BackgroundBlur::new(8),
+            ] {
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    Icon (path: ICON_EXPLODE_3D, color: PRIMARY_SOFT, size: Dimension::px(12))
+                    Text (
+                        ${ format!("3D · {} layers", hud.explode_layer_count()) },
+                        text_color: INK,
+                        font_size: 10,
+                        paragraph: label()
+                    )
+                    if ${ hud.is_live_device() } {
+                        Row (
+                            height: 16,
+                            padding: Padding::hv_px(5, 0),
+                            border_radius: 4,
+                            bg_color: OK_BG,
+                            border: (OK_BORDER, 1),
+                            align: AlignItems::Center,
+                            shrink: Fixed::ZERO
+                        ) {
+                            Text ("LIVE", text_color: OK, font_size: 8, paragraph: label())
+                        }
+                    }
+                }
+                compose_dock_sep ()
+                Row (gap: 3, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    Text ("Z", text_color: FAINT, font_size: 9, paragraph: label())
+                    Row (style: SEG_GROUP_STYLE) {
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            width: 20,
+                            height: 20,
+                            tone: StudioButtonTone::DockItem,
+                            hint_label: "Tighten Z Spread",
+                            hint_key: ""
+                        ) {
+                            Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(9))
+                        } on Tap { push_action(&act_dec, HudAction::Explode3DStepSpread(-4)); }
+                        Row (
+                            min_width: 22,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            shrink: Fixed::ZERO
+                        ) {
+                            Text (
+                                ${ format!("{}", hud.explode_spread()) },
+                                text_color: INK,
+                                font_size: 9,
+                                paragraph: label()
+                            )
+                        }
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            width: 20,
+                            height: 20,
+                            tone: StudioButtonTone::DockItem,
+                            hint_label: "Expand Z Spread",
+                            hint_key: ""
+                        ) {
+                            Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(9))
+                        } on Tap { push_action(&act_inc, HudAction::Explode3DStepSpread(4)); }
+                    }
+                }
+                StudioButton (
+                    style: COMPACT_BUTTON_STYLE,
+                    height: 22,
+                    padding: Padding::hv_px(7, 0),
+                    tone: ${ if hud.explode_ortho() { StudioButtonTone::InfoActive } else { StudioButtonTone::Control } },
+                    hint_label: "Toggle Perspective / Orthographic",
+                    hint_key: ""
+                ) {
+                    Text (
+                        ${ if hud.explode_ortho() { "Ortho" } else { "Persp" } },
+                        text_color: ${ if hud.explode_ortho() { INFO_SOFT } else { INK_SOFT } },
+                        font_size: 9,
+                        paragraph: label()
+                    )
+                } on Tap { push_action(&act_ortho, HudAction::Explode3DToggleOrtho); }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    width: 24,
+                    height: 22,
+                    tone: ${ if hud.explode_wireframe() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Control } },
+                    hint_label: "Wireframe",
+                    hint_key: ""
+                ) {
+                    Icon (
+                        path: ICON_WIREFRAME,
+                        color: ${ if hud.explode_wireframe() { PRIMARY_SOFT } else { MUTED } },
+                        size: Dimension::px(11)
+                    )
+                } on Tap { push_action(&act_wire, HudAction::Explode3DToggleWireframe); }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    width: 24,
+                    height: 22,
+                    tone: StudioButtonTone::Control,
+                    hint_label: "Refresh Layout Layers",
+                    hint_key: "R"
+                ) {
+                    Icon (path: ICON_REFRESH, color: MUTED, size: Dimension::px(11))
+                } on Tap { push_action(&act_ref, HudAction::Explode3DRefresh); }
+                StudioButton (
+                    style: COMPACT_BUTTON_STYLE,
+                    height: 22,
+                    padding: Padding::hv_px(7, 0),
+                    tone: StudioButtonTone::Control,
+                    hint_label: "Reset 3D Camera (Drag Orbit · Right-Drag Pan · Wheel Zoom)",
+                    hint_key: ""
+                ) {
+                    Text ("Reset", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                } on Tap { push_action(&act_rst, HudAction::Explode3DResetCamera); }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    width: 22,
+                    height: 22,
+                    tone: StudioButtonTone::Ghost,
+                    hint_label: "Exit 3D View",
+                    hint_key: "Esc"
+                ) {
+                    Icon (path: ICON_CLOSE_MINI, color: MUTED, size: Dimension::px(9))
+                } on Tap { push_action(&act_exit, HudAction::ToggleExplode3D); }
+            }
+        }
+    }
+}
+
+/// Floating frosted node readout bar shown above the dock during 2D X-Ray or 3D Exploded View.
+#[mirui::compose]
+fn compose_inspect_node_pill(hud: model!(PreviewHud)) -> Entity {
+    ui! {
+        Row (
+            id: "studio_inspect_node_pill",
+            height: 26,
+            padding: Padding::hv_px(10, 0),
+            gap: 6,
+            border_radius: 8,
+            border: (PRIMARY_BORDER, 1),
+            bg_color: DOCK_GLASS,
+            align: AlignItems::Center,
+            shrink: Fixed::ZERO
+        ) [
+            IgnoreHitTest,
+            StudioElevation { strength: 1 },
+            BackgroundBlur::new(8),
+        ] {
+            View (
+                width: 6,
+                height: 6,
+                border_radius: 3,
+                bg_color: INFO,
+                shrink: Fixed::ZERO
+            )
+            Text (
+                ${ hud.inspect_node_label().clone() },
+                text_color: INK,
+                font_size: 10,
+                paragraph: label()
+            )
         }
     }
 }
@@ -1106,13 +1796,13 @@ fn compose_shortcuts_popover() -> Entity {
             Column (gap: 4, align: AlignItems::FlexStart, shrink: Fixed::ZERO) {
                 Text ("VIEWPORT", text_color: FAINT, font_size: 9, paragraph: label())
                 Text (
-                    "L  Free / Lock   ·   O  Rotate",
+                    "D  Display   ·   L  Lock   ·   O  Rotate",
                     text_color: INK_SOFT,
                     font_size: 10,
                     paragraph: label()
                 )
                 Text (
-                    "Pinch / Wheel  Zoom   ·   0 / 1  Fit",
+                    "X  2D X-Ray   ·   3  3D Layers   ·   U  Safe",
                     text_color: INK_SOFT,
                     font_size: 10,
                     paragraph: label()
@@ -1176,6 +1866,8 @@ fn compose_shortcuts_popover() -> Entity {
 #[mirui::compose]
 fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
     let act_theme = Rc::clone(&state);
+    let act_xray = Rc::clone(&state);
+    let act_3d = Rc::clone(&state);
     let act_grid = Rc::clone(&state);
     let act_insp = Rc::clone(&state);
     let act_help = Rc::clone(&state);
@@ -1205,7 +1897,35 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
         ] {
             if ${ !hud.viewing_assets() } {
                 Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    compose_device_picker (hud.clone(), Rc::clone(&state))
+                    compose_device_trigger (hud.clone(), Rc::clone(&state))
+                    compose_dock_sep ()
+                    // 2D X-Ray & 3D Exploded View segmented group.
+                    Row (style: SEG_GROUP_STYLE) {
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            tone: ${ if hud.xray_2d() { StudioButtonTone::InfoActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "2D Layout X-Ray",
+                            hint_key: "X"
+                        ) {
+                            Icon (
+                                path: ICON_XRAY_2D,
+                                color: ${ if hud.xray_2d() { INFO } else { MUTED } },
+                                size: Dimension::px(12)
+                            )
+                        } on Tap { push_action(&act_xray, HudAction::ToggleXray2D); }
+                        StudioButton (
+                            style: DOCK_ICON_BUTTON_STYLE,
+                            tone: ${ if hud.explode_3d() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::DockItem } },
+                            hint_label: "3D Exploded View",
+                            hint_key: "3"
+                        ) {
+                            Icon (
+                                path: ICON_EXPLODE_3D,
+                                color: ${ if hud.explode_3d() { PRIMARY_SOFT } else { MUTED } },
+                                size: Dimension::px(12)
+                            )
+                        } on Tap { push_action(&act_3d, HudAction::ToggleExplode3D); }
+                    }
                     compose_dock_sep ()
                 }
             } else {
@@ -1661,7 +2381,7 @@ pub(crate) fn preview_host_ui(
                         clip_children: true,
                         align: AlignItems::Stretch
                     ) {
-                        if ${ !hud.preview_matrix_open() } {
+                        if ${ !hud.preview_matrix_open() && !hud.explode_3d() } {
                             StageBezelView (
                                 id: "studio_stage_bezel",
                                 state: Some(Rc::clone(&state)),
@@ -1748,6 +2468,26 @@ pub(crate) fn preview_host_ui(
                                 on Wheel(guest_viewport_wheel::callback())
                                 on Magnify(guest_viewport_magnify::callback())
                         }
+                        if ${ hud.explode_3d() && !hud.preview_matrix_open() } {
+                            Explode3DView (
+                                id: "studio_explode_3d_view",
+                                state: Some(Rc::clone(&state)),
+                                rev: ${ hud.explode_rev() },
+                                position: Position::Absolute,
+                                left: 0,
+                                top: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL
+                            ) [
+                                HitTarget,
+                            ]
+                                on PointerDown(explode_3d_pointer_down::callback())
+                                on PointerMove(explode_3d_pointer_move::callback())
+                                on PointerUp(explode_3d_pointer_up::callback())
+                                on Wheel(explode_3d_wheel::callback())
+                                on Magnify(explode_3d_magnify::callback())
+                            compose_explode_3d_hud (hud.clone(), Rc::clone(&state))
+                        }
                         if ${ hud.preview_matrix_open() } {
                             compose_preview_matrix (hud.clone(), Rc::clone(&state))
                         }
@@ -1766,11 +2506,22 @@ pub(crate) fn preview_host_ui(
                             ) [
                                 IgnoreHitTest,
                             ] {
+                                if ${ hud.device_popover_open() } {
+                                    compose_device_popover (hud.clone(), Rc::clone(&state))
+                                }
                                 if ${ hud.help_open() } {
                                     compose_shortcuts_popover ()
                                 }
                                 if ${ hud.inspector_open() } {
                                     compose_inspector_popover (hud.clone(), Rc::clone(&state))
+                                }
+                                if ${
+                                    !hud.inspect_node_label().is_empty()
+                                        && !hud.device_popover_open()
+                                        && !hud.inspector_open()
+                                        && !hud.help_open()
+                                } {
+                                    compose_inspect_node_pill (hud.clone())
                                 }
                                 compose_floating_stage_dock (hud.clone(), Rc::clone(&state))
                             }

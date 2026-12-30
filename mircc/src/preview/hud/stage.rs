@@ -29,11 +29,11 @@ use super::device_art::{ArtCachePolicy, DevicePalette, with_device_art};
 use super::state::SharedHostState;
 use super::style::{
     BORDER, CANVAS, CASE_EDGE, CASE_GLASS, CASE_HIGHLIGHT, CASE_HOUSING, CASE_LIP, CASE_PCB, INFO,
-    INK, MUTED, RULE, SHADOW, STAGE_DOT, WELL,
+    INK, MUTED, OK, PRIMARY, RULE, SHADOW, STAGE_DOT, WELL,
 };
 
 /// Hardware-agnostic abstract viewport form factor selectable from the
-/// floating stage dock (no vendor/chip branding).
+/// Device & Display picker (no vendor/chip branding).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StageFrameKind {
     #[default]
@@ -42,10 +42,18 @@ pub enum StageFrameKind {
     Compact,
     /// Circular dial display (`240×240`) with round screen clip & side crown.
     Watch,
+    /// Rounded-square curved-corner display (`240×240`, `R=28`).
+    Squircle,
+    /// Vertical pill / runway wearable display (`200×360`, `R=100`).
+    VRunway,
+    /// Horizontal pill / runway bar display (`360×180`, `R=90`).
+    HRunway,
     /// Landscape handheld enclosure (`320×240`) with ergonomic control silhouettes.
     Handheld,
     /// Wide bar instrument strip (`480×160`) with side acoustic grilles.
     Bar,
+    /// Connected live hardware geometry synced via `--device`.
+    LiveDevice,
     /// Arbitrary locked dimensions (from `#[preview(size = ...)]`, `--size`, or rotate).
     Custom,
 }
@@ -80,37 +88,73 @@ pub(crate) struct ChassisGeometry {
 }
 
 impl StageFrameKind {
-    /// Fixed slot index (`0..5`) inside the floating dock's 5-icon device picker,
-    /// or `None` when using custom locked dimensions.
-    pub const fn picker_index(self) -> Option<usize> {
+    /// Short human-readable label for compact dock triggers and preset cards.
+    pub const fn short_label(self) -> &'static str {
         match self {
-            Self::Free => Some(0),
-            Self::Compact => Some(1),
-            Self::Watch => Some(2),
-            Self::Handheld => Some(3),
-            Self::Bar => Some(4),
-            Self::Custom => None,
+            Self::Free => "Free",
+            Self::Compact => "Dev Board",
+            Self::Watch => "Watch",
+            Self::Squircle => "Squircle",
+            Self::VRunway => "V-Runway",
+            Self::HRunway => "H-Runway",
+            Self::Handheld => "Handheld",
+            Self::Bar => "Wide Bar",
+            Self::LiveDevice => "Device",
+            Self::Custom => "Custom",
         }
     }
 
-    /// Logical preset `(width, height)` for the four locked form factors.
+    /// Logical preset `(width, height)` for the locked form factors.
     pub const fn preset_size(self) -> Option<(u16, u16)> {
         match self {
             Self::Compact => Some((128, 128)),
             Self::Watch => Some((240, 240)),
+            Self::Squircle => Some((240, 240)),
+            Self::VRunway => Some((200, 360)),
+            Self::HRunway => Some((360, 180)),
             Self::Handheld => Some((320, 240)),
             Self::Bar => Some((480, 160)),
-            Self::Free | Self::Custom => None,
+            Self::Free | Self::LiveDevice | Self::Custom => None,
         }
     }
 
-    /// Match a preset `(w, h)` back to its form factor, falling back to `Custom`.
+    /// Logical physical cover-glass corner radius associated with each preset.
+    pub const fn physical_radius(self) -> u16 {
+        match self {
+            Self::Watch => 120,
+            Self::Squircle => 28,
+            Self::VRunway => 100,
+            Self::HRunway => 90,
+            Self::Bar => 9,
+            Self::Handheld => 5,
+            Self::Compact => 1,
+            Self::Free | Self::LiveDevice | Self::Custom => 0,
+        }
+    }
+
+    /// Match a preset `(w, h, radius)` back to its form factor, falling back to `Custom`.
     pub const fn from_preset_size(w: u16, h: u16) -> Self {
         match (w, h) {
             (128, 128) => Self::Compact,
             (240, 240) => Self::Watch,
+            (200, 360) => Self::VRunway,
+            (360, 180) => Self::HRunway,
             (320, 240) => Self::Handheld,
             (480, 160) => Self::Bar,
+            _ => Self::Custom,
+        }
+    }
+
+    /// Match `(w, h, screen_radius)` back to the best matching form factor.
+    pub const fn from_physical(w: u16, h: u16, screen_radius: u16) -> Self {
+        match (w, h) {
+            (128, 128) if screen_radius <= 2 => Self::Compact,
+            (240, 240) if screen_radius >= 100 => Self::Watch,
+            (240, 240) if screen_radius >= 12 => Self::Squircle,
+            (200, 360) if screen_radius >= 60 => Self::VRunway,
+            (360, 180) if screen_radius >= 60 => Self::HRunway,
+            (320, 240) if screen_radius <= 10 => Self::Handheld,
+            (480, 160) if screen_radius <= 16 => Self::Bar,
             _ => Self::Custom,
         }
     }
@@ -227,6 +271,90 @@ impl StageFrameKind {
                     custom_ticks_alpha: Fixed::ZERO,
                     pcb_t: Fixed::ZERO,
                     lip_alpha: Fixed::ZERO,
+                }
+            }
+            Self::Squircle | Self::LiveDevice => {
+                let d = vis_w.min(vis_h);
+                let s = (d / 240.0).clamp(0.55, 1.35);
+                let rim = (14.0 * s).round();
+                let screen_r = (28.0 * s).round().min(d * 0.5);
+                ChassisGeometry {
+                    inset_l: f(rim),
+                    inset_t: f(rim),
+                    inset_r: f(rim),
+                    inset_b: f(rim),
+                    clearance_l: Fixed::from_int(6),
+                    clearance_t: Fixed::from_int(6),
+                    clearance_r: Fixed::from_int(6),
+                    clearance_b: Fixed::from_int(6),
+                    pad_l: f(rim + 14.0),
+                    pad_t: f(rim + 14.0),
+                    pad_r: f(rim + 14.0),
+                    pad_b: f(rim + 22.0),
+                    shell_radius: f((screen_r + rim).round()),
+                    screen_radius: f(screen_r),
+                    ring_w: f((4.0 * s).round().max(3.0)),
+                    shell_alpha: Fixed::ONE,
+                    free_alpha: Fixed::ZERO,
+                    custom_ticks_alpha: Fixed::ZERO,
+                    pcb_t: Fixed::ZERO,
+                    lip_alpha: Fixed::ONE,
+                }
+            }
+            Self::VRunway => {
+                let s = (vis_w / 200.0).clamp(0.55, 1.25);
+                let side = (14.0 * s).round();
+                let vert = (16.0 * s).round();
+                let screen_r = (vis_w * 0.5).floor();
+                ChassisGeometry {
+                    inset_l: f(side),
+                    inset_t: f(vert),
+                    inset_r: f(side),
+                    inset_b: f(vert),
+                    clearance_l: Fixed::from_int(6),
+                    clearance_t: Fixed::from_int(10),
+                    clearance_r: Fixed::from_int(6),
+                    clearance_b: Fixed::from_int(10),
+                    pad_l: f(side + 14.0),
+                    pad_t: f(vert + 18.0),
+                    pad_r: f(side + 14.0),
+                    pad_b: f(vert + 24.0),
+                    shell_radius: f((screen_r + side).round()),
+                    screen_radius: f(screen_r),
+                    ring_w: f((4.0 * s).round().max(3.0)),
+                    shell_alpha: Fixed::ONE,
+                    free_alpha: Fixed::ZERO,
+                    custom_ticks_alpha: Fixed::ZERO,
+                    pcb_t: Fixed::ZERO,
+                    lip_alpha: Fixed::ONE,
+                }
+            }
+            Self::HRunway => {
+                let s = (vis_h / 180.0).clamp(0.55, 1.25);
+                let side = (16.0 * s).round();
+                let vert = (14.0 * s).round();
+                let screen_r = (vis_h * 0.5).floor();
+                ChassisGeometry {
+                    inset_l: f(side),
+                    inset_t: f(vert),
+                    inset_r: f(side),
+                    inset_b: f(vert),
+                    clearance_l: Fixed::from_int(8),
+                    clearance_t: Fixed::from_int(6),
+                    clearance_r: Fixed::from_int(8),
+                    clearance_b: Fixed::from_int(6),
+                    pad_l: f(side + 16.0),
+                    pad_t: f(vert + 14.0),
+                    pad_r: f(side + 16.0),
+                    pad_b: f(vert + 22.0),
+                    shell_radius: f((screen_r + vert).round()),
+                    screen_radius: f(screen_r),
+                    ring_w: f((4.0 * s).round().max(3.0)),
+                    shell_alpha: Fixed::ONE,
+                    free_alpha: Fixed::ZERO,
+                    custom_ticks_alpha: Fixed::ZERO,
+                    pcb_t: Fixed::ZERO,
+                    lip_alpha: Fixed::ONE,
                 }
             }
             Self::Handheld => {
@@ -929,6 +1057,7 @@ fn draw_unified_chassis(
     ring_w: Fixed,
     pcb_t: f32,
     lip_alpha: f32,
+    housing_override: Option<(Color, Color)>,
     theme: &Theme,
     alpha: f32,
     raw: Rect,
@@ -936,9 +1065,22 @@ fn draw_unified_chassis(
 ) {
     let transform = paint.transform();
     let quad = paint.quad();
-    let housing = mix(theme.resolve(CASE_HOUSING), theme.resolve(CASE_PCB), pcb_t);
-    let lip = theme.resolve(CASE_LIP);
-    let edge = theme.resolve(CASE_EDGE);
+    let (housing, lip, edge) = if let Some((h, a)) = housing_override {
+        let darken = |c: Color, f: f32| {
+            Color::rgb(
+                (f32::from(c.r) * f).round().clamp(0.0, 255.0) as u8,
+                (f32::from(c.g) * f).round().clamp(0.0, 255.0) as u8,
+                (f32::from(c.b) * f).round().clamp(0.0, 255.0) as u8,
+            )
+        };
+        (h, darken(h, 0.72), a)
+    } else {
+        (
+            mix(theme.resolve(CASE_HOUSING), theme.resolve(CASE_PCB), pcb_t),
+            theme.resolve(CASE_LIP),
+            theme.resolve(CASE_EDGE),
+        )
+    };
     let hi = theme.resolve(CASE_HIGHLIGHT);
     let glass_col = theme.resolve(CASE_GLASS);
     let is_dark = theme.resolve(CANVAS).r < 128;
@@ -1286,6 +1428,32 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
     }
 
     if shell_alpha > 0.01 {
+        let housing_override = if comp.frame_kind == StageFrameKind::LiveDevice {
+            shared
+                .borrow()
+                .session
+                .synced_device()
+                .filter(|dev| dev.shell_housing_rgba[3] > 0)
+                .map(|dev| {
+                    let h = Color::rgb(
+                        dev.shell_housing_rgba[0],
+                        dev.shell_housing_rgba[1],
+                        dev.shell_housing_rgba[2],
+                    );
+                    let a = if dev.shell_accent_rgba[3] > 0 {
+                        Color::rgb(
+                            dev.shell_accent_rgba[0],
+                            dev.shell_accent_rgba[1],
+                            dev.shell_accent_rgba[2],
+                        )
+                    } else {
+                        theme.resolve(CASE_EDGE)
+                    };
+                    (h, a)
+                })
+        } else {
+            None
+        };
         draw_unified_chassis(
             paint,
             shell,
@@ -1295,6 +1463,7 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
             comp.ring_w,
             comp.pcb_t.to_f32().clamp(0.0, 1.0),
             comp.lip_alpha.to_f32().clamp(0.0, 1.0),
+            housing_override,
             &theme,
             shell_alpha,
             raw,
@@ -1424,6 +1593,215 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
             radius: comp.screen_radius,
             composite: CompositeMode::SourceOver,
         });
+    }
+
+    let (gw, gh) = state.session.logical_size();
+    let sx = dst.w.to_f32() / f32::from(gw.max(1));
+    let sy = dst.h.to_f32() / f32::from(gh.max(1));
+    let transform = paint.transform();
+    let quad = paint.quad();
+
+    // 1. Physical straight-edge cover-glass bezel occlusion (`screen_insets`).
+    let si = state.session.physical().screen_insets;
+    if (si[0] | si[1] | si[2] | si[3]) > 0 {
+        let glass = Color::rgb(6, 8, 11);
+        let top_h = Fixed::from_f32((f32::from(si[0]) * sy).round());
+        let right_w = Fixed::from_f32((f32::from(si[1]) * sx).round());
+        let bot_h = Fixed::from_f32((f32::from(si[2]) * sy).round());
+        let left_w = Fixed::from_f32((f32::from(si[3]) * sx).round());
+        let radius = comp.screen_radius.max(Fixed::ZERO);
+        if radius > Fixed::ZERO {
+            // Draw uniform perimeter overhang with a rounded border matching `screen_radius`
+            // so rectangular bands never spill across curved corners onto the housing.
+            let min_band = top_h.min(right_w).min(bot_h).min(left_w);
+            if min_band > Fixed::ZERO {
+                paint.draw(&DrawCommand::Border {
+                    area: dst,
+                    transform,
+                    quad,
+                    color: glass,
+                    width: min_band,
+                    radius,
+                    opa: 235,
+                });
+            }
+            let trim_x = radius.min(dst.w / 2);
+            let trim_y = radius.min(dst.h / 2);
+            let extra_bands = [
+                (
+                    top_h > min_band,
+                    Rect::new(
+                        dst.x + trim_x,
+                        dst.y + min_band,
+                        (dst.w - trim_x * Fixed::from_int(2)).max(Fixed::ZERO),
+                        top_h - min_band,
+                    ),
+                ),
+                (
+                    bot_h > min_band,
+                    Rect::new(
+                        dst.x + trim_x,
+                        dst.y + dst.h - bot_h,
+                        (dst.w - trim_x * Fixed::from_int(2)).max(Fixed::ZERO),
+                        bot_h - min_band,
+                    ),
+                ),
+                (
+                    left_w > min_band,
+                    Rect::new(
+                        dst.x + min_band,
+                        dst.y + trim_y,
+                        left_w - min_band,
+                        (dst.h - trim_y * Fixed::from_int(2)).max(Fixed::ZERO),
+                    ),
+                ),
+                (
+                    right_w > min_band,
+                    Rect::new(
+                        dst.x + dst.w - right_w,
+                        dst.y + trim_y,
+                        right_w - min_band,
+                        (dst.h - trim_y * Fixed::from_int(2)).max(Fixed::ZERO),
+                    ),
+                ),
+            ];
+            for (active, band) in extra_bands {
+                if active && band.w > Fixed::ZERO && band.h > Fixed::ZERO {
+                    paint.draw(&DrawCommand::Fill {
+                        area: band,
+                        transform,
+                        quad,
+                        color: glass,
+                        radius: Fixed::ZERO,
+                        opa: 235,
+                    });
+                }
+            }
+        } else {
+            for band in [
+                Rect::new(dst.x, dst.y, dst.w, top_h),
+                Rect::new(dst.x, dst.y + dst.h - bot_h, dst.w, bot_h),
+                Rect::new(
+                    dst.x,
+                    dst.y + top_h,
+                    left_w,
+                    (dst.h - top_h - bot_h).max(Fixed::ZERO),
+                ),
+                Rect::new(
+                    dst.x + dst.w - right_w,
+                    dst.y + top_h,
+                    right_w,
+                    (dst.h - top_h - bot_h).max(Fixed::ZERO),
+                ),
+            ] {
+                if band.w > Fixed::ZERO && band.h > Fixed::ZERO {
+                    paint.draw(&DrawCommand::Fill {
+                        area: band,
+                        transform,
+                        quad,
+                        color: glass,
+                        radius: Fixed::ZERO,
+                        opa: 235,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Optional Safe-Area guide overlay (`U` shortcut or Device popover toggle).
+    if state.show_safe_area {
+        let safe = state.session.effective_safe_insets();
+        if (safe[0] | safe[1] | safe[2] | safe[3]) > 0 {
+            let l = f32::from(safe[3]) * sx;
+            let t = f32::from(safe[0]) * sy;
+            let r = f32::from(safe[1]) * sx;
+            let b = f32::from(safe[2]) * sy;
+            let sw = (dst.w.to_f32() - l - r).max(1.0);
+            let sh = (dst.h.to_f32() - t - b).max(1.0);
+            let guide = Rect::new(
+                Fixed::from_f32(dst.x.to_f32() + l),
+                Fixed::from_f32(dst.y.to_f32() + t),
+                Fixed::from_f32(sw),
+                Fixed::from_f32(sh),
+            );
+            let ok = theme.resolve(OK);
+            paint.draw(&DrawCommand::Fill {
+                area: guide,
+                transform,
+                quad,
+                color: ok,
+                radius: Fixed::from_int(3),
+                opa: 18,
+            });
+            paint.draw(&DrawCommand::Border {
+                area: guide,
+                transform,
+                quad,
+                color: ok,
+                width: Fixed::ONE,
+                radius: Fixed::from_int(3),
+                opa: 195,
+            });
+        }
+    }
+
+    // 3. 2D X-Ray layout overlay (`X` shortcut or Live Device Mirror mode).
+    if state.xray_2d || state.session.is_live_device_mirror() {
+        const XRAY_PALETTE: [Color; 5] = [
+            Color::rgb(99, 102, 241),
+            Color::rgb(56, 189, 248),
+            Color::rgb(16, 185, 129),
+            Color::rgb(245, 158, 11),
+            Color::rgb(236, 72, 153),
+        ];
+        let hovered_id = state.xray_hovered_entity;
+        let selected_id = state.xray_selected_entity;
+        let primary = theme.resolve(PRIMARY);
+        let sky = theme.resolve(INFO);
+        for node in state.session.inspect_nodes() {
+            let nx = dst.x.to_f32() + f32::from(node.x) * sx;
+            let ny = dst.y.to_f32() + f32::from(node.y) * sy;
+            let nw = (f32::from(node.w) * sx).max(1.0);
+            let nh = (f32::from(node.h) * sy).max(1.0);
+            let box_rect = Rect::new(
+                Fixed::from_f32(nx),
+                Fixed::from_f32(ny),
+                Fixed::from_f32(nw),
+                Fixed::from_f32(nh),
+            );
+            let is_sel = selected_id == Some(node.entity_id);
+            let is_hov = hovered_id == Some(node.entity_id);
+            let col = if is_sel {
+                primary
+            } else if is_hov {
+                sky
+            } else {
+                XRAY_PALETTE[(usize::from(node.depth.saturating_sub(1))) % XRAY_PALETTE.len()]
+            };
+            if is_sel || is_hov {
+                paint.draw(&DrawCommand::Fill {
+                    area: box_rect,
+                    transform,
+                    quad,
+                    color: col,
+                    radius: Fixed::ZERO,
+                    opa: if is_sel { 44 } else { 32 },
+                });
+            }
+            paint.draw(&DrawCommand::Border {
+                area: box_rect,
+                transform,
+                quad,
+                color: col,
+                width: if is_sel || is_hov {
+                    Fixed::from_f32(1.5)
+                } else {
+                    Fixed::ONE
+                },
+                radius: Fixed::ZERO,
+                opa: if is_sel || is_hov { 235 } else { 115 },
+            });
+        }
     }
 
     // Crisp 1px pixel-boundary grid & active pixel cell highlight when zoomed >= 3×.

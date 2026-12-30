@@ -10,6 +10,7 @@ pub mod assets;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod config;
+pub mod device_sync;
 pub mod hud;
 pub mod session;
 pub mod stub;
@@ -25,9 +26,11 @@ pub use assets::{
     default_extension_inspectors, inspect_mirx_chunks, inspect_mirx_chunks_with, open_host_mirx,
 };
 pub use config::{
-    AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
-    PreviewTarget, PreviewTheme, parse_size,
+    AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PhysicalDisplaySpec,
+    PreviewColorFormat, PreviewConfig, PreviewTarget, PreviewTheme, parse_dpr_q8, parse_insets,
+    parse_size,
 };
+pub use device_sync::{InspectNode, InspectNodeKind, SyncedDeviceInfo};
 pub use session::{PreviewEntry, PreviewSession, ViewMode};
 
 /// Run `mircc preview` according to `config`:

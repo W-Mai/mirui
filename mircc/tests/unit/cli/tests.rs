@@ -87,12 +87,91 @@ fn parses_subcommands_cleanly() {
         Some(Command::Preview(args)) => {
             assert_eq!(args.input, Some(PathBuf::from("panel.rs")));
             assert_eq!(args.size, Some((240, 320)));
-            assert_eq!(args.format, mircc::preview::PreviewColorFormat::Rgb565);
+            assert_eq!(
+                args.format,
+                Some(mircc::preview::PreviewColorFormat::Rgb565)
+            );
             assert_eq!(args.theme, Some(mircc::preview::PreviewTheme::Light));
             assert_eq!(args.snapshot, Some(PathBuf::from("out.png")));
             assert_eq!(args.at_ms, 250);
+            assert!(!args.mask_corners);
+            assert!(args.dpr.is_none());
+            assert!(args.radius.is_none());
+            assert!(args.screen_insets.is_none());
+            assert!(args.safe_insets.is_none());
         }
         other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn parses_preview_physical_display_and_device_sync_flags() {
+    let parsed = Cli::try_parse_from([
+        "mircc",
+        "preview",
+        "panel.rs",
+        "--size",
+        "240x240",
+        "--dpr",
+        "2.0",
+        "--radius",
+        "34",
+        "--screen-insets",
+        "1",
+        "--safe-insets",
+        "10,8,12,8",
+        "--format",
+        "rgb565-swapped",
+        "--mask-corners",
+        "--device",
+        "/dev/cu.usbmodemTEST",
+        "--bridge",
+        "ws://127.0.0.1:4174",
+    ])
+    .unwrap();
+    match parsed.command {
+        Some(Command::Preview(args)) => {
+            assert_eq!(args.dpr, Some(512));
+            assert_eq!(args.radius, Some(34));
+            assert_eq!(args.screen_insets, Some([1, 1, 1, 1]));
+            assert_eq!(args.safe_insets, Some([10, 8, 12, 8]));
+            assert_eq!(
+                args.format,
+                Some(mircc::preview::PreviewColorFormat::Rgb565Swapped)
+            );
+            assert!(args.mask_corners);
+            assert_eq!(args.device.as_deref(), Some("/dev/cu.usbmodemTEST"));
+            assert_eq!(args.bridge.as_deref(), Some("ws://127.0.0.1:4174"));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    // Standalone live hardware mirror without <INPUT> using `--from-device` alias
+    let live_only = Cli::try_parse_from(["mircc", "preview", "--from-device"]).unwrap();
+    match live_only.command {
+        Some(Command::Preview(args)) => {
+            assert!(args.input.is_none());
+            assert_eq!(args.device.as_deref(), Some("auto"));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    // All 5 color format names must parse cleanly
+    for (raw, expected) in [
+        ("rgba8888", mircc::preview::PreviewColorFormat::Rgba8888),
+        ("bgra8888", mircc::preview::PreviewColorFormat::Bgra8888),
+        ("rgb888", mircc::preview::PreviewColorFormat::Rgb888),
+        ("rgb565", mircc::preview::PreviewColorFormat::Rgb565),
+        (
+            "rgb565-swapped",
+            mircc::preview::PreviewColorFormat::Rgb565Swapped,
+        ),
+    ] {
+        let cli = Cli::try_parse_from(["mircc", "preview", "a.rs", "--format", raw]).unwrap();
+        match cli.command {
+            Some(Command::Preview(args)) => assert_eq!(args.format, Some(expected)),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
 
