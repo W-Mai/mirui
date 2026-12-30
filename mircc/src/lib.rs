@@ -37,6 +37,8 @@ mod const_native;
 pub mod error;
 pub mod frontend;
 pub mod layout;
+#[cfg(feature = "live")]
+pub mod live;
 pub mod lower;
 #[cfg(feature = "pack")]
 pub mod pack;

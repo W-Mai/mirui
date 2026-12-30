@@ -114,6 +114,7 @@ impl IcuRunner {
         name: &str,
         src_path: &Path,
         spec: &ImageAssetSpec,
+        default_format: Option<&str>,
     ) -> Result<Vec<u8>, PackError> {
         let src_bytes = std::fs::read(src_path).map_err(|err| PackError::Io {
             path: src_path.to_path_buf(),
@@ -121,12 +122,13 @@ impl IcuRunner {
         })?;
         let (bin, version) = self.resolve_icu()?;
 
+        let effective_format = spec.format.as_deref().or(default_format);
         let mut hasher = Sha256::new();
         hasher.update_field(b"schema", CACHE_SCHEMA_VERSION);
         hasher.update_field(b"kind", b"image");
         hasher.update_field(b"icu_version", version.as_bytes());
         hasher.update_field(b"src_bytes", &src_bytes);
-        hasher.update_field(b"format", spec.format.as_deref().unwrap_or("").as_bytes());
+        hasher.update_field(b"format", effective_format.unwrap_or("").as_bytes());
         hasher.update_field(
             b"coding",
             spec.coding.as_deref().unwrap_or("raw").as_bytes(),
@@ -176,7 +178,7 @@ impl IcuRunner {
             .arg("-O")
             .arg(tmp.path())
             .arg("-r");
-        if let Some(fmt) = &spec.format {
+        if let Some(fmt) = effective_format {
             cmd.arg("--output-color-format").arg(fmt);
         }
         if let Some(coding) = &spec.coding {

@@ -38,6 +38,10 @@ pub struct PackOptions {
     /// Optional explicit MIRX payload limits override (defaults to manifest
     /// `[module].profile` or `PayloadLimits::HOST`).
     pub payload_limits: Option<mirx::reader::PayloadLimits>,
+    /// Optional fallback pixel color format (for example `"rgb565"` discovered
+    /// from a connected Live-Link device) applied to manifest image entries
+    /// that do not explicitly specify `format = "..."`.
+    pub default_image_format: Option<String>,
 }
 
 /// Direct (non-manifest) single-file packaging request for pre-encoded `.mirx` assets.
@@ -590,7 +594,7 @@ pub fn pack_manifest_in_memory(
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
             watched_paths.push(src_full.clone());
-            icu.convert_image(name, &src_full, spec)?
+            icu.convert_image(name, &src_full, spec, opts.default_image_format.as_deref())?
         };
         image_bufs.push((name.clone(), bytes));
     }

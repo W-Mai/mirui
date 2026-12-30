@@ -20,7 +20,8 @@ const STYLES: Styles = Styles::styled()
     .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
 
-pub(super) const SUBCOMMAND_NAMES: &[&str] = &["fmt", "inspect", "link", "preview", "completions"];
+pub(super) const SUBCOMMAND_NAMES: &[&str] =
+    &["fmt", "inspect", "link", "live", "preview", "completions"];
 
 /// Rust subset compiler, bundler, and toolchain for mirui dynamic modules (.mirx / .mrvm).
 #[derive(Debug, Parser)]
@@ -42,6 +43,8 @@ Examples:
   mircc preview panel.rs                     Live local preview with hot reload
   mircc preview panel.rs --snapshot out.png  Headless PNG snapshot (CI / musl)
   mircc preview --list [PATH] [--json]       List #[preview] declarations
+  mircc live info                            Inspect a connected Live-Link device
+  mircc live watch panel.rs                  Hot-reload via differential .mirx
   mircc link a.mirx b.mrvm -o device.rs      Generate firmware native_profile!"
 )]
 struct Cli {
@@ -301,6 +304,10 @@ enum Command {
     /// Live-preview a .rs module, mirvm.toml project, .mrvm bytecode, or .mirx asset
     Preview(PreviewArgs),
 
+    /// Interact with a connected Live-Link device (same CLI as standalone `mirui-live`)
+    #[cfg(feature = "live")]
+    Live(mircc::live::LiveArgs),
+
     /// Generate shell completion scripts (bash, zsh, fish, powershell, elvish)
     Completions {
         /// Target shell
@@ -472,6 +479,8 @@ pub(crate) fn run() -> ExitCode {
             }
         }
         Some(Command::Preview(args)) => tools::run_preview(args),
+        #[cfg(feature = "live")]
+        Some(Command::Live(args)) => mircc::live::run_live_args(args),
         Some(Command::Completions { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "mircc", &mut io::stdout());

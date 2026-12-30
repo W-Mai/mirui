@@ -1,0 +1,172 @@
+use clap::CommandFactory;
+use mirui_schema::api::{
+    ApiDescription, Derives, FieldDesc, FieldFlags, FnDesc, ModelDesc, ModelFlags, ModuleDesc,
+    ParamDesc, Receiver, Shape, TyRef, TypeDesc, TypeKind, wire,
+};
+
+use super::super::build::render_mrapi_stub;
+use super::super::session::{allows_bridge_fallback, parse_typed_wire_val};
+use super::*;
+
+#[test]
+fn bridge_fallback_is_allowed_only_for_auto_or_serial_ports() {
+    assert!(allows_bridge_fallback(None));
+    assert!(allows_bridge_fallback(Some("auto")));
+    assert!(allows_bridge_fallback(Some("/dev/ttyUSB0")));
+    assert!(allows_bridge_fallback(Some("serial:///dev/ttyUSB0")));
+    assert!(!allows_bridge_fallback(Some("tcp://10.0.0.5:4175")));
+}
+
+#[test]
+fn standalone_clap_definition_passes_debug_assert() {
+    StandaloneLiveCli::command().debug_assert();
+}
+
+#[test]
+fn parses_hex_colors_tokens_and_state_targets() {
+    assert_eq!(
+        parse_hex_color("#112233").unwrap(),
+        [0x11, 0x22, 0x33, 0xFF]
+    );
+    assert_eq!(
+        parse_hex_color("#11223380").unwrap(),
+        [0x11, 0x22, 0x33, 0x80]
+    );
+    assert_eq!(parse_hex_color("abcdef").unwrap(), [0xAB, 0xCD, 0xEF, 0xFF]);
+    assert!(parse_hex_color("#12345").is_err());
+    assert!(parse_hex_color("#zzzzzz").is_err());
+
+    assert_eq!(
+        parse_token_override("Primary=#6f82ff").unwrap(),
+        ("Primary".into(), [0x6F, 0x82, 0xFF, 0xFF])
+    );
+    assert!(parse_token_override("=112233").is_err());
+
+    assert_eq!(parse_state_target("42.3").unwrap(), (42, 3));
+    assert_eq!(
+        parse_duration_secs(Some(0.5)).unwrap(),
+        Some(Duration::from_millis(500))
+    );
+    assert!(parse_duration_secs(Some(-1.0)).is_err());
+    assert!(parse_duration_secs(Some(f64::NAN)).is_err());
+    assert!(parse_duration_secs(Some(f64::INFINITY)).is_err());
+    assert!(parse_state_target("42").is_err());
+    assert!(parse_state_target("abc.1").is_err());
+}
+
+#[test]
+fn caps_names_includes_delta_transfer_and_pin() {
+    let caps = Caps::HOT_RELOAD
+        .union(Caps::NATIVE_MANIFEST)
+        .union(Caps::PIN_MODULE)
+        .union(Caps::DELTA_TRANSFER);
+    let names = caps_names(caps);
+    assert!(names.contains(&"hot_reload"));
+    assert!(names.contains(&"native_manifest"));
+    assert!(names.contains(&"pin_module"));
+    assert!(names.contains(&"delta_transfer"));
+}
+
+#[test]
+fn parse_typed_wire_val_handles_explicit_and_inferred_scalars() {
+    assert_eq!(
+        parse_typed_wire_val("bool", "true"),
+        mirui_live::wire::WireVal::Bool(true)
+    );
+    assert_eq!(
+        parse_typed_wire_val("u8", "42"),
+        mirui_live::wire::WireVal::I32(42)
+    );
+    assert_eq!(
+        parse_typed_wire_val("fixed", "1.5"),
+        mirui_live::wire::WireVal::FixedBits(384)
+    );
+    assert_eq!(
+        parse_typed_wire_val("str", "123"),
+        mirui_live::wire::WireVal::Str("123")
+    );
+    assert_eq!(
+        parse_typed_wire_val("", "false"),
+        mirui_live::wire::WireVal::Bool(false)
+    );
+    assert_eq!(
+        parse_typed_wire_val("", "99"),
+        mirui_live::wire::WireVal::I32(99)
+    );
+}
+
+#[test]
+fn render_mrapi_stub_emits_rust_comments_and_declarations() {
+    static FIELDS: [FieldDesc; 1] = [FieldDesc {
+        name: "level",
+        ty: TyRef::U8,
+        flags: FieldFlags::OBSERVED,
+    }];
+    static PARAMS: [ParamDesc; 1] = [ParamDesc {
+        name: "next",
+        ty: TyRef::U8,
+    }];
+    static METHODS: [FnDesc; 1] = [FnDesc {
+        name: "set_level",
+        receiver: Receiver::RefMut,
+        params: &PARAMS,
+        ret: TyRef::Unit,
+        caps: mirui_schema::api::Caps::PURE,
+        is_const: false,
+        erased: &[],
+    }];
+    static MODELS: [ModelDesc; 1] = [ModelDesc {
+        name: "DeviceControl",
+        generics: &[],
+        fields: &FIELDS,
+        methods: &METHODS,
+        constructors: &[],
+        prepared: &[],
+        flags: ModelFlags::HOST_SINGLETON,
+    }];
+    static TYPES: [TypeDesc; 1] = [TypeDesc {
+        name: "SensorSample",
+        generics: &[],
+        kind: TypeKind::Struct {
+            shape: Shape::Named,
+            fields: &FIELDS,
+        },
+        derives: Derives::COPY,
+    }];
+    static MODULES: [ModuleDesc; 1] = [ModuleDesc {
+        path: "",
+        consts: &[],
+        fns: &[],
+    }];
+    let mut api = ApiDescription {
+        namespace: "acme_hw",
+        mount: "",
+        version: 1,
+        fingerprint: 0,
+        types: &TYPES,
+        impls: &[],
+        modules: &MODULES,
+        aliases: &[],
+        type_aliases: &[],
+        traits: &[],
+        widgets: &[],
+        components: &[],
+        models: &MODELS,
+        resources: &[],
+        commands: &[],
+        common_props: &[],
+        events: &[],
+        composes: &[],
+    };
+    api.fingerprint = mirui_schema::api::description_fingerprint(&api);
+    let bytes = wire::encode(&api);
+    let stub = render_mrapi_stub(&bytes).expect("render stub");
+    assert!(stub.contains("// Generated by mirui-live from `acme_hw` v1"));
+    assert!(stub.contains("pub struct SensorSample"));
+    assert!(stub.contains("pub struct DeviceControl"));
+    assert!(stub.contains("pub fn set_level(&mut self, next: u8)"));
+    assert!(
+        !stub.contains("/**"),
+        "must use Rust `//` comments, not JSDoc"
+    );
+}

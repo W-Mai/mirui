@@ -1107,9 +1107,9 @@ const PUBLISHABLE_CRATES: &[(&str, &str)] = &[
     ("mirui-macros", "mirui-macros"),
     ("mirui", "."),
     ("mirvm", "mirvm"),
-    ("mircc", "mircc"),
     ("mirui-sprite-stack", "extensions/sprite-stack"),
     ("mirui-live", "extensions/live"),
+    ("mircc", "mircc"),
 ];
 
 const BUNDLED_ASSET_COPIES: &[(&str, &str)] = &[(

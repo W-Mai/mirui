@@ -14,11 +14,12 @@ rust-version = "1.85"
 publish = true
 
 [features]
-default = ["pack", "cli", "audio", "preview"]
+default = ["pack", "cli", "audio", "preview", "live"]
 audio = ["mirvm/audio"]
 pack = ["dep:mirx", "dep:same-file", "dep:serde", "dep:toml", "dep:serde_json"]
 preview = ["pack"]
-cli = ["pack", "preview", "dep:clap", "dep:clap_complete"]
+live = ["pack", "preview", "dep:mirui-live", "dep:clap"]
+cli = ["pack", "preview", "live", "dep:clap", "dep:clap_complete"]
 
 [dependencies]
 xrune-fmt = "1.11.1"
@@ -26,6 +27,7 @@ mirui-schema = { version = "0.65.0", path = "../mirui-schema", features = ["allo
 miril = { version = "0.65.0", path = "../miril" }
 mirvm = { version = "0.65.0", path = "../mirvm", features = ["std"] }
 mirui = { version = "0.65.0", path = "..", features = ["std"] }
+mirui-live = { version = "0.65.0", path = "../extensions/live", default-features = false, features = ["host"], optional = true }
 mirx = { version = "0.65.0", path = "../mirx", optional = true }
 same-file = { version = "1", optional = true }
 proc-macro2 = { version = "1", features = ["span-locations"] }
@@ -47,12 +49,18 @@ mirui = { version = "0.65.0", path = "..", features = ["std", "softbuffer"] }
 mirx = { version = "0.65.0", path = "../mirx" }
 mirvm = { version = "0.65.0", path = "../mirvm", features = ["std", "persistence"] }
 mirui = { version = "0.65.0", path = "..", features = ["std", "persistence"] }
+mirui-live = { version = "0.65.0", path = "../extensions/live", default-features = false, features = ["device", "host"] }
 mirui-test-support = { path = "../test-support", features = ["mirx-fixtures"] }
 
 [[bin]]
 name = "mircc"
 path = "src/main.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "mirui-live"
+path = "src/bin/mirui-live.rs"
+required-features = ["live"]
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"

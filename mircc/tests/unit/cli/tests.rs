@@ -103,5 +103,50 @@ fn suggests_close_subcommand_for_missing_extensionless_input() {
         Some("inspect")
     );
     assert_eq!(build::suggest_subcommand(Path::new("lnik")), Some("link"));
+    assert_eq!(build::suggest_subcommand(Path::new("lve")), Some("live"));
     assert_eq!(build::suggest_subcommand(Path::new("panel.rs")), None);
+}
+
+#[cfg(feature = "live")]
+#[test]
+fn parses_mircc_live_subcommands() {
+    let info = Cli::try_parse_from(["mircc", "live", "info", "--json"]).unwrap();
+    match info.command {
+        Some(Command::Live(args)) => {
+            assert!(args.json);
+            assert!(matches!(args.command, mircc::live::LiveCommand::Info));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    let upload = Cli::try_parse_from([
+        "mircc",
+        "live",
+        "--bridge",
+        "ws://127.0.0.1:4174",
+        "upload",
+        "panel.rs",
+        "--preview",
+        "2",
+        "--light",
+        "--pin",
+        "--full",
+    ])
+    .unwrap();
+    match upload.command {
+        Some(Command::Live(args)) => {
+            assert_eq!(args.bridge.as_deref(), Some("ws://127.0.0.1:4174"));
+            match args.command {
+                mircc::live::LiveCommand::Upload(u) => {
+                    assert_eq!(u.input, PathBuf::from("panel.rs"));
+                    assert_eq!(u.preview, 2);
+                    assert!(u.light);
+                    assert!(u.pin);
+                    assert!(u.full);
+                }
+                other => panic!("unexpected live subcommand: {other:?}"),
+            }
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
 }
