@@ -241,6 +241,41 @@ fn render_spec_literal(fn_name: &str, spec: &PreviewAttrSpec) -> TokenStream {
         Some(l) => quote!(::core::option::Option::Some(#l)),
         None => quote!(::core::option::Option::None),
     };
+    let scale_q8 = spec.scale_q8;
+    let screen_radius = spec.screen_radius;
+    let [si_t, si_r, si_b, si_l] = spec.screen_insets;
+    let safe_insets = match spec.safe_insets {
+        Some([t, r, b, l]) => quote!(::core::option::Option::Some([#t, #r, #b, #l])),
+        None => quote!(::core::option::Option::None),
+    };
+    let format = match spec.format {
+        Some(miril::preview_decl::PreviewFormat::Rgba8888) => {
+            quote!(::core::option::Option::Some(
+                ::mirui::render::texture::ColorFormat::RGBA8888
+            ))
+        }
+        Some(miril::preview_decl::PreviewFormat::Bgra8888) => {
+            quote!(::core::option::Option::Some(
+                ::mirui::render::texture::ColorFormat::BGRA8888
+            ))
+        }
+        Some(miril::preview_decl::PreviewFormat::Rgb888) => {
+            quote!(::core::option::Option::Some(
+                ::mirui::render::texture::ColorFormat::RGB888
+            ))
+        }
+        Some(miril::preview_decl::PreviewFormat::Rgb565) => {
+            quote!(::core::option::Option::Some(
+                ::mirui::render::texture::ColorFormat::RGB565
+            ))
+        }
+        Some(miril::preview_decl::PreviewFormat::Rgb565Swapped) => {
+            quote!(::core::option::Option::Some(
+                ::mirui::render::texture::ColorFormat::RGB565Swapped
+            ))
+        }
+        None => quote!(::core::option::Option::None),
+    };
     quote! {
         ::mirui::preview::PreviewSpec {
             fn_name: #fn_name,
@@ -249,6 +284,11 @@ fn render_spec_literal(fn_name: &str, spec: &PreviewAttrSpec) -> TokenStream {
             height: #height,
             theme: #theme,
             locale: #locale,
+            scale_q8: #scale_q8,
+            screen_radius: #screen_radius,
+            screen_insets: [#si_t, #si_r, #si_b, #si_l],
+            safe_insets: #safe_insets,
+            format: #format,
         }
     }
 }

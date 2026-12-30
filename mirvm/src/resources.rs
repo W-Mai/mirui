@@ -67,6 +67,11 @@ pub struct PreviewSummary {
     pub theme: Option<String>,
     pub locale: Option<String>,
     pub install: Option<String>,
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: Option<[u16; 4]>,
+    pub color_format: Option<u8>,
 }
 
 impl PreviewSummary {
@@ -91,6 +96,11 @@ impl PreviewSummary {
                     theme: opt_str(desc.theme_str_idx),
                     locale: opt_str(desc.locale_str_idx),
                     install: opt_str(desc.install_str_idx),
+                    scale_q8: desc.scale_q8,
+                    screen_radius: desc.screen_radius,
+                    screen_insets: desc.screen_insets,
+                    safe_insets: desc.safe_insets_opt(),
+                    color_format: desc.color_format_opt(),
                 })
             })
             .collect()

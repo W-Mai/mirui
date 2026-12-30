@@ -7,7 +7,10 @@ use core::ops::{Deref, DerefMut};
 use crate::app::{App, HeadlessFlush, SwRendererFactory};
 use crate::core::i18n::Locale;
 use crate::ecs::{Entity, MonoClock};
+use crate::render::texture::ColorFormat;
+use crate::surface::SafeAreaInsets;
 use crate::surface::framebuf::FramebufSurface;
+use crate::types::Fixed;
 
 /// Static metadata declared by a `#[preview(...)]` attribute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +27,16 @@ pub struct PreviewSpec {
     pub theme: Option<&'static str>,
     /// Optional BCP-47 locale tag (e.g. `"en-US"`, `"zh-CN"`).
     pub locale: Option<&'static str>,
+    /// Optional HiDPI scale in Q8.8 fixed point (`0` = default `1.0x`, `512` = `2.0x`).
+    pub scale_q8: u16,
+    /// Physical glass corner radius in logical pixels (`0` = sharp rectangle).
+    pub screen_radius: u16,
+    /// Physical straight-edge screen occlusion insets `[top, right, bottom, left]`.
+    pub screen_insets: [u16; 4],
+    /// Optional explicit safe-area override (`None` = auto-derive via `DisplayContour`).
+    pub safe_insets: Option<[u16; 4]>,
+    /// Optional target framebuffer pixel format (`None` = `RGBA8888`).
+    pub format: Option<ColorFormat>,
 }
 
 /// Headless application configured from a [`PreviewSpec`].
@@ -40,7 +53,40 @@ pub struct PreviewApp {
 impl PreviewApp {
     /// Construct a configured headless preview shell before mounting the widget tree.
     pub fn new(spec: &'static PreviewSpec) -> Self {
-        let mut app = App::headless(spec.width, spec.height);
+        let scale = if spec.scale_q8 > 0 {
+            Fixed::from_bits(i32::from(spec.scale_q8))
+        } else {
+            Fixed::ONE
+        };
+        let phys_w = (Fixed::from_int(i32::from(spec.width.max(1))) * scale)
+            .round()
+            .to_int()
+            .clamp(1, i32::from(u16::MAX)) as u16;
+        let phys_h = (Fixed::from_int(i32::from(spec.height.max(1))) * scale)
+            .round()
+            .to_int()
+            .clamp(1, i32::from(u16::MAX)) as u16;
+        let mut surface = FramebufSurface::headless(phys_w, phys_h);
+        surface.reconfigure(
+            phys_w,
+            phys_h,
+            scale,
+            spec.format.unwrap_or(ColorFormat::RGBA8888),
+        );
+        surface.set_screen_radius(Fixed::from_int(i32::from(spec.screen_radius)));
+        surface.set_screen_insets(SafeAreaInsets {
+            top: Fixed::from_int(i32::from(spec.screen_insets[0])),
+            right: Fixed::from_int(i32::from(spec.screen_insets[1])),
+            bottom: Fixed::from_int(i32::from(spec.screen_insets[2])),
+            left: Fixed::from_int(i32::from(spec.screen_insets[3])),
+        });
+        surface.set_safe_area_insets(spec.safe_insets.map(|safe| SafeAreaInsets {
+            top: Fixed::from_int(i32::from(safe[0])),
+            right: Fixed::from_int(i32::from(safe[1])),
+            bottom: Fixed::from_int(i32::from(safe[2])),
+            left: Fixed::from_int(i32::from(safe[3])),
+        }));
+        let mut app = App::builder(surface).without_clock().build();
         app.add_resource(MonoClock::manual(0));
         let root = app.spawn_root().id();
         Self { app, spec, root }

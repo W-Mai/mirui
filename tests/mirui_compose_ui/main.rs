@@ -17,6 +17,7 @@ mod niche;
 mod niche_compose;
 mod on_demand_views;
 mod presence_transitions;
+mod preview_physical;
 mod property_constraints;
 mod property_field_projection;
 mod property_style_animation;

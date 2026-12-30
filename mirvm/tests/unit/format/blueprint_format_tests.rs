@@ -165,3 +165,90 @@ fn transform_3d_round_trips_through_constants_and_temporary_arena() {
     arena.reset();
     assert!(temporary.as_transform_3d(view, &arena).is_err());
 }
+
+#[test]
+fn preview_desc_physical_display_metadata_round_trips_and_validates() {
+    let build_with_meta = |meta: PreviewDisplayMeta| {
+        let mut builder = ModuleBuilder::new();
+        let spawn_fn = add_dummy_spawn(&mut builder);
+        let bp = builder.add_blueprint(vec![
+            BlueprintOp::SpawnNative { fn_idx: spawn_fn },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        builder.add_preview(
+            "curved_panel",
+            "Curved HiDPI",
+            bp,
+            240,
+            240,
+            Some("dark"),
+            Some("en-US"),
+            None,
+            meta,
+        );
+        builder.encode()
+    };
+
+    let full_meta = PreviewDisplayMeta {
+        scale_q8: 512,
+        screen_radius: 34,
+        screen_insets: [1, 2, 3, 4],
+        safe_insets: Some([12, 10, 14, 10]),
+        color_format: Some(3),
+    };
+    let bytes = build_with_meta(full_meta);
+    let view = verify_module(&bytes, &VerifyLimits::default()).expect("valid preview desc");
+    assert_eq!(view.preview_count(), 1);
+    let desc = view.get_preview(0).expect("preview 0");
+    assert_eq!(desc.width, 240);
+    assert_eq!(desc.height, 240);
+    assert_eq!(desc.scale_q8, 512);
+    assert_eq!(desc.screen_radius, 34);
+    assert_eq!(desc.screen_insets, [1, 2, 3, 4]);
+    assert_eq!(desc.safe_insets_opt(), Some([12, 10, 14, 10]));
+    assert_eq!(desc.color_format_opt(), Some(3));
+
+    // Default metadata (unspecified scale / safe_insets / format)
+    let default_bytes = build_with_meta(PreviewDisplayMeta::default());
+    let default_view =
+        verify_module(&default_bytes, &VerifyLimits::default()).expect("default preview desc");
+    let d0 = default_view.get_preview(0).expect("default preview 0");
+    assert_eq!(d0.scale_q8, 0);
+    assert_eq!(d0.safe_insets_opt(), None);
+    assert_eq!(d0.color_format_opt(), None);
+
+    // Invalid scale_q8 (< 64 or > 2048) must be rejected by the verifier
+    assert!(
+        verify_module(
+            &build_with_meta(PreviewDisplayMeta {
+                scale_q8: 63,
+                ..PreviewDisplayMeta::default()
+            }),
+            &VerifyLimits::default()
+        )
+        .is_err()
+    );
+    assert!(
+        verify_module(
+            &build_with_meta(PreviewDisplayMeta {
+                scale_q8: 2049,
+                ..PreviewDisplayMeta::default()
+            }),
+            &VerifyLimits::default()
+        )
+        .is_err()
+    );
+
+    // Invalid color_format (> 4) must be rejected by the verifier
+    assert!(
+        verify_module(
+            &build_with_meta(PreviewDisplayMeta {
+                color_format: Some(9),
+                ..PreviewDisplayMeta::default()
+            }),
+            &VerifyLimits::default()
+        )
+        .is_err()
+    );
+}

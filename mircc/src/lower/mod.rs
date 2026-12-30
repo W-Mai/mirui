@@ -71,6 +71,11 @@ pub struct CompiledPreviewInfo {
     pub theme: Option<String>,
     pub locale: Option<String>,
     pub install: Option<String>,
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: Option<[u16; 4]>,
+    pub color_format: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -748,6 +753,13 @@ impl Lowerer {
                     variant.theme.as_deref(),
                     variant.locale.as_deref(),
                     variant.install.as_deref(),
+                    mirvm::format::PreviewDisplayMeta {
+                        scale_q8: variant.scale_q8,
+                        screen_radius: variant.screen_radius,
+                        screen_insets: variant.screen_insets,
+                        safe_insets: variant.safe_insets,
+                        color_format: variant.format.map(|f| f as u8),
+                    },
                 );
                 self.compiled_previews.push(CompiledPreviewInfo {
                     name: variant.name.clone(),
@@ -759,6 +771,11 @@ impl Lowerer {
                     theme: variant.theme.clone(),
                     locale: variant.locale.clone(),
                     install: variant.install.clone(),
+                    scale_q8: variant.scale_q8,
+                    screen_radius: variant.screen_radius,
+                    screen_insets: variant.screen_insets,
+                    safe_insets: variant.safe_insets,
+                    color_format: variant.format.map(|f| f.as_str().to_string()),
                 });
             }
         }

@@ -410,6 +410,12 @@ impl<F, I, S> FramebufSurface<F, I, S> {
         self.screen_insets = insets.clamp_non_negative();
     }
 
+    /// Update the explicit safe-area override (`None` restores automatic `DisplayContour` derivation).
+    #[inline]
+    pub fn set_safe_area_insets(&mut self, insets: Option<SafeAreaInsets>) {
+        self.safe_area = insets.map(SafeAreaInsets::clamp_non_negative);
+    }
+
     #[inline]
     fn derived_safe_area(&self) -> SafeAreaInsets {
         match self.safe_area {
@@ -579,6 +585,34 @@ impl<F, I> FramebufSurface<F, I, Vec<u8>> {
         self.buf.resize(len, 0);
         self.meta.width = physical_w;
         self.meta.height = physical_h;
+    }
+
+    /// Reconfigure owned framebuffer physical dimensions, scale factor, and pixel format
+    /// in place (for live preview/simulation hosts). Reallocates only when the byte size changes.
+    pub fn reconfigure(
+        &mut self,
+        physical_w: u16,
+        physical_h: u16,
+        scale: Fixed,
+        format: ColorFormat,
+    ) {
+        let scale = if scale > Fixed::ZERO {
+            scale
+        } else {
+            Fixed::ONE
+        };
+        let pw = physical_w.max(1);
+        let ph = physical_h.max(1);
+        let len = required_bytes(pw, ph, format)
+            .expect("framebuffer dimensions exceed addressable memory");
+        if self.buf.len() != len {
+            self.buf.clear();
+            self.buf.resize(len, 0);
+        }
+        self.meta.width = pw;
+        self.meta.height = ph;
+        self.meta.scale = scale;
+        self.meta.format = format;
     }
 }
 

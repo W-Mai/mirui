@@ -106,6 +106,11 @@ pub struct PreviewVariantIr {
     pub theme: Option<String>,
     pub locale: Option<String>,
     pub install: Option<String>,
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: Option<[u16; 4]>,
+    pub format: Option<crate::preview_decl::PreviewFormat>,
 }
 
 /// Preview function with one or more stacked `#[preview(...)]` variants.
@@ -246,6 +251,11 @@ impl ProgramMeta {
                                     .collect::<Vec<_>>()
                                     .join("::")
                             }),
+                            scale_q8: spec.scale_q8,
+                            screen_radius: spec.screen_radius,
+                            screen_insets: spec.screen_insets,
+                            safe_insets: spec.safe_insets,
+                            format: spec.format,
                         });
                     }
                     let parsed = parse_compose_fn(item_fn, true)?;

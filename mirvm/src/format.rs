@@ -1103,6 +1103,20 @@ pub enum ExportKind {
 
 /// Sentinel string index meaning an optional [`PreviewDesc`] string field is absent.
 pub const PREVIEW_NONE_STR: u16 = u16::MAX;
+/// [`PreviewDesc::flags`] bit indicating [`PreviewDesc::safe_insets`] is explicitly specified.
+pub const PREVIEW_FLAG_HAS_SAFE_INSETS: u8 = 1 << 0;
+/// [`PreviewDesc::flags`] bit indicating [`PreviewDesc::color_format`] is explicitly specified.
+pub const PREVIEW_FLAG_HAS_COLOR_FORMAT: u8 = 1 << 1;
+
+/// Physical display metadata attached to a `#[preview(...)]` variant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewDisplayMeta {
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: Option<[u16; 4]>,
+    pub color_format: Option<u8>,
+}
 
 /// Fixed-size wire descriptor for one `#[preview(...)]` variant in [`SectionKind::Previews`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1115,10 +1129,34 @@ pub struct PreviewDesc {
     pub theme_str_idx: u16,
     pub locale_str_idx: u16,
     pub install_str_idx: u16,
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: [u16; 4],
+    pub flags: u8,
+    pub color_format: u8,
 }
 
 impl PreviewDesc {
-    pub const LEN: usize = 16;
+    pub const LEN: usize = 38;
+
+    #[inline]
+    pub const fn safe_insets_opt(self) -> Option<[u16; 4]> {
+        if (self.flags & PREVIEW_FLAG_HAS_SAFE_INSETS) != 0 {
+            Some(self.safe_insets)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn color_format_opt(self) -> Option<u8> {
+        if (self.flags & PREVIEW_FLAG_HAS_COLOR_FORMAT) != 0 {
+            Some(self.color_format)
+        } else {
+            None
+        }
+    }
 
     fn encode(self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.name_str_idx.to_le_bytes());
@@ -1129,6 +1167,16 @@ impl PreviewDesc {
         out.extend_from_slice(&self.theme_str_idx.to_le_bytes());
         out.extend_from_slice(&self.locale_str_idx.to_le_bytes());
         out.extend_from_slice(&self.install_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.scale_q8.to_le_bytes());
+        out.extend_from_slice(&self.screen_radius.to_le_bytes());
+        for inset in self.screen_insets {
+            out.extend_from_slice(&inset.to_le_bytes());
+        }
+        for inset in self.safe_insets {
+            out.extend_from_slice(&inset.to_le_bytes());
+        }
+        out.push(self.flags);
+        out.push(self.color_format);
     }
 
     fn decode(slice: &[u8]) -> Option<Self> {
@@ -1144,6 +1192,22 @@ impl PreviewDesc {
             theme_str_idx: read_u16(slice, 10)?,
             locale_str_idx: read_u16(slice, 12)?,
             install_str_idx: read_u16(slice, 14)?,
+            scale_q8: read_u16(slice, 16)?,
+            screen_radius: read_u16(slice, 18)?,
+            screen_insets: [
+                read_u16(slice, 20)?,
+                read_u16(slice, 22)?,
+                read_u16(slice, 24)?,
+                read_u16(slice, 26)?,
+            ],
+            safe_insets: [
+                read_u16(slice, 28)?,
+                read_u16(slice, 30)?,
+                read_u16(slice, 32)?,
+                read_u16(slice, 34)?,
+            ],
+            flags: slice[36],
+            color_format: slice[37],
         })
     }
 }
@@ -4332,6 +4396,15 @@ pub fn verify_module<'a>(
         if desc.fn_idx >= fn_count || desc.width == 0 || desc.height == 0 {
             return Err(VerifyError::InvalidSectionTable);
         }
+        if desc.scale_q8 != 0 && !(64..=2048).contains(&desc.scale_q8) {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+        if (desc.flags & !(PREVIEW_FLAG_HAS_SAFE_INSETS | PREVIEW_FLAG_HAS_COLOR_FORMAT)) != 0 {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+        if (desc.flags & PREVIEW_FLAG_HAS_COLOR_FORMAT) != 0 && desc.color_format > 4 {
+            return Err(VerifyError::InvalidSectionTable);
+        }
         for opt_idx in [
             desc.theme_str_idx,
             desc.locale_str_idx,
@@ -5628,12 +5701,28 @@ impl ModuleBuilder {
         theme: Option<&str>,
         locale: Option<&str>,
         install: Option<&str>,
+        display: PreviewDisplayMeta,
     ) {
         let name_str_idx = self.add_str(name);
         let fn_name_str_idx = self.add_str(fn_name);
         let theme_str_idx = theme.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
         let locale_str_idx = locale.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
         let install_str_idx = install.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
+        let mut flags = 0u8;
+        let safe_insets = match display.safe_insets {
+            Some(insets) => {
+                flags |= PREVIEW_FLAG_HAS_SAFE_INSETS;
+                insets
+            }
+            None => [0; 4],
+        };
+        let color_format = match display.color_format {
+            Some(fmt) => {
+                flags |= PREVIEW_FLAG_HAS_COLOR_FORMAT;
+                fmt
+            }
+            None => 0,
+        };
         self.previews.push(PreviewDesc {
             name_str_idx,
             fn_name_str_idx,
@@ -5643,6 +5732,12 @@ impl ModuleBuilder {
             theme_str_idx,
             locale_str_idx,
             install_str_idx,
+            scale_q8: display.scale_q8,
+            screen_radius: display.screen_radius,
+            screen_insets: display.screen_insets,
+            safe_insets,
+            flags,
+            color_format,
         });
     }
 

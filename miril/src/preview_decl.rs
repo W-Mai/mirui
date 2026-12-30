@@ -10,6 +10,58 @@ pub const DEFAULT_PREVIEW_WIDTH: u16 = 320;
 /// Default preview viewport height when `size = (w, h)` is omitted.
 pub const DEFAULT_PREVIEW_HEIGHT: u16 = 240;
 
+/// Pixel format specified in `#[preview(format = "...")]`, aligned with `mirui::render::texture::ColorFormat`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewFormat {
+    Rgba8888 = 0,
+    Bgra8888 = 1,
+    Rgb888 = 2,
+    Rgb565 = 3,
+    Rgb565Swapped = 4,
+}
+
+impl PreviewFormat {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "rgba8888" | "rgba" => Some(Self::Rgba8888),
+            "bgra8888" | "bgra" => Some(Self::Bgra8888),
+            "rgb888" | "rgb24" => Some(Self::Rgb888),
+            "rgb565" | "565" => Some(Self::Rgb565),
+            "rgb565-swapped" | "rgb565_swapped" | "rgb565-be" | "rgb565be" | "565be" => {
+                Some(Self::Rgb565Swapped)
+            }
+            _ => None,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Rgba8888),
+            1 => Some(Self::Bgra8888),
+            2 => Some(Self::Rgb888),
+            3 => Some(Self::Rgb565),
+            4 => Some(Self::Rgb565Swapped),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rgba8888 => "rgba8888",
+            Self::Bgra8888 => "bgra8888",
+            Self::Rgb888 => "rgb888",
+            Self::Rgb565 => "rgb565",
+            Self::Rgb565Swapped => "rgb565-swapped",
+        }
+    }
+}
+
+/// Minimum allowed `dpr` Q8.8 value (`0.25x`).
+pub const MIN_PREVIEW_SCALE_Q8: u16 = 64;
+/// Maximum allowed `dpr` Q8.8 value (`8.0x`).
+pub const MAX_PREVIEW_SCALE_Q8: u16 = 2048;
+
 /// Parsed metadata for one `#[preview(...)]` attribute.
 #[derive(Clone)]
 pub struct PreviewAttrSpec {
@@ -19,6 +71,16 @@ pub struct PreviewAttrSpec {
     pub theme: Option<String>,
     pub locale: Option<String>,
     pub install: Option<Path>,
+    /// Optional HiDPI scale in Q8.8 fixed point (`0` = unspecified / `1.0x`, `512` = `2.0x`).
+    pub scale_q8: u16,
+    /// Optional physical glass corner radius in logical pixels (`0` = sharp rectangle).
+    pub screen_radius: u16,
+    /// Optional straight-edge cover-glass occlusion insets `[top, right, bottom, left]`.
+    pub screen_insets: [u16; 4],
+    /// Optional explicit safe-area insets override (`None` = auto-derive via `DisplayContour`).
+    pub safe_insets: Option<[u16; 4]>,
+    /// Optional simulated target framebuffer pixel format.
+    pub format: Option<PreviewFormat>,
 }
 
 impl Default for PreviewAttrSpec {
@@ -30,6 +92,11 @@ impl Default for PreviewAttrSpec {
             theme: None,
             locale: None,
             install: None,
+            scale_q8: 0,
+            screen_radius: 0,
+            screen_insets: [0; 4],
+            safe_insets: None,
+            format: None,
         }
     }
 }
@@ -44,6 +111,11 @@ impl Parse for PreviewArgs {
         let mut seen_theme = false;
         let mut seen_locale = false;
         let mut seen_install = false;
+        let mut seen_dpr = false;
+        let mut seen_radius = false;
+        let mut seen_screen_insets = false;
+        let mut seen_safe_insets = false;
+        let mut seen_format = false;
 
         while !input.is_empty() {
             let key: Ident = input.parse()?;
@@ -130,11 +202,74 @@ impl Parse for PreviewArgs {
                     }
                     spec.install = Some(path);
                 }
+                "dpr" => {
+                    if seen_dpr {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate `dpr` in `#[preview]`",
+                        ));
+                    }
+                    seen_dpr = true;
+                    let expr: Expr = input.parse()?;
+                    spec.scale_q8 = parse_dpr_q8(&expr)?;
+                }
+                "radius" => {
+                    if seen_radius {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate `radius` in `#[preview]`",
+                        ));
+                    }
+                    seen_radius = true;
+                    let expr: Expr = input.parse()?;
+                    spec.screen_radius = parse_nonneg_u16(&expr, "radius")?;
+                }
+                "screen_insets" => {
+                    if seen_screen_insets {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate `screen_insets` in `#[preview]`",
+                        ));
+                    }
+                    seen_screen_insets = true;
+                    let expr: Expr = input.parse()?;
+                    spec.screen_insets = parse_insets_u16(&expr, "screen_insets")?;
+                }
+                "safe_insets" => {
+                    if seen_safe_insets {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate `safe_insets` in `#[preview]`",
+                        ));
+                    }
+                    seen_safe_insets = true;
+                    let expr: Expr = input.parse()?;
+                    spec.safe_insets = Some(parse_insets_u16(&expr, "safe_insets")?);
+                }
+                "format" => {
+                    if seen_format {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate `format` in `#[preview]`",
+                        ));
+                    }
+                    seen_format = true;
+                    let value: syn::LitStr = input.parse()?;
+                    let raw = value.value();
+                    spec.format = Some(PreviewFormat::parse(&raw).ok_or_else(|| {
+                        syn::Error::new(
+                            value.span(),
+                            format!(
+                                "invalid `format` `{raw}` in `#[preview]`; expected `rgba8888`, `bgra8888`, `rgb888`, `rgb565`, or `rgb565-swapped`"
+                            ),
+                        )
+                    })?);
+                }
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown `#[preview]` option `{other}`; expected `name`, `size`, `theme`, `locale`, or `install`"
+                            "unknown `#[preview]` option `{other}`; expected `name`, `size`, `dpr`, `radius`, `screen_insets`, `safe_insets`, `format`, `theme`, `locale`, or `install`"
                         ),
                     ));
                 }
@@ -168,6 +303,79 @@ fn parse_positive_u16(expr: &Expr, label: &str) -> syn::Result<u16> {
         ));
     }
     Ok(value)
+}
+
+fn parse_nonneg_u16(expr: &Expr, label: &str) -> syn::Result<u16> {
+    let Expr::Lit(ExprLit {
+        lit: Lit::Int(lit), ..
+    }) = expr
+    else {
+        return Err(syn::Error::new(
+            expr.span(),
+            format!("`#[preview]` {label} must be a non-negative integer literal"),
+        ));
+    };
+    lit.base10_parse()
+}
+
+fn parse_dpr_q8(expr: &Expr) -> syn::Result<u16> {
+    let value: f64 = match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Float(lit),
+            ..
+        }) => lit.base10_parse()?,
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(lit), ..
+        }) => f64::from(lit.base10_parse::<u16>()?),
+        _ => {
+            return Err(syn::Error::new(
+                expr.span(),
+                "`#[preview]` dpr must be a positive number literal (e.g. `2.0` or `2`)",
+            ));
+        }
+    };
+    if !value.is_finite() || !(0.25..=8.0).contains(&value) {
+        return Err(syn::Error::new(
+            expr.span(),
+            "`#[preview]` dpr must be in `0.25..=8.0`",
+        ));
+    }
+    let q8 = (value * 256.0).round() as u16;
+    Ok(q8.clamp(MIN_PREVIEW_SCALE_Q8, MAX_PREVIEW_SCALE_Q8))
+}
+
+fn parse_insets_u16(expr: &Expr, label: &str) -> syn::Result<[u16; 4]> {
+    match expr {
+        Expr::Lit(_) => {
+            let v = parse_nonneg_u16(expr, label)?;
+            Ok([v, v, v, v])
+        }
+        Expr::Tuple(tuple) => match tuple.elems.len() {
+            2 => {
+                let v = parse_nonneg_u16(&tuple.elems[0], label)?;
+                let h = parse_nonneg_u16(&tuple.elems[1], label)?;
+                Ok([v, h, v, h])
+            }
+            4 => Ok([
+                parse_nonneg_u16(&tuple.elems[0], label)?,
+                parse_nonneg_u16(&tuple.elems[1], label)?,
+                parse_nonneg_u16(&tuple.elems[2], label)?,
+                parse_nonneg_u16(&tuple.elems[3], label)?,
+            ]),
+            _ => Err(syn::Error::new(
+                tuple.span(),
+                format!(
+                    "`{label}` in `#[preview]` expects `n`, `(v, h)`, or `(top, right, bottom, left)`"
+                ),
+            )),
+        },
+        _ => Err(syn::Error::new(
+            expr.span(),
+            format!(
+                "`{label}` in `#[preview]` expects `n`, `(v, h)`, or `(top, right, bottom, left)`"
+            ),
+        )),
+    }
 }
 
 /// Parse the token stream inside a single `#[preview(...)]` attribute.
@@ -277,6 +485,11 @@ pub struct DiscoveredPreview {
     pub theme: Option<String>,
     pub locale: Option<String>,
     pub install: Option<String>,
+    pub scale_q8: u16,
+    pub screen_radius: u16,
+    pub screen_insets: [u16; 4],
+    pub safe_insets: Option<[u16; 4]>,
+    pub format: Option<PreviewFormat>,
 }
 
 /// Discover all `#[preview(...)]` declarations in `source` without running full type inference.
@@ -327,6 +540,11 @@ fn collect_previews_from_items(file: &str, items: &[syn::Item], out: &mut Vec<Di
                                 .collect::<Vec<_>>()
                                 .join("::")
                         }),
+                        scale_q8: spec.scale_q8,
+                        screen_radius: spec.screen_radius,
+                        screen_insets: spec.screen_insets,
+                        safe_insets: spec.safe_insets,
+                        format: spec.format,
                     });
                 }
             }
@@ -401,6 +619,11 @@ fn discover_previews_tolerant(file: &str, source: &str) -> Vec<DiscoveredPreview
                             .collect::<Vec<_>>()
                             .join("::")
                     }),
+                    scale_q8: spec.scale_q8,
+                    screen_radius: spec.screen_radius,
+                    screen_insets: spec.screen_insets,
+                    safe_insets: spec.safe_insets,
+                    format: spec.format,
                 });
             }
         } else {
