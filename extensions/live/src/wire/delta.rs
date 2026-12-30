@@ -43,6 +43,7 @@ pub struct ActiveChunkDigest {
     pub chunk_type: u16,
     pub offset: u32,
     pub size: u32,
+    /// Castagnoli CRC-32C (`0x82F6_3B78`) of the chunk payload bytes.
     pub crc32: u32,
 }
 
@@ -224,6 +225,7 @@ impl DeltaDecoder {
         self.written
     }
 
+    /// Running Castagnoli CRC-32C (`0x82F6_3B78`) of all reconstructed target bytes emitted so far.
     pub const fn target_crc32(&self) -> u32 {
         !self.target_crc
     }

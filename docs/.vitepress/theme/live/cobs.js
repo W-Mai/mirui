@@ -1,4 +1,4 @@
-// Bit-exact JavaScript implementation of `mirui-live` canonical COBS framing + CRC16/CRC32.
+// Bit-exact JavaScript implementation of `mirui-live` canonical COBS framing + CRC16/CRC32/CRC32C.
 // Matches `extensions/live/src/wire/cobs.rs` byte-for-byte.
 
 export function crc16(data) {

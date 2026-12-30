@@ -398,7 +398,7 @@ pub struct Welcome<'a> {
     pub shell: Option<DeviceShell>,
     /// Byte length of the currently resident `.mirx` bundle (`0` if none).
     pub active_mirx_len: u32,
-    /// IEEE CRC-32 of the currently resident `.mirx` bundle (`0` if none).
+    /// Castagnoli CRC-32C (`0x82F6_3B78`) of the currently resident `.mirx` bundle (`0` if none).
     pub active_mirx_crc32: u32,
 }
 

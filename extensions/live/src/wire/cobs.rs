@@ -1,4 +1,4 @@
-//! Canonical zero-allocation COBS framing and CRC16/CRC32 checksums.
+//! Canonical zero-allocation COBS framing and CRC16 / CRC32 / CRC32C checksums.
 
 /// CRC16-CCITT (poly `0x1021`, init `0xFFFF`).
 pub fn crc16(data: &[u8]) -> u16 {

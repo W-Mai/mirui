@@ -854,6 +854,8 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
   let resident = null;
   let rxMode = 'full';
   let rxTargetLen = 0;
+  let rxExpectedCrc = 0;
+  let rxExpectedPatchCrc = 0;
   let rxPatch = null;
   let rxWritten = 0;
   let forceMismatchOnce = false;
@@ -890,6 +892,8 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             const session = r.u32(); const transfer = r.u32();
             rxMode = 'full';
             rxTargetLen = r.u32();
+            rxExpectedCrc = r.u32();
+            rxExpectedPatchCrc = 0;
             rxPatch = new Uint8Array(rxTargetLen);
             rxWritten = 0;
             began.push('full');
@@ -899,8 +903,8 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
           } else if (id === MSG.MODULE_DELTA_BEGIN) {
             const session = r.u32(); const transfer = r.u32();
             const bLen = r.u32(); const bCrc = r.u32();
-            const tLen = r.u32(); r.u32();
-            const pLen = r.u32(); r.u32();
+            const tLen = r.u32(); const tCrc = r.u32();
+            const pLen = r.u32(); const pCrc = r.u32();
             began.push('delta');
             if (forceMismatchOnce || !resident || resident.length !== bLen || crc32c(resident) !== bCrc) {
               forceMismatchOnce = false;
@@ -911,6 +915,8 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             }
             rxMode = 'delta';
             rxTargetLen = tLen;
+            rxExpectedCrc = tCrc;
+            rxExpectedPatchCrc = pCrc;
             rxPatch = new Uint8Array(pLen);
             rxWritten = 0;
             reply(MSG.ACK, seq, (w) => {
@@ -927,7 +933,14 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             });
           } else if (id === MSG.MODULE_COMMIT) {
             const session = r.u32(); const transfer = r.u32();
-            resident = rxMode === 'delta' ? decodeMirxDelta(rxPatch, resident, rxTargetLen) : rxPatch.slice();
+            if (rxMode === 'delta') {
+              assert.equal(crc32(rxPatch), rxExpectedPatchCrc, 'patch_crc32 must be IEEE CRC-32');
+              resident = decodeMirxDelta(rxPatch, resident, rxTargetLen);
+              assert.equal(crc32c(resident), rxExpectedCrc, 'target_crc32 must be Castagnoli CRC-32C');
+            } else {
+              assert.equal(crc32(rxPatch), rxExpectedCrc, 'ModuleBegin.crc32 must be IEEE CRC-32');
+              resident = rxPatch.slice();
+            }
             reply(MSG.MODULE_STATUS, seq, (w) => {
               w.u32(session); w.u32(transfer); w.bool(true); w.u16(4); w.u32(180000); w.u16(1); w.strU8('ok');
             });
@@ -965,6 +978,8 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
   let resident2 = base.slice();
   let rx2Mode = 'full';
   let rx2TargetLen = 0;
+  let rx2ExpectedTargetCrc = 0;
+  let rx2ExpectedPatchCrc = 0;
   let rx2Patch = null;
   let rx2Written = 0;
   let queriedChunks = 0;
@@ -1018,12 +1033,14 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
           } else if (id === MSG.MODULE_DELTA_BEGIN) {
             const session = r.u32(); const transfer = r.u32();
             const bLen = r.u32(); const bCrc = r.u32();
-            const tLen = r.u32(); r.u32();
-            const pLen = r.u32(); r.u32();
+            const tLen = r.u32(); const tCrc = r.u32();
+            const pLen = r.u32(); const pCrc = r.u32();
             assert.equal(bLen, resident2.length);
             assert.equal(bCrc, crc32c(resident2));
             rx2Mode = 'delta';
             rx2TargetLen = tLen;
+            rx2ExpectedTargetCrc = tCrc;
+            rx2ExpectedPatchCrc = pCrc;
             rx2Patch = new Uint8Array(pLen);
             rx2Written = 0;
             reply(MSG.ACK, seq, (w) => {
@@ -1040,7 +1057,9 @@ test('JS delta encoder matches Rust format, shrinks 1-line edits, and LiveWireCl
             });
           } else if (id === MSG.MODULE_COMMIT) {
             const session = r.u32(); const transfer = r.u32();
+            assert.equal(crc32(rx2Patch), rx2ExpectedPatchCrc, 'chunk-delta patch_crc32 must be IEEE CRC-32');
             resident2 = rx2Mode === 'delta' ? decodeMirxDelta(rx2Patch, resident2, rx2TargetLen) : rx2Patch.slice();
+            assert.equal(crc32c(resident2), rx2ExpectedTargetCrc, 'chunk-delta target_crc32 must be Castagnoli CRC-32C');
             reply(MSG.MODULE_STATUS, seq, (w) => {
               w.u32(session); w.u32(transfer); w.bool(true); w.u16(3); w.u32(180000); w.u16(1); w.strU8('ok');
             });

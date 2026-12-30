@@ -213,11 +213,17 @@ impl WireMessage<'_> for PinModule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleDeltaBegin<'a> {
     pub transfer: TransferId,
+    /// Byte length of the currently resident base `.mirx` bundle.
     pub base_len: u32,
+    /// Castagnoli CRC-32C (`0x82F6_3B78`) of the base `.mirx` bundle.
     pub base_crc32: u32,
+    /// Byte length of the reconstructed target `.mirx` bundle.
     pub target_len: u32,
+    /// Castagnoli CRC-32C (`0x82F6_3B78`) of the reconstructed target `.mirx` bundle.
     pub target_crc32: u32,
+    /// Byte length of the Copy-Literal delta patch stream.
     pub patch_len: u32,
+    /// Standard IEEE CRC-32 (`0xEDB8_8320`) of the raw delta patch stream bytes.
     pub patch_crc32: u32,
     pub token: &'a str,
 }
@@ -322,6 +328,7 @@ impl<'a> ActiveChunkDigestSlice<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveChunksPage<'a> {
     pub base_len: u32,
+    /// Castagnoli CRC-32C (`0x82F6_3B78`) of the base `.mirx` bundle.
     pub base_crc32: u32,
     pub total_chunks: u16,
     pub start_index: u16,

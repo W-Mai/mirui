@@ -90,7 +90,7 @@ pub(super) fn run(
     if info.active_mirx_len > 0 {
         writeln!(
             io_ctx.out,
-            "ActiveMirx  {} B (crc32=0x{:08x})",
+            "ActiveMirx  {} B (crc32c=0x{:08x})",
             info.active_mirx_len, info.active_mirx_crc32
         )
         .map_err(|e| e.to_string())?;
