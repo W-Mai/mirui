@@ -139,7 +139,7 @@ fn welcome_payload(session: u32) -> Value {
     json!({
         "type": "welcome",
         "session": session,
-        "proto_version": 3,
+        "proto_version": 4,
         "device_name": "Bridge Mock Display",
         "w": 240,
         "h": 240,
@@ -723,4 +723,29 @@ fn bridge_session_fails_fast_on_serial_status_disconnected_on_connect_and_mid_se
     );
     assert!(err2.contains("USB unplugged"), "unexpected err: {err2}");
     let _ = srv2.join();
+
+    // BridgeSession clearly reports that Tier 1-3 direct diagnostic commands require `-s <device>`.
+    let listener3 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr3 = listener3.local_addr().unwrap();
+    let srv3 = thread::spawn(move || {
+        let (mut stream, _) = listener3.accept().unwrap();
+        if !accept_ws_handshake(&mut stream) {
+            return;
+        }
+        send_ws_server_text(&mut stream, &welcome_payload(5).to_string());
+        thread::sleep(Duration::from_millis(200));
+    });
+    let mut sess3 =
+        BridgeSession::connect(&format!("ws://{addr3}"), Duration::from_secs(3)).expect("connect");
+    let t = Duration::from_millis(100);
+    assert!(sess3.query_perf(false, t).unwrap_err().contains("-s"));
+    assert!(sess3.query_node(1, t).unwrap_err().contains("-s"));
+    assert!(
+        sess3
+            .query_framebuffer(mirui_live::wire::FrameEncoding::Rle, t)
+            .unwrap_err()
+            .contains("-s")
+    );
+    assert!(sess3.query_crash(t).unwrap_err().contains("-s"));
+    let _ = srv3.join();
 }

@@ -49,3 +49,12 @@ fn device_selector_resolves_explicit_schemes_and_paths() {
         discover::ResolvedTarget::Uri("/dev/cu.usbmodem101".into())
     );
 }
+
+#[test]
+fn fuzzy_serial_selector_ignores_dev_and_cu_directory_prefixes() {
+    let p = Path::new("/dev/cu.usbmodem14201");
+    assert!(!discover::serial_port_matches_selector(p, "dev"));
+    assert!(!discover::serial_port_matches_selector(p, "cu"));
+    assert!(discover::serial_port_matches_selector(p, "14201"));
+    assert!(discover::serial_port_matches_selector(p, "usbmodem14201"));
+}

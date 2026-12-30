@@ -137,6 +137,8 @@ macro_rules! impl_int_inspect {
     };
 }
 
+// Note: unsigned integer types wider than `i31` (specifically `u32`) saturate to
+// `i32::MAX` on read because `InspectFieldKind::I32` carries signed 32-bit wire values.
 impl_int_inspect!(i8, u8, i16, u16, u32);
 
 impl InspectFieldValue for Fixed {
@@ -153,7 +155,8 @@ impl InspectFieldValue for Fixed {
                 Ok(())
             }
             InspectVal::I32(n) => {
-                *self = Fixed::from_int(n);
+                let checked = Fixed::checked_ratio(n, 1).ok_or(InspectError::InvalidType)?;
+                *self = checked;
                 Ok(())
             }
             _ => Err(InspectError::InvalidType),

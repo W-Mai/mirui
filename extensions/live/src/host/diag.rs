@@ -212,6 +212,7 @@ impl<L: LiveLink> HostClient<L> {
     pub fn query_trace(&mut self, timeout: Duration) -> Result<Vec<u8>, HostError<L::Error>> {
         let mut out = Vec::new();
         let mut offset = 0u32;
+        let mut expected_total: Option<u32> = None;
         let deadline = Instant::now() + timeout;
         loop {
             let seq = self.send(&QueryTracePage { offset })?;
@@ -241,14 +242,51 @@ impl<L: LiveLink> HostClient<L> {
                     false
                 })?;
                 if let Some((total, eof, data)) = page_data {
-                    if out.is_empty() && total > 0 {
-                        out.reserve((total as usize).min(4 * 1024 * 1024));
+                    if let Some(prev) = expected_total {
+                        if total != prev {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::OutOfOrder,
+                                msg: format!(
+                                    "trace length changed mid-transfer ({prev} -> {total})"
+                                ),
+                            });
+                        }
+                    } else {
+                        if total > 4 * 1024 * 1024 {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::TooLarge,
+                                msg: "trace payload exceeds 4 MiB limit".to_string(),
+                            });
+                        }
+                        out.reserve(total as usize);
+                        expected_total = Some(total);
                     }
                     let n = data.len();
+                    if n == 0 && offset < total {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::Incomplete,
+                            msg: format!("empty TracePage at offset {offset} of {total}"),
+                        });
+                    }
                     out.extend_from_slice(&data);
                     offset = offset.saturating_add(n as u32);
-                    if eof || offset >= total || n == 0 {
+                    if offset >= total {
+                        if out.len() != total as usize {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::Incomplete,
+                                msg: format!(
+                                    "trace incomplete: got {} of {total} bytes",
+                                    out.len()
+                                ),
+                            });
+                        }
                         return Ok(out);
+                    }
+                    if eof {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::Incomplete,
+                            msg: format!("premature TracePage EOF at {offset} of {total} bytes"),
+                        });
                     }
                     break;
                 }
@@ -591,6 +629,7 @@ impl<L: LiveLink> HostClient<L> {
     ) -> Result<Vec<ModelSchemaEntry>, HostError<L::Error>> {
         let mut raw = Vec::new();
         let mut offset = 0u32;
+        let mut expected_total: Option<u32> = None;
         let deadline = Instant::now() + timeout;
         loop {
             let seq = self.send(&QueryModelSchema { offset })?;
@@ -620,13 +659,35 @@ impl<L: LiveLink> HostClient<L> {
                     false
                 })?;
                 if let Some((total, eof, data)) = page_data {
+                    if let Some(prev) = expected_total {
+                        if total != prev {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::OutOfOrder,
+                                msg: format!("model schema length changed ({prev} -> {total})"),
+                            });
+                        }
+                    } else {
+                        expected_total = Some(total);
+                    }
                     let n = data.len();
+                    if n == 0 && offset < total {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::Incomplete,
+                            msg: format!("empty ModelSchemaPage at offset {offset} of {total}"),
+                        });
+                    }
                     raw.extend_from_slice(&data);
                     offset = offset.saturating_add(n as u32);
-                    if eof || offset >= total || n == 0 {
+                    if offset >= total {
                         return parse_model_schema(&raw).ok_or_else(|| HostError::Rejected {
                             status: StatusCode::InvalidPayload,
                             msg: "malformed ModelSchema payload".to_string(),
+                        });
+                    }
+                    if eof {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::Incomplete,
+                            msg: format!("premature ModelSchemaPage EOF at {offset} of {total}"),
                         });
                     }
                     break;
@@ -656,6 +717,7 @@ impl<L: LiveLink> HostClient<L> {
     ) -> Result<Option<String>, HostError<L::Error>> {
         let mut raw = Vec::new();
         let mut offset = 0u32;
+        let mut expected_total: Option<u32> = None;
         let deadline = Instant::now() + timeout;
         loop {
             let seq = self.send(&QueryCrash { offset })?;
@@ -685,6 +747,18 @@ impl<L: LiveLink> HostClient<L> {
                     false
                 })?;
                 if let Some((total, crc, data)) = got_page {
+                    if let Some(prev) = expected_total {
+                        if total != prev {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::OutOfOrder,
+                                msg: format!(
+                                    "crash length changed mid-transfer ({prev} -> {total})"
+                                ),
+                            });
+                        }
+                    } else {
+                        expected_total = Some(total);
+                    }
                     if crc32c(&data) != crc {
                         return Err(HostError::Rejected {
                             status: StatusCode::CrcMismatch,
@@ -692,9 +766,24 @@ impl<L: LiveLink> HostClient<L> {
                         });
                     }
                     let n = data.len();
+                    if n == 0 && offset < total {
+                        return Err(HostError::Rejected {
+                            status: StatusCode::Incomplete,
+                            msg: format!("empty CrashPage at offset {offset} of {total}"),
+                        });
+                    }
                     raw.extend_from_slice(&data);
                     offset = offset.saturating_add(n as u32);
-                    if offset >= total || n == 0 {
+                    if offset >= total {
+                        if raw.len() != total as usize {
+                            return Err(HostError::Rejected {
+                                status: StatusCode::Incomplete,
+                                msg: format!(
+                                    "crash report incomplete: got {} of {total}",
+                                    raw.len()
+                                ),
+                            });
+                        }
                         let text = String::from_utf8_lossy(&raw).into_owned();
                         return Ok(Some(text));
                     }

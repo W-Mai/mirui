@@ -446,6 +446,21 @@ fn aot_cli_commands_cover_all_three_diagnostic_tiers_and_diag_bundle() {
             .any(|f| f["name"] == "TelemetryHub.gain" && f["value"] == 77)
     );
 
+    // Invalid value type on AOT model field must be rejected via Ack (never silently ok).
+    {
+        use mircc::live::LiveSession;
+        let bad = sess.set_model_field(
+            mirui_live::wire::AOT_MODEL_SLOT_BASE,
+            0,
+            "not-an-int",
+            "str",
+        );
+        assert!(
+            bad.is_err(),
+            "DirectSession::set_model_field must propagate device Ack rejection"
+        );
+    }
+
     // 8. diag -o bundle/ collects every artifact in one shot
     let bundle_dir = tmp.path().join("diag-bundle");
     let (diag_out, _) = run_cmd(

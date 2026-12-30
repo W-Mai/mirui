@@ -200,6 +200,9 @@ impl AotModelRegistry {
             for idx in 0..entry.model.field_count() {
                 if let Some(info) = entry.model.field_info(idx) {
                     cap += 1 + info.name.len().min(64) + 2;
+                } else {
+                    // Empty placeholder field: str_u8("") (1 B) + kind (1 B) + writable (1 B).
+                    cap += 3;
                 }
             }
         }

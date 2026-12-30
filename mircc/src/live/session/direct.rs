@@ -9,8 +9,8 @@ use mirui_live::host::{
     ModelSchemaEntry, OwnedNodeDetail, OwnedPerfSnapshot, UploadKind,
 };
 use mirui_live::wire::{
-    FrameEncoding, LiveLink, PointerEventKind, QueryModels, SelectPreview, WireMessage, XrayState,
-    crc32c,
+    FrameEncoding, LiveLink, PointerEventKind, QueryModels, SelectPreview, SetModelField,
+    WireMessage, XrayState, crc32c,
 };
 
 use super::cache::{
@@ -410,10 +410,18 @@ where
         kind: &str,
     ) -> Result<(), String> {
         let wire = parse_typed_wire_val(kind, value);
-        self.client
+        let seq = self
+            .client
             .set_model_field(slot, field_idx, wire)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let (status, _) = self
+            .client
+            .wait_ack(seq, SetModelField::ID, Duration::from_secs(2))
+            .map_err(|e| e.to_string())?;
+        if !status.is_ok() {
+            return Err(format!("SetModelField rejected ({status:?})"));
+        }
+        Ok(())
     }
 
     fn poll_events(

@@ -1,40 +1,48 @@
-//! On-demand per-entity widget detail inspector (`QueryNode` / `NodeDetail`).
+//! On-demand per-entity widget detail inspector (`QueryNode` / `NodeDetail`)
+//! with zero per-request heap allocation using caller-owned scratch buffers.
 
 use alloc::string::String;
-use alloc::vec;
+use alloc::vec::Vec;
 
 use mirui::app::{App, RendererFactory};
 use mirui::core::i18n::I18n;
 use mirui::ecs::{Entity, World};
 use mirui::input::event::focus::FocusState;
-use mirui::input::event::press::Pressed;
 use mirui::input::event::scroll::ScrollOffset;
 use mirui::surface::Surface;
 use mirui::types::{Fixed, Rect};
 use mirui::ui::offscreen::NodeOpacity;
 use mirui::ui::widgets::{Canvas, Text};
 use mirui::ui::{
-    Children, ComputedRect, FollowContour, IgnoreSafeArea, InteractionFeedback, NamedId, Parent,
-    Style,
+    Children, ComputedRect, FollowContour, IgnoreSafeArea, InteractionFeedback, InteractionState,
+    NamedId, Parent, Style, UserState,
 };
 
 use crate::device::logs::prefix;
 use crate::wire::{
-    MAX_NODE_NAME_BYTES, MAX_NODE_TEXT_BYTES, NODE_FLAG_CLIP, NODE_FLAG_FOCUSED,
-    NODE_FLAG_FOLLOW_CONTOUR, NODE_FLAG_IGNORE_SAFE_AREA, NODE_FLAG_PRESSED, NodeDetail, XrayRect,
+    MAX_NODE_NAME_BYTES, MAX_NODE_TEXT_BYTES, NODE_FLAG_CLIP, NODE_FLAG_DISABLED,
+    NODE_FLAG_FOCUSED, NODE_FLAG_FOLLOW_CONTOUR, NODE_FLAG_HOVERED, NODE_FLAG_IGNORE_SAFE_AREA,
+    NODE_FLAG_PRESSED, NodeDetail, XrayRect,
 };
 
-/// Locate an alive `Entity` by its numeric `entity_id` starting from `root`.
-fn find_entity_by_id(world: &World, root: Option<Entity>, target_id: u32) -> Option<Entity> {
+/// Locate an alive `Entity` by its numeric `entity_id` starting from `root`,
+/// reusing `walk_scratch` with zero heap allocation once warmed up.
+fn find_entity_by_id(
+    world: &World,
+    root: Option<Entity>,
+    target_id: u32,
+    walk_scratch: &mut Vec<Entity>,
+) -> Option<Entity> {
+    walk_scratch.clear();
     if let Some(root) = root {
-        let mut stack = vec![root];
-        while let Some(entity) = stack.pop() {
+        walk_scratch.push(root);
+        while let Some(entity) = walk_scratch.pop() {
             if entity.id == target_id {
                 return Some(entity);
             }
             if let Some(children) = world.get::<Children>(entity) {
                 for &child in children.0.iter().rev() {
-                    stack.push(child);
+                    walk_scratch.push(child);
                 }
             }
         }
@@ -46,14 +54,15 @@ fn find_entity_by_id(world: &World, root: Option<Entity>, target_id: u32) -> Opt
         .copied()
 }
 
-/// Populate a borrowed [`NodeDetail`] using caller-owned `text_scratch` for resolved text.
+/// Populate a borrowed [`NodeDetail`] using caller-owned scratch buffers.
 pub(super) fn inspect_node<'a, B: Surface, F: RendererFactory<B>>(
     app: &'a App<B, F>,
     entity_id: u32,
     text_scratch: &'a mut String,
+    walk_scratch: &mut Vec<Entity>,
 ) -> Option<NodeDetail<'a>> {
     let world = &app.world;
-    let entity = find_entity_by_id(world, app.root(), entity_id)?;
+    let entity = find_entity_by_id(world, app.root(), entity_id, walk_scratch)?;
     let parent_id = world.get::<Parent>(entity).map_or(0, |p| p.0.id);
     let rect = world
         .get::<ComputedRect>(entity)
@@ -126,8 +135,13 @@ pub(super) fn inspect_node<'a, B: Surface, F: RendererFactory<B>>(
     if world.has::<FollowContour>(entity) {
         flags |= NODE_FLAG_FOLLOW_CONTOUR;
     }
-    if world.has::<Pressed>(entity) {
-        flags |= NODE_FLAG_PRESSED;
+    match world.get::<InteractionState>(entity) {
+        Some(InteractionState::Hovered) => flags |= NODE_FLAG_HOVERED,
+        Some(InteractionState::Pressed) => flags |= NODE_FLAG_PRESSED,
+        None => {}
+    }
+    if matches!(world.get::<UserState>(entity), Some(UserState::Disabled)) {
+        flags |= NODE_FLAG_DISABLED;
     }
     if world
         .resource::<FocusState>()

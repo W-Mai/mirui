@@ -690,7 +690,7 @@ impl World {
         self.allocator.allocated_slots()
     }
 
-    pub(crate) fn live_entity_count(&self) -> usize {
+    pub fn live_entity_count(&self) -> usize {
         self.allocator.live_count()
     }
 

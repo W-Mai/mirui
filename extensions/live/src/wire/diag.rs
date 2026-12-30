@@ -532,10 +532,13 @@ pub const fn wire_format_bpp(fmt: WireColorFormat) -> usize {
 /// Stream pixel-width RLE encoding of tightly-packed `pixels` (`bpp` bytes per pixel)
 /// into a consumer closure without allocating a full-frame buffer.
 ///
+/// The consumer returns `true` to continue streaming or `false` to stop early (for
+/// example once a paged transfer window is full).
+///
 /// Packet format (PackBits-style over whole pixels):
 /// - `hdr & 0x80 != 0`: repeat the following single `bpp`-byte pixel `((hdr & 0x7F) + 1)` times (`1..=128`).
 /// - `hdr & 0x80 == 0`: copy `((hdr & 0x7F) + 1)` literal `bpp`-byte pixels (`1..=128`).
-pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8])) {
+pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]) -> bool) {
     if bpp == 0 || pixels.len() < bpp {
         return;
     }
@@ -554,8 +557,9 @@ pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]))
         }
         if run >= 2 {
             let hdr = [0x80 | ((run - 1) as u8)];
-            emit(&hdr);
-            emit(p0);
+            if !emit(&hdr) || !emit(p0) {
+                return;
+            }
             i += run;
         } else {
             let start = i;
@@ -571,8 +575,9 @@ pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]))
                 lit += 1;
             }
             let hdr = [(lit - 1) as u8];
-            emit(&hdr);
-            emit(&pixels[start * bpp..(start + lit) * bpp]);
+            if !emit(&hdr) || !emit(&pixels[start * bpp..(start + lit) * bpp]) {
+                return;
+            }
             i += lit;
         }
     }

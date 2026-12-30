@@ -43,7 +43,8 @@ impl Record {
     }
 
     fn text(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..usize::from(self.len)]).expect("formatted UTF-8")
+        let end = usize::from(self.len).min(self.bytes.len());
+        core::str::from_utf8(&self.bytes[..end]).unwrap_or("")
     }
 }
 
@@ -68,6 +69,7 @@ struct Queue {
     live_active: bool,
     records: VecDeque<u8>,
     history: VecDeque<u8>,
+    history_start: u64,
     head: u32,
     dropped: u32,
 }
@@ -80,7 +82,7 @@ impl Queue {
     }
 
     fn enqueue_history(&mut self, line: &Record) {
-        let len = usize::from(line.len);
+        let len = usize::from(line.len).min(Log::MAX_BYTES);
         let needed = HEADER + len;
         if needed > HISTORY_BYTES {
             return;
@@ -89,10 +91,11 @@ impl Queue {
             let Some(&front_len) = self.history.front() else {
                 break;
             };
-            let size = HEADER + usize::from(front_len);
-            self.history.drain(..size.min(self.history.len()));
+            let size = (HEADER + usize::from(front_len)).min(self.history.len());
+            self.history.drain(..size);
+            self.history_start = self.history_start.saturating_add(size as u64);
         }
-        self.history.extend([line.len, line.level]);
+        self.history.extend([len as u8, line.level]);
         self.history.extend(&line.bytes[..len]);
     }
 
@@ -127,14 +130,19 @@ impl Queue {
         Some(line)
     }
 
-    fn history_record_at(&self, byte_offset: usize) -> Option<(Record, usize)> {
-        if byte_offset + HEADER > self.history.len() {
+    fn history_record_at_pos(&self, cursor: u64) -> Option<(Record, u64)> {
+        let aligned = cursor.max(self.history_start);
+        let byte_offset = usize::try_from(aligned - self.history_start).ok()?;
+        if byte_offset.checked_add(HEADER)? > self.history.len() {
             return None;
         }
         let len = self.history[byte_offset];
+        if usize::from(len) > Log::MAX_BYTES {
+            return None;
+        }
         let level = self.history[byte_offset + 1];
         let start = byte_offset + HEADER;
-        let end = start + usize::from(len);
+        let end = start.checked_add(usize::from(len))?;
         if end > self.history.len() {
             return None;
         }
@@ -146,7 +154,8 @@ impl Queue {
         for (to, from) in line.bytes.iter_mut().zip(self.history.range(start..end)) {
             *to = *from;
         }
-        Some((line, end))
+        let next_pos = aligned.saturating_add((HEADER + usize::from(len)) as u64);
+        Some((line, next_pos))
     }
 }
 
@@ -177,6 +186,7 @@ impl Lease {
             live_active: false,
             records: VecDeque::with_capacity(QUEUE_BYTES),
             history: VecDeque::with_capacity(HISTORY_BYTES),
+            history_start: 0,
             head: 0,
             dropped: 0,
         };
@@ -255,12 +265,14 @@ impl LogRelay {
 
     /// Replay retained pre-connect and recent runtime log records in chronological order.
     pub(super) fn replay_history<L: LiveLink>(&self, tx: &mut DeviceTx<'_, L>, req_seq: u16) {
-        let mut offset = 0usize;
+        let mut cursor = self.queue.listener.with(|q| q.history_start);
         let mut count = 0u32;
-        while let Some((record, next_offset)) =
-            self.queue.listener.with(|q| q.history_record_at(offset))
+        while let Some((record, next_cursor)) = self
+            .queue
+            .listener
+            .with(|q| q.history_record_at_pos(cursor))
         {
-            offset = next_offset;
+            cursor = next_cursor;
             if tx.try_log(record.level, record.text()).is_err() {
                 tx.ack(req_seq, QueryLogHistory::ID, StatusCode::Busy, count);
                 return;

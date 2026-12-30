@@ -347,6 +347,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     });
     let change_type = options
         .change
+        .as_ref()
         .map_or_else(|| quote!(()), |change| quote!(#change));
     let watch_count = options.watches.len();
     let watch_getters = options
@@ -433,6 +434,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let inspect_impl = if inspect_flag {
         let type_name_str = name.to_string();
         let field_count = inspect_fields.len() as u16;
+        let allow_writes = options.change.is_none();
         let info_arms = inspect_fields
             .iter()
             .enumerate()
@@ -442,27 +444,69 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
                     #idx => ::core::option::Option::Some(::mirui::core::model::InspectFieldInfo {
                         name: #fname,
                         kind: <#fty as ::mirui::core::model::inspect::InspectFieldValue>::KIND,
-                        writable: true,
+                        writable: #allow_writes,
                     }),
                 }
             });
-        let read_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
-            let idx = i as u16;
+        let read_body = if inspect_fields.is_empty() {
             quote! {
-                #idx => ::core::option::Option::Some(
-                    ::mirui::core::model::inspect::InspectFieldValue::read_inspect(&m.#fident, scratch)
-                ),
+                let _ = (idx, scratch);
+                ::core::option::Option::None
             }
-        });
-        let write_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
-            let idx = i as u16;
+        } else {
+            let read_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
+                let idx = i as u16;
+                quote! {
+                    #idx => ::core::option::Option::Some(
+                        ::mirui::core::model::inspect::InspectFieldValue::read_inspect(&m.#fident, scratch)
+                    ),
+                }
+            });
             quote! {
-                #idx => {
-                    ::mirui::core::model::inspect::InspectFieldValue::write_inspect(&mut m.#fident, val)?;
-                    ::core::result::Result::Ok(::core::default::Default::default())
+                if !::mirui::core::model::ModelHandle::ready(self, false) {
+                    return ::core::option::Option::None;
+                }
+                ::mirui::core::model::ModelHandle::read(self, |m| match idx {
+                    #(#read_arms)*
+                    _ => ::core::option::Option::None,
+                })
+            }
+        };
+        let write_body = if inspect_fields.is_empty() {
+            quote! {
+                let _ = (idx, val);
+                ::core::result::Result::Err(::mirui::core::model::InspectError::NotFound)
+            }
+        } else if !allow_writes {
+            quote! {
+                let _ = val;
+                if idx < #field_count {
+                    ::core::result::Result::Err(::mirui::core::model::InspectError::ReadOnly)
+                } else {
+                    ::core::result::Result::Err(::mirui::core::model::InspectError::NotFound)
                 }
             }
-        });
+        } else {
+            let write_arms = inspect_fields.iter().enumerate().map(|(i, (fident, _, _))| {
+                let idx = i as u16;
+                quote! {
+                    #idx => {
+                        ::mirui::core::model::inspect::InspectFieldValue::write_inspect(&mut m.#fident, val)?;
+                        ::core::result::Result::Ok(())
+                    }
+                }
+            });
+            quote! {
+                if !::mirui::core::model::ModelHandle::ready(self, true) {
+                    return ::core::result::Result::Err(::mirui::core::model::InspectError::Unavailable);
+                }
+                ::mirui::core::model::ModelHandle::try_update(self, |m| match idx {
+                    #(#write_arms)*
+                    _ => ::core::result::Result::Err(::mirui::core::model::InspectError::NotFound),
+                })
+                .map(|_| ())
+            }
+        };
         quote! {
             impl #impl_generics ::mirui::core::model::InspectModel for #handle #type_generics #model_where {
                 fn type_name(&self) -> &'static str {
@@ -485,13 +529,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
                     idx: u16,
                     scratch: &'a mut ::mirui::core::model::inspect::InspectString,
                 ) -> ::core::option::Option<::mirui::core::model::InspectVal<'a>> {
-                    if !::mirui::core::model::ModelHandle::ready(self, false) {
-                        return ::core::option::Option::None;
-                    }
-                    ::mirui::core::model::ModelHandle::read(self, |m| match idx {
-                        #(#read_arms)*
-                        _ => ::core::option::Option::None,
-                    })
+                    #read_body
                 }
 
                 fn write_field(
@@ -499,14 +537,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
                     idx: u16,
                     val: ::mirui::core::model::InspectVal<'_>,
                 ) -> ::core::result::Result<(), ::mirui::core::model::InspectError> {
-                    if !::mirui::core::model::ModelHandle::ready(self, true) {
-                        return ::core::result::Result::Err(::mirui::core::model::InspectError::Unavailable);
-                    }
-                    ::mirui::core::model::ModelHandle::try_update(self, |m| match idx {
-                        #(#write_arms)*
-                        _ => ::core::result::Result::Err(::mirui::core::model::InspectError::NotFound),
-                    })
-                    .map(|_| ())
+                    #write_body
                 }
             }
         }

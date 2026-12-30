@@ -12,7 +12,7 @@ use crate::wire::{
 pub(super) struct TraceService {
     active: Option<Capture>,
     frozen_ndjson: Vec<u8>,
-    budget_cap: usize,
+    ndjson_cap: usize,
 }
 
 impl TraceService {
@@ -20,7 +20,7 @@ impl TraceService {
         Self {
             active: None,
             frozen_ndjson: Vec::new(),
-            budget_cap: 0,
+            ndjson_cap: 0,
         }
     }
 
@@ -31,15 +31,29 @@ impl TraceService {
         if max_budget == 0 {
             return StatusCode::Unsupported;
         }
-        let requested = (msg.budget_bytes as usize).clamp(1024, max_budget);
+        let total_budget = (msg.budget_bytes as usize).min(max_budget);
+        if total_budget == 0 {
+            return StatusCode::InvalidPayload;
+        }
         self.frozen_ndjson.clear();
         self.frozen_ndjson.shrink_to_fit();
-        match Capture::new(requested) {
+
+        // Keep simultaneous peak RAM (live `Capture` + drained NDJSON buffer) within `total_budget`
+        // whenever `total_budget` is large enough to split; for compact MCU budgets (< 12 KiB),
+        // size `Capture` to fit its minimum internal overhead and cap NDJSON export tightly.
+        let (capture_budget, ndjson_cap) = if total_budget >= 12_288 {
+            let cap = total_budget / 2;
+            (cap, total_budget - cap)
+        } else {
+            (total_budget, (total_budget / 2).max(512).min(total_budget))
+        };
+
+        match Capture::new(capture_budget) {
             Ok(mut capture) => {
                 if msg.cpu_time {
                     capture.set_thread_cpu_time(true);
                 }
-                self.budget_cap = requested;
+                self.ndjson_cap = ndjson_cap;
                 self.active = Some(capture);
                 StatusCode::Ok
             }
@@ -54,8 +68,13 @@ impl TraceService {
             return Err(StatusCode::NotFound);
         };
         capture.stop();
-        let cap = self.budget_cap.max(1024);
+        let cap = self.ndjson_cap.max(512);
         let mut out = Vec::new();
+        // Exact pre-reservation avoids power-of-two doubling reallocations and fragmentation.
+        if out.try_reserve_exact(cap).is_err() {
+            drop(capture);
+            return Err(StatusCode::OutOfMemory);
+        }
         // Drain formatted Chrome-trace JSON lines strictly bounded by `cap`.
         let mut sink = |line: &str| {
             let need = line.len() + 1;
@@ -66,6 +85,7 @@ impl TraceService {
         };
         capture.drain(Some(&mut sink));
         drop(capture);
+        out.shrink_to_fit();
         let total = u32::try_from(out.len()).unwrap_or(u32::MAX);
         self.frozen_ndjson = out;
         Ok(total)
@@ -110,6 +130,7 @@ impl TraceService {
 
     pub(super) fn reset(&mut self) {
         self.active = None;
+        self.ndjson_cap = 0;
         self.frozen_ndjson.clear();
         self.frozen_ndjson.shrink_to_fit();
     }

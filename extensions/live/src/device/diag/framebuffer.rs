@@ -55,10 +55,20 @@ impl FramebufferService {
         let height = pixels.height();
         let color_format = WireColorFormat::from(direct_fmt);
         let bpp = wire_format_bpp(color_format);
-        let row_bytes = usize::from(width) * bpp;
+        let Some(row_bytes) = usize::from(width).checked_mul(bpp) else {
+            tx.ack(req_seq, QueryFramebuffer::ID, StatusCode::InvalidPayload, 0);
+            return;
+        };
         let stride = pixels.stride();
+        if stride < row_bytes {
+            tx.ack(req_seq, QueryFramebuffer::ID, StatusCode::InvalidPayload, 0);
+            return;
+        }
         let raw_bytes = pixels.bytes();
-        let total_raw = row_bytes.saturating_mul(usize::from(height));
+        let Some(total_raw) = row_bytes.checked_mul(usize::from(height)) else {
+            tx.ack(req_seq, QueryFramebuffer::ID, StatusCode::TooLarge, 0);
+            return;
+        };
 
         // Recompute (total, crc32c) on a fresh capture token or offset 0, or if geometry changed.
         let need_meta = query.offset == 0
@@ -76,8 +86,11 @@ impl FramebufferService {
             match query.encoding {
                 FrameEncoding::Raw => {
                     for y in 0..usize::from(height) {
-                        let start = y * stride;
-                        let Some(row) = raw_bytes.get(start..start + row_bytes) else {
+                        let Some(row) = y
+                            .checked_mul(stride)
+                            .and_then(|s| s.checked_add(row_bytes).map(|e| (s, e)))
+                            .and_then(|(s, e)| raw_bytes.get(s..e))
+                        else {
                             tx.ack(req_seq, QueryFramebuffer::ID, StatusCode::InvalidPayload, 0);
                             return;
                         };
@@ -90,11 +103,15 @@ impl FramebufferService {
                         stream_rle_pixels(&raw_bytes[..total_raw], bpp, |chunk| {
                             crc_state = crc32c_update(crc_state, chunk);
                             total += chunk.len();
+                            true
                         });
                     } else {
                         for y in 0..usize::from(height) {
-                            let start = y * stride;
-                            let Some(row) = raw_bytes.get(start..start + row_bytes) else {
+                            let Some(row) = y
+                                .checked_mul(stride)
+                                .and_then(|s| s.checked_add(row_bytes).map(|e| (s, e)))
+                                .and_then(|(s, e)| raw_bytes.get(s..e))
+                            else {
                                 tx.ack(
                                     req_seq,
                                     QueryFramebuffer::ID,
@@ -106,6 +123,7 @@ impl FramebufferService {
                             stream_rle_pixels(row, bpp, |chunk| {
                                 crc_state = crc32c_update(crc_state, chunk);
                                 total += chunk.len();
+                                true
                             });
                         }
                     }
@@ -166,9 +184,10 @@ impl FramebufferService {
                         }
                     } else {
                         for y in 0..usize::from(height) {
-                            let start = y * stride;
-                            let row = raw_bytes
-                                .get(start..start + row_bytes)
+                            let row = y
+                                .checked_mul(stride)
+                                .and_then(|s| s.checked_add(row_bytes).map(|e| (s, e)))
+                                .and_then(|(s, e)| raw_bytes.get(s..e))
                                 .ok_or(StatusCode::InvalidPayload)?;
                             collector.push(row);
                             if collector.is_full() {
@@ -180,15 +199,20 @@ impl FramebufferService {
                 FrameEncoding::Rle => {
                     if stride == row_bytes && raw_bytes.len() >= total_raw {
                         stream_rle_pixels(&raw_bytes[..total_raw], bpp, |chunk| {
-                            collector.push(chunk)
+                            collector.push(chunk);
+                            !collector.is_full()
                         });
                     } else {
                         for y in 0..usize::from(height) {
-                            let start = y * stride;
-                            let row = raw_bytes
-                                .get(start..start + row_bytes)
+                            let row = y
+                                .checked_mul(stride)
+                                .and_then(|s| s.checked_add(row_bytes).map(|e| (s, e)))
+                                .and_then(|(s, e)| raw_bytes.get(s..e))
                                 .ok_or(StatusCode::InvalidPayload)?;
-                            stream_rle_pixels(row, bpp, |chunk| collector.push(chunk));
+                            stream_rle_pixels(row, bpp, |chunk| {
+                                collector.push(chunk);
+                                !collector.is_full()
+                            });
                             if collector.is_full() {
                                 break;
                             }

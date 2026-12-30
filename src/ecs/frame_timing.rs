@@ -191,7 +191,7 @@ impl Default for FrameStats {
 }
 
 impl FrameStats {
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.head = 0;
         self.len = 0;
     }

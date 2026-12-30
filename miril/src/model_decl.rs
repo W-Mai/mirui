@@ -129,7 +129,7 @@ pub fn parse_model_options(attr: TokenStream) -> syn::Result<ModelOptions> {
             other => {
                 return Err(syn::Error::new_spanned(
                     other,
-                    "expected change, watch, persistence, export, or singleton",
+                    "expected change, watch, persistence, export, singleton, or inspect",
                 ));
             }
         }

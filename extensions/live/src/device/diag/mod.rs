@@ -6,10 +6,11 @@ mod trace;
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::{CacheRegistry, MaxSize};
-use mirui::ecs::{FramePhase, FrameStats, FrameTimings};
+use mirui::ecs::{Entity, FramePhase, FrameStats, FrameTimings};
 use mirui::render::texture::Texture;
 use mirui::surface::Surface;
 use mirui::ui::ComputedRect;
@@ -42,6 +43,7 @@ pub(crate) struct DiagService {
     screenshot_override: Option<bool>,
     fb_hook_seen: bool,
     node_text_scratch: String,
+    node_walk_scratch: Vec<Entity>,
 }
 
 impl DiagService {
@@ -52,7 +54,8 @@ impl DiagService {
             crash_store: None,
             screenshot_override: None,
             fb_hook_seen: false,
-            node_text_scratch: String::new(),
+            node_text_scratch: String::with_capacity(crate::wire::MAX_NODE_TEXT_BYTES),
+            node_walk_scratch: Vec::with_capacity(32),
         }
     }
 
@@ -120,14 +123,29 @@ impl DiagService {
                     tx.ack(hdr.seq, QueryPerf::ID, StatusCode::InvalidPayload, 0);
                     return true;
                 };
-                // Lazily enable timing capture so steady-state overhead stays zero until queried.
+                // Ensure timing capture remains active (also enabled on attach).
                 app.request_timings(true);
-                let snap = collect_perf_snapshot(app, free_heap, has_render_error);
-                tx.send(hdr.seq, &snap);
+                let mut snap = collect_perf_snapshot(app, free_heap, has_render_error);
+                let res = tx.send_encoded(|buf| {
+                    // Trim cache entries dynamically so `PerfSnapshot` always fits within
+                    // the negotiated `page_limit` (never silently dropped).
+                    loop {
+                        if let Some(n) = encode_message(hdr.seq, &snap, buf) {
+                            return Ok(n);
+                        }
+                        if snap.cache_count == 0 {
+                            return Err(StatusCode::TooLarge);
+                        }
+                        snap.cache_count -= 1;
+                    }
+                });
+                if let Err(status) = res {
+                    tx.ack(hdr.seq, QueryPerf::ID, status, 0);
+                }
                 if msg.reset
                     && let Some(stats) = app.world.resource_mut::<FrameStats>()
                 {
-                    *stats = FrameStats::default();
+                    stats.clear();
                 }
                 true
             }
@@ -159,10 +177,35 @@ impl DiagService {
                     tx.ack(hdr.seq, QueryNode::ID, StatusCode::InvalidPayload, 0);
                     return true;
                 };
-                if let Some(detail) =
-                    inspect_node(app, query.entity_id, &mut self.node_text_scratch)
-                {
-                    tx.send(hdr.seq, &detail);
+                if let Some(mut detail) = inspect_node(
+                    app,
+                    query.entity_id,
+                    &mut self.node_text_scratch,
+                    &mut self.node_walk_scratch,
+                ) {
+                    let res = tx.send_encoded(|buf| {
+                        // Trim text snippet (and named_id if extreme) on UTF-8 char boundaries
+                        // so `NodeDetail` always respects negotiated `page_limit`.
+                        loop {
+                            if let Some(n) = encode_message(hdr.seq, &detail, buf) {
+                                return Ok(n);
+                            }
+                            if !detail.text_snippet.is_empty() {
+                                let next_len = detail.text_snippet.len() / 2;
+                                detail.text_snippet =
+                                    crate::device::logs::prefix(detail.text_snippet, next_len);
+                            } else if !detail.named_id.is_empty() {
+                                let next_len = detail.named_id.len() / 2;
+                                detail.named_id =
+                                    crate::device::logs::prefix(detail.named_id, next_len);
+                            } else {
+                                return Err(StatusCode::TooLarge);
+                            }
+                        }
+                    });
+                    if let Err(status) = res {
+                        tx.ack(hdr.seq, QueryNode::ID, status, query.entity_id);
+                    }
                 } else {
                     tx.ack(
                         hdr.seq,
@@ -249,7 +292,7 @@ fn collect_perf_snapshot<B: Surface, F: RendererFactory<B>>(
         .component_entities(core::any::TypeId::of::<ComputedRect>())
         .len();
     snap.layout_nodes = u16::try_from(layout_nodes).unwrap_or(u16::MAX);
-    snap.entity_count = u32::try_from(layout_nodes).unwrap_or(u32::MAX);
+    snap.entity_count = u32::try_from(app.world.live_entity_count()).unwrap_or(u32::MAX);
 
     let mut current_op_phases = None;
     if let Some(timings) = app.world.resource::<FrameTimings>() {

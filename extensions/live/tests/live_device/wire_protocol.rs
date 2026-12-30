@@ -1260,7 +1260,10 @@ fn diag_wire_messages_and_pixel_rle_roundtrip() {
             raw.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD][..bpp]);
         }
         let mut encoded = Vec::new();
-        stream_rle_pixels(&raw, bpp, |chunk| encoded.extend_from_slice(chunk));
+        stream_rle_pixels(&raw, bpp, |chunk| {
+            encoded.extend_from_slice(chunk);
+            true
+        });
         assert!(
             encoded.len() < raw.len(),
             "RLE should compress repeated spans for bpp={bpp}"
@@ -1271,5 +1274,45 @@ fn diag_wire_messages_and_pixel_rle_roundtrip() {
         assert_eq!(decoded, raw);
         // Truncated RLE stream must be rejected cleanly.
         assert!(decode_rle_pixels(&encoded[..encoded.len() - 1], bpp, &mut decoded).is_none());
+        // Early-exit callback stops streaming immediately without traversing the rest.
+        let mut chunks_seen = 0usize;
+        stream_rle_pixels(&raw, bpp, |_| {
+            chunks_seen += 1;
+            false
+        });
+        assert_eq!(chunks_seen, 1);
     }
+
+    // Negative wire v4 malformed-frame checks: invalid enums, cache_count > 8, trailing bytes.
+    let qperf_n = encode_message(1, &QueryPerf { reset: false }, &mut buf).unwrap();
+    buf[qperf_n] = 0xFF;
+    assert!(decode_message::<QueryPerf>(&buf[..qperf_n + 1]).is_none());
+
+    let qfb_n = encode_message(
+        2,
+        &QueryFramebuffer {
+            token: 1,
+            offset: 0,
+            encoding: FrameEncoding::Rle,
+        },
+        &mut buf,
+    )
+    .unwrap();
+    let mut bad_qfb = buf;
+    bad_qfb[qfb_n - 1] = 99; // invalid FrameEncoding
+    assert!(decode_message::<QueryFramebuffer>(&bad_qfb[..qfb_n]).is_none());
+
+    let perf_n = encode_message(
+        3,
+        &PerfSnapshot {
+            cache_count: 1,
+            caches,
+            ..PerfSnapshot::default()
+        },
+        &mut buf,
+    )
+    .unwrap();
+    let mut bad_perf = buf;
+    bad_perf[61] = 9; // cache_count > MAX_PERF_CACHES (8)
+    assert!(decode_message::<PerfSnapshot>(&bad_perf[..perf_n]).is_none());
 }

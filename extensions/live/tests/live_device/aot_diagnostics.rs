@@ -428,3 +428,509 @@ fn screenshot_disabled_omits_cap_and_rejects_query() {
         [255, 0, 0, 255]
     );
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+enum CustomDomainChange {
+    Calibrated,
+}
+
+#[model(inspect, change = CustomDomainChange)]
+struct CustomChangeModel {
+    #[observe]
+    pub offset: i32,
+}
+
+#[model]
+impl CustomChangeModel {}
+
+#[model(inspect)]
+struct EmptyInspectModel;
+
+#[model]
+impl EmptyInspectModel {}
+
+struct SparseFieldModel;
+
+impl mirui::core::model::InspectModel for SparseFieldModel {
+    fn type_name(&self) -> &'static str {
+        "SparseFieldModel"
+    }
+    fn field_count(&self) -> u16 {
+        2
+    }
+    fn field_info(&self, idx: u16) -> Option<mirui::core::model::InspectFieldInfo> {
+        (idx == 0).then_some(mirui::core::model::InspectFieldInfo {
+            name: "present",
+            kind: mirui::core::model::InspectFieldKind::I32,
+            writable: true,
+        })
+    }
+    fn read_field<'a>(
+        &self,
+        idx: u16,
+        _scratch: &'a mut String,
+    ) -> Option<mirui::core::model::InspectVal<'a>> {
+        (idx == 0).then_some(mirui::core::model::InspectVal::I32(7))
+    }
+    fn write_field(
+        &self,
+        _idx: u16,
+        _val: mirui::core::model::InspectVal<'_>,
+    ) -> Result<(), mirui::core::model::InspectError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn inspect_model_handles_custom_change_zero_fields_retired_and_q24_8_overflow() {
+    use mirui::core::model::{InspectError, InspectModel, InspectVal};
+
+    let mut app = App::headless(32, 32);
+    let custom = app.add_model(CustomChangeModel { offset: 9 }).finish();
+    let empty = app.add_model(EmptyInspectModel).finish();
+    let panel = app
+        .add_model(SensorPanel {
+            gain: 1,
+            active: false,
+            threshold: Fixed::ZERO,
+            label: String::new(),
+            accent: Color::rgb(0, 0, 0),
+        })
+        .finish();
+
+    // 1. Custom non-Default Change compiles, is readable, and refuses untyped writes (`ReadOnly`).
+    let mut scratch = String::new();
+    assert!(!custom.field_info(0).unwrap().writable);
+    assert_eq!(custom.read_field(0, &mut scratch), Some(InspectVal::I32(9)));
+    assert_eq!(
+        custom.write_field(0, InspectVal::I32(10)),
+        Err(InspectError::ReadOnly)
+    );
+    assert_eq!(
+        custom.write_field(5, InspectVal::I32(10)),
+        Err(InspectError::NotFound)
+    );
+
+    // 2. 0-field #[model(inspect)] compiles cleanly and returns None / NotFound.
+    assert_eq!(empty.field_count(), 0);
+    assert_eq!(empty.read_field(0, &mut scratch), None);
+    assert_eq!(
+        empty.write_field(0, InspectVal::I32(0)),
+        Err(InspectError::NotFound)
+    );
+
+    // 3. Q24.8 out-of-range integer rejected cleanly without silent bit truncation.
+    assert_eq!(
+        panel.write_field(2, InspectVal::I32(i32::MAX)),
+        Err(InspectError::InvalidType)
+    );
+    assert_eq!(panel.threshold(), Fixed::ZERO);
+
+    // 4. Retired model handle returns None / Unavailable without panicking.
+    drop(app);
+    assert_eq!(panel.read_field(0, &mut scratch), None);
+    assert_eq!(
+        panel.write_field(0, InspectVal::I32(5)),
+        Err(InspectError::Unavailable)
+    );
+}
+
+#[test]
+fn diagnostics_resist_wrap_tight_mtu_small_trace_budget_errors_and_steady_allocs() {
+    use mirui::ui::{InteractionState, UserState};
+    use mirui_live::wire::{NODE_FLAG_DISABLED, NODE_FLAG_HOVERED, NODE_FLAG_PRESSED};
+    use mirui_test_support::alloc_track as tracking_allocator;
+
+    let _log_guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let queues = Rc::new(RefCell::new(SharedQueues::default()));
+    let app = Rc::new(RefCell::new(App::headless(32, 24)));
+    let card_entity = build_aot_ui(&mut app.borrow_mut());
+    {
+        let mut a = app.borrow_mut();
+        // Spawn an extra non-layout entity so live_entity_count > layout_nodes.
+        let _extra = a.world.spawn(mirui::ui::NamedId::from("extra_entity"));
+        a.tick();
+        a.tick();
+        // Attach interaction + disabled markers after tick so hover_system does not clear them.
+        a.world.insert(card_entity, InteractionState::Hovered);
+        a.world.insert(card_entity, UserState::Disabled);
+    }
+
+    // Tight 128-byte MTU + small trace budget (512 B < 1024 B) + sparse custom InspectModel + crash.
+    let limits = LiveLimits {
+        max_trace_budget: 512,
+        ..LiveLimits::default()
+    };
+    let live = Rc::new(RefCell::new(
+        LiveHost::new(DeviceSideLink(Rc::clone(&queues)))
+            .with_limits(limits)
+            .with_screenshot_enabled(true)
+            .with_crash_store(MemoryCrashStore {
+                payload: b"wdt reset".to_vec(),
+            }),
+    ));
+    live.borrow_mut().attach_diagnostics(&mut app.borrow_mut());
+    live.borrow_mut()
+        .register_inspect_model("SparseFieldModel", SparseFieldModel);
+
+    // Overflow the 2048 B log history ring with multibyte UTF-8 records before Hello.
+    for i in 0..40 {
+        mirui::info!(target: "wrap", "汉字日志#{i:02} 🦀 {}", "甲乙丙丁".repeat(8));
+    }
+
+    let pump_live = Rc::clone(&live);
+    let pump_app = Rc::clone(&app);
+    let pump: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(move || {
+        pump_live
+            .borrow_mut()
+            .poll_with_framebuffer(&mut *pump_app.borrow_mut(), 200);
+    }));
+    let mut host = HostClient::new(HostSideLink {
+        queues: Rc::clone(&queues),
+        pump: Rc::clone(&pump),
+    });
+    let timeout = Duration::from_secs(2);
+    let _ = host.hello(timeout).expect("Hello");
+
+    // 1. Wrapped multibyte UTF-8 history replays cleanly without panicking.
+    let history = host
+        .query_log_history(timeout)
+        .expect("wrapped log history");
+    assert!(!history.is_empty());
+    assert!(history.iter().any(|e| e.msg.contains("汉字日志#39")));
+
+    // 2. SparseFieldModel (with a None field_info slot) encodes a valid schema.
+    let schemas = host.query_model_schema(timeout).expect("sparse schema");
+    assert_eq!(schemas.len(), 1);
+    assert_eq!(schemas[0].fields.len(), 2);
+    assert_eq!(schemas[0].fields[0].name, "present");
+    assert_eq!(schemas[0].fields[1].name, "");
+
+    // 3. QueryNode reports Hovered, Pressed, and Disabled flags and NotFound on missing entity.
+    let detail = host.query_node(card_entity.id, timeout).expect("QueryNode");
+    assert_ne!(detail.flags & NODE_FLAG_HOVERED, 0);
+    assert_eq!(detail.flags & NODE_FLAG_PRESSED, 0);
+    assert_ne!(detail.flags & NODE_FLAG_DISABLED, 0);
+    app.borrow_mut()
+        .world
+        .insert(card_entity, InteractionState::Pressed);
+    let pressed_detail = host
+        .query_node(card_entity.id, timeout)
+        .expect("QueryNode pressed");
+    assert_eq!(pressed_detail.flags & NODE_FLAG_HOVERED, 0);
+    assert_ne!(pressed_detail.flags & NODE_FLAG_PRESSED, 0);
+    assert_ne!(pressed_detail.flags & NODE_FLAG_DISABLED, 0);
+    let nf = host.query_node(999_999, timeout).unwrap_err();
+    assert!(matches!(
+        nf,
+        HostError::Rejected {
+            status: StatusCode::NotFound,
+            ..
+        }
+    ));
+
+    // 4. QueryPerf reports true live_entity_count > layout_nodes.
+    let perf = host.query_perf(false, timeout).expect("QueryPerf");
+    assert!(perf.entity_count > u32::from(perf.layout_nodes));
+
+    // 5. TraceStart with max_trace_budget = 512 does NOT panic (returns OutOfMemory cleanly),
+    //    and TraceStop when inactive returns NotFound.
+    let small_err = host.trace_start(8192, false, timeout).unwrap_err();
+    assert!(matches!(
+        small_err,
+        HostError::Rejected {
+            status: StatusCode::OutOfMemory,
+            ..
+        }
+    ));
+    let stop_err = host.trace_stop(timeout).unwrap_err();
+    assert!(matches!(
+        stop_err,
+        HostError::Rejected {
+            status: StatusCode::NotFound,
+            ..
+        }
+    ));
+
+    // 6. Steady-state zero-alloc device check for QueryPerf { reset: true }, QueryNode,
+    //    QueryFramebuffer, and QueryCrash (after initial warm-up).
+    let _ = host.query_perf(true, timeout).expect("warmup perf reset");
+    let _ = host
+        .query_node(card_entity.id, timeout)
+        .expect("warmup node");
+    let _ = host.query_crash(timeout).expect("warmup crash");
+
+    // Directly inject encoded device frames and measure ONLY device-side poll_with_framebuffer!
+    struct StaticReplyLink {
+        in_frame: Option<Vec<u8>>,
+        out_count: usize,
+    }
+    impl LiveLink for StaticReplyLink {
+        type Error = ();
+        fn max_frame_bytes(&self) -> usize {
+            300
+        }
+        fn poll_frame<'a>(&mut self, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, LinkError<()>> {
+            let Some(f) = self.in_frame.take() else {
+                return Ok(None);
+            };
+            buf[..f.len()].copy_from_slice(&f);
+            Ok(Some(&buf[..f.len()]))
+        }
+        fn send_frame(&mut self, _frame: &[u8]) -> Result<(), LinkError<()>> {
+            self.out_count += 1;
+            Ok(())
+        }
+    }
+
+    use mirui_live::wire::{QueryCrash, QueryFramebuffer, QueryNode, QueryPerf};
+    let mut zapp = App::headless(24, 16);
+    let zcard = build_aot_ui(&mut zapp);
+    let mut zlive = LiveHost::new(StaticReplyLink {
+        in_frame: None,
+        out_count: 0,
+    })
+    .with_screenshot_enabled(true)
+    .with_crash_store(MemoryCrashStore {
+        payload: b"zero-alloc crash".to_vec(),
+    });
+    zlive.attach_diagnostics(&mut zapp);
+    zapp.tick();
+
+    let hello_f = crate::support::encode_frame(
+        1,
+        mirui_live::wire::Hello {
+            proto_version: mirui_live::wire::PROTOCOL_VERSION,
+            max_frame: 300,
+            window_size: 1,
+        },
+        64,
+    );
+    zlive.link_mut().in_frame = Some(hello_f);
+    zlive.poll_with_framebuffer(&mut zapp, 10);
+
+    let frames = [
+        crate::support::encode_frame(2, QueryPerf { reset: true }, 64),
+        crate::support::encode_frame(
+            3,
+            QueryNode {
+                entity_id: zcard.id,
+            },
+            64,
+        ),
+        crate::support::encode_frame(
+            4,
+            QueryFramebuffer {
+                token: 1,
+                offset: 0,
+                encoding: FrameEncoding::Rle,
+            },
+            64,
+        ),
+        crate::support::encode_frame(5, QueryCrash { offset: 0 }, 64),
+    ];
+    // Warm up once, then assert ZERO heap allocations on steady-state device handling!
+    for f in &frames {
+        zlive.link_mut().in_frame = Some(f.clone());
+        zlive.poll_with_framebuffer(&mut zapp, 20);
+    }
+    let pre_frames = [
+        crate::support::encode_frame(6, QueryPerf { reset: true }, 64),
+        crate::support::encode_frame(
+            7,
+            QueryNode {
+                entity_id: zcard.id,
+            },
+            64,
+        ),
+        crate::support::encode_frame(
+            8,
+            QueryFramebuffer {
+                token: 2,
+                offset: 0,
+                encoding: FrameEncoding::Rle,
+            },
+            64,
+        ),
+        crate::support::encode_frame(9, QueryCrash { offset: 0 }, 64),
+    ];
+    for f in pre_frames {
+        zlive.link_mut().in_frame = Some(f);
+        let allocs = tracking_allocator::tracked_allocations(|| {
+            zlive.poll_with_framebuffer(&mut zapp, 30);
+        });
+        assert_eq!(
+            allocs, 0,
+            "steady-state device diagnostic handler must allocate 0 times on heap"
+        );
+    }
+
+    // 7. end_session cleans up an active trace so a fresh Capture succeeds immediately.
+    let mut zapp2 = App::headless(16, 16);
+    let mut zlive2 = LiveHost::new(StaticReplyLink {
+        in_frame: None,
+        out_count: 0,
+    });
+    zlive2.attach_diagnostics(&mut zapp2);
+    zlive2.link_mut().in_frame = Some(crate::support::encode_frame(
+        1,
+        mirui_live::wire::TraceStart {
+            budget_bytes: 16_384,
+            cpu_time: false,
+        },
+        64,
+    ));
+    zlive2.poll(&mut zapp2, 10);
+    // Starting a second global Capture must fail while trace is active, then succeed after end_session!
+    assert!(mirui::core::perf::Capture::new(16_384).is_err());
+    zlive2.end_session(&mut zapp2);
+    assert!(
+        mirui::core::perf::Capture::new(16_384).is_ok(),
+        "end_session must release active TraceService Capture"
+    );
+
+    // 8. Tight negotiated MTU (96 B) trims PerfSnapshot caches cleanly instead of dropping,
+    //    and non-tight framebuffer stride (stride > width * bpp) streams exact pixels in Raw & RLE.
+    {
+        struct PaddedFbSurface {
+            width: u16,
+            height: u16,
+            stride: usize,
+            pixels: Vec<u8>,
+        }
+        impl mirui::surface::Surface for PaddedFbSurface {
+            fn display_info(&self) -> mirui::surface::DisplayInfo {
+                mirui::surface::DisplayInfo {
+                    width: self.width,
+                    height: self.height,
+                    scale: Fixed::ONE,
+                    pixel_aspect: Fixed::ONE,
+                    format: mirui::render::texture::ColorFormat::RGBA8888,
+                }
+            }
+            fn flush(
+                &mut self,
+                _area: mirui::types::PhysicalRect,
+            ) -> Result<(), mirui::render::RenderError> {
+                Ok(())
+            }
+            fn poll_event(&mut self) -> Option<mirui::surface::InputEvent> {
+                None
+            }
+        }
+        impl mirui::surface::FramebufferAccess for PaddedFbSurface {
+            fn framebuffer(&mut self) -> mirui::render::texture::Texture<'_> {
+                mirui::render::texture::Texture::new(
+                    &mut self.pixels,
+                    self.width,
+                    self.height,
+                    mirui::render::texture::ColorFormat::RGBA8888,
+                )
+                .expect("padded texture")
+                .with_stride(self.stride)
+                .expect("padded stride")
+            }
+        }
+
+        // 8x4 RGBA8888 with padded stride = 48 bytes (> 8*4 = 32 bytes; 16 junk padding bytes/row).
+        let w = 8u16;
+        let h = 4u16;
+        let stride = 48usize;
+        let mut pixels = vec![0xEEu8; stride * usize::from(h)];
+        let mut expected_tight = Vec::with_capacity(usize::from(w) * usize::from(h) * 4);
+        for y in 0..usize::from(h) {
+            for x in 0..usize::from(w) {
+                let px = if x < 4 {
+                    [10 + y as u8 * 20, 40, 200, 255]
+                } else {
+                    [200, 120, 30 + x as u8 * 10, 255]
+                };
+                let off = y * stride + x * 4;
+                pixels[off..off + 4].copy_from_slice(&px);
+                expected_tight.extend_from_slice(&px);
+            }
+        }
+
+        let pqueues = Rc::new(RefCell::new(SharedQueues::default()));
+        let papp = Rc::new(RefCell::new(
+            App::builder(PaddedFbSurface {
+                width: w,
+                height: h,
+                stride,
+                pixels,
+            })
+            .renderer(mirui::render::SwRendererFactory::affine())
+            .build(),
+        ));
+        let plive = Rc::new(RefCell::new(
+            LiveHost::new(DeviceSideLink(Rc::clone(&pqueues))).with_screenshot_enabled(true),
+        ));
+        plive
+            .borrow_mut()
+            .attach_diagnostics(&mut papp.borrow_mut());
+
+        // Tight MTU 96 B on host side ensures PerfSnapshot trims caches instead of silently dropping!
+        struct TightMtuHostLink {
+            queues: Rc<RefCell<SharedQueues>>,
+            pump: Rc<RefCell<dyn FnMut()>>,
+        }
+        impl LiveLink for TightMtuHostLink {
+            type Error = ();
+            fn max_frame_bytes(&self) -> usize {
+                96
+            }
+            fn poll_frame<'a>(
+                &mut self,
+                buf: &'a mut [u8],
+            ) -> Result<Option<&'a [u8]>, LinkError<()>> {
+                (self.pump.borrow_mut())();
+                let Some(f) = self.queues.borrow_mut().dev_to_host.pop_front() else {
+                    return Ok(None);
+                };
+                if f.len() > buf.len() {
+                    return Err(LinkError::FrameTooLarge);
+                }
+                buf[..f.len()].copy_from_slice(&f);
+                Ok(Some(&buf[..f.len()]))
+            }
+            fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<()>> {
+                self.queues
+                    .borrow_mut()
+                    .host_to_dev
+                    .push_back(frame.to_vec());
+                (self.pump.borrow_mut())();
+                Ok(())
+            }
+        }
+
+        let p_live = Rc::clone(&plive);
+        let p_app = Rc::clone(&papp);
+        let ppump: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(move || {
+            p_live
+                .borrow_mut()
+                .poll_with_framebuffer(&mut *p_app.borrow_mut(), 50);
+        }));
+        let mut phost = HostClient::new(TightMtuHostLink {
+            queues: Rc::clone(&pqueues),
+            pump: ppump,
+        });
+        let _ = phost.hello(timeout).expect("tight MTU Hello");
+        let tight_perf = phost
+            .query_perf(false, timeout)
+            .expect("tight MTU QueryPerf");
+        assert!(
+            tight_perf.caches.len() <= 1,
+            "expected caches trimmed to fit 96 B MTU"
+        );
+
+        let raw_padded = phost
+            .query_framebuffer(FrameEncoding::Raw, timeout)
+            .expect("padded stride Raw");
+        let rle_padded = phost
+            .query_framebuffer(FrameEncoding::Rle, timeout)
+            .expect("padded stride Rle");
+        assert_eq!(raw_padded.rgba, expected_tight);
+        assert_eq!(rle_padded.rgba, expected_tight);
+    }
+}

@@ -23,6 +23,20 @@ pub(crate) enum ResolvedTarget {
     Uri(String),
 }
 
+/// Returns `true` when a serial port basename (ignoring `/dev/` and generic `cu.`/`tty.`
+/// device-node prefixes) matches a lowercase fuzzy `-s / --device` selector.
+pub(crate) fn serial_port_matches_selector(path: &Path, needle_lower: &str) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    let stem = lower
+        .strip_prefix("cu.")
+        .or_else(|| lower.strip_prefix("tty."))
+        .unwrap_or(lower.as_str());
+    stem.contains(needle_lower)
+}
+
 /// Returns `true` for OS virtual/Bluetooth serial ports that are never Live-Link hardware.
 pub(crate) fn is_noise_serial_port(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -122,10 +136,7 @@ pub(crate) fn resolve_device_selector(
     let ports = filtered_serial_ports(false);
     let path_matches: Vec<PathBuf> = ports
         .iter()
-        .filter(|p| {
-            let s = p.display().to_string().to_ascii_lowercase();
-            s.contains(&needle)
-        })
+        .filter(|p| serial_port_matches_selector(p, &needle))
         .cloned()
         .collect();
     if path_matches.len() == 1 {

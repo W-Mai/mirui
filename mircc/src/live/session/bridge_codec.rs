@@ -52,7 +52,10 @@ pub(super) fn parse_welcome_json(v: &Value) -> Result<DeviceInfo, String> {
     });
     Ok(DeviceInfo {
         session: v.get("session").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-        proto_version: v.get("proto_version").and_then(|x| x.as_u64()).unwrap_or(3) as u8,
+        proto_version: v
+            .get("proto_version")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(u64::from(mirui_live::wire::PROTOCOL_VERSION)) as u8,
         viewport_w: v.get("w").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
         viewport_h: v.get("h").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
         max_frame: v.get("max_frame").and_then(|x| x.as_u64()).unwrap_or(300) as u16,

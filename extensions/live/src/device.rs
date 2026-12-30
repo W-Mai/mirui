@@ -972,6 +972,7 @@ impl<L: LiveLink> LiveHost<L> {
     /// End the active debug session (for example when USB/BLE disconnects),
     /// restoring the application's prior `PowerPolicy::inhibit_deep_sleep` setting.
     pub fn end_session<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        self.diag.reset_session();
         self.session.end_session(app);
     }
 
