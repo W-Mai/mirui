@@ -890,10 +890,28 @@ pub(crate) trait StyleLookup {
         None
     }
 
-    /// Whether `node_idx` scrolls vertically.
+    /// Whether `node_idx` or any ancestor scrolls horizontally.
     #[inline]
-    fn node_scrolls_y(&self, _node_idx: usize) -> bool {
+    fn node_in_scroll_x(&self, _node_idx: usize) -> bool {
         false
+    }
+
+    /// Whether `node_idx` or any ancestor scrolls vertically.
+    #[inline]
+    fn node_in_scroll_y(&self, _node_idx: usize) -> bool {
+        false
+    }
+
+    /// Enclosing rounded corner radius inherited by `node_idx` (for standalone leaf concentricity).
+    #[inline]
+    fn node_outer_radius(&self, _node_idx: usize) -> Fixed {
+        Fixed::ZERO
+    }
+
+    /// Enclosing rounded corner radius inherited by direct children of `node_idx`.
+    #[inline]
+    fn children_outer_radius(&self, _node_idx: usize) -> Fixed {
+        Fixed::ZERO
     }
 
     /// Cumulative ancestor scroll offset subtracted from `node_idx` to reach viewport coordinates.
@@ -1004,7 +1022,10 @@ struct NodeSafeMeta {
     entity: Entity,
     first_child: u32,
     child_count: u16,
-    scrolls_y: bool,
+    in_scroll_x: bool,
+    in_scroll_y: bool,
+    outer_radius: Fixed,
+    child_outer_radius: Fixed,
     ignore: Option<IgnoreSafeArea>,
     policy: EdgeSafePolicy,
     follow_contour: Option<FollowContour>,
@@ -1055,8 +1076,27 @@ impl SafeAreaTable {
     }
 
     #[inline]
-    pub(crate) fn node_scrolls_y(&self, node_idx: usize) -> bool {
-        self.meta.get(node_idx).is_some_and(|m| m.scrolls_y)
+    pub(crate) fn node_in_scroll_x(&self, node_idx: usize) -> bool {
+        self.meta.get(node_idx).is_some_and(|m| m.in_scroll_x)
+    }
+
+    #[inline]
+    pub(crate) fn node_in_scroll_y(&self, node_idx: usize) -> bool {
+        self.meta.get(node_idx).is_some_and(|m| m.in_scroll_y)
+    }
+
+    #[inline]
+    pub(crate) fn node_outer_radius(&self, node_idx: usize) -> Fixed {
+        self.meta
+            .get(node_idx)
+            .map_or(Fixed::ZERO, |m| m.outer_radius)
+    }
+
+    #[inline]
+    pub(crate) fn children_outer_radius(&self, node_idx: usize) -> Fixed {
+        self.meta
+            .get(node_idx)
+            .map_or(Fixed::ZERO, |m| m.child_outer_radius)
     }
 
     #[inline]
@@ -1297,6 +1337,10 @@ impl SafeAreaTable {
         let scroll_config_set = any_contour
             .then(|| world.storage::<ScrollConfig>())
             .flatten();
+        let style_set = any_contour.then(|| world.storage::<Style>()).flatten();
+        let concentric_set = any_contour
+            .then(|| world.storage::<ConcentricRadius>())
+            .flatten();
         let contour_safe = if any_contour {
             contour.inscribed_safe_area()
         } else {
@@ -1328,7 +1372,10 @@ impl SafeAreaTable {
                 },
                 first_child: 0,
                 child_count: 0,
-                scrolls_y: false,
+                in_scroll_x: false,
+                in_scroll_y: false,
+                outer_radius: contour.radius,
+                child_outer_radius: contour.radius,
                 ignore: None,
                 policy: EdgeSafePolicy::default(),
                 follow_contour: None,
@@ -1386,15 +1433,44 @@ impl SafeAreaTable {
             } else {
                 EdgeSafePolicy::from_padding(padding)
             };
-            let scrolls_y = scroll_offset_set.is_some_and(|s| s.contains(node.entity))
+            let inherited = self.meta[idx];
+            let own_scroll_x = scroll_offset_set.is_some_and(|s| s.contains(node.entity))
+                && scroll_config_set
+                    .and_then(|s| s.get(node.entity))
+                    .is_some_and(|c| {
+                        matches!(c.direction, ScrollAxis::Horizontal | ScrollAxis::Both)
+                    });
+            let own_scroll_y = scroll_offset_set.is_some_and(|s| s.contains(node.entity))
                 && scroll_config_set
                     .and_then(|s| s.get(node.entity))
                     .is_none_or(|c| matches!(c.direction, ScrollAxis::Vertical | ScrollAxis::Both));
+            let in_scroll_x = inherited.in_scroll_x || own_scroll_x;
+            let in_scroll_y = inherited.in_scroll_y || own_scroll_y;
+            let outer_radius = inherited.outer_radius;
+            let child_outer_radius = if any_contour {
+                if let Some(conc) = concentric_set.and_then(|s| s.get(node.entity).copied()) {
+                    if conc.max_radius.is_positive() {
+                        outer_radius.min(conc.max_radius)
+                    } else {
+                        outer_radius
+                    }
+                } else {
+                    let br = style_set
+                        .and_then(|s| s.get(node.entity))
+                        .map_or(Fixed::ZERO, |s| s.border_radius);
+                    if br.is_positive() { br } else { outer_radius }
+                }
+            } else {
+                Fixed::ZERO
+            };
             self.meta[idx] = NodeSafeMeta {
                 entity: node.entity,
                 first_child: node.first_child,
                 child_count: node.child_count,
-                scrolls_y,
+                in_scroll_x,
+                in_scroll_y,
+                outer_radius,
+                child_outer_radius,
                 ignore: if idx == 0 { None } else { effective_ignore },
                 policy,
                 follow_contour,
@@ -1412,8 +1488,14 @@ impl SafeAreaTable {
                 };
                 self.scroll_out[idx] = child_scroll;
                 for child_idx in node.child_indices() {
-                    if let Some(slot) = self.scroll_in.get_mut(child_idx as usize) {
+                    let ci = child_idx as usize;
+                    if let Some(slot) = self.scroll_in.get_mut(ci) {
                         *slot = child_scroll;
+                    }
+                    if let Some(child_meta) = self.meta.get_mut(ci) {
+                        child_meta.in_scroll_x = in_scroll_x;
+                        child_meta.in_scroll_y = in_scroll_y;
+                        child_meta.outer_radius = child_outer_radius;
                     }
                 }
                 if follow_contour.is_some()
@@ -1737,9 +1819,27 @@ impl StyleLookup for LayoutStyleReader<'_> {
     }
 
     #[inline]
-    fn node_scrolls_y(&self, node_idx: usize) -> bool {
+    fn node_in_scroll_x(&self, node_idx: usize) -> bool {
         self.safe_table
-            .is_some_and(|table| table.node_scrolls_y(node_idx))
+            .is_some_and(|table| table.node_in_scroll_x(node_idx))
+    }
+
+    #[inline]
+    fn node_in_scroll_y(&self, node_idx: usize) -> bool {
+        self.safe_table
+            .is_some_and(|table| table.node_in_scroll_y(node_idx))
+    }
+
+    #[inline]
+    fn node_outer_radius(&self, node_idx: usize) -> Fixed {
+        self.safe_table
+            .map_or(Fixed::ZERO, |table| table.node_outer_radius(node_idx))
+    }
+
+    #[inline]
+    fn children_outer_radius(&self, node_idx: usize) -> Fixed {
+        self.safe_table
+            .map_or(Fixed::ZERO, |table| table.children_outer_radius(node_idx))
     }
 
     #[inline]

@@ -152,4 +152,45 @@ fn contour_chord_cap_and_rounded_child_clearance_are_exact_and_conservative() {
             Fixed::ZERO,
         ) > Fixed::from_int(25)
     );
+
+    // Extreme-domain and unnormalized struct-literal safety (no overflow/panic across Fixed range).
+    let unnormalized = DisplayContour {
+        width: Fixed::from_int(240),
+        height: Fixed::from_int(240),
+        radius: Fixed::from_int(500),
+    };
+    assert_eq!(
+        unnormalized.inscribed_safe_area(),
+        circle.inscribed_safe_area()
+    );
+
+    let giant = DisplayContour::new(
+        Fixed::from_int(6_000_000),
+        Fixed::from_int(6_000_000),
+        Fixed::from_int(3_000_000),
+    );
+    let g_safe = giant.inscribed_safe_area();
+    assert!(g_safe.top > Fixed::from_int(800_000) && g_safe.top < Fixed::from_int(950_000));
+    let rx = (giant.radius - g_safe.left).to_bits() as i128;
+    let ry = (giant.radius - g_safe.top).to_bits() as i128;
+    let rr = giant.radius.to_bits() as i128;
+    assert!(rx * rx + ry * ry <= rr * rr);
+    let _ = giant.horizontal_inset(
+        Fixed::MIN,
+        Fixed::MAX,
+        Fixed::from_int(10),
+        Fixed::from_int(100),
+    );
+    let _ = giant.vertical_inset(
+        Fixed::MIN,
+        Fixed::MAX,
+        Fixed::from_int(10),
+        Fixed::from_int(100),
+    );
+    let _ = giant.cap_inset_y(Fixed::MAX, Fixed::from_int(10));
+    let _ = giant.chord_width(Fixed::from_int(3_000_000), Fixed::from_int(10));
+
+    let max_c = DisplayContour::new(Fixed::MAX, Fixed::MAX, Fixed::MAX);
+    let _ = max_c.inscribed_safe_area();
+    let _ = max_c.horizontal_inset(Fixed::ZERO, Fixed::MAX, Fixed::ZERO, Fixed::ZERO);
 }

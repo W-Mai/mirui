@@ -299,6 +299,8 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 [data-device="watch"] .mv-canvas-shell { --gx: 85.355%; --gy: 85.355%; }
+[data-device="vrunway"] .mv-canvas-shell { --gx: 85.355%; --gy: 91.86%; }
+[data-device="hrunway"] .mv-canvas-shell { --gx: 92.68%; --gy: 85.355%; }
 .mv-canvas-shell :deep(.frame-dimensions) { white-space: nowrap; }
 
 /* LCD module and development board */

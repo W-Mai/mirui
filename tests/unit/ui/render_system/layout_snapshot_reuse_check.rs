@@ -2073,6 +2073,474 @@ fn follow_contour_fits_circle_runways_scroll_concentric_notch_and_flat_displays(
 }
 
 #[test]
+fn follow_contour_nested_scroll_offscreen_text_corner_bounds_stack_leaf_and_flat_blit() {
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
+    use crate::surface::{DisplayContour, SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
+    use crate::ui::{ConcentricRadius, FollowContour, IgnoreSafeArea, effective_border_radius};
+
+    let circle = DisplayContour::new(
+        Fixed::from_int(240),
+        Fixed::from_int(240),
+        Fixed::from_int(120),
+    );
+    let vp240 = Viewport::new(240, 240, Fixed::ONE);
+
+    let spawn_box =
+        |world: &mut World, dir: crate::ui::layout::FlexDirection, w: Dimension, h: Dimension| {
+            let e = world.spawn_empty();
+            world.insert(e, Widget::default());
+            world.insert(
+                e,
+                Style {
+                    layout: crate::ui::layout::LayoutStyle {
+                        direction: dir,
+                        width: w,
+                        height: h,
+                        align: crate::ui::layout::AlignItems::Center,
+                        shrink: Fixed::ZERO,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            e
+        };
+
+    // A. Nested `Scroll { Column [FollowContour] }` must NOT cancel scroll or crush height.
+    let mut w_nest_v = World::new();
+    let root = spawn_box(
+        &mut w_nest_v,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_nest_v.get_mut::<Style>(root).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let scroller = spawn_box(
+        &mut w_nest_v,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_nest_v.insert(scroller, IgnoreSafeArea::all());
+    w_nest_v.insert(
+        scroller,
+        ScrollConfig {
+            direction: ScrollAxis::Vertical,
+            ..Default::default()
+        },
+    );
+    w_nest_v.insert(scroller, ScrollOffset::default());
+    let inner_col = spawn_box(
+        &mut w_nest_v,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::Auto,
+    );
+    w_nest_v.get_mut::<Style>(inner_col).unwrap().layout.row_gap = Dimension::px(6);
+    w_nest_v.insert(inner_col, FollowContour::with_margin(Fixed::from_int(6)));
+    let mut cards = alloc::vec::Vec::new();
+    for _ in 0..6 {
+        cards.push(spawn_box(
+            &mut w_nest_v,
+            crate::ui::layout::FlexDirection::Row,
+            Dimension::FULL,
+            Dimension::px(42),
+        ));
+    }
+    w_nest_v.insert(inner_col, Children(cards.clone()));
+    w_nest_v.insert(scroller, Children(vec![inner_col]));
+    w_nest_v.insert(root, Children(vec![scroller]));
+    w_nest_v.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    w_nest_v.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+
+    super::collect_dirty_regions(&mut w_nest_v, root, &vp240).unwrap();
+    super::seed_prev_rects(&mut w_nest_v, root, &vp240);
+    assert!(
+        !w_nest_v
+            .get::<super::scroll::PaintedScroll>(scroller)
+            .unwrap()
+            .reusable,
+        "ancestor Scroll wrapping FollowContour must disable blit reuse on rounded screen"
+    );
+    let c0_y0 = w_nest_v
+        .get::<super::super::ComputedRect>(cards[0])
+        .unwrap()
+        .0
+        .y;
+    let c4_w0 = w_nest_v
+        .get::<super::super::ComputedRect>(cards[4])
+        .unwrap()
+        .0
+        .w;
+    w_nest_v.get_mut::<ScrollOffset>(scroller).unwrap().y = Fixed::from_int(96);
+    super::collect_dirty_regions(&mut w_nest_v, root, &vp240).unwrap();
+    let c0_y1 = w_nest_v
+        .get::<super::super::ComputedRect>(cards[0])
+        .unwrap()
+        .0
+        .y;
+    let c0_w1 = w_nest_v
+        .get::<super::super::ComputedRect>(cards[0])
+        .unwrap()
+        .0
+        .w;
+    let c4_w1 = w_nest_v
+        .get::<super::super::ComputedRect>(cards[4])
+        .unwrap()
+        .0
+        .w;
+    assert_eq!(
+        c0_y1, c0_y0,
+        "scrolling ancestor must not shift layout y to cancel scroll"
+    );
+    assert!(
+        c0_w1 >= Fixed::from_int(120),
+        "off-screen scrolled card must keep floor width instead of collapsing to 0, got {c0_w1:?}"
+    );
+    assert!(
+        c4_w1 > c4_w0 + Fixed::from_int(40),
+        "card[4] scrolled into equator must widen ({c4_w0:?} -> {c4_w1:?})"
+    );
+
+    // B. Nested `Scroll { Row [FollowContour] }` on horizontal runway moves cleanly on scroll.
+    let hrun = DisplayContour::new(
+        Fixed::from_int(360),
+        Fixed::from_int(180),
+        Fixed::from_int(90),
+    );
+    let vp360 = Viewport::new(360, 180, Fixed::ONE);
+    let mut w_nest_h = World::new();
+    let hroot = spawn_box(
+        &mut w_nest_h,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_nest_h.get_mut::<Style>(hroot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let hscroll = spawn_box(
+        &mut w_nest_h,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_nest_h.insert(hscroll, IgnoreSafeArea::all());
+    w_nest_h.insert(
+        hscroll,
+        ScrollConfig {
+            direction: ScrollAxis::Horizontal,
+            ..Default::default()
+        },
+    );
+    w_nest_h.insert(hscroll, ScrollOffset::default());
+    let hrow = spawn_box(
+        &mut w_nest_h,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::Auto,
+        Dimension::FULL,
+    );
+    w_nest_h.get_mut::<Style>(hrow).unwrap().layout.column_gap = Dimension::px(8);
+    w_nest_h.insert(hrow, FollowContour::with_margin(Fixed::from_int(6)));
+    let mut hcards = alloc::vec::Vec::new();
+    for _ in 0..8 {
+        hcards.push(spawn_box(
+            &mut w_nest_h,
+            crate::ui::layout::FlexDirection::Column,
+            Dimension::px(60),
+            Dimension::FULL,
+        ));
+    }
+    w_nest_h.insert(hrow, Children(hcards.clone()));
+    w_nest_h.insert(hscroll, Children(vec![hrow]));
+    w_nest_h.insert(hroot, Children(vec![hscroll]));
+    w_nest_h.insert_resource(SafeAreaSignal::new(hrun.inscribed_safe_area()));
+    w_nest_h.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(90)));
+    super::collect_dirty_regions(&mut w_nest_h, hroot, &vp360).unwrap();
+    let h0_x0 = w_nest_h
+        .get::<super::super::ComputedRect>(hcards[0])
+        .unwrap()
+        .0
+        .x;
+    w_nest_h.get_mut::<ScrollOffset>(hscroll).unwrap().x = Fixed::from_int(140);
+    super::collect_dirty_regions(&mut w_nest_h, hroot, &vp360).unwrap();
+    let h0_r1 = w_nest_h
+        .get::<super::super::ComputedRect>(hcards[0])
+        .unwrap()
+        .0;
+    let h4_r1 = w_nest_h
+        .get::<super::super::ComputedRect>(hcards[4])
+        .unwrap()
+        .0;
+    assert_eq!(h0_r1.x, h0_x0);
+    assert!(h0_r1.h >= Fixed::from_int(90));
+    assert_eq!(h4_r1.h, Fixed::from_int(168));
+
+    // C. Circular ScrollView with wrapped auto-height Text cards: scrolling card 0 off-screen
+    //    must NOT collapse its width to 0 or explode its wrapped height.
+    let mut w_txt = World::new();
+    let troot = spawn_box(
+        &mut w_txt,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_txt.get_mut::<Style>(troot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let tscroller = spawn_box(
+        &mut w_txt,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_txt.get_mut::<Style>(tscroller).unwrap().layout.row_gap = Dimension::px(6);
+    w_txt.insert(
+        tscroller,
+        ScrollConfig {
+            direction: ScrollAxis::Vertical,
+            ..Default::default()
+        },
+    );
+    w_txt.insert(tscroller, ScrollOffset::default());
+    w_txt.insert(tscroller, FollowContour::with_margin(Fixed::from_int(6)));
+    let mut tcards = alloc::vec::Vec::new();
+    for _ in 0..5 {
+        let lbl = w_txt.spawn_empty();
+        w_txt.insert(lbl, Widget::default());
+        w_txt.insert(lbl, crate::ui::widgets::Text::new("Daily workout summary"));
+        w_txt.insert(
+            lbl,
+            Style {
+                layout: crate::ui::layout::LayoutStyle {
+                    width: Dimension::FULL,
+                    height: Dimension::Auto,
+                    shrink: Fixed::ZERO,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        tcards.push(lbl);
+    }
+    w_txt.insert(tscroller, Children(tcards.clone()));
+    w_txt.insert(troot, Children(vec![tscroller]));
+    w_txt.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    w_txt.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+    super::collect_dirty_regions(&mut w_txt, troot, &vp240).unwrap();
+    let t0_h_before = w_txt
+        .get::<super::super::ComputedRect>(tcards[0])
+        .unwrap()
+        .0
+        .h;
+    w_txt.get_mut::<ScrollOffset>(tscroller).unwrap().y = Fixed::from_int(120);
+    super::collect_dirty_regions(&mut w_txt, troot, &vp240).unwrap();
+    let t0_after = w_txt
+        .get::<super::super::ComputedRect>(tcards[0])
+        .unwrap()
+        .0;
+    assert!(t0_after.w >= Fixed::from_int(120));
+    assert!(
+        t0_after.h <= t0_h_before + Fixed::from_int(20),
+        "off-screen wrapped text must not explode vertically: before={t0_h_before:?}, after={:?}",
+        t0_after.h
+    );
+
+    // D. Tall narrow rounded & nested ConcentricRadius children must NEVER escape the display arc.
+    let assert_rounded_inside_circle = |r: Rect,
+                                        corner_r: Fixed,
+                                        screen_r: Fixed,
+                                        margin: Fixed| {
+        let rc = corner_r.max(Fixed::ZERO).min(r.w.min(r.h) / 2);
+        let cx = screen_r;
+        let cy = screen_r;
+        let corners = [
+            (r.x + rc, r.y + rc),
+            (r.x + r.w - rc, r.y + rc),
+            (r.x + rc, r.y + r.h - rc),
+            (r.x + r.w - rc, r.y + r.h - rc),
+        ];
+        let limit = (screen_r - margin - rc).to_bits() as i64;
+        for (px, py) in corners {
+            let dx = (px - cx).to_bits() as i64;
+            let dy = (py - cy).to_bits() as i64;
+            assert!(
+                dx * dx + dy * dy <= limit * limit,
+                "corner ({px:?},{py:?}) with rc={rc:?} escaped R={screen_r:?} margin={margin:?} circle for rect={r:?}"
+            );
+        }
+    };
+
+    let mut w_geo = World::new();
+    let groot = spawn_box(
+        &mut w_geo,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_geo.get_mut::<Style>(groot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let gcol = spawn_box(
+        &mut w_geo,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_geo.get_mut::<Style>(gcol).unwrap().layout.align = crate::ui::layout::AlignItems::FlexStart;
+    w_geo.insert(gcol, FollowContour::new());
+    let tall_narrow = spawn_box(
+        &mut w_geo,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::px(40),
+        Dimension::px(100),
+    );
+    w_geo.get_mut::<Style>(tall_narrow).unwrap().border_radius = Fixed::from_int(50);
+    // Rounded parent panel (border_radius = 16) containing a ConcentricRadius::minimum(0) child.
+    let rounded_panel = spawn_box(
+        &mut w_geo,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::px(60),
+    );
+    w_geo.get_mut::<Style>(rounded_panel).unwrap().border_radius = Fixed::from_int(16);
+    w_geo.insert(rounded_panel, FollowContour::new());
+    let nested_conc = spawn_box(
+        &mut w_geo,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(36),
+    );
+    w_geo.insert(nested_conc, ConcentricRadius::minimum(Fixed::ZERO));
+    w_geo.insert(rounded_panel, Children(vec![nested_conc]));
+    w_geo.insert(gcol, Children(vec![tall_narrow, rounded_panel]));
+    w_geo.insert(groot, Children(vec![gcol]));
+    w_geo.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    w_geo.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+    try_update_layout(&mut w_geo, groot, &vp240).unwrap();
+
+    let tn_rect = w_geo
+        .get::<super::super::ComputedRect>(tall_narrow)
+        .unwrap()
+        .0;
+    let tn_rc = effective_border_radius(
+        &w_geo,
+        tall_narrow,
+        w_geo.get::<Style>(tall_narrow).unwrap(),
+    );
+    assert_rounded_inside_circle(tn_rect, tn_rc, Fixed::from_int(120), Fixed::ZERO);
+
+    let nc_rect = w_geo
+        .get::<super::super::ComputedRect>(nested_conc)
+        .unwrap()
+        .0;
+    let nc_rc = effective_border_radius(
+        &w_geo,
+        nested_conc,
+        w_geo.get::<Style>(nested_conc).unwrap(),
+    );
+    assert_rounded_inside_circle(nc_rect, nc_rc, Fixed::from_int(120), Fixed::ZERO);
+
+    // E. Stack and standalone leaf FollowContour stay strictly inside circle.
+    let mut w_stack = World::new();
+    let s_root = spawn_box(
+        &mut w_stack,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_stack.get_mut::<Style>(s_root).unwrap().layout.justify =
+        crate::ui::layout::JustifyContent::Center;
+    w_stack.get_mut::<Style>(s_root).unwrap().layout.align =
+        crate::ui::layout::AlignItems::FlexStart;
+    w_stack.insert(s_root, FollowContour::with_margin(Fixed::from_int(6)));
+    let s_hdr = spawn_box(
+        &mut w_stack,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::px(64),
+        Dimension::px(18),
+    );
+    let s_leaf = w_stack.spawn_empty();
+    w_stack.insert(s_leaf, Widget::default());
+    w_stack.insert(
+        s_leaf,
+        Style {
+            layout: crate::ui::layout::LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    w_stack.insert(s_leaf, FollowContour::with_margin(Fixed::from_int(6)));
+    w_stack.insert(s_root, Children(vec![s_hdr, s_leaf]));
+    w_stack.insert_resource(SafeAreaSignal::new(circle.inscribed_safe_area()));
+    w_stack.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+    try_update_layout(&mut w_stack, s_root, &vp240).unwrap();
+    let hdr_r = w_stack.get::<super::super::ComputedRect>(s_hdr).unwrap().0;
+    let leaf_r = w_stack.get::<super::super::ComputedRect>(s_leaf).unwrap().0;
+    assert_rounded_inside_circle(hdr_r, Fixed::ZERO, Fixed::from_int(120), Fixed::from_int(6));
+    assert_rounded_inside_circle(
+        leaf_r,
+        Fixed::ZERO,
+        Fixed::from_int(120),
+        Fixed::from_int(6),
+    );
+
+    // F. Flat screen (screen_radius == 0) preserves framebuffer scroll-blit reuse even with FollowContour;
+    //    and non-contour ScrollView keeps blit reuse on rounded screens.
+    let mut w_blit = World::new();
+    let broot = spawn_box(
+        &mut w_blit,
+        crate::ui::layout::FlexDirection::Stack,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_blit.get_mut::<Style>(broot).unwrap().layout.align = crate::ui::layout::AlignItems::Stretch;
+    let bscroll = spawn_box(
+        &mut w_blit,
+        crate::ui::layout::FlexDirection::Column,
+        Dimension::FULL,
+        Dimension::FULL,
+    );
+    w_blit.insert(
+        bscroll,
+        ScrollConfig {
+            direction: ScrollAxis::Vertical,
+            ..Default::default()
+        },
+    );
+    w_blit.insert(bscroll, ScrollOffset::default());
+    w_blit.insert(bscroll, FollowContour::with_margin(Fixed::from_int(6)));
+    let bchild = spawn_box(
+        &mut w_blit,
+        crate::ui::layout::FlexDirection::Row,
+        Dimension::FULL,
+        Dimension::px(40),
+    );
+    w_blit.insert(bscroll, Children(vec![bchild]));
+    w_blit.insert(broot, Children(vec![bscroll]));
+    w_blit.insert_resource(SafeAreaSignal::new(SafeAreaInsets::ZERO));
+    w_blit.insert_resource(ScreenRadiusSignal::new(Fixed::ZERO));
+    super::collect_dirty_regions(&mut w_blit, broot, &vp240).unwrap();
+    super::seed_prev_rects(&mut w_blit, broot, &vp240);
+    assert!(
+        w_blit
+            .get::<super::scroll::PaintedScroll>(bscroll)
+            .unwrap()
+            .reusable,
+        "FollowContour scroller must keep framebuffer blit reuse on flat displays (screen_radius == 0)"
+    );
+    // Remove FollowContour on rounded screen: ordinary ScrollView keeps blit reuse.
+    w_blit.remove::<FollowContour>(bscroll);
+    w_blit.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+    super::collect_dirty_regions(&mut w_blit, broot, &vp240).unwrap();
+    super::seed_prev_rects(&mut w_blit, broot, &vp240);
+    assert!(
+        w_blit
+            .get::<super::scroll::PaintedScroll>(bscroll)
+            .unwrap()
+            .reusable,
+        "ordinary non-contour ScrollView must keep framebuffer blit reuse on rounded displays"
+    );
+}
+
+#[test]
 fn refreshed_tree_tracks_reorder_visibility_and_style() {
     let mut world = World::new();
     let root = widget(&mut world, 64);

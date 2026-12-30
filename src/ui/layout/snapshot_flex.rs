@@ -75,16 +75,18 @@ pub(crate) fn compute_snapshot_layout(
                     let (fit_x, fit_y) = resolve_contour_axes(fc.axis, FlexDirection::Stack, true);
                     let scroll = styles.viewport_scroll(idx);
                     let corner = styles.child_corner(tree.nodes[idx].entity);
-                    fit_rect_to_contour(
-                        &mut tree.nodes[idx].rect,
-                        corner,
-                        fc.margin,
+                    let ctx = ContourFitCtx {
+                        contour,
+                        enclosing_radius: styles.node_outer_radius(idx),
+                        margin: fc.margin,
                         fit_x,
                         fit_y,
-                        true,
+                        apply_caps: true,
+                        in_scroll_x: styles.node_in_scroll_x(idx),
+                        in_scroll_y: styles.node_in_scroll_y(idx),
                         scroll,
-                        contour,
-                    );
+                    };
+                    fit_rect_to_contour(&mut tree.nodes[idx].rect, corner, ctx);
                 }
             } else {
                 wrap_changed |= layout_snapshot_children(&mut tree.nodes, idx, styles, idx == 0);
@@ -120,28 +122,46 @@ const fn resolve_contour_axes(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ContourFitCtx {
+    contour: DisplayContour,
+    enclosing_radius: Fixed,
+    margin: Fixed,
+    fit_x: bool,
+    fit_y: bool,
+    apply_caps: bool,
+    in_scroll_x: bool,
+    in_scroll_y: bool,
+    scroll: Point,
+}
+
 #[inline]
 fn estimate_child_radius(
     corner: ChildCorner,
-    contour: DisplayContour,
-    margin: Fixed,
+    ctx: ContourFitCtx,
     band_start: Fixed,
     band_end: Fixed,
     axis_extent: Fixed,
-    band_size: Fixed,
+    box_min_dim: Fixed,
 ) -> Fixed {
-    let half = (band_size / 2).max(Fixed::ZERO);
+    let half = (box_min_dim / 2).max(Fixed::ZERO);
+    let contour_radius = ctx.contour.radius;
     match corner {
         ChildCorner::Sharp => Fixed::ZERO,
         ChildCorner::Fixed(r) => r.max(Fixed::ZERO).min(half),
         ChildCorner::Concentric(c) => {
-            let d_axis = band_start
-                .max(Fixed::ZERO)
-                .min((axis_extent - band_end).max(Fixed::ZERO));
-            let d_est = margin.max(d_axis);
-            let mut r = (contour.radius - d_est)
-                .max(Fixed::ZERO)
-                .max(c.min_radius.max(Fixed::ZERO));
+            let min_r = c.min_radius.max(Fixed::ZERO);
+            // Only the display-glass contour itself guarantees d_corner <= R - eff_rc;
+            // inside a smaller rounded container fall back conservatively to min_radius.
+            let mut r = if ctx.enclosing_radius >= contour_radius {
+                let d_axis = band_start
+                    .max(Fixed::ZERO)
+                    .min((axis_extent - band_end).max(Fixed::ZERO));
+                let d_est = ctx.margin.max(Fixed::ZERO).max(d_axis);
+                (contour_radius - d_est).max(Fixed::ZERO).max(min_r)
+            } else {
+                min_r
+            };
             if c.max_radius.is_positive() {
                 r = r.min(c.max_radius);
             }
@@ -150,19 +170,10 @@ fn estimate_child_radius(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn fit_rect_to_contour(
-    rect: &mut Rect,
-    corner: ChildCorner,
-    margin: Fixed,
-    fit_x: bool,
-    fit_y: bool,
-    apply_caps: bool,
-    scroll: Point,
-    contour: DisplayContour,
-) {
-    let g = margin.max(Fixed::ZERO);
-    if apply_caps && fit_x && fit_y {
+fn fit_rect_to_contour(rect: &mut Rect, corner: ChildCorner, ctx: ContourFitCtx) {
+    let contour = ctx.contour;
+    let g = ctx.margin.max(Fixed::ZERO);
+    if ctx.apply_caps && ctx.fit_x && ctx.fit_y {
         let cap_w = if rect.w >= contour.width - g * 2 {
             let straight_w = contour.width - contour.radius * 2;
             if straight_w.is_positive() {
@@ -174,33 +185,54 @@ fn fit_rect_to_contour(
             rect.w
         };
         let cap_y = contour.cap_inset_y(cap_w, g);
-        let safe_t = cap_y + scroll.y;
-        let safe_b = (contour.height - cap_y) + scroll.y;
+        let safe_t = cap_y + ctx.scroll.y;
+        let safe_b = (contour.height - cap_y) + ctx.scroll.y;
         let safe_h = (safe_b - safe_t).max(Fixed::ZERO);
         let new_h = rect.h.min(safe_h);
         rect.y = rect.y.max(safe_t).min(safe_b - new_h);
         rect.h = new_h;
     }
-    if fit_x {
-        let y0 = rect.y - scroll.y;
+    if ctx.fit_x {
+        let y0 = rect.y - ctx.scroll.y;
         let y1 = y0 + rect.h;
-        let r_child = estimate_child_radius(corner, contour, g, y0, y1, contour.height, rect.h);
+        let r_child =
+            estimate_child_radius(corner, ctx, y0, y1, contour.height, rect.w.min(rect.h));
         let inset = contour.horizontal_inset(y0, y1, g, r_child);
-        let safe_l = inset + scroll.x;
-        let safe_r = (contour.width - inset) + scroll.x;
-        let safe_w = (safe_r - safe_l).max(Fixed::ZERO);
+        let mut safe_l = inset + ctx.scroll.x;
+        let mut safe_r = (contour.width - inset) + ctx.scroll.x;
+        let mut safe_w = (safe_r - safe_l).max(Fixed::ZERO);
+        if ctx.in_scroll_y {
+            let max_chord = (contour.width - g * 2).max(Fixed::ZERO);
+            let floor_w = (contour.width / 2).min(rect.w).min(max_chord);
+            if safe_w < floor_w {
+                safe_w = floor_w;
+                let pad = (contour.width - safe_w) / 2;
+                safe_l = pad + ctx.scroll.x;
+                safe_r = (contour.width - pad) + ctx.scroll.x;
+            }
+        }
         let new_w = rect.w.min(safe_w);
         rect.x = rect.x.max(safe_l).min(safe_r - new_w);
         rect.w = new_w;
     }
-    if fit_y {
-        let x0 = rect.x - scroll.x;
+    if ctx.fit_y {
+        let x0 = rect.x - ctx.scroll.x;
         let x1 = x0 + rect.w;
-        let r_child = estimate_child_radius(corner, contour, g, x0, x1, contour.width, rect.w);
+        let r_child = estimate_child_radius(corner, ctx, x0, x1, contour.width, rect.w.min(rect.h));
         let inset = contour.vertical_inset(x0, x1, g, r_child);
-        let safe_t = inset + scroll.y;
-        let safe_b = (contour.height - inset) + scroll.y;
-        let safe_h = (safe_b - safe_t).max(Fixed::ZERO);
+        let mut safe_t = inset + ctx.scroll.y;
+        let mut safe_b = (contour.height - inset) + ctx.scroll.y;
+        let mut safe_h = (safe_b - safe_t).max(Fixed::ZERO);
+        if ctx.in_scroll_x {
+            let max_chord = (contour.height - g * 2).max(Fixed::ZERO);
+            let floor_h = (contour.height / 2).min(rect.h).min(max_chord);
+            if safe_h < floor_h {
+                safe_h = floor_h;
+                let pad = (contour.height - safe_h) / 2;
+                safe_t = pad + ctx.scroll.y;
+                safe_b = (contour.height - pad) + ctx.scroll.y;
+            }
+        }
         let new_h = rect.h.min(safe_h);
         rect.y = rect.y.max(safe_t).min(safe_b - new_h);
         rect.h = new_h;
@@ -284,7 +316,8 @@ fn apply_contour_cap_clearance(
     else {
         return;
     };
-    let anc_scroll = styles.viewport_scroll(idx);
+    let in_scroll_y = styles.node_in_scroll_y(idx);
+    let in_scroll_x = scrolls_x || styles.node_in_scroll_x(idx);
     match node_style.direction {
         FlexDirection::Column if fit_x => {
             let top_w = contour_cap_target_extent(
@@ -297,9 +330,8 @@ fn apply_contour_cap_clearance(
                 true,
             );
             let cap_top = contour.cap_inset_y(top_w, fc.margin);
-            let screen_top = inner.y - anc_scroll.y;
-            let delta_top = (cap_top - screen_top).max(Fixed::ZERO);
-            if styles.node_scrolls_y(idx) {
+            let delta_top = (cap_top - inner.y).max(Fixed::ZERO);
+            if in_scroll_y {
                 inner.y += delta_top;
             } else {
                 let bot_w = contour_cap_target_extent(
@@ -312,8 +344,7 @@ fn apply_contour_cap_clearance(
                     true,
                 );
                 let cap_bot = contour.cap_inset_y(bot_w, fc.margin);
-                let screen_bot = inner.y + inner.h - anc_scroll.y;
-                let delta_bot = (screen_bot - (contour.height - cap_bot)).max(Fixed::ZERO);
+                let delta_bot = (inner.y + inner.h - (contour.height - cap_bot)).max(Fixed::ZERO);
                 inner.y += delta_top;
                 inner.h = (inner.h - delta_top - delta_bot).max(Fixed::ZERO);
             }
@@ -329,9 +360,8 @@ fn apply_contour_cap_clearance(
                 false,
             );
             let cap_left = contour.cap_inset_x(left_h, fc.margin);
-            let screen_left = inner.x - anc_scroll.x;
-            let delta_left = (cap_left - screen_left).max(Fixed::ZERO);
-            if scrolls_x {
+            let delta_left = (cap_left - inner.x).max(Fixed::ZERO);
+            if in_scroll_x {
                 inner.x += delta_left;
             } else {
                 let right_h = contour_cap_target_extent(
@@ -344,8 +374,8 @@ fn apply_contour_cap_clearance(
                     false,
                 );
                 let cap_right = contour.cap_inset_x(right_h, fc.margin);
-                let screen_right = inner.x + inner.w - anc_scroll.x;
-                let delta_right = (screen_right - (contour.width - cap_right)).max(Fixed::ZERO);
+                let delta_right =
+                    (inner.x + inner.w - (contour.width - cap_right)).max(Fixed::ZERO);
                 inner.x += delta_left;
                 inner.w = (inner.w - delta_left - delta_right).max(Fixed::ZERO);
             }
@@ -363,23 +393,23 @@ fn apply_follow_contour_children(
     styles: &impl StyleLookup,
 ) {
     let (fit_x, fit_y) = resolve_contour_axes(fc.axis, direction, false);
-    let child_scroll = styles.children_viewport_scroll(idx);
-    let apply_caps = direction == FlexDirection::Stack;
+    let ctx = ContourFitCtx {
+        contour,
+        enclosing_radius: styles.children_outer_radius(idx),
+        margin: fc.margin,
+        fit_x,
+        fit_y,
+        apply_caps: direction == FlexDirection::Stack,
+        in_scroll_x: styles.node_in_scroll_x(idx),
+        in_scroll_y: styles.node_in_scroll_y(idx),
+        scroll: styles.children_viewport_scroll(idx),
+    };
     for child in children.iter_mut() {
         if styles.style(child.entity).position == Position::Absolute {
             continue;
         }
         let corner = styles.child_corner(child.entity);
-        fit_rect_to_contour(
-            &mut child.rect,
-            corner,
-            fc.margin,
-            fit_x,
-            fit_y,
-            apply_caps,
-            child_scroll,
-            contour,
-        );
+        fit_rect_to_contour(&mut child.rect, corner, ctx);
     }
 }
 

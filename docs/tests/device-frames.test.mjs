@@ -15,12 +15,12 @@ test('each selectable screen can be restored, including the development board', 
 });
 
 test('fit accounts for the full casing, watch straps and controls without resizing the VM', () => {
-  const { free, esp32, watch, handheld, bar } = DEVICE_FRAMES;
+  const { free, esp32, watch, squircle, vrunway, hrunway, handheld, bar } = DEVICE_FRAMES;
   expect(fitDevice(free, 240, 263)).toBe(1);
   expect(fitDevice(watch, 600, 203)).toBe(0.5);
   expect(fitDevice(esp32, 600, 600)).toBe(esp32.maxScale);
   expect(fitDevice(handheld, 0, 0)).toBe(1);
-  for (const frame of [esp32, watch, handheld, bar]) {
+  for (const frame of [esp32, watch, squircle, vrunway, hrunway, handheld, bar]) {
     const [top, right, bottom, left] = frame.inset;
     const [x, y] = frame.clearance;
     for (const [w, h] of [[240, 263], [512, 758], [960, 180]]) {

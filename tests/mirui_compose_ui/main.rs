@@ -10,6 +10,7 @@ mod compose_props;
 mod compose_resources;
 mod compose_root_order;
 mod effect_widget_panic_fix;
+mod follow_contour_alloc;
 mod id_attr;
 mod match_syntax;
 mod niche;

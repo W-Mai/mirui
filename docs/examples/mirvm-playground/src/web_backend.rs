@@ -50,6 +50,7 @@ const SW_SDF_CACHE_BYTES: usize = 96 * 1024;
 pub(crate) struct PlaygroundSurface {
     inner: WebCanvasSurface,
     mode: Cell<RenderBackendMode>,
+    safe_area_override: Cell<Option<SafeAreaInsets>>,
     screen_radius: Cell<Fixed>,
     dirty_config: Cell<bool>,
     fb: Vec<u8>,
@@ -64,6 +65,7 @@ impl PlaygroundSurface {
         Ok(Self {
             inner,
             mode: Cell::new(RenderBackendMode::WebCanvas),
+            safe_area_override: Cell::new(None),
             screen_radius: Cell::new(Fixed::ZERO),
             dirty_config: Cell::new(false),
             fb: Vec::new(),
@@ -90,6 +92,7 @@ impl PlaygroundSurface {
     }
 
     pub(crate) fn set_safe_area_override(&self, insets: Option<SafeAreaInsets>) {
+        self.safe_area_override.set(insets);
         self.inner.set_safe_area_override(insets);
         self.dirty_config.set(true);
     }
@@ -191,16 +194,15 @@ impl Surface for PlaygroundSurface {
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        let explicit = self.inner.safe_area_insets();
-        if !explicit.is_zero() {
+        if let Some(explicit) = self.safe_area_override.get() {
             return explicit;
         }
         let radius = self.screen_radius.get();
-        if !radius.is_positive() {
-            return SafeAreaInsets::ZERO;
+        if radius.is_positive() {
+            return mirui::surface::DisplayContour::from_display(self.display_info(), radius)
+                .inscribed_safe_area();
         }
-        mirui::surface::DisplayContour::from_display(self.display_info(), radius)
-            .inscribed_safe_area()
+        self.inner.safe_area_insets()
     }
 
     fn screen_radius(&self) -> Fixed {

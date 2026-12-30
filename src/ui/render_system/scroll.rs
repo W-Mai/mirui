@@ -15,6 +15,15 @@ pub(super) struct PaintedScroll {
 impl Component for PaintedScroll {}
 
 fn subtree_has_follow_contour(world: &World, root: Entity) -> bool {
+    let screen_radius = world
+        .resource::<crate::surface::ScreenRadiusSignal>()
+        .map_or(
+            Fixed::ZERO,
+            crate::surface::ScreenRadiusSignal::get_untracked,
+        );
+    if !screen_radius.is_positive() {
+        return false;
+    }
     let Some(contours) = world.storage::<crate::ui::FollowContour>() else {
         return false;
     };
