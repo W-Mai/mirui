@@ -87,10 +87,11 @@ pub(crate) fn parse_state_target(raw: &str) -> Result<(u32, u16), String> {
 pub(crate) fn parse_duration_secs(sec: Option<f64>) -> Result<Option<Duration>, String> {
     match sec {
         None => Ok(None),
-        Some(v) if v.is_finite() && v >= 0.0 => Ok(Some(Duration::from_secs_f64(v))),
-        Some(v) => Err(format!(
-            "duration must be a non-negative finite number of seconds, got `{v}`"
-        )),
+        Some(v) => Duration::try_from_secs_f64(v).map(Some).map_err(|_| {
+            format!(
+                "duration must be a non-negative finite number of seconds within range, got `{v}`"
+            )
+        }),
     }
 }
 

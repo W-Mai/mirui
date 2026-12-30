@@ -27,9 +27,9 @@ pub(super) fn run_pin(
             pin: true,
             full: args.full,
             apis: args.apis.clone(),
-            icu: None,
-            cache_dir: None,
-            offline: false,
+            icu: args.icu.clone(),
+            cache_dir: args.cache_dir.clone(),
+            offline: args.offline,
         };
         return upload::run(session, &upload_args, cache_root, timeout, as_json, io_ctx);
     }

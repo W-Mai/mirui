@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 
 use mirui_live::host::{DeviceInfo, DeviceLayoutSnapshot, UploadKind};
 use mirui_live::wire::{
-    PointerEventKind, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XRAY_FLAG_SHOW_PADDING, XrayState,
-    crc32,
+    PointerEventKind, XRAY_FLAG_ALL_BOXES, XRAY_FLAG_ENABLED, XRAY_FLAG_SHOW_PADDING, XrayRect,
+    XrayState, crc32,
 };
 use serde_json::{Value, json};
 
-use super::bridge_codec::{parse_layout_snapshot_json, parse_stream_json, parse_welcome_json};
+use super::bridge_codec::{
+    bridge_disconnect_error, parse_layout_snapshot_json, parse_stream_json, parse_welcome_json,
+};
 use super::{LiveSession, LiveStreamEvent, ModelFieldEvent, UploadOutcome, UploadRequest};
 use crate::live::ws::{WsClient, base64_decode, base64_encode};
 
@@ -41,6 +43,11 @@ impl BridgeSession {
             let Ok(v) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
+            if let Some(reason) = bridge_disconnect_error(&v) {
+                return Err(format!(
+                    "bridge at `{url}` has no connected device ({reason})"
+                ));
+            }
             match v.get("type").and_then(|t| t.as_str()) {
                 Some("welcome") => {
                     let info = parse_welcome_json(&v)?;
@@ -51,9 +58,6 @@ impl BridgeSession {
                         next_request: 1,
                         pending,
                     });
-                }
-                Some("disconnected") => {
-                    return Err(format!("bridge at `{url}` has no connected device"));
                 }
                 Some("log") => {
                     if let Some(ev) = parse_stream_json(&v) {
@@ -76,6 +80,12 @@ impl BridgeSession {
     }
 
     fn handle_unmatched(&mut self, v: &Value) {
+        if v.get("type").and_then(|t| t.as_str()) == Some("welcome") {
+            if let Ok(info) = parse_welcome_json(v) {
+                self.info = info;
+            }
+            return;
+        }
         if let Some(ev) = parse_stream_json(v) {
             match &ev {
                 LiveStreamEvent::Telemetry { free_heap, .. } => {
@@ -117,10 +127,10 @@ impl BridgeSession {
             let Ok(v) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
-            let kind = v.get("type").and_then(|t| t.as_str());
-            if kind == Some("disconnected") {
-                return Err("device disconnected from bridge".into());
+            if let Some(reason) = bridge_disconnect_error(&v) {
+                return Err(format!("device disconnected from bridge: {reason}"));
             }
+            let kind = v.get("type").and_then(|t| t.as_str());
             if kind == Some(expected_type)
                 && v.get("session").and_then(|s| s.as_u64()) == Some(u64::from(self.info.session))
                 && v.get("request").and_then(|r| r.as_u64()) == Some(u64::from(request))
@@ -192,13 +202,13 @@ impl LiveSession for BridgeSession {
             let Ok(v) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
-            match v.get("type").and_then(|t| t.as_str()) {
-                Some("disconnected") => {
-                    return Err("device disconnected from bridge".into());
-                }
-                Some("layout_snapshot") => return Ok(parse_layout_snapshot_json(&v)),
-                _ => self.handle_unmatched(&v),
+            if let Some(reason) = bridge_disconnect_error(&v) {
+                return Err(format!("device disconnected from bridge: {reason}"));
             }
+            if v.get("type").and_then(|t| t.as_str()) == Some("layout_snapshot") {
+                return Ok(parse_layout_snapshot_json(&v));
+            }
+            self.handle_unmatched(&v);
         }
     }
 
@@ -225,8 +235,8 @@ impl LiveSession for BridgeSession {
             let Ok(v) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
-            if v.get("type").and_then(|t| t.as_str()) == Some("disconnected") {
-                return Err("device disconnected from bridge".into());
+            if let Some(reason) = bridge_disconnect_error(&v) {
+                return Err(format!("device disconnected from bridge: {reason}"));
             }
             if let Some(LiveStreamEvent::ModelDelta(delta)) = parse_stream_json(&v) {
                 models.push(delta);
@@ -383,15 +393,35 @@ impl LiveSession for BridgeSession {
         let enabled = (state.flags & XRAY_FLAG_ENABLED) != 0;
         let show_all = (state.flags & XRAY_FLAG_ALL_BOXES) != 0;
         let show_padding = (state.flags & XRAY_FLAG_SHOW_PADDING) != 0;
+        let rect_json = |r: XrayRect| {
+            if r.w == 0 && r.h == 0 && r.x == 0 && r.y == 0 {
+                Value::Null
+            } else {
+                json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })
+            }
+        };
+        let count = usize::from(state.box_count).min(state.boxes.len());
+        let boxes: Vec<Value> = state.boxes[..count]
+            .iter()
+            .map(|b| {
+                json!({
+                    "x": b.rect.x,
+                    "y": b.rect.y,
+                    "w": b.rect.w,
+                    "h": b.rect.h,
+                    "kind": b.kind,
+                })
+            })
+            .collect();
         self.send_json(&json!({
             "type": "set_xray",
             "enabled": enabled,
             "show_all": show_all,
             "show_padding": show_padding,
-            "selected": serde_json::Value::Null,
-            "hovered": serde_json::Value::Null,
+            "selected": rect_json(state.selected),
+            "hovered": rect_json(state.hovered),
             "pad": state.pad,
-            "boxes": [],
+            "boxes": boxes,
         }))
     }
 
@@ -438,8 +468,8 @@ impl LiveSession for BridgeSession {
                 return Ok(());
             };
             if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if v.get("type").and_then(|t| t.as_str()) == Some("disconnected") {
-                    return Err("device disconnected from bridge".into());
+                if let Some(reason) = bridge_disconnect_error(&v) {
+                    return Err(format!("device disconnected from bridge: {reason}"));
                 }
                 self.handle_unmatched(&v);
                 if !self.pending.is_empty() {

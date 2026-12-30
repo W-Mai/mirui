@@ -13,7 +13,6 @@ fn parses_hex_colors_tokens_and_state_targets() {
     assert_eq!(parse_hex_color("abcdef").unwrap(), [0xAB, 0xCD, 0xEF, 0xFF]);
     assert!(parse_hex_color("#12345").is_err());
     assert!(parse_hex_color("#zzzzzz").is_err());
-    // Multi-byte UTF-8 with 6 raw bytes must return Err without panicking on slice boundary.
     assert!(parse_hex_color("你好").is_err());
 
     assert_eq!(
@@ -30,6 +29,9 @@ fn parses_hex_colors_tokens_and_state_targets() {
     assert!(parse_duration_secs(Some(-1.0)).is_err());
     assert!(parse_duration_secs(Some(f64::NAN)).is_err());
     assert!(parse_duration_secs(Some(f64::INFINITY)).is_err());
+    assert!(parse_duration_secs(Some(1e20)).is_err());
+    assert!(parse_duration_secs(Some(1e300)).is_err());
+    assert!(parse_duration_secs(Some(f64::MAX)).is_err());
     assert!(parse_state_target("42").is_err());
     assert!(parse_state_target("abc.1").is_err());
 }

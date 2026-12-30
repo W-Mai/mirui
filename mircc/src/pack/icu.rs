@@ -248,13 +248,17 @@ impl IcuRunner {
         src_path: &Path,
         spec: &FramesAssetSpec,
         limits: &mirx::reader::PayloadLimits,
+        default_format: Option<&str>,
     ) -> Result<Vec<u8>, PackError> {
         let src_bytes = std::fs::read(src_path).map_err(|err| PackError::Io {
             path: src_path.to_path_buf(),
             message: err.to_string(),
         })?;
         let (bin, version) = self.resolve_icu()?;
-        let options = spec.options();
+        let mut options = spec.options();
+        if options[0].1.is_none() {
+            options[0].1 = default_format.map(str::to_string);
+        }
         let mut hasher = Sha256::new();
         hasher.update_field(b"schema", CACHE_SCHEMA_VERSION);
         hasher.update_field(b"kind", b"frames");

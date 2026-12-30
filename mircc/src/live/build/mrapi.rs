@@ -55,18 +55,19 @@ pub fn sync_device_mrapi(
             }
             continue;
         }
-        let cache_file = mrapi_dir.join(format!(
+        let file_name = format!(
             "{}-{:016x}.mrapi",
             safe_filename(api.namespace),
             api.fingerprint
-        ));
-        let bytes = match std::fs::read(&cache_file) {
+        );
+        let cache_file = mrapi_dir.join(&file_name);
+        let (bytes, resolved_path) = match std::fs::read(&cache_file) {
             Ok(cached)
                 if wire::decode(&cached).is_ok_and(|d| {
                     d.namespace == api.namespace && d.fingerprint == api.fingerprint
                 }) =>
             {
-                cached
+                (cached, cache_file)
             }
             _ => {
                 let fresh = session.query_api_desc(api.namespace, timeout)?;
@@ -82,25 +83,25 @@ pub fn sync_device_mrapi(
                         api.namespace, decoded.namespace
                     ));
                 }
-                if std::fs::create_dir_all(&mrapi_dir).is_ok() {
-                    let tmp = mrapi_dir.join(format!(
-                        ".{}-{}.tmp",
-                        safe_filename(api.namespace),
-                        std::process::id()
+                if decoded.fingerprint != api.fingerprint {
+                    return Err(format!(
+                        "device .mrapi fingerprint mismatch for `{}`: manifest=0x{:016x}, payload=0x{:016x}",
+                        api.namespace, api.fingerprint, decoded.fingerprint
                     ));
-                    if std::fs::write(&tmp, &fresh).is_ok() {
-                        let _ = std::fs::rename(&tmp, &cache_file);
-                    } else {
-                        let _ = std::fs::remove_file(&tmp);
-                    }
                 }
-                fresh
+                let persisted = persist_mrapi(&mrapi_dir, &file_name, api.namespace, &fresh)
+                    .or_else(|| {
+                        let fallback_dir = std::env::temp_dir().join("mirui-live-mrapi");
+                        persist_mrapi(&fallback_dir, &file_name, api.namespace, &fresh)
+                    })
+                    .unwrap_or(cache_file);
+                (fresh, persisted)
             }
         };
         pulled.push(PulledMrapi {
             namespace: api.namespace.to_string(),
             fingerprint: api.fingerprint,
-            cache_path: cache_file,
+            cache_path: resolved_path,
             bytes,
         });
     }
@@ -112,4 +113,16 @@ pub fn sync_device_mrapi(
         ));
     }
     Ok(pulled)
+}
+
+fn persist_mrapi(dir: &Path, file_name: &str, ns: &str, bytes: &[u8]) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
+    let dst = dir.join(file_name);
+    let tmp = dir.join(format!(".{}-{}.tmp", safe_filename(ns), std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
+        Some(dst)
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        None
+    }
 }

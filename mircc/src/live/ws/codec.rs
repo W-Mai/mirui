@@ -9,9 +9,10 @@ pub(crate) fn parse_ws_url(url: &str) -> Result<(String, u16, String, String), S
         .trim()
         .strip_prefix("ws://")
         .ok_or_else(|| format!("only plain `ws://` bridge URLs are supported, got `{url}`"))?;
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
+    let (authority, path) = match rest.find(['/', '?']) {
+        Some(idx) if rest.as_bytes()[idx] == b'?' => (&rest[..idx], format!("/{}", &rest[idx..])),
+        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
+        None => (rest, "/".to_string()),
     };
     if authority.is_empty() {
         return Err(format!("missing host in WebSocket URL `{url}`"));
@@ -44,7 +45,7 @@ pub(crate) fn parse_ws_url(url: &str) -> Result<(String, u16, String, String), S
     } else {
         format!("{host}:{port}")
     };
-    Ok((host, port, path.to_string(), host_header))
+    Ok((host, port, path, host_header))
 }
 
 pub(crate) fn encode_frame(opcode: u8, payload: &[u8], masked: bool) -> Vec<u8> {
@@ -93,6 +94,9 @@ pub(crate) fn try_decode_frame(buf: &[u8]) -> Result<Option<ParsedFrame>, String
         return Ok(None);
     }
     let fin = (buf[0] & 0x80) != 0;
+    if (buf[0] & 0x70) != 0 {
+        return Err("WebSocket frame has unsupported non-zero RSV bits".into());
+    }
     let opcode = buf[0] & 0x0F;
     let masked = (buf[1] & 0x80) != 0;
     let mut pos = 2usize;
@@ -125,6 +129,9 @@ pub(crate) fn try_decode_frame(buf: &[u8]) -> Result<Option<ParsedFrame>, String
         }
         _ => unreachable!(),
     };
+    if opcode >= 0x8 && (!fin || payload_len > 125) {
+        return Err("WebSocket control frame must be unfragmented and <= 125 bytes".into());
+    }
     if payload_len > MAX_MESSAGE_BYTES {
         return Err(format!(
             "WebSocket frame payload ({payload_len} B) exceeds {MAX_MESSAGE_BYTES} B limit"

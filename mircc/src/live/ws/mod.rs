@@ -105,7 +105,11 @@ impl WsClient {
             .map_err(|_| "WebSocket handshake response is not valid UTF-8".to_string())?;
         let mut lines = header_text.split("\r\n");
         let status_line = lines.next().unwrap_or("");
-        if !status_line.starts_with("HTTP/1.1 101") && !status_line.starts_with("HTTP/1.0 101") {
+        let is_101 = status_line
+            .strip_prefix("HTTP/1.1 101")
+            .or_else(|| status_line.strip_prefix("HTTP/1.0 101"))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']));
+        if !is_101 {
             return Err(format!(
                 "WebSocket upgrade rejected by `{url}`: `{status_line}`"
             ));
@@ -120,6 +124,9 @@ impl WsClient {
             ));
         }
 
+        // Once upgraded, widen the TCP write timeout so large multi-megabyte uploads
+        // never inherit a short auto-discovery probe timeout (e.g. 800 ms).
+        let _ = stream.set_write_timeout(Some(timeout.max(Duration::from_secs(30))));
         let leftover = header_buf[header_end..].to_vec();
         Ok(Self {
             stream,

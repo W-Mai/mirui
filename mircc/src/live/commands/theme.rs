@@ -13,24 +13,29 @@ pub(super) fn run(
     as_json: bool,
     io_ctx: &mut LiveIo<'_>,
 ) -> Result<(), String> {
-    if args.reset {
-        session.reset_color_tokens()?;
-    }
-    if args.dark || args.light || !args.name.is_empty() {
-        let dark = !args.light;
-        session.set_theme(dark, &args.name)?;
-    }
-    let mut applied = Vec::new();
+    let mut parsed_tokens = Vec::with_capacity(args.tokens.len());
     for raw in &args.tokens {
-        let (name, rgba) = parse_token_override(raw)?;
-        session.set_color_token(&name, rgba)?;
-        applied.push((name, rgba));
+        parsed_tokens.push(parse_token_override(raw)?);
     }
-    if !args.reset && !args.dark && !args.light && args.name.is_empty() && applied.is_empty() {
+    let changes_theme = args.dark || args.light || !args.name.is_empty();
+    if !args.reset && !changes_theme && parsed_tokens.is_empty() {
         return Err(
             "specify `--dark`, `--light`, `--name <NAME>`, `--token <NAME=#RRGGBB>`, or `--reset`"
                 .into(),
         );
+    }
+    if args.reset {
+        session.reset_color_tokens()?;
+    }
+    let applied_dark = if changes_theme {
+        let dark = !args.light;
+        session.set_theme(dark, &args.name)?;
+        Some(dark)
+    } else {
+        None
+    };
+    for (name, rgba) in &parsed_tokens {
+        session.set_color_token(name, *rgba)?;
     }
     if as_json {
         writeln!(
@@ -39,9 +44,9 @@ pub(super) fn run(
             json!({
                 "ok": true,
                 "reset": args.reset,
-                "dark": args.dark.then_some(true).or(args.light.then_some(false)),
+                "dark": applied_dark,
                 "name": (!args.name.is_empty()).then_some(args.name.as_str()),
-                "tokens": applied.iter().map(|(n, rgba)| json!({"name": n, "rgba": rgba})).collect::<Vec<_>>(),
+                "tokens": parsed_tokens.iter().map(|(n, rgba)| json!({"name": n, "rgba": rgba})).collect::<Vec<_>>(),
             })
         )
         .map_err(|e| e.to_string())?;

@@ -7,15 +7,29 @@ use serde_json::json;
 
 use super::LiveIo;
 use crate::live::args::UploadArgs;
-use crate::live::build::{PrepareOptions, prepare_bundle, sync_device_mrapi};
+use crate::live::build::{
+    PrepareOptions, prepare_bundle, sync_device_mrapi, wire_color_format_icu_name,
+};
 use crate::live::session::{LiveSession, UploadRequest};
+
+fn is_prebuilt_mirx(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mirx"))
+}
 
 pub(super) fn collect_upload_apis(
     session: &mut dyn LiveSession,
+    input: &Path,
     cache_root: &Path,
     explicit: &[PathBuf],
     timeout: Duration,
 ) -> Vec<PathBuf> {
+    if is_prebuilt_mirx(input) {
+        return Vec::new();
+    }
     let mut apis = Vec::new();
     if let Ok(pulled) = sync_device_mrapi(session, cache_root, None, timeout) {
         for item in pulled {
@@ -34,12 +48,8 @@ pub(super) fn run(
     as_json: bool,
     io_ctx: &mut LiveIo<'_>,
 ) -> Result<(), String> {
-    let apis = collect_upload_apis(session, cache_root, &args.apis, timeout);
-    let target_fmt = session
-        .device_info()
-        .color_format
-        .label()
-        .to_ascii_lowercase();
+    let apis = collect_upload_apis(session, &args.input, cache_root, &args.apis, timeout);
+    let target_fmt = wire_color_format_icu_name(session.device_info().color_format).to_string();
     let prep = prepare_bundle(
         &args.input,
         &PrepareOptions {

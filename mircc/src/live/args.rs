@@ -334,6 +334,18 @@ pub struct PinArgs {
     /// Extra local `.mrapi` extension file (may be repeated)
     #[arg(long = "api", value_name = "FILE.mrapi", value_hint = ValueHint::FilePath)]
     pub apis: Vec<PathBuf>,
+
+    /// Path to `icu` media transcoder binary (for `mirvm.toml` manifests)
+    #[arg(long, value_name = "BIN", value_hint = ValueHint::ExecutablePath)]
+    pub icu: Option<PathBuf>,
+
+    /// Override transcoding cache directory (for `mirvm.toml` manifests)
+    #[arg(long = "cache-dir", value_name = "DIR", value_hint = ValueHint::DirPath)]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Fail on transcoding cache misses instead of invoking `icu`
+    #[arg(long)]
+    pub offline: bool,
 }
 
 #[derive(Debug, Args)]

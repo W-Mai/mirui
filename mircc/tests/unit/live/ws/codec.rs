@@ -21,13 +21,34 @@ fn frame_codec_roundtrips_small_and_extended_masked_payloads() {
 }
 
 #[test]
-fn parse_ws_url_validates_scheme_host_and_ipv6() {
+fn frame_codec_rejects_rsv_bits_and_invalid_control_frames() {
+    // Non-zero RSV1 bit on a text frame must fail.
+    assert!(try_decode_frame(&[0xC1, 0x00]).is_err());
+    // Fragmented Ping (FIN=0, opcode=0x9) must fail.
+    assert!(try_decode_frame(&[0x09, 0x00]).is_err());
+    // Control frame with 126-byte payload must fail.
+    let mut big_ping = vec![0x89, 126, 0x00, 126];
+    big_ping.extend_from_slice(&[0u8; 126]);
+    assert!(try_decode_frame(&big_ping).is_err());
+}
+
+#[test]
+fn parse_ws_url_validates_scheme_host_query_and_ipv6() {
     assert_eq!(
         parse_ws_url("ws://127.0.0.1:4174").unwrap(),
         (
             "127.0.0.1".into(),
             4174,
             "/".into(),
+            "127.0.0.1:4174".into()
+        )
+    );
+    assert_eq!(
+        parse_ws_url("ws://127.0.0.1:4174?client=cli").unwrap(),
+        (
+            "127.0.0.1".into(),
+            4174,
+            "/?client=cli".into(),
             "127.0.0.1:4174".into()
         )
     );

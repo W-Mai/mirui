@@ -114,6 +114,28 @@ pub(super) fn parse_layout_snapshot_json(v: &Value) -> DeviceLayoutSnapshot {
     }
 }
 
+pub(super) fn bridge_disconnect_error(v: &Value) -> Option<String> {
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("serial_status") if v.get("connected").and_then(|c| c.as_bool()) == Some(false) => {
+            let reason = v
+                .get("error")
+                .and_then(|e| e.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("device not connected");
+            Some(reason.to_string())
+        }
+        Some("disconnected") => {
+            let reason = v
+                .get("error")
+                .and_then(|e| e.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("device disconnected");
+            Some(reason.to_string())
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn parse_stream_json(v: &Value) -> Option<LiveStreamEvent> {
     match v.get("type").and_then(|t| t.as_str())? {
         "log" => Some(LiveStreamEvent::Log {

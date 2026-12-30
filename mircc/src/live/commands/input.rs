@@ -9,6 +9,12 @@ use super::LiveIo;
 use crate::live::args::InputAction;
 use crate::live::session::LiveSession;
 
+pub(crate) fn interpolate_coord(start: i16, end: i16, step: u16, total: u16) -> i16 {
+    let n = i64::from(total.max(1));
+    let delta = i64::from(end) - i64::from(start);
+    (i64::from(start) + (delta * i64::from(step)) / n) as i16
+}
+
 pub(super) fn run(
     session: &mut dyn LiveSession,
     action: &InputAction,
@@ -48,10 +54,8 @@ pub(super) fn run(
                 if !step_delay.is_zero() {
                     std::thread::sleep(step_delay);
                 }
-                let dx = i32::from(*x1) - i32::from(*x0);
-                let dy = i32::from(*y1) - i32::from(*y0);
-                let x = (i32::from(*x0) + (dx * i32::from(i)) / i32::from(n)) as i16;
-                let y = (i32::from(*y0) + (dy * i32::from(i)) / i32::from(n)) as i16;
+                let x = interpolate_coord(*x0, *x1, i, n);
+                let y = interpolate_coord(*y0, *y1, i, n);
                 session.send_pointer(PointerEventKind::Move, x, y)?;
             }
             session.send_pointer(PointerEventKind::Up, *x1, *y1)?;
@@ -73,3 +77,7 @@ pub(super) fn run(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/live/commands/input.rs"]
+mod tests;

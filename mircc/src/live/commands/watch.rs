@@ -10,7 +10,7 @@ use super::logs::emit_log_line;
 use super::parse::parse_duration_secs;
 use super::upload::collect_upload_apis;
 use crate::live::args::WatchArgs;
-use crate::live::build::{PrepareOptions, prepare_bundle};
+use crate::live::build::{PrepareOptions, prepare_bundle, wire_color_format_icu_name};
 use crate::live::session::{LiveSession, LiveStreamEvent, UploadOutcome, UploadRequest};
 use crate::preview::watcher::FileWatcher;
 
@@ -61,12 +61,9 @@ pub(super) fn run(
     as_json: bool,
     io_ctx: &mut LiveIo<'_>,
 ) -> Result<(), String> {
-    let apis = collect_upload_apis(session, cache_root, &args.apis, timeout);
-    let target_fmt = session
-        .device_info()
-        .color_format
-        .label()
-        .to_ascii_lowercase();
+    let limit = parse_duration_secs(args.duration)?;
+    let apis = collect_upload_apis(session, &args.input, cache_root, &args.apis, timeout);
+    let target_fmt = wire_color_format_icu_name(session.device_info().color_format).to_string();
     let prep_opts = PrepareOptions {
         extra_apis: apis,
         icu_bin: args.icu.clone(),
@@ -93,7 +90,6 @@ pub(super) fn run(
     emit_watch_upload(io_ctx, &initial.token, &outcome, t0.elapsed(), as_json)?;
 
     let start = Instant::now();
-    let limit = parse_duration_secs(args.duration)?;
     let mut events = Vec::new();
     loop {
         if let Some(d) = limit

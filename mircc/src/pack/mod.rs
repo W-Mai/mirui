@@ -611,7 +611,13 @@ pub fn pack_manifest_in_memory(
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
             watched_paths.push(src_full.clone());
-            icu.encode_frames(name, &src_full, spec, &pack_limits)?
+            icu.encode_frames(
+                name,
+                &src_full,
+                spec,
+                &pack_limits,
+                opts.default_image_format.as_deref(),
+            )?
         };
         frames_bufs.push((name.clone(), bytes));
     }

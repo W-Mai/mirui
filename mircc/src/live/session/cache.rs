@@ -137,8 +137,9 @@ pub(super) fn store_cached_base(cache_root: &Path, bytes: &[u8]) {
             })
             .collect();
         if files.len() > MAX_CACHED_BASE_BUNDLES {
+            files.retain(|(_, p)| *p != final_path);
             files.sort_by_key(|(mtime, _)| *mtime);
-            let remove_count = files.len() - MAX_CACHED_BASE_BUNDLES;
+            let remove_count = (files.len() + 1).saturating_sub(MAX_CACHED_BASE_BUNDLES);
             for (_, path) in files.into_iter().take(remove_count) {
                 let _ = std::fs::remove_file(path);
             }
