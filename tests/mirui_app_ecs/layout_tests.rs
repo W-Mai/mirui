@@ -6,25 +6,31 @@ mod tests {
 
     #[test]
     fn row_fixed_sizes() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             width: Dimension::px(300),
             height: Dimension::px(100),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(100),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(100),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(100),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(100),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(300),
@@ -32,7 +38,7 @@ mod tests {
         );
 
         assert_eq!(
-            root.children[0].rect,
+            tree.rect(c0),
             Rect {
                 x: Fixed::from_int(0),
                 y: Fixed::from_int(0),
@@ -41,7 +47,7 @@ mod tests {
             }
         );
         assert_eq!(
-            root.children[1].rect,
+            tree.rect(c1),
             Rect {
                 x: Fixed::from_int(100),
                 y: Fixed::from_int(0),
@@ -53,25 +59,31 @@ mod tests {
 
     #[test]
     fn column_fixed_sizes() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Column,
             width: Dimension::px(100),
             height: Dimension::px(200),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(80),
-            height: Dimension::px(60),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(80),
-            height: Dimension::px(60),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                height: Dimension::px(60),
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                height: Dimension::px(60),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
@@ -79,7 +91,7 @@ mod tests {
         );
 
         assert_eq!(
-            root.children[0].rect,
+            tree.rect(c0),
             Rect {
                 x: Fixed::from_int(0),
                 y: Fixed::from_int(0),
@@ -88,7 +100,7 @@ mod tests {
             }
         );
         assert_eq!(
-            root.children[1].rect,
+            tree.rect(c1),
             Rect {
                 x: Fixed::from_int(0),
                 y: Fixed::from_int(60),
@@ -100,104 +112,120 @@ mod tests {
 
     #[test]
     fn row_space_between() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             justify: JustifyContent::SpaceBetween,
             width: Dimension::px(300),
             height: Dimension::px(100),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(50),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(50),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
+        let c2 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(50),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(300),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect.x, Fixed::from_int(0));
-        assert_eq!(root.children[2].rect.x, Fixed::from_int(250)); // 300 - 50
-        // middle should be centered: (300 - 150) / 2 = 75
-        assert_eq!(root.children[1].rect.x, Fixed::from_int(125));
+        assert_eq!(tree.rect(c0).x, Fixed::from_int(0));
+        assert_eq!(tree.rect(c2).x, Fixed::from_int(250));
+        assert_eq!(tree.rect(c1).x, Fixed::from_int(125));
     }
 
     #[test]
     fn row_grow() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             width: Dimension::px(300),
             height: Dimension::px(100),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::from_f32(1.0),
-            height: Dimension::px(100),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::from_f32(2.0),
-            height: Dimension::px(100),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                grow: Fixed::from_f32(1.0),
+                height: Dimension::px(100),
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                grow: Fixed::from_f32(2.0),
+                height: Dimension::px(100),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(300),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(100)); // 1/3 of 300
-        assert_eq!(root.children[1].rect.w, Fixed::from_int(200)); // 2/3 of 300
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(100));
+        assert_eq!(tree.rect(c1).w, Fixed::from_int(200));
     }
 
     #[test]
     fn align_center() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             align: AlignItems::Center,
             width: Dimension::px(200),
             height: Dimension::px(100),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(30),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(50),
+                height: Dimension::px(30),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(200),
             Fixed::from_int(100),
         );
 
-        // centered: (100 - 30) / 2 = 35
-        assert_eq!(root.children[0].rect.y, Fixed::from_int(35));
+        assert_eq!(tree.rect(c0).y, Fixed::from_int(35));
     }
 
     #[test]
     fn padding() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             width: Dimension::px(200),
             height: Dimension::px(100),
@@ -209,332 +237,400 @@ mod tests {
             },
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(50),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(50),
+                height: Dimension::px(50),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(200),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect.x, Fixed::from_int(10));
-        assert_eq!(root.children[0].rect.y, Fixed::from_int(10));
+        assert_eq!(tree.rect(c0).x, Fixed::from_int(10));
+        assert_eq!(tree.rect(c0).y, Fixed::from_int(10));
     }
 
     #[test]
     fn axis_gaps_reserve_space_before_grow() {
-        let mut row = LayoutNode::new(LayoutStyle {
+        let mut row = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Row,
             column_gap: Dimension::px(10),
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        for _ in 0..2 {
-            row.add_child(LayoutNode::new(LayoutStyle {
+        let rr = row.root();
+        let r0 = row.add_child(
+            rr,
+            LayoutStyle {
                 grow: Fixed::ONE,
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let r1 = row.add_child(
+            rr,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut row,
+        row.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(row.children[0].rect.w, Fixed::from_int(45));
-        assert_eq!(row.children[1].rect.x, Fixed::from_int(55));
+        assert_eq!(row.rect(r0).w, Fixed::from_int(45));
+        assert_eq!(row.rect(r1).x, Fixed::from_int(55));
 
-        let mut column = LayoutNode::new(LayoutStyle {
+        let mut column = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Column,
             row_gap: Dimension::px(6),
             width: Dimension::px(20),
             height: Dimension::px(50),
             ..Default::default()
         });
-        for _ in 0..2 {
-            column.add_child(LayoutNode::new(LayoutStyle {
+        let cr = column.root();
+        column.add_child(
+            cr,
+            LayoutStyle {
                 height: Dimension::px(12),
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = column.add_child(
+            cr,
+            LayoutStyle {
+                height: Dimension::px(12),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut column,
+        column.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(20),
             Fixed::from_int(50),
         );
 
-        assert_eq!(column.children[1].rect.y, Fixed::from_int(18));
+        assert_eq!(column.rect(c1).y, Fixed::from_int(18));
     }
 
     #[test]
     fn fixed_gap_and_distributed_space_compose() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             justify: JustifyContent::SpaceBetween,
             column_gap: Dimension::px(10),
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        for _ in 0..2 {
-            root.add_child(LayoutNode::new(LayoutStyle {
+        let root = tree.root();
+        tree.add_child(
+            root,
+            LayoutStyle {
                 width: Dimension::px(20),
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(20),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[1].rect.x, Fixed::from_int(80));
+        assert_eq!(tree.rect(c1).x, Fixed::from_int(80));
     }
 
     #[test]
     fn distributed_space_accepts_only_absolute_children() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             justify: JustifyContent::SpaceAround,
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            position: Position::Absolute,
-            width: Dimension::px(10),
-            height: Dimension::px(10),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                position: Position::Absolute,
+                width: Dimension::px(10),
+                height: Dimension::px(10),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 10, 10));
+        assert_eq!(tree.rect(c0), Rect::new(0, 0, 10, 10));
     }
 
     #[test]
     fn min_and_max_constraints_clamp_fixed_and_root_sizes() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             max_width: Dimension::px(80),
             height: Dimension::px(20),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(10),
-            min_width: Dimension::px(30),
-            height: Dimension::px(40),
-            max_height: Dimension::px(16),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(10),
+                min_width: Dimension::px(30),
+                height: Dimension::px(40),
+                max_height: Dimension::px(16),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.rect.w, Fixed::from_int(80));
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(30));
-        assert_eq!(root.children[0].rect.h, Fixed::from_int(16));
+        assert_eq!(tree.rect(root).w, Fixed::from_int(80));
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(30));
+        assert_eq!(tree.rect(c0).h, Fixed::from_int(16));
     }
 
     #[test]
     fn constrained_grow_redistributes_remaining_space() {
-        let mut max_root = LayoutNode::new(LayoutStyle {
+        let mut max_tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        max_root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::ONE,
-            max_width: Dimension::px(30),
-            ..Default::default()
-        }));
-        max_root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::ONE,
-            ..Default::default()
-        }));
+        let mr = max_tree.root();
+        let m0 = max_tree.add_child(
+            mr,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                max_width: Dimension::px(30),
+                ..Default::default()
+            },
+        );
+        let m1 = max_tree.add_child(
+            mr,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut max_root,
+        max_tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(max_root.children[0].rect.w, Fixed::from_int(30));
-        assert_eq!(max_root.children[1].rect.w, Fixed::from_int(70));
-        assert_eq!(max_root.children[1].rect.x, Fixed::from_int(30));
+        assert_eq!(max_tree.rect(m0).w, Fixed::from_int(30));
+        assert_eq!(max_tree.rect(m1).w, Fixed::from_int(70));
+        assert_eq!(max_tree.rect(m1).x, Fixed::from_int(30));
 
-        let mut min_root = LayoutNode::new(LayoutStyle {
+        let mut min_tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        min_root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::ONE,
-            min_width: Dimension::px(60),
-            ..Default::default()
-        }));
-        min_root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::ONE,
-            ..Default::default()
-        }));
+        let nr = min_tree.root();
+        let n0 = min_tree.add_child(
+            nr,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                min_width: Dimension::px(60),
+                ..Default::default()
+            },
+        );
+        let n1 = min_tree.add_child(
+            nr,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut min_root,
+        min_tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(min_root.children[0].rect.w, Fixed::from_int(60));
-        assert_eq!(min_root.children[1].rect.w, Fixed::from_int(40));
-        assert_eq!(min_root.children[1].rect.x, Fixed::from_int(60));
+        assert_eq!(min_tree.rect(n0).w, Fixed::from_int(60));
+        assert_eq!(min_tree.rect(n1).w, Fixed::from_int(40));
+        assert_eq!(min_tree.rect(n1).x, Fixed::from_int(60));
     }
 
     #[test]
     fn minimum_wins_when_bounds_cross() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(40),
-            min_width: Dimension::px(60),
-            max_width: Dimension::px(20),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(40),
+                min_width: Dimension::px(60),
+                max_width: Dimension::px(20),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(60));
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(60));
     }
 
     #[test]
     fn shrink_uses_scaled_base_sizes() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(60),
             height: Dimension::px(20),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(80),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(40),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                shrink: Fixed::ONE,
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(40),
+                shrink: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(60),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(40));
-        assert_eq!(root.children[1].rect.w, Fixed::from_int(20));
-        assert_eq!(root.children[1].rect.x, Fixed::from_int(40));
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(40));
+        assert_eq!(tree.rect(c1).w, Fixed::from_int(20));
+        assert_eq!(tree.rect(c1).x, Fixed::from_int(40));
     }
 
     #[test]
     fn shrink_redistributes_after_minimum_is_reached() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(80),
-            min_width: Dimension::px(70),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(80),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                min_width: Dimension::px(70),
+                shrink: Fixed::ONE,
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                shrink: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(70));
-        assert_eq!(root.children[1].rect.w, Fixed::from_int(30));
-        assert_eq!(root.children[1].rect.x, Fixed::from_int(70));
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(70));
+        assert_eq!(tree.rect(c1).w, Fixed::from_int(30));
+        assert_eq!(tree.rect(c1).x, Fixed::from_int(70));
     }
 
     #[test]
     fn shrink_is_opt_in() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             width: Dimension::px(100),
             height: Dimension::px(20),
             ..Default::default()
         });
-        for _ in 0..2 {
-            root.add_child(LayoutNode::new(LayoutStyle {
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
                 width: Dimension::px(80),
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(80),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(20),
         );
 
-        assert_eq!(root.children[0].rect.w, Fixed::from_int(80));
-        assert_eq!(root.children[1].rect.w, Fixed::from_int(80));
-        assert_eq!(root.children[1].rect.x, Fixed::from_int(80));
+        assert_eq!(tree.rect(c0).w, Fixed::from_int(80));
+        assert_eq!(tree.rect(c1).w, Fixed::from_int(80));
+        assert_eq!(tree.rect(c1).x, Fixed::from_int(80));
     }
 
     #[test]
     fn row_wraps_with_independent_axis_gaps() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             wrap: FlexWrap::Wrap,
             width: Dimension::px(100),
             height: Dimension::px(100),
@@ -542,30 +638,47 @@ mod tests {
             column_gap: Dimension::px(10),
             ..Default::default()
         });
-        for _ in 0..3 {
-            root.add_child(LayoutNode::new(LayoutStyle {
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
                 width: Dimension::px(45),
                 height: Dimension::px(20),
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(45),
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        );
+        let c2 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(45),
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 45, 20));
-        assert_eq!(root.children[1].rect, Rect::new(55, 0, 45, 20));
-        assert_eq!(root.children[2].rect, Rect::new(0, 25, 45, 20));
+        assert_eq!(tree.rect(c0), Rect::new(0, 0, 45, 20));
+        assert_eq!(tree.rect(c1), Rect::new(55, 0, 45, 20));
+        assert_eq!(tree.rect(c2), Rect::new(0, 25, 45, 20));
     }
 
     #[test]
     fn column_wraps_with_independent_axis_gaps() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Column,
             wrap: FlexWrap::Wrap,
             width: Dimension::px(100),
@@ -574,30 +687,47 @@ mod tests {
             column_gap: Dimension::px(5),
             ..Default::default()
         });
-        for _ in 0..3 {
-            root.add_child(LayoutNode::new(LayoutStyle {
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
                 width: Dimension::px(20),
                 height: Dimension::px(45),
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(20),
+                height: Dimension::px(45),
+                ..Default::default()
+            },
+        );
+        let c2 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(20),
+                height: Dimension::px(45),
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 20, 45));
-        assert_eq!(root.children[1].rect, Rect::new(0, 55, 20, 45));
-        assert_eq!(root.children[2].rect, Rect::new(25, 0, 20, 45));
+        assert_eq!(tree.rect(c0), Rect::new(0, 0, 20, 45));
+        assert_eq!(tree.rect(c1), Rect::new(0, 55, 20, 45));
+        assert_eq!(tree.rect(c2), Rect::new(25, 0, 20, 45));
     }
 
     #[test]
     fn wrapped_lines_resolve_grow_and_shrink_independently() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             wrap: FlexWrap::Wrap,
             width: Dimension::px(100),
             height: Dimension::px(100),
@@ -605,39 +735,48 @@ mod tests {
             column_gap: Dimension::px(10),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(60),
-            height: Dimension::px(20),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            grow: Fixed::ONE,
-            height: Dimension::px(20),
-            ..Default::default()
-        }));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(120),
-            height: Dimension::px(20),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(60),
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                grow: Fixed::ONE,
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        );
+        let c2 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::px(120),
+                height: Dimension::px(20),
+                shrink: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 60, 20));
-        assert_eq!(root.children[1].rect, Rect::new(70, 0, 30, 20));
-        assert_eq!(root.children[2].rect, Rect::new(0, 25, 100, 20));
+        assert_eq!(tree.rect(c0), Rect::new(0, 0, 60, 20));
+        assert_eq!(tree.rect(c1), Rect::new(70, 0, 30, 20));
+        assert_eq!(tree.rect(c2), Rect::new(0, 25, 100, 20));
     }
 
     #[test]
     fn minimums_wrap_flexible_items_before_grow_distribution() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             wrap: FlexWrap::Wrap,
             width: Dimension::px(100),
             height: Dimension::px(100),
@@ -645,30 +784,40 @@ mod tests {
             column_gap: Dimension::px(10),
             ..Default::default()
         });
-        for _ in 0..2 {
-            root.add_child(LayoutNode::new(LayoutStyle {
+        let root = tree.root();
+        let c0 = tree.add_child(
+            root,
+            LayoutStyle {
                 min_width: Dimension::px(60),
                 height: Dimension::px(20),
                 grow: Fixed::ONE,
                 ..Default::default()
-            }));
-        }
+            },
+        );
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                min_width: Dimension::px(60),
+                height: Dimension::px(20),
+                grow: Fixed::ONE,
+                ..Default::default()
+            },
+        );
 
-        compute_layout(
-            &mut root,
+        tree.compute(
             Fixed::ZERO,
             Fixed::ZERO,
             Fixed::from_int(100),
             Fixed::from_int(100),
         );
 
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 100, 20));
-        assert_eq!(root.children[1].rect, Rect::new(0, 25, 100, 20));
+        assert_eq!(tree.rect(c0), Rect::new(0, 0, 100, 20));
+        assert_eq!(tree.rect(c1), Rect::new(0, 25, 100, 20));
     }
 
     #[test]
     fn responsive_layout_reuses_existing_tree_storage() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             wrap: FlexWrap::Wrap,
             width: Dimension::px(160),
             height: Dimension::px(120),
@@ -676,20 +825,25 @@ mod tests {
             column_gap: Dimension::px(8),
             ..Default::default()
         });
+        let root = tree.root();
+        let mut ids = Vec::with_capacity(12);
         for index in 0..12 {
-            root.add_child(LayoutNode::new(LayoutStyle {
-                width: Dimension::px(36 + index % 3 * 4),
-                min_width: Dimension::px(24),
-                max_width: Dimension::px(48),
-                height: Dimension::px(18),
-                shrink: Fixed::ONE,
-                ..Default::default()
-            }));
+            ids.push(tree.add_child(
+                root,
+                LayoutStyle {
+                    width: Dimension::px(36 + index % 3 * 4),
+                    min_width: Dimension::px(24),
+                    max_width: Dimension::px(48),
+                    height: Dimension::px(18),
+                    shrink: Fixed::ONE,
+                    ..Default::default()
+                },
+            ));
         }
 
+        tree.prepare();
         let allocations = tracked_allocations(|| {
-            compute_layout(
-                &mut root,
+            tree.compute(
                 Fixed::ZERO,
                 Fixed::ZERO,
                 Fixed::from_int(160),
@@ -698,8 +852,8 @@ mod tests {
         });
 
         assert_eq!(allocations, 0);
-        assert_eq!(root.children[0].rect, Rect::new(0, 0, 36, 18));
-        assert!(root.children[11].rect.y > Fixed::ZERO);
+        assert_eq!(tree.rect(ids[0]), Rect::new(0, 0, 36, 18));
+        assert!(tree.rect(ids[11]).y > Fixed::ZERO);
     }
 
     #[test]
@@ -784,7 +938,7 @@ mod tests {
 
     #[test]
     fn stack_direction_layouts_without_allocating() {
-        let mut root = LayoutNode::new(LayoutStyle {
+        let mut tree = LayoutTree::new(LayoutStyle {
             direction: FlexDirection::Stack,
             justify: JustifyContent::FlexEnd,
             align: AlignItems::FlexEnd,
@@ -793,16 +947,20 @@ mod tests {
             height: Dimension::px(100),
             ..Default::default()
         });
-        root.add_child(LayoutNode::new(LayoutStyle::default()));
-        root.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::HALF,
-            height: Dimension::px(24),
-            ..Default::default()
-        }));
+        let root = tree.root();
+        let c0 = tree.add_child(root, LayoutStyle::default());
+        let c1 = tree.add_child(
+            root,
+            LayoutStyle {
+                width: Dimension::HALF,
+                height: Dimension::px(24),
+                ..Default::default()
+            },
+        );
 
+        tree.prepare();
         let allocations = tracked_allocations(|| {
-            compute_layout(
-                &mut root,
+            tree.compute(
                 Fixed::ZERO,
                 Fixed::ZERO,
                 Fixed::from_int(200),
@@ -812,8 +970,8 @@ mod tests {
 
         assert_eq!(allocations, 0);
         // Content rect is x=10, y=8, w=180, h=84
-        assert_eq!(root.children[0].rect, Rect::new(10, 8, 180, 84));
+        assert_eq!(tree.rect(c0), Rect::new(10, 8, 180, 84));
         // Second child is 50% of 180 = 90 wide, 24 tall, aligned to bottom-right
-        assert_eq!(root.children[1].rect, Rect::new(100, 68, 90, 24));
+        assert_eq!(tree.rect(c1), Rect::new(100, 68, 90, 24));
     }
 }

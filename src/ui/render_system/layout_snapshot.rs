@@ -1088,7 +1088,7 @@ pub(super) fn try_update_local_leaf_geometry(
             let new_rect = if current_node.style_hash == next_hash {
                 current_node.rect
             } else {
-                let Some(rect) = ui::layout::snapshot_flex::solve_fixed_box_snapshot_leaf(
+                let Some(rect) = ui::layout::solver::solve_fixed_box_snapshot_leaf(
                     &snapshot.layout_tree,
                     parent_idx,
                     child_offset,
@@ -1186,7 +1186,7 @@ pub(super) fn try_update_local_leaf_geometry(
                             node.set_intrinsic_width(Some(outcome.new_padded.0));
                         }
                         node.set_intrinsic_height_opt(Some(outcome.new_padded.1));
-                        ui::layout::snapshot_flex::sync_snapshot_leaf_compressible_width(
+                        ui::layout::solver::sync_snapshot_leaf_compressible_width(
                             node,
                             &style.layout,
                         );
@@ -1676,6 +1676,7 @@ pub(super) fn compute_layout_snapshot(
             compute_snapshot_layout(
                 &mut snapshot.layout_tree,
                 &styles,
+                styles.env(Rect::new(0, 0, logical_w, logical_h)),
                 Fixed::ZERO,
                 Fixed::ZERO,
                 logical_w.into(),
@@ -1735,6 +1736,7 @@ pub(super) fn compute_layout_snapshot(
             compute_snapshot_layout(
                 &mut snapshot.layout_tree,
                 &styles,
+                styles.env(Rect::new(0, 0, logical_w, logical_h)),
                 Fixed::ZERO,
                 Fixed::ZERO,
                 logical_w.into(),

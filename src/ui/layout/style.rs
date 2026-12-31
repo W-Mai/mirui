@@ -1,6 +1,8 @@
-use alloc::vec::Vec;
+//! Core layout style types, flags, and deterministic style hashing.
 
-use crate::types::{Dimension, Fixed, Rect};
+use crate::types::{Dimension, Fixed};
+
+use super::tree::LayoutInsets;
 
 #[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -154,6 +156,27 @@ impl LayoutStyle {
     }
 }
 
+pub(crate) static DEFAULT_LAYOUT_STYLE: LayoutStyle = LayoutStyle {
+    direction: FlexDirection::Row,
+    wrap: FlexWrap::NoWrap,
+    justify: JustifyContent::FlexStart,
+    align: AlignItems::FlexStart,
+    padding: Padding::ZERO,
+    row_gap: Dimension::Auto,
+    column_gap: Dimension::Auto,
+    width: Dimension::Auto,
+    min_width: Dimension::Auto,
+    max_width: Dimension::Auto,
+    height: Dimension::Auto,
+    min_height: Dimension::Auto,
+    max_height: Dimension::Auto,
+    grow: Fixed::ZERO,
+    shrink: Fixed::ZERO,
+    position: Position::Flex,
+    left: Dimension::Auto,
+    top: Dimension::Auto,
+};
+
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Padding {
@@ -267,211 +290,104 @@ impl LayoutFlags {
     }
 }
 
-pub struct LayoutNode {
-    pub style: LayoutStyle,
-    pub children: Vec<LayoutNode>,
-    pub rect: Rect,
-    pub(crate) border_inset: Fixed,
-    pub(crate) scrollbar_inset_right: Fixed,
-    pub(crate) scrollbar_inset_bottom: Fixed,
-    intrinsic_width: Fixed,
-    intrinsic_height: Fixed,
-    content_width: Fixed,
-    content_height: Fixed,
-    pub(crate) min_content_width: Fixed,
-    pub(crate) wrap_main_size: Fixed,
-    pub(crate) flags: LayoutFlags,
+const HASH_K: u64 = 0x517c_c1b7_2722_0a95;
+
+#[inline(always)]
+pub(crate) const fn mix_hash(acc: u64, word: u64) -> u64 {
+    (acc.rotate_left(5) ^ word).wrapping_mul(HASH_K)
 }
 
-impl LayoutNode {
-    pub fn new(style: LayoutStyle) -> Self {
-        Self {
-            style,
-            children: Vec::new(),
-            rect: Rect::ZERO,
-            border_inset: Fixed::ZERO,
-            scrollbar_inset_right: Fixed::ZERO,
-            scrollbar_inset_bottom: Fixed::ZERO,
-            intrinsic_width: Fixed::ZERO,
-            intrinsic_height: Fixed::ZERO,
-            content_width: Fixed::ZERO,
-            content_height: Fixed::ZERO,
-            min_content_width: Fixed::ZERO,
-            wrap_main_size: Fixed::ZERO,
-            flags: LayoutFlags::default(),
-        }
+#[inline(always)]
+pub(crate) const fn dim_word(dim: Dimension) -> u64 {
+    match dim {
+        Dimension::Auto => 0,
+        Dimension::Content => 1,
+        Dimension::Px(v) => 2 | ((v.to_bits() as u32 as u64) << 3),
+        Dimension::Percent(v) => 3 | ((v.to_bits() as u32 as u64) << 3),
+        Dimension::Em(v) => 4 | ((v.to_bits() as u32 as u64) << 3),
     }
+}
 
-    #[inline]
-    pub(crate) const fn intrinsic_width(&self) -> Option<Fixed> {
-        if self.flags.contains(LayoutFlags::HAS_INTRINSIC_WIDTH) {
-            Some(self.intrinsic_width)
-        } else {
-            None
-        }
-    }
+#[inline(always)]
+const fn non_neg_fixed_bits(value: Fixed) -> u64 {
+    let bits = value.to_bits();
+    if bits > 0 { bits as u32 as u64 } else { 0 }
+}
 
-    #[inline]
-    pub(crate) const fn intrinsic_height(&self) -> Option<Fixed> {
-        if self.flags.contains(LayoutFlags::HAS_INTRINSIC_HEIGHT) {
-            Some(self.intrinsic_height)
-        } else {
-            None
-        }
-    }
+/// Deterministic 64-bit hash covering every field of [`LayoutStyle`].
+#[cfg(any(test, kani))]
+#[inline]
+pub(crate) const fn hash_layout_style(style: &LayoutStyle) -> u64 {
+    hash_layout_style_with_insets(style, LayoutInsets::ZERO)
+}
 
-    #[inline]
-    pub(crate) const fn content_width(&self) -> Option<Fixed> {
-        if self.flags.contains(LayoutFlags::HAS_CONTENT_WIDTH) {
-            Some(self.content_width)
-        } else {
-            None
-        }
-    }
+/// Deterministic 64-bit hash covering every field of [`LayoutStyle`] and [`LayoutInsets`].
+#[inline]
+pub(crate) const fn hash_layout_style_with_insets(
+    style: &LayoutStyle,
+    insets: LayoutInsets,
+) -> u64 {
+    let LayoutStyle {
+        direction,
+        wrap,
+        justify,
+        align,
+        padding:
+            Padding {
+                top: pad_top,
+                right: pad_right,
+                bottom: pad_bottom,
+                left: pad_left,
+            },
+        row_gap,
+        column_gap,
+        width,
+        min_width,
+        max_width,
+        height,
+        min_height,
+        max_height,
+        grow,
+        shrink,
+        position,
+        left,
+        top,
+    } = *style;
 
-    #[inline]
-    pub(crate) const fn content_height(&self) -> Option<Fixed> {
-        if self.flags.contains(LayoutFlags::HAS_CONTENT_HEIGHT) {
-            Some(self.content_height)
-        } else {
-            None
-        }
-    }
+    let enums = (direction as u64)
+        | ((wrap as u64) << 2)
+        | ((justify as u64) << 4)
+        | ((align as u64) << 8)
+        | ((position as u64) << 11);
+    let flex_factors = (grow.to_bits() as u32 as u64) | ((shrink.to_bits() as u32 as u64) << 32);
+    let inset_word_a =
+        non_neg_fixed_bits(insets.border) | (non_neg_fixed_bits(insets.scrollbar_right) << 32);
+    let inset_word_b = non_neg_fixed_bits(insets.scrollbar_bottom);
 
-    #[cfg(kani)]
-    #[inline]
-    pub(crate) fn set_intrinsic_width(&mut self, value: Option<Fixed>) {
-        match value {
-            Some(v) => {
-                self.intrinsic_width = v;
-                self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, true);
-            }
-            None => {
-                self.intrinsic_width = Fixed::ZERO;
-                self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, false);
-            }
-        }
-    }
+    let mut h = 0x9e37_79b9_7f4a_7c15_u64;
+    h = mix_hash(h, enums);
+    h = mix_hash(h, flex_factors);
+    h = mix_hash(h, dim_word(pad_top));
+    h = mix_hash(h, dim_word(pad_right));
+    h = mix_hash(h, dim_word(pad_bottom));
+    h = mix_hash(h, dim_word(pad_left));
+    h = mix_hash(h, dim_word(row_gap));
+    h = mix_hash(h, dim_word(column_gap));
+    h = mix_hash(h, dim_word(width));
+    h = mix_hash(h, dim_word(min_width));
+    h = mix_hash(h, dim_word(max_width));
+    h = mix_hash(h, dim_word(height));
+    h = mix_hash(h, dim_word(min_height));
+    h = mix_hash(h, dim_word(max_height));
+    h = mix_hash(h, dim_word(left));
+    h = mix_hash(h, dim_word(top));
+    h = mix_hash(h, inset_word_a);
+    h = mix_hash(h, inset_word_b);
 
-    #[cfg(kani)]
-    #[inline]
-    pub(crate) fn set_intrinsic_height_opt(&mut self, value: Option<Fixed>) {
-        match value {
-            Some(v) => {
-                self.intrinsic_height = v;
-                self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
-            }
-            None => {
-                self.intrinsic_height = Fixed::ZERO;
-                self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, false);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn set_content_width(&mut self, value: Option<Fixed>) {
-        match value {
-            Some(v) => {
-                self.content_width = v;
-                self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, true);
-            }
-            None => {
-                self.content_width = Fixed::ZERO;
-                self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, false);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn set_content_height(&mut self, value: Option<Fixed>) {
-        match value {
-            Some(v) => {
-                self.content_height = v;
-                self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, true);
-            }
-            None => {
-                self.content_height = Fixed::ZERO;
-                self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, false);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn clear_content_measure(&mut self) {
-        self.content_width = Fixed::ZERO;
-        self.content_height = Fixed::ZERO;
-        self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, false);
-        self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, false);
-    }
-
-    pub(crate) fn measured_width(&self) -> Option<Fixed> {
-        self.content_width().or(self.intrinsic_width())
-    }
-
-    pub(crate) fn measured_height(&self) -> Option<Fixed> {
-        self.content_height().or(self.intrinsic_height())
-    }
-
-    pub fn add_child(&mut self, child: LayoutNode) {
-        self.children.push(child);
-    }
-
-    #[inline]
-    pub(crate) fn padding_rect(&self) -> Rect {
-        self.rect.inset_uniform(self.border_inset)
-    }
-
-    #[inline]
-    pub(crate) fn static_inset_x(&self) -> Fixed {
-        let static_px = |d: Dimension| match d {
-            Dimension::Px(v) => v.max(Fixed::ZERO),
-            _ => Fixed::ZERO,
-        };
-        static_px(self.style.padding.left)
-            + static_px(self.style.padding.right)
-            + self.border_inset.max(Fixed::ZERO) * Fixed::from_int(2)
-            + self.scrollbar_inset_right.max(Fixed::ZERO)
-    }
-
-    #[inline]
-    pub(crate) fn static_inset_y(&self) -> Fixed {
-        let static_px = |d: Dimension| match d {
-            Dimension::Px(v) => v.max(Fixed::ZERO),
-            _ => Fixed::ZERO,
-        };
-        static_px(self.style.padding.top)
-            + static_px(self.style.padding.bottom)
-            + self.border_inset.max(Fixed::ZERO) * Fixed::from_int(2)
-            + self.scrollbar_inset_bottom.max(Fixed::ZERO)
-    }
-
-    pub(crate) fn content_rect(&self) -> Rect {
-        let Rect { x, y, w, h } = self.rect;
-        let bw = self.border_inset.max(Fixed::ZERO);
-        let padding = self.style.padding;
-        let left = padding.left.resolve(w).unwrap_or(Fixed::ZERO) + bw;
-        let right = padding.right.resolve(w).unwrap_or(Fixed::ZERO)
-            + bw
-            + self.scrollbar_inset_right.max(Fixed::ZERO);
-        let top = padding.top.resolve(h).unwrap_or(Fixed::ZERO) + bw;
-        let bottom = padding.bottom.resolve(h).unwrap_or(Fixed::ZERO)
-            + bw
-            + self.scrollbar_inset_bottom.max(Fixed::ZERO);
-        Rect {
-            x: x + left,
-            y: y + top,
-            w: (w - left - right).max(Fixed::ZERO),
-            h: (h - top - bottom).max(Fixed::ZERO),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_intrinsic_size(&mut self, width: Fixed, height: Fixed) {
-        self.intrinsic_width = width;
-        self.intrinsic_height = height;
-        self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, true);
-        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
-    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    h
 }
 
 crate::types::wire_mirror!(

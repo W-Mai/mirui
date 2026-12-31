@@ -2049,6 +2049,7 @@ pub fn render(
     compute_snapshot_layout(
         &mut layout_tree,
         &styles,
+        styles.env(Rect::new(0, 0, logical_w, logical_h)),
         Fixed::ZERO,
         Fixed::ZERO,
         logical_w.into(),
@@ -2660,6 +2661,7 @@ fn render_region_uncached(
     compute_snapshot_layout(
         &mut layout_tree,
         &styles,
+        styles.env(Rect::new(0, 0, logical_w, logical_h)),
         Fixed::ZERO,
         Fixed::ZERO,
         logical_w.into(),

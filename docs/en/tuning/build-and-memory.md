@@ -72,9 +72,9 @@ When code executes from external XIP Flash or wait-state internal Flash, moving 
 
 | Tier | Typical Size | `mirui` Modules to Prioritize | Best For |
 | --- | --- | --- | --- |
-| **Minimal** | 15–25 KiB | `render::texture::pixels`, `sw::label::draw_binary`, `sw::rect_fill`, `ui::layout::flex::compute_node` | Tight on-chip SRAM MCUs or firmware coexisting with BLE/Wi-Fi stacks |
+| **Minimal** | 15–25 KiB | `render::texture::pixels`, `sw::label::draw_binary`, `sw::rect_fill`, `ui::layout::solver::compute_snapshot_layout` | Tight on-chip SRAM MCUs or firmware coexisting with BLE/Wi-Fi stacks |
 | **Balanced** | 45–60 KiB | Minimal tier plus `sw::label::draw_glyph_run`, `render::raster` (AET scanline), `font::mirx::raster`, `text::layout::try_layout`, `textflow::layout::push_line`, `render_system::paint::draw_tree_content`, `try_update_local_leaf_geometry` | PSRAM display boards with moderate RAM headroom or Cortex-M7 with 64 KiB ITCM |
-| **Full Hot** | 150–200 KiB | Full 2D `sw` rasterizers, `font::mirx` (excluding cold `preflight_in`), `text::layout`, `textflow::layout`, `ui::layout::flex`, `render_system::{paint,damage,layout_snapshot}`, `widgets::text` | Dedicated HMI panels with ample internal RAM seeking peak frame rates |
+| **Full Hot** | 150–200 KiB | Full 2D `sw` rasterizers, `font::mirx` (excluding cold `preflight_in`), `text::layout`, `textflow::layout`, `ui::layout::solver`, `render_system::{paint,damage,layout_snapshot}`, `widgets::text` | Dedicated HMI panels with ample internal RAM seeking peak frame rates |
 
 ### Generic GNU `ld` Placement Rules {#generic-ld-rules}
 

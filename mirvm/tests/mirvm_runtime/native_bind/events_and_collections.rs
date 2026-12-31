@@ -554,7 +554,7 @@ fn widget_components_build_through_their_native_setters() {
 fn padding_constructors_through_thunks() {
     use mirui::api::{ApiType, ApiValue};
     use mirui::types::dimension::Dimension;
-    use mirui::ui::layout::node::Padding;
+    use mirui::ui::layout::style::Padding;
     use mirvm::native::VmAbi;
 
     let r = registry();

@@ -398,7 +398,14 @@ pub(crate) fn reconcile(
                 let prev = node.rect;
                 if prev != rect {
                     compute_snapshot_subtree(
-                        tree, node_idx, &styles, rect.x, rect.y, rect.w, rect.h,
+                        tree,
+                        node_idx,
+                        &styles,
+                        crate::ui::layout::LayoutEnv::new(None, viewport),
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
                     );
                 }
                 prev

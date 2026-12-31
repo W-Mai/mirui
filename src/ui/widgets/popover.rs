@@ -728,6 +728,7 @@ fn reconcile_popovers(
                         tree,
                         node_idx,
                         &styles,
+                        crate::ui::layout::LayoutEnv::new(None, viewport),
                         target_rect.x,
                         target_rect.y,
                         target_rect.w,

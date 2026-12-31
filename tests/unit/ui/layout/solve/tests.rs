@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use super::*;
 use crate::types::{Fixed, Rect};
 use crate::ui::layout::{
-    LayoutStyle, Padding, ResolvedStyle, SnapshotNode, SnapshotTree, StyleLookup,
+    LayoutEnv, LayoutStyle, Padding, ResolvedStyle, SnapshotNode, SnapshotTree, StyleLookup,
     compute_snapshot_layout,
 };
 
@@ -82,6 +82,7 @@ fn tree() -> (SnapshotTree, MapStyles, Entity, Entity) {
     compute_snapshot_layout(
         &mut tree,
         &styles,
+        LayoutEnv::NONE,
         Fixed::ZERO,
         Fixed::ZERO,
         120.into(),
@@ -134,6 +135,7 @@ fn admitted_leaf_uses_the_complete_absolute_solver_without_allocating() {
             compute_snapshot_layout(
                 &mut full,
                 &full_styles,
+                LayoutEnv::NONE,
                 Fixed::ZERO,
                 Fixed::ZERO,
                 120.into(),

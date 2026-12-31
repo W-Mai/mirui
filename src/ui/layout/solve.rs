@@ -1,8 +1,6 @@
 //! Conservative solve scope collected while refreshing prepared layout inputs.
 
-use super::{
-    LayoutFlags, LayoutStyle, Position, SnapshotNode, SnapshotTree, StyleLookup, snapshot_flex,
-};
+use super::{LayoutFlags, LayoutStyle, Position, SnapshotNode, SnapshotTree, StyleLookup, solver};
 use crate::{ecs::Entity, types::Dimension};
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -63,7 +61,7 @@ fn solve_leaf(tree: &mut SnapshotTree, styles: &impl StyleLookup, target: Entity
     if !eligible(child, &style) {
         return false;
     }
-    snapshot_flex::layout_absolute_snapshot_leaf(
+    solver::layout_absolute_snapshot_leaf(
         child,
         &style,
         parent_rect.x,

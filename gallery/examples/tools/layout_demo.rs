@@ -2,7 +2,7 @@ use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::render::{DrawCommand, Renderer, SwRenderer};
 use mirui::types::Transform;
-use mirui::ui::layout::{LayoutNode, compute_layout};
+use mirui::ui::layout::{LayoutId, LayoutTree};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::PixelFormatEnum;
@@ -43,11 +43,17 @@ const COLORS: &[Color] = &[
     },
 ];
 
-fn draw_node(renderer: &mut SwRenderer, node: &LayoutNode, clip: &Rect, depth: usize) {
+fn draw_node(
+    renderer: &mut SwRenderer,
+    tree: &LayoutTree,
+    id: LayoutId,
+    clip: &Rect,
+    depth: usize,
+) {
     if depth > 0 {
         let color = COLORS[(depth - 1) % COLORS.len()];
         let command = DrawCommand::Fill {
-            area: node.rect,
+            area: tree.rect(id),
             transform: Transform::IDENTITY,
             quad: None,
             color,
@@ -58,14 +64,15 @@ fn draw_node(renderer: &mut SwRenderer, node: &LayoutNode, clip: &Rect, depth: u
             .draw_request(&mirui::render::DrawRequest::new(&command, *clip))
             .unwrap();
     }
-    for child in &node.children {
-        draw_node(renderer, child, clip, depth + 1);
+    let children: Vec<LayoutId> = tree.children(id).collect();
+    for child in children {
+        draw_node(renderer, tree, child, clip, depth + 1);
     }
 }
 
 fn main() {
     // Build layout tree
-    let mut root = LayoutNode::new(LayoutStyle {
+    let mut tree = LayoutTree::new(LayoutStyle {
         direction: FlexDirection::Column,
         justify: JustifyContent::SpaceBetween,
         padding: Padding::px(20),
@@ -73,45 +80,57 @@ fn main() {
         height: Dimension::px(H as i32),
         ..Default::default()
     });
+    let root = tree.root();
 
     // Top row: 3 equal boxes
-    let mut top_row = LayoutNode::new(LayoutStyle {
-        direction: FlexDirection::Row,
-        justify: JustifyContent::SpaceBetween,
-        height: Dimension::px(80),
-        ..Default::default()
-    });
-    for _ in 0..3 {
-        top_row.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(130),
+    let top_row = tree.add_child(
+        root,
+        LayoutStyle {
+            direction: FlexDirection::Row,
+            justify: JustifyContent::SpaceBetween,
             height: Dimension::px(80),
             ..Default::default()
-        }));
+        },
+    );
+    for _ in 0..3 {
+        tree.add_child(
+            top_row,
+            LayoutStyle {
+                width: Dimension::px(130),
+                height: Dimension::px(80),
+                ..Default::default()
+            },
+        );
     }
 
     // Bottom row: grow
-    let mut bottom_row = LayoutNode::new(LayoutStyle {
-        direction: FlexDirection::Row,
-        justify: JustifyContent::FlexStart,
-        height: Dimension::px(160),
-        ..Default::default()
-    });
-    bottom_row.add_child(LayoutNode::new(LayoutStyle {
-        grow: Fixed::from_f32(1.0),
-        height: Dimension::px(160),
-        ..Default::default()
-    }));
-    bottom_row.add_child(LayoutNode::new(LayoutStyle {
-        grow: Fixed::from_f32(2.0),
-        height: Dimension::px(160),
-        ..Default::default()
-    }));
+    let bottom_row = tree.add_child(
+        root,
+        LayoutStyle {
+            direction: FlexDirection::Row,
+            justify: JustifyContent::FlexStart,
+            height: Dimension::px(160),
+            ..Default::default()
+        },
+    );
+    tree.add_child(
+        bottom_row,
+        LayoutStyle {
+            grow: Fixed::from_f32(1.0),
+            height: Dimension::px(160),
+            ..Default::default()
+        },
+    );
+    tree.add_child(
+        bottom_row,
+        LayoutStyle {
+            grow: Fixed::from_f32(2.0),
+            height: Dimension::px(160),
+            ..Default::default()
+        },
+    );
 
-    root.add_child(top_row);
-    root.add_child(bottom_row);
-
-    compute_layout(
-        &mut root,
+    tree.compute(
         Fixed::ZERO,
         Fixed::ZERO,
         Fixed::from_int(W as i32),
@@ -144,7 +163,7 @@ fn main() {
         .draw_request(&mirui::render::DrawRequest::new(&background, clip))
         .unwrap();
 
-    draw_node(&mut renderer, &root, &clip, 0);
+    draw_node(&mut renderer, &tree, root, &clip, 0);
     renderer.flush().expect("submit drawing");
 
     // SDL window

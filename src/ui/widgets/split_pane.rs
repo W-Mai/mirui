@@ -578,6 +578,11 @@ impl StyleLookup for PaneOverrideLookup<'_> {
     fn insets(&self, entity: Entity) -> LayoutInsets {
         self.base.insets(entity)
     }
+
+    #[inline]
+    fn child_corner(&self, entity: Entity) -> crate::ui::layout::contour::ChildCorner {
+        self.base.child_corner(entity)
+    }
 }
 
 fn reconcile_splits(
@@ -744,7 +749,14 @@ fn reconcile_splits(
                     pane_style,
                 };
                 compute_snapshot_subtree(
-                    tree, child_idx, &lookup, target.x, target.y, target.w, target.h,
+                    tree,
+                    child_idx,
+                    &lookup,
+                    crate::ui::layout::LayoutEnv::NONE,
+                    target.x,
+                    target.y,
+                    target.w,
+                    target.h,
                 );
             }
             if crate::ui::render_system::layout_text_subtree_snapshot(tree, child_idx, world)? {
@@ -754,7 +766,14 @@ fn reconcile_splits(
                     pane_style,
                 };
                 compute_snapshot_subtree(
-                    tree, child_idx, &lookup, target.x, target.y, target.w, target.h,
+                    tree,
+                    child_idx,
+                    &lookup,
+                    crate::ui::layout::LayoutEnv::NONE,
+                    target.x,
+                    target.y,
+                    target.w,
+                    target.h,
                 );
             }
             Ok(true)

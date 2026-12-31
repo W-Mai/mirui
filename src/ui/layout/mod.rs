@@ -2,26 +2,27 @@ use crate::ecs::{Entity, World};
 use crate::types::{Fixed, Rect};
 use crate::ui::Style;
 
-pub mod flex;
+pub(crate) mod contour;
+pub(crate) mod lookup;
 pub(crate) mod math;
-pub mod node;
 pub(crate) mod paths;
-pub(crate) mod snapshot;
-pub(crate) mod snapshot_flex;
+pub(crate) mod safe_area;
 pub(crate) mod solve;
+pub(crate) mod solver;
+pub mod style;
+pub mod tree;
 
-pub use flex::compute_layout;
-pub(crate) use node::LayoutFlags;
-pub use node::{
-    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutNode, LayoutStyle, Padding, Position,
-};
+pub(crate) use lookup::{LayoutEnv, LayoutStyleReader, ResolvedStyle, StyleLookup};
+pub(crate) use safe_area::SafeAreaTable;
+pub(crate) use solver::{compute_snapshot_layout, compute_snapshot_subtree};
 #[cfg(any(test, kani))]
-pub(crate) use snapshot::hash_layout_style;
-pub(crate) use snapshot::{
-    LayoutInsets, LayoutStyleReader, ParkedArena, ParkedRoot, ResolvedStyle, SafeAreaTable,
-    SnapshotNode, SnapshotTree, StyleLookup, hash_layout_style_with_insets,
+pub(crate) use style::hash_layout_style;
+pub use style::{
+    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
 };
-pub(crate) use snapshot_flex::{compute_snapshot_layout, compute_snapshot_subtree};
+pub(crate) use style::{LayoutFlags, hash_layout_style_with_insets};
+pub use tree::{LayoutId, LayoutTree};
+pub(crate) use tree::{LayoutInsets, ParkedArena, ParkedRoot, SnapshotNode, SnapshotTree};
 
 /// Function-pointer seam allowing scroll-gutter widgets to reserve layout insets and inner
 /// scroll viewports without coupling shared layout infrastructure to concrete widget modules.

@@ -213,16 +213,15 @@ fn update_in_place_text(
         let new_rect = if !needs_resize {
             update.old_rect
         } else if let Some((tree, parent_idx, child_offset)) = update.resize_parent
-            && let Some(rect) =
-                crate::ui::layout::snapshot_flex::solve_fixed_box_intrinsic_snapshot_leaf(
-                    tree,
-                    parent_idx,
-                    child_offset,
-                    &LayoutStyleReader::new(world),
-                    new_padded.0,
-                    new_padded.1,
-                    true,
-                )
+            && let Some(rect) = crate::ui::layout::solver::solve_fixed_box_intrinsic_snapshot_leaf(
+                tree,
+                parent_idx,
+                child_offset,
+                &LayoutStyleReader::new(world),
+                new_padded.0,
+                new_padded.1,
+                true,
+            )
         {
             rect
         } else {
@@ -328,16 +327,15 @@ fn update_in_place_text(
             }
             update.old_rect
         } else if let Some((tree, parent_idx, child_offset)) = update.resize_parent
-            && let Some(rect) =
-                crate::ui::layout::snapshot_flex::solve_fixed_box_intrinsic_snapshot_leaf(
-                    tree,
-                    parent_idx,
-                    child_offset,
-                    &LayoutStyleReader::new(world),
-                    new_padded.0,
-                    new_padded.1,
-                    false,
-                )
+            && let Some(rect) = crate::ui::layout::solver::solve_fixed_box_intrinsic_snapshot_leaf(
+                tree,
+                parent_idx,
+                child_offset,
+                &LayoutStyleReader::new(world),
+                new_padded.0,
+                new_padded.1,
+                false,
+            )
             && rect.w == update.old_rect.w
         {
             rect
@@ -1064,7 +1062,7 @@ pub(super) fn reuse_text_intrinsic(
     let (width, height) = crate::ui::widgets::text::padded_text_intrinsic_size(style, measure, lh);
     // Preserve the previously settled wrapped height while authored inputs are
     // unchanged so clean wrapped Text does not bounce back to single-line
-    // height and force a redundant second full compute_layout pass.
+    // height and force a redundant second full snapshot layout pass.
     let height = match settled_intrinsic {
         Some((settled_w, settled_h)) if settled_w == width => settled_h,
         _ => height,

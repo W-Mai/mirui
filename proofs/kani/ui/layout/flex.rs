@@ -1,10 +1,52 @@
 use core::mem::ManuallyDrop;
 
-use super::{
-    AlignItems, Dimension, Fixed, FlexAxis, FlexDirection, JustifyContent, LayoutNode, LayoutStyle,
-    Position, constrain_size, constraint_bounds, justify_spacing, next_line, resolve_flex_unit,
-    resolve_shrink_plan, solve_fixed_box_leaf,
+use crate::ecs::Entity;
+use crate::types::{Dimension, Fixed, Rect};
+
+use super::super::lookup::{ResolvedStyle, StyleLookup};
+use super::super::style::{
+    AlignItems, FlexDirection, JustifyContent, LayoutStyle, Padding, Position,
 };
+use super::super::tree::{LayoutInsets, SnapshotNode, SnapshotTree};
+use super::fast_leaf::solve_fixed_box_snapshot_leaf;
+use super::flex::{
+    FlexAxis, LineLayout, base_main_size, layout_line, next_line, resolve_flex_unit,
+    resolve_shrink_plan,
+};
+use super::stack::layout_stack;
+use super::{constrain_size, constraint_bounds, justify_spacing};
+
+struct ArrayStyles<const N: usize> {
+    styles: [LayoutStyle; N],
+    insets: [LayoutInsets; N],
+}
+
+impl<const N: usize> ArrayStyles<N> {
+    fn new(styles: [LayoutStyle; N]) -> Self {
+        Self {
+            styles,
+            insets: [LayoutInsets::ZERO; N],
+        }
+    }
+
+    fn with_insets(styles: [LayoutStyle; N], insets: [LayoutInsets; N]) -> Self {
+        Self { styles, insets }
+    }
+}
+
+impl<const N: usize> StyleLookup for ArrayStyles<N> {
+    fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
+        ResolvedStyle::Ref(&self.styles[entity.id as usize])
+    }
+
+    fn insets(&self, entity: Entity) -> LayoutInsets {
+        self.insets[entity.id as usize]
+    }
+}
+
+fn entity(id: u32) -> Entity {
+    Entity { id, generation: 1 }
+}
 
 fn any_fixed_px(min_px: i16, max_px: i16) -> Fixed {
     let v: i16 = kani::any();
@@ -187,7 +229,7 @@ fn proof_flex_grow_water_filling_optimality() {
     let max0 = any_u8_px(0, 128);
     let max1 = any_u8_px(0, 128);
 
-    let make_flow = |grow: u8, min_v: Fixed, max_v: Fixed| {
+    let make_style = |grow: u8, min_v: Fixed, max_v: Fixed| {
         let mut style = LayoutStyle::default();
         style.grow = Fixed::from_int(i32::from(grow));
         if is_row {
@@ -197,25 +239,26 @@ fn proof_flex_grow_water_filling_optimality() {
             style.min_height = Dimension::Px(min_v);
             style.max_height = Dimension::Px(max_v);
         }
-        LayoutNode::new(style)
+        style
     };
 
-    let flow = ManuallyDrop::new([make_flow(g0, min0, max0), make_flow(g1, min1, max1)]);
+    let s_arr = [make_style(g0, min0, max0), make_style(g1, min1, max1)];
+    let styles = ArrayStyles::new(s_arr);
+    let flow = [
+        SnapshotNode::new(entity(0), &s_arr[0]),
+        SnapshotNode::new(entity(1), &s_arr[1]),
+    ];
     let grow_total = Fixed::from_int(i32::from(g0) + i32::from(g1));
-    let unit = resolve_flex_unit(&*flow, is_row, main_size, main_size, grow_total);
+    let unit = resolve_flex_unit(&flow, &styles, is_row, main_size, main_size, grow_total);
 
-    let s0 = super::base_main_size(&flow[0], is_row, main_size, unit);
-    let s1 = super::base_main_size(&flow[1], is_row, main_size, unit);
+    let s0 = base_main_size(&flow[0], &s_arr[0], is_row, main_size, unit);
+    let s1 = base_main_size(&flow[1], &s_arr[1], is_row, main_size, unit);
 
     let eff_max0 = max0.max(min0);
     let eff_max1 = max1.max(min1);
     assert!(s0 >= min0 && s0 <= eff_max0);
     assert!(s1 >= min1 && s1 <= eff_max1);
 
-    // Water-filling optimality (CSS Flexbox §9.7):
-    // 1. When mins fit, allocated total NEVER overflows main_size.
-    // 2. When maxes can absorb main_size, slack is bounded by Q24.8 division truncation.
-    // 3. When maxes are smaller than main_size, every item saturates at its max.
     if min0 + min1 <= main_size {
         assert!(s0 + s1 <= main_size);
         if eff_max0 + eff_max1 >= main_size {
@@ -242,7 +285,7 @@ fn proof_flex_grow_absolute_child_isolation() {
         style.grow = Fixed::ONE;
         style.min_width = Dimension::Px(min_v);
         style.max_width = Dimension::Px(max_v);
-        LayoutNode::new(style)
+        style
     };
 
     let mut abs_style = LayoutStyle::default();
@@ -251,16 +294,39 @@ fn proof_flex_grow_absolute_child_isolation() {
     abs_style.min_width = Dimension::Px(any_u8_px(0, 128));
     abs_style.max_width = Dimension::Px(any_u8_px(0, 128));
 
-    let flow_only = ManuallyDrop::new([make_flow(min0, max0), make_flow(min1, max1)]);
-    let with_abs = ManuallyDrop::new([
-        make_flow(min0, max0),
-        LayoutNode::new(abs_style),
-        make_flow(min1, max1),
-    ]);
+    let s0 = make_flow(min0, max0);
+    let s1 = make_flow(min1, max1);
+
+    let styles_only = ArrayStyles::new([s0, s1]);
+    let flow_only = [
+        SnapshotNode::new(entity(0), &s0),
+        SnapshotNode::new(entity(1), &s1),
+    ];
+
+    let styles_abs = ArrayStyles::new([s0, abs_style, s1]);
+    let with_abs = [
+        SnapshotNode::new(entity(0), &s0),
+        SnapshotNode::new(entity(1), &abs_style),
+        SnapshotNode::new(entity(2), &s1),
+    ];
 
     let grow_total = Fixed::from_int(2);
-    let unit_only = resolve_flex_unit(&*flow_only, true, main_size, main_size, grow_total);
-    let unit_with_abs = resolve_flex_unit(&*with_abs, true, main_size, main_size, grow_total);
+    let unit_only = resolve_flex_unit(
+        &flow_only,
+        &styles_only,
+        true,
+        main_size,
+        main_size,
+        grow_total,
+    );
+    let unit_with_abs = resolve_flex_unit(
+        &with_abs,
+        &styles_abs,
+        true,
+        main_size,
+        main_size,
+        grow_total,
+    );
     assert_eq!(unit_with_abs, unit_only);
 }
 
@@ -278,15 +344,20 @@ fn proof_flex_shrink_water_filling_bounds_and_tightness() {
     let k1: u8 = kani::any();
     kani::assume((1..=2).contains(&k0) && (1..=2).contains(&k1));
 
-    let make_item = |base: Fixed, min_v: Fixed, shrink: u8| {
+    let make_style = |base: Fixed, min_v: Fixed, shrink: u8| {
         let mut style = LayoutStyle::default();
         style.width = Dimension::Px(base);
         style.min_width = Dimension::Px(min_v);
         style.shrink = Fixed::from_int(i32::from(shrink));
-        LayoutNode::new(style)
+        style
     };
 
-    let children = ManuallyDrop::new([make_item(b0, min0, k0), make_item(b1, min1, k1)]);
+    let s_arr = [make_style(b0, min0, k0), make_style(b1, min1, k1)];
+    let styles = ArrayStyles::new(s_arr);
+    let children = [
+        SnapshotNode::new(entity(0), &s_arr[0]),
+        SnapshotNode::new(entity(1), &s_arr[1]),
+    ];
     let axis = FlexAxis {
         is_row: true,
         main_size,
@@ -297,10 +368,26 @@ fn proof_flex_shrink_water_filling_bounds_and_tightness() {
     };
 
     let overflow = (b0 + b1 - main_size).max(Fixed::ZERO);
-    let plan = resolve_shrink_plan(&*children, axis, Fixed::ZERO, overflow);
+    let plan = resolve_shrink_plan(&children, &styles, axis, Fixed::ZERO, overflow);
     let mut cursor = plan.cursor();
-    let out0 = cursor.apply(&children[0], axis, b0);
-    let out1 = cursor.apply(&children[1], axis, b1);
+    let out0 = cursor.apply(
+        &s_arr[0],
+        children[0].flags,
+        children[0].measured_width(),
+        children[0].measured_height(),
+        children[0].min_content_width,
+        axis,
+        b0,
+    );
+    let out1 = cursor.apply(
+        &s_arr[1],
+        children[1].flags,
+        children[1].measured_width(),
+        children[1].measured_height(),
+        children[1].min_content_width,
+        axis,
+        b1,
+    );
 
     assert!(out0 >= min0 && out0 <= b0);
     assert!(out1 >= min1 && out1 <= b1);
@@ -316,7 +403,6 @@ fn proof_flex_shrink_water_filling_bounds_and_tightness() {
         assert_eq!(out0, min0);
         assert_eq!(out1, min1);
     } else {
-        // Exact rational partitioning guarantees 0-bit rounding gap for 2 items.
         assert_eq!(reduced, overflow);
     }
 }
@@ -331,23 +417,28 @@ fn proof_layout_line_non_overlap_and_non_negative() {
     let avail_h = any_u8_px(0, 64);
     let gap = any_u8_px(0, 8);
 
-    let make_child = || {
+    let make_style = || {
         let mut s = LayoutStyle::default();
         s.width = any_dim_no_percent(false, 40);
         s.height = any_dim_no_percent(false, 40);
         let g: u8 = kani::any();
         kani::assume(g <= 1);
         s.grow = Fixed::from_int(i32::from(g));
-        LayoutNode::new(s)
+        s
     };
 
-    let mut children = ManuallyDrop::new([make_child(), make_child()]);
+    let s_arr = [make_style(), make_style()];
+    let styles = ArrayStyles::new(s_arr);
+    let mut children = [
+        SnapshotNode::new(entity(0), &s_arr[0]),
+        SnapshotNode::new(entity(1), &s_arr[1]),
+    ];
     let (main_size, cross_size) = if is_row {
         (avail_w, avail_h)
     } else {
         (avail_h, avail_w)
     };
-    let layout = super::LineLayout {
+    let layout = LineLayout {
         inner_x: Fixed::ZERO,
         inner_y: Fixed::ZERO,
         axis: FlexAxis {
@@ -366,7 +457,7 @@ fn proof_layout_line_non_overlap_and_non_negative() {
         single_line: true,
     };
 
-    let _ = super::layout_line(&mut *children, layout);
+    layout_line(&mut children, &styles, layout);
 
     let r0 = children[0].rect;
     let r1 = children[1].rect;
@@ -397,7 +488,7 @@ fn proof_solve_fixed_box_leaf_stack_matches_layout_stack_bit_exact() {
     parent_style.align = align;
     parent_style.width = Dimension::Px(parent_w);
     parent_style.height = Dimension::Px(parent_h);
-    parent_style.padding = super::super::Padding::from_dim(Dimension::Px(pad));
+    parent_style.padding = Padding::from_dim(Dimension::Px(pad));
 
     let c0_style = LayoutStyle {
         width: Dimension::Px(any_u8_px(0, 48)),
@@ -412,26 +503,47 @@ fn proof_solve_fixed_box_leaf_stack_matches_layout_stack_bit_exact() {
     next_style.min_height = any_dim_no_percent(false, 32);
     next_style.max_height = any_dim_no_percent(false, 64);
 
-    let parent_rect = super::Rect {
+    let parent_rect = Rect {
         x: origin_x,
         y: origin_y,
         w: parent_w,
         h: parent_h,
     };
+    let parent_insets = LayoutInsets::border(any_u8_px(0, 16));
+    let mut n0 = SnapshotNode::new_with_insets(entity(0), &parent_style, parent_insets);
+    n0.rect = parent_rect;
+    n0.first_child = 1;
+    n0.child_count = 1;
+    let mut n1 = SnapshotNode::new(entity(1), &c0_style);
+    n1.first_child = 2;
 
-    let mut fast_tree = ManuallyDrop::new(LayoutNode::new(parent_style));
-    fast_tree.rect = parent_rect;
-    fast_tree.border_inset = any_u8_px(0, 16);
-    fast_tree.children = alloc::vec::Vec::with_capacity(1);
-    fast_tree.children.push(LayoutNode::new(c0_style));
+    let mut fast_tree = ManuallyDrop::new(SnapshotTree::default());
+    fast_tree.nodes.reserve_exact(2);
+    fast_tree.nodes.push(n0);
+    fast_tree.nodes.push(n1);
+    let fast_styles = ArrayStyles::with_insets(
+        [parent_style, c0_style],
+        [parent_insets, LayoutInsets::ZERO],
+    );
 
-    let Some(fast_rect) = solve_fixed_box_leaf(&fast_tree, 0, next_style) else {
+    let Some(fast_rect) = solve_fixed_box_snapshot_leaf(&fast_tree, 0, 0, &fast_styles, next_style)
+    else {
         return;
     };
 
-    let inner = fast_tree.content_rect();
-    let mut slow_children = ManuallyDrop::new([LayoutNode::new(next_style)]);
-    let _ = super::layout_stack_children(&mut *slow_children, inner, justify, align, false);
+    let inner = fast_tree
+        .node(0)
+        .content_rect(parent_style.padding, parent_insets);
+    let slow_styles = ArrayStyles::new([next_style]);
+    let mut slow_children = [SnapshotNode::new(entity(0), &next_style)];
+    layout_stack(
+        &mut slow_children,
+        &slow_styles,
+        inner,
+        justify,
+        align,
+        false,
+    );
 
     assert_eq!(slow_children[0].rect, fast_rect);
 }
@@ -461,7 +573,7 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
     parent_style.align = align;
     parent_style.width = Dimension::Px(parent_w);
     parent_style.height = Dimension::Px(parent_h);
-    parent_style.padding = super::super::Padding::from_dim(Dimension::Px(pad));
+    parent_style.padding = Padding::from_dim(Dimension::Px(pad));
     parent_style.row_gap = Dimension::Px(gap);
     parent_style.column_gap = Dimension::Px(gap);
 
@@ -483,21 +595,23 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
     next_style.min_height = any_dim_no_percent(false, 32);
     next_style.max_height = any_dim_no_percent(false, 64);
 
-    let mut parent = ManuallyDrop::new(LayoutNode::new(parent_style));
-    parent.rect = super::Rect {
+    let parent_insets = LayoutInsets::border(any_u8_px(0, 16));
+    let mut n0 = SnapshotNode::new_with_insets(entity(0), &parent_style, parent_insets);
+    n0.rect = Rect {
         x: origin_x,
         y: origin_y,
         w: parent_w,
         h: parent_h,
     };
-    parent.border_inset = any_u8_px(0, 16);
-    let inner = parent.content_rect();
+    n0.first_child = 1;
+    n0.child_count = 2;
+    let inner = n0.content_rect(parent_style.padding, parent_insets);
     let (main_size, cross_size) = if is_row {
         (inner.w, inner.h)
     } else {
         (inner.h, inner.w)
     };
-    let layout = super::LineLayout {
+    let layout = LineLayout {
         inner_x: inner.x,
         inner_y: inner.y,
         axis: FlexAxis {
@@ -516,29 +630,42 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
         single_line: true,
     };
 
-    let mut fast_children =
-        ManuallyDrop::new([LayoutNode::new(c0_style), LayoutNode::new(c1_style)]);
-    let _ = super::layout_line(&mut *fast_children, layout);
+    let init_styles = ArrayStyles::with_insets(
+        [parent_style, c0_style, c1_style],
+        [parent_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
+    );
+    let mut fast_children = [
+        SnapshotNode::new(entity(1), &c0_style),
+        SnapshotNode::new(entity(2), &c1_style),
+    ];
+    fast_children[0].first_child = 3;
+    fast_children[1].first_child = 3;
+    layout_line(&mut fast_children, &init_styles, layout);
 
     let child_index: usize = if kani::any() { 1 } else { 0 };
-    parent.children = alloc::vec::Vec::with_capacity(2);
-    let [fc0, fc1] = ManuallyDrop::into_inner(fast_children);
-    parent.children.push(fc0);
-    parent.children.push(fc1);
+    let mut fast_tree = ManuallyDrop::new(SnapshotTree::default());
+    fast_tree.nodes.reserve_exact(3);
+    fast_tree.nodes.push(n0);
+    fast_tree.nodes.push(fast_children[0]);
+    fast_tree.nodes.push(fast_children[1]);
 
-    let Some(fast_rect) = solve_fixed_box_leaf(&parent, child_index, next_style) else {
+    let Some(fast_rect) =
+        solve_fixed_box_snapshot_leaf(&fast_tree, 0, child_index, &init_styles, next_style)
+    else {
         return;
     };
 
-    // Non-last flow child must never be accepted; only index 1 under FlexStart may pass.
     assert_eq!(child_index, 1);
     assert_eq!(justify, JustifyContent::FlexStart);
 
-    let mut slow_children =
-        ManuallyDrop::new([LayoutNode::new(c0_style), LayoutNode::new(next_style)]);
-    let _ = super::layout_line(&mut *slow_children, layout);
+    let slow_styles = ArrayStyles::new([c0_style, next_style]);
+    let mut slow_children = [
+        SnapshotNode::new(entity(0), &c0_style),
+        SnapshotNode::new(entity(1), &next_style),
+    ];
+    layout_line(&mut slow_children, &slow_styles, layout);
 
-    assert_eq!(slow_children[0].rect, parent.children[0].rect);
+    assert_eq!(slow_children[0].rect, fast_tree.node(1).rect);
     assert_eq!(slow_children[1].rect, fast_rect);
 }
 
@@ -577,28 +704,40 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
         ..LayoutStyle::default()
     };
 
-    let mut parent = ManuallyDrop::new(LayoutNode::new(parent_style));
-    parent.rect = super::Rect {
+    let parent_insets = LayoutInsets::border(any_u8_px(0, 16));
+    let mut n0 = SnapshotNode::new_with_insets(entity(0), &parent_style, parent_insets);
+    n0.rect = Rect {
         x: Fixed::ZERO,
         y: Fixed::ZERO,
         w: parent_w,
         h: parent_h,
     };
-    parent.border_inset = any_u8_px(0, 16);
-    parent.children = alloc::vec::Vec::with_capacity(1);
-    parent.children.push(LayoutNode::new(initial));
+    n0.first_child = 1;
+    n0.child_count = 1;
+    let mut n1 = SnapshotNode::new(entity(1), &initial);
+    n1.first_child = 2;
 
-    let Some(fast_rect) = solve_fixed_box_leaf(&parent, 0, next_style) else {
+    let mut fast_tree = ManuallyDrop::new(SnapshotTree::default());
+    fast_tree.nodes.reserve_exact(2);
+    fast_tree.nodes.push(n0);
+    fast_tree.nodes.push(n1);
+    let fast_styles =
+        ArrayStyles::with_insets([parent_style, initial], [parent_insets, LayoutInsets::ZERO]);
+
+    let Some(fast_rect) = solve_fixed_box_snapshot_leaf(&fast_tree, 0, 0, &fast_styles, next_style)
+    else {
         return;
     };
 
-    let inner = parent.content_rect();
+    let inner = fast_tree
+        .node(0)
+        .content_rect(parent_style.padding, parent_insets);
     let (main_size, cross_size) = if is_row {
         (inner.w, inner.h)
     } else {
         (inner.h, inner.w)
     };
-    let layout = super::LineLayout {
+    let layout = LineLayout {
         inner_x: inner.x,
         inner_y: inner.y,
         axis: FlexAxis {
@@ -616,8 +755,9 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
         item_count: 1,
         single_line: true,
     };
-    let mut slow_children = ManuallyDrop::new([LayoutNode::new(next_style)]);
-    let _ = super::layout_line(&mut *slow_children, layout);
+    let slow_styles = ArrayStyles::new([next_style]);
+    let mut slow_children = [SnapshotNode::new(entity(0), &next_style)];
+    layout_line(&mut slow_children, &slow_styles, layout);
 
     assert_eq!(slow_children[0].rect, fast_rect);
 }
@@ -630,18 +770,24 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
     let main_size = any_u8_px(0, 64);
     let main_gap = any_u8_px(0, 8);
 
-    let make_node = || {
+    let make_style = || {
         let mut s = LayoutStyle::default();
         if kani::any() {
             s.position = Position::Absolute;
         }
         s.width = Dimension::Px(any_u8_px(0, 48));
         s.height = Dimension::Px(any_u8_px(0, 48));
-        LayoutNode::new(s)
+        s
     };
 
-    let children = ManuallyDrop::new([make_node(), make_node(), make_node()]);
-    let is_flow = |i: usize| children[i].style.position != Position::Absolute;
+    let s_arr = [make_style(), make_style(), make_style()];
+    let styles = ArrayStyles::new(s_arr);
+    let children = [
+        SnapshotNode::new(entity(0), &s_arr[0]),
+        SnapshotNode::new(entity(1), &s_arr[1]),
+        SnapshotNode::new(entity(2), &s_arr[2]),
+    ];
+    let is_flow = |i: usize| s_arr[i].position != Position::Absolute;
     let flow_total = usize::from(is_flow(0)) + usize::from(is_flow(1)) + usize::from(is_flow(2));
 
     let axis = FlexAxis {
@@ -658,7 +804,7 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
     let mut lines = 0usize;
 
     for _ in 0..3 {
-        let Some(line) = next_line(&*children, cursor, axis) else {
+        let Some(line) = next_line(&children, &styles, cursor, axis) else {
             break;
         };
         assert!(line.start >= cursor);
@@ -684,7 +830,7 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
         cursor = line.end;
     }
 
-    assert!(next_line(&*children, cursor, axis).is_none());
+    assert!(next_line(&children, &styles, cursor, axis).is_none());
     if cursor == 0 {
         assert!(!is_flow(0) && !is_flow(1) && !is_flow(2));
     } else if cursor == 1 {
@@ -697,7 +843,7 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
 }
 
 #[kani::proof]
-fn proof_layout_node_border_inset_and_content_rect_bounds() {
+fn proof_snapshot_node_border_inset_and_content_rect_bounds() {
     let x = any_u8_px(0, 64);
     let y = any_u8_px(0, 64);
     let w = any_u8_px(0, 128);
@@ -708,24 +854,23 @@ fn proof_layout_node_border_inset_and_content_rect_bounds() {
     let pad_b = any_u8_px(0, 24);
     let border = any_fixed_px(-8, 32);
 
-    let mut style = LayoutStyle::default();
-    style.padding = super::super::Padding {
+    let padding = Padding {
         top: Dimension::Px(pad_t),
         right: Dimension::Px(pad_r),
         bottom: Dimension::Px(pad_b),
         left: Dimension::Px(pad_l),
     };
-    let mut node = ManuallyDrop::new(LayoutNode::new(style));
-    node.rect = super::Rect { x, y, w, h };
-    node.border_inset = border;
+    let insets = LayoutInsets::border(border);
+    let mut node = SnapshotNode::new_with_insets(entity(0), &LayoutStyle::default(), insets);
+    node.rect = Rect { x, y, w, h };
 
-    let pad_rect = node.padding_rect();
+    let pad_rect = node.padding_rect(insets);
     let bw = border.max(Fixed::ZERO);
     assert!(pad_rect.w >= Fixed::ZERO && pad_rect.h >= Fixed::ZERO);
     assert_eq!(pad_rect.x, x + bw);
     assert_eq!(pad_rect.y, y + bw);
 
-    let content = node.content_rect();
+    let content = node.content_rect(padding, insets);
     assert!(content.w >= Fixed::ZERO && content.h >= Fixed::ZERO);
     assert_eq!(content.x, x + pad_l + bw);
     assert_eq!(content.y, y + pad_t + bw);

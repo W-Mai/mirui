@@ -1,9 +1,9 @@
 use core::mem::ManuallyDrop;
 
-use super::{Position, SnapshotNode, SnapshotTree, SolveScope, StyleLookup, snapshot_flex};
+use super::{Position, SnapshotNode, SnapshotTree, SolveScope, StyleLookup, solver};
 use crate::ecs::Entity;
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::layout::{LayoutInsets, LayoutNode, LayoutStyle, ResolvedStyle, flex};
+use crate::ui::layout::{LayoutEnv, LayoutInsets, LayoutStyle, ResolvedStyle};
 
 struct SingleStyle {
     style: LayoutStyle,
@@ -22,6 +22,21 @@ impl StyleLookup for SingleStyle {
         } else {
             LayoutInsets::ZERO
         }
+    }
+}
+
+struct ThreeNodeStyles {
+    styles: [LayoutStyle; 3],
+    insets: [LayoutInsets; 3],
+}
+
+impl StyleLookup for ThreeNodeStyles {
+    fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
+        ResolvedStyle::Ref(&self.styles[entity.id as usize])
+    }
+
+    fn insets(&self, entity: Entity) -> LayoutInsets {
+        self.insets[entity.id as usize]
     }
 }
 
@@ -59,19 +74,16 @@ fn proof_solve_scope_state_machine_degrades_conservatively() {
 
     let leaf = SnapshotNode::new(e0, &style);
 
-    // Non-absolute previous state must always degrade to Full.
     let mut scope = SolveScope::Unchanged;
     scope.observe(&leaf, &style, false);
     assert_eq!(scope, SolveScope::Full);
 
-    // Non-leaf node must always degrade to Full.
     let mut branch = SnapshotNode::new(e0, &style);
     branch.child_count = 1;
     let mut scope = SolveScope::Unchanged;
     scope.observe(&branch, &style, true);
     assert_eq!(scope, SolveScope::Full);
 
-    // First eligible absolute leaf selects Leaf(e0); any second observation degrades to Full.
     let mut scope = SolveScope::Unchanged;
     scope.observe(&leaf, &style, true);
     assert_eq!(scope, SolveScope::Leaf(e0));
@@ -83,11 +95,15 @@ fn proof_solve_scope_state_machine_degrades_conservatively() {
 
 #[kani::proof]
 #[kani::unwind(2)]
-fn proof_layout_absolute_leaf_matches_layout_absolute_bit_exact() {
+fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
     let parent_w = any_u8_px(16, 128);
     let parent_h = any_u8_px(16, 128);
     let origin_x = any_u8_px(0, 32);
     let origin_y = any_u8_px(0, 32);
+
+    let mut parent_style = LayoutStyle::default();
+    parent_style.width = Dimension::Px(parent_w);
+    parent_style.height = Dimension::Px(parent_h);
 
     let mut style = LayoutStyle::default();
     style.position = Position::Absolute;
@@ -105,10 +121,15 @@ fn proof_layout_absolute_leaf_matches_layout_absolute_bit_exact() {
     let iw = any_u8_px(0, 48);
     let ih = any_u8_px(0, 48);
 
+    let root_e = Entity {
+        id: 0,
+        generation: 1,
+    };
     let target = Entity {
         id: 1,
-        generation: 0,
+        generation: 1,
     };
+
     let mut fast = SnapshotNode::new(target, &style);
     if has_iw {
         fast.set_intrinsic_width(Some(iw));
@@ -116,20 +137,40 @@ fn proof_layout_absolute_leaf_matches_layout_absolute_bit_exact() {
     if has_ih {
         fast.set_intrinsic_height_opt(Some(ih));
     }
-    let mut slow = ManuallyDrop::new(LayoutNode::new(style));
-    if has_iw {
-        slow.set_intrinsic_width(Some(iw));
-    }
-    if has_ih {
-        slow.set_intrinsic_height_opt(Some(ih));
-    }
-
-    snapshot_flex::layout_absolute_snapshot_leaf(
+    solver::layout_absolute_snapshot_leaf(
         &mut fast, &style, origin_x, origin_y, parent_w, parent_h,
     );
-    let changed = flex::layout_absolute(&mut slow, origin_x, origin_y, parent_w, parent_h);
-    assert!(!changed);
-    assert_eq!(fast.rect, slow.rect);
+
+    let mut n0 = SnapshotNode::new(root_e, &parent_style);
+    n0.first_child = 1;
+    n0.child_count = 1;
+    let mut n1 = SnapshotNode::new(target, &style);
+    n1.first_child = 2;
+    if has_iw {
+        n1.set_intrinsic_width(Some(iw));
+    }
+    if has_ih {
+        n1.set_intrinsic_height_opt(Some(ih));
+    }
+    let mut tree = ManuallyDrop::new(SnapshotTree::default());
+    tree.nodes.reserve_exact(2);
+    tree.nodes.push(n0);
+    tree.nodes.push(n1);
+    let lookup = ThreeNodeStyles {
+        styles: [parent_style, style, LayoutStyle::default()],
+        insets: [LayoutInsets::ZERO; 3],
+    };
+    solver::compute_snapshot_layout(
+        &mut tree,
+        &lookup,
+        LayoutEnv::NONE,
+        origin_x,
+        origin_y,
+        parent_w,
+        parent_h,
+    );
+
+    assert_eq!(fast.rect, tree.node(1).rect);
     assert!(fast.rect.w >= Fixed::ZERO && fast.rect.h >= Fixed::ZERO);
 }
 
@@ -191,26 +232,11 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     assert!(scope.apply(&mut fast_tree, &lookup));
 
     let pad = fast_tree.node(0).padding_rect(parent_insets);
-    let mut slow_abs = ManuallyDrop::new(LayoutNode::new(next_abs));
-    let _ = flex::layout_absolute(&mut slow_abs, pad.x, pad.y, pad.w, pad.h);
+    let mut direct = SnapshotNode::new(target, &next_abs);
+    solver::layout_absolute_snapshot_leaf(&mut direct, &next_abs, pad.x, pad.y, pad.w, pad.h);
 
     assert_eq!(fast_tree.node(0).rect, parent_rect);
-    assert_eq!(fast_tree.node(1).rect, slow_abs.rect);
-}
-
-struct ThreeNodeStyles {
-    styles: [LayoutStyle; 3],
-    insets: [LayoutInsets; 3],
-}
-
-impl StyleLookup for ThreeNodeStyles {
-    fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
-        ResolvedStyle::Ref(&self.styles[entity.id as usize])
-    }
-
-    fn insets(&self, entity: Entity) -> LayoutInsets {
-        self.insets[entity.id as usize]
-    }
+    assert_eq!(fast_tree.node(1).rect, direct.rect);
 }
 
 #[kani::proof]
@@ -229,7 +255,6 @@ fn proof_snapshot_tree_parent_of_and_subtree_count_invariants() {
         id: 2,
         generation: 1,
     };
-    // Toggle between depth-3 (e0 -> [e1 -> [e2]]) and depth-2 (e0 -> [e1, e2]).
     let nested: bool = kani::any();
     let mut n0 = SnapshotNode::new(e0, &style);
     n0.first_child = 1;
@@ -260,7 +285,7 @@ fn proof_snapshot_tree_parent_of_and_subtree_count_invariants() {
 
 #[kani::proof]
 #[kani::unwind(4)]
-fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
+fn proof_solve_fixed_box_snapshot_leaf_matches_full_solver_bit_exact() {
     use crate::ui::layout::{AlignItems, FlexDirection, JustifyContent, LayoutFlags, Padding};
 
     let dir = match kani::any::<u8>() % 3 {
@@ -336,15 +361,25 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
         insets: [parent_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
     };
 
-    let mut slow_parent = ManuallyDrop::new(LayoutNode::new(parent_style));
-    slow_parent.rect = parent_rect;
-    slow_parent.border_inset = parent_border;
-    slow_parent.children.reserve_exact(1);
-    slow_parent.children.push(LayoutNode::new(child_style));
+    let Some(fast) = solver::solve_fixed_box_snapshot_leaf(&fast_tree, 0, 0, &lookup, child_style)
+    else {
+        return;
+    };
 
-    let fast = snapshot_flex::solve_fixed_box_snapshot_leaf(&fast_tree, 0, 0, &lookup, child_style);
-    let slow = flex::solve_fixed_box_leaf(&slow_parent, 0, child_style);
-    assert_eq!(fast, slow);
+    let mut full_tree = ManuallyDrop::new(SnapshotTree::default());
+    full_tree.nodes.reserve_exact(2);
+    full_tree.nodes.push(n0);
+    full_tree.nodes.push(n1);
+    solver::compute_snapshot_layout(
+        &mut full_tree,
+        &lookup,
+        LayoutEnv::NONE,
+        parent_rect.x,
+        parent_rect.y,
+        parent_rect.w,
+        parent_rect.h,
+    );
+    assert_eq!(fast, full_tree.node(1).rect);
 }
 
 #[kani::proof]
@@ -431,16 +466,13 @@ fn proof_dimension_em_tag_distinct_and_resolution_bounded() {
         }
     }
 
-    // 3-bit low tag + 32-bit payload encoding in `dim_word` is strictly injective across all 5 variants.
     let a = any_dim();
     let b = any_dim();
     assert_eq!(
-        super::super::snapshot::dim_word(a) == super::super::snapshot::dim_word(b),
+        super::super::style::dim_word(a) == super::super::style::dim_word(b),
         a == b
     );
 
-    // `Dimension::Em` does not resolve directly against parent size; `resolve_em` converts it
-    // cleanly into bounded `Dimension::Px` and `LayoutStyle::resolve_em` clears `has_em()`.
     let em_bits: i32 = kani::any();
     kani::assume((-64 * 256..=64 * 256).contains(&em_bits));
     let em_val = Fixed::from_bits(em_bits);
@@ -470,7 +502,7 @@ fn proof_dimension_em_tag_distinct_and_resolution_bounded() {
 
 #[kani::proof]
 #[kani::unwind(2)]
-fn proof_absolute_auto_container_parity_flex_vs_snapshot_flex() {
+fn proof_absolute_auto_container_measure_and_box_bounds() {
     use crate::ui::layout::{FlexDirection, Padding};
 
     let parent_w = Fixed::from_int(64);
@@ -527,51 +559,33 @@ fn proof_absolute_auto_container_parity_flex_vs_snapshot_flex() {
     let mut n1 = SnapshotNode::new(e1, &default_style);
     n1.first_child = 2;
 
-    let mut fast_nodes = ManuallyDrop::new([n0, n1]);
+    let mut nodes = [n0, n1];
     let lookup = ThreeNodeStyles {
         styles: [abs_style, leaf_style, LayoutStyle::default()],
         insets: [abs_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
     };
 
-    let mut slow_abs = ManuallyDrop::new(LayoutNode::new(abs_style));
-    slow_abs.border_inset = abs_border;
-    slow_abs.children = alloc::vec::Vec::with_capacity(1);
-    slow_abs.children.push(LayoutNode::new(leaf_style));
+    solver::measure::measure_snapshot_node(&mut nodes, 1, &lookup, true);
+    solver::measure::measure_snapshot_node(&mut nodes, 0, &lookup, true);
 
-    // Measure bottom-up in both engines (snapshot_flex vs flex).
-    snapshot_flex::measure_snapshot_node(&mut *fast_nodes, 1, &lookup, true);
-    snapshot_flex::measure_snapshot_node(&mut *fast_nodes, 0, &lookup, true);
-    flex::measure_node(&mut slow_abs, true);
+    let expected_w = child_w + (abs_pad + abs_border) * 2;
+    let expected_h = child_h + (abs_pad + abs_border) * 2;
+    assert_eq!(nodes[0].measured_width(), Some(expected_w));
+    assert_eq!(nodes[0].measured_height(), Some(expected_h));
 
-    assert_eq!(fast_nodes[0].measured_width(), slow_abs.measured_width());
-    assert_eq!(fast_nodes[0].measured_height(), slow_abs.measured_height());
-    assert_eq!(fast_nodes[0].min_content_width, slow_abs.min_content_width);
-    assert_eq!(fast_nodes[0].flags, slow_abs.flags);
-
-    // Resolve absolute box using each engine's measured dimensions & flags.
-    let fast_box = flex::resolve_absolute_box_style(
+    let abs_box = solver::absolute::resolve_absolute_box(
         &abs_style,
-        fast_nodes[0].flags,
-        fast_nodes[0].min_content_width,
-        fast_nodes[0].measured_width(),
-        fast_nodes[0].measured_height(),
+        nodes[0].flags,
+        nodes[0].min_content_width,
+        nodes[0].measured_width(),
+        nodes[0].measured_height(),
         Fixed::ZERO,
         Fixed::ZERO,
         parent_w,
         parent_h,
     );
-    let slow_box = flex::resolve_absolute_box_style(
-        &slow_abs.style,
-        slow_abs.flags,
-        slow_abs.min_content_width,
-        slow_abs.measured_width(),
-        slow_abs.measured_height(),
-        Fixed::ZERO,
-        Fixed::ZERO,
-        parent_w,
-        parent_h,
-    );
-    assert_eq!(fast_box, slow_box);
-    assert!(fast_box.2 >= child_w + (abs_pad + abs_border) * 2);
-    assert!(fast_box.3 >= child_h + (abs_pad + abs_border) * 2);
+    assert_eq!(abs_box.0, abs_left);
+    assert_eq!(abs_box.1, abs_top);
+    assert_eq!(abs_box.2, expected_w);
+    assert_eq!(abs_box.3, expected_h);
 }

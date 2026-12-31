@@ -4,7 +4,7 @@
 // expect: 1843
 use mirui::types::Fixed;
 use mirui::types::dimension::Dimension;
-use mirui::ui::layout::node::Padding;
+use mirui::ui::layout::style::Padding;
 
 fn px(d: Dimension) -> i32 {
     match d {

@@ -72,9 +72,9 @@ let app = App::builder(surface)
 
 | 预算档位 | 大致占用 | 优先放进可执行 RAM 的 `mirui` 模块 | 适用场景 |
 | --- | --- | --- | --- |
-| **极简档** | 15–25 KiB | `render::texture::pixels`、`sw::label::draw_binary`、`sw::rect_fill`、`ui::layout::flex::compute_node` | 片上 SRAM 紧张、或需共存 BLE/Wi-Fi 协议栈的紧凑 MCU |
+| **极简档** | 15–25 KiB | `render::texture::pixels`、`sw::label::draw_binary`、`sw::rect_fill`、`ui::layout::solver::compute_snapshot_layout` | 片上 SRAM 紧张、或需共存 BLE/Wi-Fi 协议栈的紧凑 MCU |
 | **均衡档** | 45–60 KiB | 在极简档基础上增加 `sw::label::draw_glyph_run`、`render::raster`（AET 扫描线）、`font::mirx::raster`、`text::layout::try_layout`、`textflow::layout::push_line`、`render_system::paint::draw_tree_content`、`try_update_local_leaf_geometry` | 有一定 RAM 余量的 PSRAM 屏板或带 64 KiB ITCM 的 Cortex-M7 |
-| **满血档** | 150–200 KiB | 完整涵盖 `sw` 2D 光栅、`font::mirx`（避开冷初始化 `preflight_in`）、`text::layout`、`textflow::layout`、`ui::layout::flex`、`render_system::{paint,damage,layout_snapshot}`、`widgets::text` | 内部 RAM 充裕、追求极限帧率的专用 HMI 面板 |
+| **满血档** | 150–200 KiB | 完整涵盖 `sw` 2D 光栅、`font::mirx`（避开冷初始化 `preflight_in`）、`text::layout`、`textflow::layout`、`ui::layout::solver`、`render_system::{paint,damage,layout_snapshot}`、`widgets::text` | 内部 RAM 充裕、追求极限帧率的专用 HMI 面板 |
 
 ### 通用 GNU `ld` 链接脚本写法要点 {#generic-ld-rules}
 

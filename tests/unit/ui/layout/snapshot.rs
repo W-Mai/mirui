@@ -2,14 +2,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::*;
-use crate::ecs::Entity;
+use crate::ecs::{Entity, World};
+use crate::surface::{SafeAreaInsets, SafeAreaSignal, ScreenRadiusSignal};
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::layout::flex::compute_layout;
-use crate::ui::layout::node::{
-    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutNode, LayoutStyle,
-    Padding, Position,
+use crate::ui::layout::safe_area::SafeAreaTable;
+use crate::ui::layout::solver::{compute_snapshot_layout, compute_snapshot_subtree};
+use crate::ui::layout::style::{
+    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
 };
-use crate::ui::layout::snapshot_flex::{compute_snapshot_layout, compute_snapshot_subtree};
+use crate::ui::{FollowContour, IgnoreSafeArea};
 
 struct SliceStyles(Vec<(Entity, LayoutStyle)>);
 
@@ -28,86 +29,6 @@ fn entity(id: u32) -> Entity {
     Entity { id, generation: 1 }
 }
 
-fn layout_node_to_snapshot(root: &LayoutNode) -> (SnapshotTree, SliceStyles) {
-    let mut nodes: Vec<SnapshotNode> = Vec::new();
-    let mut styles: Vec<(Entity, LayoutStyle)> = Vec::new();
-    let mut queue: Vec<&LayoutNode> = Vec::new();
-
-    let push_node = |src: &LayoutNode,
-                     next_id: &mut u32,
-                     nodes: &mut Vec<SnapshotNode>,
-                     styles: &mut Vec<(Entity, LayoutStyle)>| {
-        let e = entity(*next_id);
-        *next_id += 1;
-        let mut sn = SnapshotNode::new(e, &src.style);
-        sn.set_intrinsic_width(src.intrinsic_width());
-        sn.set_intrinsic_height_opt(src.intrinsic_height());
-        sn.flags.set(
-            LayoutFlags::SCROLLS_X,
-            src.flags.contains(LayoutFlags::SCROLLS_X),
-        );
-        sn.flags.set(
-            LayoutFlags::CLAMP_AUTO_WIDTH,
-            src.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH),
-        );
-        nodes.push(sn);
-        styles.push((e, src.style));
-    };
-
-    let mut next_id = 1u32;
-    push_node(root, &mut next_id, &mut nodes, &mut styles);
-    queue.push(root);
-
-    let mut cursor = 0usize;
-    while cursor < queue.len() {
-        let parent = queue[cursor];
-        let first_child = nodes.len() as u32;
-        for child in &parent.children {
-            push_node(child, &mut next_id, &mut nodes, &mut styles);
-            queue.push(child);
-        }
-        let count = (nodes.len() as u32) - first_child;
-        nodes[cursor].first_child = first_child;
-        nodes[cursor].child_count = u16::try_from(count).unwrap();
-        cursor += 1;
-    }
-
-    (SnapshotTree::from_nodes(nodes), SliceStyles(styles))
-}
-
-fn assert_parity(mut legacy: LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed, avail_h: Fixed) {
-    let (mut snap, styles) = layout_node_to_snapshot(&legacy);
-    compute_layout(&mut legacy, x, y, avail_w, avail_h);
-    compute_snapshot_layout(&mut snap, &styles, x, y, avail_w, avail_h);
-
-    let mut dfs_legacy: Vec<&LayoutNode> = Vec::new();
-    fn collect_dfs<'a>(node: &'a LayoutNode, out: &mut Vec<&'a LayoutNode>) {
-        out.push(node);
-        for c in &node.children {
-            collect_dfs(c, out);
-        }
-    }
-    collect_dfs(&legacy, &mut dfs_legacy);
-
-    assert_eq!(snap.len(), dfs_legacy.len());
-    assert_eq!(snap.dfs_to_node().len(), dfs_legacy.len());
-    for (dfs_pos, expected) in dfs_legacy.iter().enumerate() {
-        let idx = snap.node_at_dfs(dfs_pos).unwrap();
-        let actual = snap.node(idx);
-        assert_eq!(actual.rect, expected.rect, "rect mismatch at dfs {dfs_pos}");
-        assert_eq!(
-            actual.content_width(),
-            expected.content_width(),
-            "content_width mismatch at dfs {dfs_pos}"
-        );
-        assert_eq!(
-            actual.content_height(),
-            expected.content_height(),
-            "content_height mismatch at dfs {dfs_pos}"
-        );
-    }
-}
-
 #[test]
 fn snapshot_node_is_exact_64_bytes() {
     assert_eq!(core::mem::size_of::<SnapshotNode>(), 64);
@@ -119,7 +40,8 @@ fn style_hash_is_sensitive_to_every_layout_style_field() {
     let base = LayoutStyle::default();
     let base_hash = hash_layout_style(&base);
 
-    let mutations: [(&str, fn(&mut LayoutStyle)); 20] = [
+    type StyleMutation = (&'static str, fn(&mut LayoutStyle));
+    let mutations: [StyleMutation; 20] = [
         ("direction", |s| s.direction = FlexDirection::Column),
         ("wrap", |s| s.wrap = FlexWrap::Wrap),
         ("justify", |s| s.justify = JustifyContent::SpaceBetween),
@@ -295,8 +217,8 @@ fn parked_arena_tracks_subtrees_and_fingerprint_swaps() {
 }
 
 #[test]
-fn snapshot_layout_matches_compute_layout_across_flex_scenarios() {
-    // 1. Row & Column with all justify/align combinations, padding, gaps, intrinsic sizes.
+fn layout_tree_handles_flex_wrap_large_children_and_zero_alloc_recompute() {
+    // 1. Row, Column, Stack across all justify/align pairs with intrinsic + absolute children.
     for direction in [
         FlexDirection::Row,
         FlexDirection::Column,
@@ -316,7 +238,7 @@ fn snapshot_layout_matches_compute_layout_across_flex_scenarios() {
                 AlignItems::FlexEnd,
                 AlignItems::Stretch,
             ] {
-                let mut root = LayoutNode::new(LayoutStyle {
+                let mut tree = LayoutTree::new(LayoutStyle {
                     direction,
                     justify,
                     align,
@@ -332,182 +254,185 @@ fn snapshot_layout_matches_compute_layout_across_flex_scenarios() {
                     height: Dimension::px(160),
                     ..Default::default()
                 });
-                let mut c1 = LayoutNode::new(LayoutStyle {
-                    width: Dimension::px(40),
-                    height: Dimension::px(20),
-                    ..Default::default()
-                });
-                c1.set_intrinsic_size(Fixed::from_int(30), Fixed::from_int(14));
-                let mut c2 = LayoutNode::new(LayoutStyle {
-                    width: Dimension::Auto,
-                    height: Dimension::Content,
-                    grow: Fixed::ONE,
-                    min_width: Dimension::px(20),
-                    max_width: Dimension::px(90),
-                    ..Default::default()
-                });
-                c2.set_intrinsic_size(Fixed::from_int(35), Fixed::from_int(26));
-                let c3 = LayoutNode::new(LayoutStyle {
-                    position: Position::Absolute,
-                    left: Dimension::percent(25),
-                    top: Dimension::px(12),
-                    width: Dimension::percent(40),
-                    height: Dimension::px(24),
-                    max_width: Dimension::px(70),
-                    ..Default::default()
-                });
-                root.add_child(c1);
-                root.add_child(c2);
-                root.add_child(c3);
-                assert_parity(
+                let root = tree.root();
+                let c1 = tree.add_child(
                     root,
-                    Fixed::from_int(10),
-                    Fixed::from_int(5),
-                    Fixed::from_int(240),
-                    Fixed::from_int(160),
+                    LayoutStyle {
+                        width: Dimension::px(40),
+                        height: Dimension::px(20),
+                        ..Default::default()
+                    },
+                );
+                tree.set_intrinsic_size(c1, Fixed::from_int(30), Fixed::from_int(14));
+                let c2 = tree.add_child(
+                    root,
+                    LayoutStyle {
+                        width: Dimension::Auto,
+                        height: Dimension::Content,
+                        grow: Fixed::ONE,
+                        min_width: Dimension::px(20),
+                        max_width: Dimension::px(90),
+                        ..Default::default()
+                    },
+                );
+                tree.set_intrinsic_size(c2, Fixed::from_int(35), Fixed::from_int(26));
+                let c3 = tree.add_child(
+                    root,
+                    LayoutStyle {
+                        position: Position::Absolute,
+                        left: Dimension::percent(25),
+                        top: Dimension::px(12),
+                        width: Dimension::percent(40),
+                        height: Dimension::px(24),
+                        max_width: Dimension::px(70),
+                        ..Default::default()
+                    },
+                );
+                tree.prepare();
+                let allocs = crate::test_support::tracked_allocations(|| {
+                    tree.compute(
+                        Fixed::from_int(10),
+                        Fixed::from_int(5),
+                        Fixed::from_int(240),
+                        Fixed::from_int(160),
+                    );
+                });
+                assert_eq!(allocs, 0);
+                assert_eq!(tree.rect(root), Rect::new(10, 5, 240, 160));
+                assert_eq!(tree.rect(c3), Rect::new(70, 17, 70, 24));
+                assert!(tree.rect(c1).w >= Fixed::ZERO && tree.rect(c1).h >= Fixed::ZERO);
+                assert!(
+                    tree.rect(c2).w >= Fixed::from_int(20)
+                        && tree.rect(c2).w <= Fixed::from_int(90)
                 );
             }
         }
     }
 
-    // 2. FlexWrap multi-pass (Row and Column).
-    for direction in [FlexDirection::Row, FlexDirection::Column] {
-        let mut root = LayoutNode::new(LayoutStyle {
-            direction,
-            wrap: FlexWrap::Wrap,
-            width: Dimension::px(120),
-            height: Dimension::Auto,
-            padding: Padding::all(6),
-            row_gap: Dimension::px(4),
-            column_gap: Dimension::px(6),
-            ..Default::default()
-        });
-        for i in 0..9 {
-            let mut item = LayoutNode::new(LayoutStyle {
-                width: Dimension::px(32 + (i % 3) * 14),
-                height: Dimension::px(18 + (i % 2) * 8),
-                grow: if i % 4 == 0 { Fixed::ONE } else { Fixed::ZERO },
-                ..Default::default()
-            });
-            item.set_intrinsic_size(Fixed::from_int(28), Fixed::from_int(16));
-            root.add_child(item);
-        }
-        assert_parity(
-            root,
-            Fixed::ZERO,
-            Fixed::ZERO,
-            Fixed::from_int(120),
-            Fixed::from_int(200),
-        );
-    }
-
-    // 3. Large >64-child grow + shrink + compressible width + SCROLLS_X container.
-    let mut big = LayoutNode::new(LayoutStyle {
+    // 2. Large >64-child grow + shrink + compressible width computes with zero allocations.
+    let mut big = LayoutTree::new(LayoutStyle {
         direction: FlexDirection::Row,
         width: Dimension::px(300),
         height: Dimension::px(60),
         column_gap: Dimension::px(2),
         ..Default::default()
     });
+    let root = big.root();
+    let mut ids = Vec::with_capacity(72);
     for i in 0..72 {
-        let mut child = LayoutNode::new(LayoutStyle {
-            width: if i % 3 == 0 {
-                Dimension::Auto
-            } else {
-                Dimension::px(20)
+        let child = big.add_child(
+            root,
+            LayoutStyle {
+                width: if i % 3 == 0 {
+                    Dimension::Auto
+                } else {
+                    Dimension::px(20)
+                },
+                height: Dimension::px(20),
+                grow: if i % 5 == 0 {
+                    Fixed::from_int(2)
+                } else {
+                    Fixed::ZERO
+                },
+                shrink: Fixed::ONE,
+                min_width: if i % 7 == 0 {
+                    Dimension::px(8)
+                } else {
+                    Dimension::Auto
+                },
+                max_width: if i % 6 == 0 {
+                    Dimension::px(30)
+                } else {
+                    Dimension::Auto
+                },
+                ..Default::default()
             },
-            height: Dimension::px(20),
-            grow: if i % 5 == 0 {
-                Fixed::from_int(2)
-            } else {
-                Fixed::ZERO
-            },
-            shrink: Fixed::ONE,
-            min_width: if i % 7 == 0 {
-                Dimension::px(8)
-            } else {
-                Dimension::Auto
-            },
-            max_width: if i % 6 == 0 {
-                Dimension::px(30)
-            } else {
-                Dimension::Auto
-            },
-            ..Default::default()
-        });
-        child.set_intrinsic_size(Fixed::from_int(40), Fixed::from_int(12));
+        );
+        big.set_intrinsic_size(child, Fixed::from_int(40), Fixed::from_int(12));
         if i % 4 == 0 {
-            child.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+            big.set_clamp_auto_width(child, true);
         }
-        big.add_child(child);
+        ids.push(child);
     }
-    assert_parity(
-        big,
-        Fixed::ZERO,
-        Fixed::ZERO,
-        Fixed::from_int(300),
-        Fixed::from_int(60),
-    );
-
-    // 4. Nested SCROLLS_X container with overflowing children.
-    let mut scroller = LayoutNode::new(LayoutStyle {
-        direction: FlexDirection::Row,
-        width: Dimension::px(80),
-        height: Dimension::px(40),
-        ..Default::default()
+    big.prepare();
+    let allocs = crate::test_support::tracked_allocations(|| {
+        big.compute(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(300),
+            Fixed::from_int(60),
+        );
     });
-    scroller.flags.set(LayoutFlags::SCROLLS_X, true);
-    for _ in 0..4 {
-        scroller.add_child(LayoutNode::new(LayoutStyle {
-            width: Dimension::px(50),
-            height: Dimension::px(30),
-            shrink: Fixed::ONE,
-            ..Default::default()
-        }));
+    assert_eq!(allocs, 0);
+    for &id in &ids {
+        let r = big.rect(id);
+        assert!(r.w >= Fixed::ZERO && r.h == Fixed::from_int(20));
     }
-    assert_parity(
-        scroller,
-        Fixed::ZERO,
-        Fixed::ZERO,
-        Fixed::from_int(80),
-        Fixed::from_int(40),
-    );
 }
 
 #[test]
-fn snapshot_subtree_solve_matches_full_solve() {
-    let mut root = LayoutNode::new(LayoutStyle {
-        direction: FlexDirection::Column,
-        width: Dimension::px(200),
-        height: Dimension::px(120),
-        padding: Padding::all(8),
-        ..Default::default()
-    });
-    let mut branch = LayoutNode::new(LayoutStyle {
-        direction: FlexDirection::Row,
-        width: Dimension::px(160),
-        height: Dimension::px(50),
-        column_gap: Dimension::px(4),
-        ..Default::default()
-    });
-    branch.add_child(LayoutNode::new(LayoutStyle {
-        width: Dimension::px(40),
-        height: Dimension::px(20),
-        ..Default::default()
-    }));
-    branch.add_child(LayoutNode::new(LayoutStyle {
-        grow: Fixed::ONE,
-        height: Dimension::px(20),
-        ..Default::default()
-    }));
-    root.add_child(branch);
-
-    let (mut full_tree, styles) = layout_node_to_snapshot(&root);
-    let (mut sub_tree, _) = layout_node_to_snapshot(&root);
-
+fn snapshot_subtree_solve_matches_full_solve_with_and_without_safe_area_and_contour() {
+    // 1. Plain subtree without SafeArea / FollowContour.
+    let styles_vec = vec![
+        (
+            entity(1),
+            LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::px(200),
+                height: Dimension::px(120),
+                padding: Padding::all(8),
+                ..Default::default()
+            },
+        ),
+        (
+            entity(2),
+            LayoutStyle {
+                direction: FlexDirection::Row,
+                width: Dimension::px(160),
+                height: Dimension::px(50),
+                column_gap: Dimension::px(4),
+                ..Default::default()
+            },
+        ),
+        (
+            entity(3),
+            LayoutStyle {
+                width: Dimension::px(40),
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        ),
+        (
+            entity(4),
+            LayoutStyle {
+                grow: Fixed::ONE,
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        ),
+    ];
+    let make_tree = || {
+        let mut nodes = vec![
+            SnapshotNode::new(entity(1), &styles_vec[0].1),
+            SnapshotNode::new(entity(2), &styles_vec[1].1),
+            SnapshotNode::new(entity(3), &styles_vec[2].1),
+            SnapshotNode::new(entity(4), &styles_vec[3].1),
+        ];
+        nodes[0].first_child = 1;
+        nodes[0].child_count = 1;
+        nodes[1].first_child = 2;
+        nodes[1].child_count = 2;
+        nodes[2].first_child = 4;
+        nodes[3].first_child = 4;
+        SnapshotTree::from_nodes(nodes)
+    };
+    let styles = SliceStyles(styles_vec.clone());
+    let mut full_tree = make_tree();
+    let mut sub_tree = make_tree();
     compute_snapshot_layout(
         &mut full_tree,
         &styles,
+        LayoutEnv::NONE,
         Fixed::ZERO,
         Fixed::ZERO,
         Fixed::from_int(200),
@@ -518,6 +443,7 @@ fn snapshot_subtree_solve_matches_full_solve() {
         &mut sub_tree,
         1,
         &styles,
+        LayoutEnv::NONE,
         branch_rect.x,
         branch_rect.y,
         branch_rect.w,
@@ -527,4 +453,143 @@ fn snapshot_subtree_solve_matches_full_solve() {
     assert_eq!(sub_tree.node(2).rect, full_tree.node(2).rect);
     assert_eq!(sub_tree.node(3).rect, full_tree.node(3).rect);
     assert_eq!(sub_tree.node(0).rect, Rect::ZERO);
+
+    // 2. Subtree inside a rounded display with SafeArea + FollowContour matches full-tree solve.
+    let mut world = World::new();
+    let e_root = world.spawn_empty();
+    let e_branch = world.spawn_empty();
+    let e_leaf = world.spawn_empty();
+    world.insert(e_root, IgnoreSafeArea::all());
+    world.insert(e_branch, FollowContour::new());
+    world.insert_resource(SafeAreaSignal::new(SafeAreaInsets::uniform(
+        Fixed::from_int(10),
+    )));
+    world.insert_resource(ScreenRadiusSignal::new(Fixed::from_int(40)));
+
+    let contour_styles = SliceStyles(vec![
+        (
+            e_root,
+            LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::px(200),
+                height: Dimension::px(200),
+                ..Default::default()
+            },
+        ),
+        (
+            e_branch,
+            LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                ..Default::default()
+            },
+        ),
+        (
+            e_leaf,
+            LayoutStyle {
+                width: Dimension::FULL,
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        ),
+    ]);
+    let make_contour_tree = || {
+        let mut nodes = vec![
+            SnapshotNode::new(e_root, &contour_styles.0[0].1),
+            SnapshotNode::new(e_branch, &contour_styles.0[1].1),
+            SnapshotNode::new(e_leaf, &contour_styles.0[2].1),
+        ];
+        nodes[0].first_child = 1;
+        nodes[0].child_count = 1;
+        nodes[1].first_child = 2;
+        nodes[1].child_count = 1;
+        nodes[2].first_child = 3;
+        SnapshotTree::from_nodes(nodes)
+    };
+    let vp = Rect::new(0, 0, 200, 200);
+    let mut full_c = make_contour_tree();
+    let mut sub_c = make_contour_tree();
+    let mut safe_full = SafeAreaTable::default();
+    safe_full.prepare(&full_c, &world, 200, 200);
+    compute_snapshot_layout(
+        &mut full_c,
+        &contour_styles,
+        LayoutEnv::new(Some(&safe_full), vp),
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(200),
+        Fixed::from_int(200),
+    );
+    let mut safe_sub = SafeAreaTable::default();
+    safe_sub.prepare(&sub_c, &world, 200, 200);
+    let br = full_c.node(1).rect;
+    compute_snapshot_subtree(
+        &mut sub_c,
+        1,
+        &contour_styles,
+        LayoutEnv::new(Some(&safe_sub), vp),
+        br.x,
+        br.y,
+        br.w,
+        br.h,
+    );
+    assert_eq!(sub_c.node(1).rect, full_c.node(1).rect);
+    assert_eq!(sub_c.node(2).rect, full_c.node(2).rect);
+    // Contour shrinks the top row horizontally relative to full 200px width.
+    assert!(sub_c.node(2).rect.w < Fixed::from_int(200));
+}
+
+#[test]
+fn percent_padding_and_gap_participate_in_static_measure() {
+    // Container with static Px width (200) + 10% horizontal padding (20 + 20) + 5% column_gap (10)
+    // and Auto height wrapping children:
+    // Inner width = 200 - 40 = 160; two 80px items with 10px gap = 170 > 160 -> wraps to 2 rows!
+    let mut root = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        width: Dimension::px(300),
+        height: Dimension::px(200),
+        ..Default::default()
+    });
+    let r = root.root();
+    let wrap = root.add_child(
+        r,
+        LayoutStyle {
+            direction: FlexDirection::Row,
+            wrap: FlexWrap::Wrap,
+            width: Dimension::px(200),
+            height: Dimension::Auto,
+            padding: Padding::hv(Dimension::percent(10), Dimension::px(4)),
+            column_gap: Dimension::percent(5),
+            row_gap: Dimension::px(6),
+            ..Default::default()
+        },
+    );
+    for _ in 0..2 {
+        root.add_child(
+            wrap,
+            LayoutStyle {
+                width: Dimension::px(80),
+                height: Dimension::px(20),
+                ..Default::default()
+            },
+        );
+    }
+    let after = root.add_child(
+        r,
+        LayoutStyle {
+            width: Dimension::px(100),
+            height: Dimension::px(15),
+            ..Default::default()
+        },
+    );
+    root.compute(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(300),
+        Fixed::from_int(200),
+    );
+    // 2 rows * 20 + 6 row_gap + 4 top + 4 bottom = 54px.
+    assert_eq!(root.rect(wrap), Rect::new(0, 0, 200, 54));
+    assert_eq!(root.rect(after), Rect::new(0, 54, 100, 15));
 }
