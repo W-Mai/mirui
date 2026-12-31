@@ -459,11 +459,45 @@ fn ensure_popup_synced(world: &mut World, owner: Entity) {
     let default_style = Style::default();
     let owner_style = world.get::<Style>(owner).unwrap_or(&default_style);
     let lh = crate::ui::render_system::resolve_inherited_line_height(world, owner, owner_style);
+    let is_tui = lh <= Fixed::ONE;
+    let owner_stack = super::cell_helpers::resolve_inherited_font_stack(world, owner);
+    let owner_font_size = match super::cell_helpers::resolve_inherited_font_size(world, owner) {
+        crate::ui::FontSize::Pixels(px) => Some(px.max(1)),
+        crate::ui::FontSize::Inherit | crate::ui::FontSize::Native => None,
+    };
+    let fonts = world.resource::<FontManager>();
+    let vp_max_w = (super::cell_helpers::viewport_rect(world).w - Fixed::from_int(16))
+        .max(Fixed::from_int(64));
     let (pw, ph, popup_bg_color, border_color, placement) = {
         let Some(select) = world.get::<Select>(owner) else {
             return;
         };
-        let (pw, ph) = select.popup_size(trigger_w, lh);
+        let (base_w, ph) = select.popup_size(trigger_w, lh);
+        let pad_x = if is_tui {
+            Fixed::ONE
+        } else {
+            Fixed::from_int(10)
+        };
+        let check_pad = if is_tui {
+            Fixed::from_int(2)
+        } else {
+            Fixed::from_int(16)
+        };
+        let mut needed_w = base_w;
+        for opt in select.options.iter() {
+            let lw = super::cell_helpers::measure_inline_text(
+                fonts,
+                owner_stack,
+                owner_font_size,
+                opt.label.as_ref(),
+                is_tui,
+            );
+            let row_w = lw + pad_x * Fixed::from_int(2) + check_pad + Fixed::from_int(8);
+            if row_w > needed_w {
+                needed_w = row_w;
+            }
+        }
+        let pw = needed_w.min(vp_max_w.max(base_w));
         (
             pw,
             ph,

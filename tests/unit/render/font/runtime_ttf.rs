@@ -511,21 +511,13 @@ fn runtime_ttf_bytes_from_owner_reports_zero_heap_bytes_and_renders() {
 #[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
 #[test]
 fn runtime_ttf_bytes_from_file_mmap_maps_read_only_and_renders_cjk() {
-    struct TempFileGuard(std::path::PathBuf);
-    impl Drop for TempFileGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
+    let dir = mirui_test_support::temp::TempDir::new("mirui-runtime-ttf-mmap");
     let raw = build_test_ttf(true, true, true);
-    let pid = std::process::id();
-    let path = std::env::temp_dir().join(format!("mirui_runtime_ttf_mmap_{pid}.ttf"));
+    let path = dir.path().join("sample.ttf");
     std::fs::write(&path, &raw).unwrap();
-    let _guard = TempFileGuard(path.clone());
 
-    // SAFETY: Test owns this temporary file exclusively and never modifies or truncates
-    // it while the mapping or provider is alive.
+    // SAFETY: Test owns this isolated temporary file exclusively and never modifies
+    // or truncates it while the mapping or provider is alive.
     let mapped = unsafe { RuntimeTtfBytes::from_file_mmap(&path).unwrap() };
     assert_eq!(mapped.as_slice(), raw.as_slice());
     assert_eq!(mapped.buffer_bytes(), 0);
@@ -535,9 +527,8 @@ fn runtime_ttf_bytes_from_file_mmap_maps_read_only_and_renders_cjk() {
     assert!(font.glyph_advance(gid, 20).unwrap() > Fixed::ZERO);
 
     // Empty regular file maps cleanly to an empty slice without EINVAL.
-    let empty_path = std::env::temp_dir().join(format!("mirui_runtime_ttf_empty_{pid}.ttf"));
+    let empty_path = dir.path().join("empty.ttf");
     std::fs::write(&empty_path, []).unwrap();
-    let _empty_guard = TempFileGuard(empty_path.clone());
     // SAFETY: Empty temporary file owned exclusively by this test.
     let empty_mapped = unsafe { RuntimeTtfBytes::from_file_mmap(&empty_path).unwrap() };
     assert!(empty_mapped.as_slice().is_empty());
@@ -545,15 +536,55 @@ fn runtime_ttf_bytes_from_file_mmap_maps_read_only_and_renders_cjk() {
 
     // Non-regular directory path is rejected cleanly.
     // SAFETY: Directory open fails before any mmap call.
-    let dir_err = unsafe { RuntimeTtfBytes::from_file_mmap(std::env::temp_dir()) };
+    let dir_err = unsafe { RuntimeTtfBytes::from_file_mmap(dir.path()) };
     assert!(dir_err.is_err());
 
-    // Large (>64 KiB) font exercises lazy table-directory face-ID hashing without scanning all pages.
-    let mut large = raw;
-    large.resize(80 * 1024, 0);
-    let p_a = RuntimeTtfFontProvider::from_bytes(large.clone(), 0).unwrap();
-    let mut large_tail = large;
-    *large_tail.last_mut().unwrap() = 0x5A;
-    let p_b = RuntimeTtfFontProvider::from_bytes(large_tail, 0).unwrap();
-    assert_ne!(p_a.face_id(), p_b.face_id());
+    // Multi-face >64 KiB TTC (`ttcf`) exercises lazy `sfnt_directory_slice` hashing
+    // across distinct `face_index`es without reading the full file body.
+    fn shift_sfnt_table_offsets(mut sfnt: Vec<u8>, base_offset: u32) -> Vec<u8> {
+        let num_tables = usize::from(u16::from_be_bytes([sfnt[4], sfnt[5]]));
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            let off =
+                u32::from_be_bytes([sfnt[rec + 8], sfnt[rec + 9], sfnt[rec + 10], sfnt[rec + 11]]);
+            let shifted = off + base_offset;
+            sfnt[rec + 8..rec + 12].copy_from_slice(&shifted.to_be_bytes());
+        }
+        sfnt
+    }
+
+    let face0_raw = build_test_ttf(false, true, true);
+    let face1_raw = build_test_ttf(true, true, true);
+    let header_len: u32 = 20; // ttcf(4) + version(4) + numFonts(4) + 2*offset(8)
+    let face0_off = header_len;
+    let face0_bytes = shift_sfnt_table_offsets(face0_raw, face0_off);
+    let face1_off = face0_off + face0_bytes.len() as u32;
+    let face1_bytes = shift_sfnt_table_offsets(face1_raw, face1_off);
+
+    let mut ttc = Vec::with_capacity(80 * 1024);
+    ttc.extend_from_slice(b"ttcf");
+    push_u32(&mut ttc, 0x0001_0000);
+    push_u32(&mut ttc, 2);
+    push_u32(&mut ttc, face0_off);
+    push_u32(&mut ttc, face1_off);
+    ttc.extend_from_slice(&face0_bytes);
+    ttc.extend_from_slice(&face1_bytes);
+    ttc.resize(80 * 1024, 0);
+
+    let ttc_path = dir.path().join("collection.ttc");
+    std::fs::write(&ttc_path, &ttc).unwrap();
+    // SAFETY: Isolated temporary TTC file owned exclusively by this test.
+    let ttc_mapped = unsafe { RuntimeTtfBytes::from_file_mmap(&ttc_path).unwrap() };
+    assert_eq!(ttc_mapped.buffer_bytes(), 0);
+    assert!(sfnt_directory_slice(ttc_mapped.as_slice(), 0).is_some());
+    assert!(sfnt_directory_slice(ttc_mapped.as_slice(), 1).is_some());
+    assert_ne!(
+        sfnt_directory_slice(ttc_mapped.as_slice(), 0),
+        sfnt_directory_slice(ttc_mapped.as_slice(), 1)
+    );
+    let p0 = RuntimeTtfFontProvider::from_bytes(ttc_mapped.clone(), 0).unwrap();
+    let p1 = RuntimeTtfFontProvider::from_bytes(ttc_mapped, 1).unwrap();
+    assert_ne!(p0.face_id(), p1.face_id());
+    assert!(!p0.has_kerning());
+    assert!(p1.has_kerning());
 }

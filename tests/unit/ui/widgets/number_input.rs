@@ -304,3 +304,26 @@ fn number_input_text_filters_multibyte_utf8_without_panicking() {
     app.render().unwrap();
     assert_eq!(app.world.get::<NumberInput>(entity).unwrap().value, 100.0);
 }
+
+#[test]
+fn format_display_truncates_multibyte_utf8_at_char_boundary() {
+    let ni = NumberInput::new(42.0, 0.0, 100.0)
+        .with_precision(0)
+        .with_prefix("宽度数值宽度数值宽度数值宽度数值宽度数值宽度") // 63 bytes (21 * 3)
+        .with_suffix("像素");
+    let mut buf = [0u8; 64];
+    let formatted = ni.format_display(&mut buf);
+    assert_ne!(formatted, "0");
+    assert!(formatted.starts_with("宽度数值"));
+    assert!(formatted.len() <= 64);
+
+    let ni_mid = NumberInput::new(7.0, 0.0, 100.0)
+        .with_precision(0)
+        .with_prefix("A")
+        .with_suffix("汉字汉字汉字汉字汉字汉字汉字汉字汉字汉字汉字汉字"); // 72 bytes > 64
+    let mut buf2 = [0u8; 64];
+    let formatted2 = ni_mid.format_display(&mut buf2);
+    assert_ne!(formatted2, "0");
+    assert!(formatted2.starts_with("A7汉字"));
+    assert!(formatted2.len() <= 64);
+}

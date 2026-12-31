@@ -454,4 +454,125 @@ fn tooltip_idle_wait_ns_wakes_stationary_hover_and_clears_on_open_leave_press() 
     });
     app.step();
     assert_eq!(app.idle_wait_ns(), None);
+
+    // Suspending while a tooltip delay is pending MUST return None from idle_wait_ns()
+    // even after delay_ms elapses, preventing a 100% CPU busy spin-loop in event-driven hosts.
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.idle_wait_ns(), Some(400_000_000));
+    app.suspend();
+    app.advance_clock_ns(500_000_000);
+    assert_eq!(app.idle_wait_ns(), None);
+    // Resume cancels the stale pre-suspend hover rather than reviving a ghost tooltip.
+    app.resume();
+    assert_eq!(app.idle_wait_ns(), None);
+    app.step();
+    assert!(!app.world.resource::<TooltipState>().unwrap().is_visible());
+
+    // Hovering again after resume restores the full wakeup cycle.
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.idle_wait_ns(), Some(400_000_000));
+    app.advance_clock_ns(400_000_000);
+    assert_eq!(app.idle_wait_ns(), Some(0));
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Presented);
+    assert!(app.world.resource::<TooltipState>().unwrap().is_visible());
+    assert_eq!(app.idle_wait_ns(), None);
+}
+
+#[test]
+fn inline_text_fallback_preserves_unregistered_primary_ahead_of_font_token_fallback() {
+    use crate::render::font::{
+        Font, FontFaceId, FontMetrics, FontProvider, FontStack, FontToken, RasterGlyph,
+    };
+    use crate::text::GlyphId;
+    use alloc::rc::Rc;
+
+    // A CJK+ASCII fallback face (like PingFang/Noto CJK) that also maps ASCII
+    // with a distinct advance (13px), registered ONLY under FontToken::FALLBACK.
+    struct CjkPlusAsciiFallback;
+    impl FontProvider for CjkPlusAsciiFallback {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(703)
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            match ch {
+                'A' => Some(GlyphId::new(1)),
+                '保' => Some(GlyphId::new(2)),
+                _ => None,
+            }
+        }
+        fn glyph_advance(&self, glyph: GlyphId, _ppem: u16) -> Option<Fixed> {
+            if glyph == GlyphId::new(1) {
+                Some(Fixed::from_int(13))
+            } else {
+                Some(Fixed::from_int(20))
+            }
+        }
+        fn raster(&self, _: GlyphId, _: u16, _: u16) -> Option<RasterGlyph<'_>> {
+            None
+        }
+        fn metrics(&self, ppem: u16) -> FontMetrics {
+            let h = Fixed::from_int(i32::from(ppem));
+            FontMetrics {
+                ascender: h,
+                descender: Fixed::ZERO,
+                line_height: h,
+            }
+        }
+    }
+
+    // Default FontManager has primary Latin font in `fallback_value()` without
+    // explicitly registering `FontToken::Default` in the map.
+    let app = App::headless(240, 80);
+    let fm = app.world.resource::<FontManager>().unwrap();
+    let primary_a_adv = fm
+        .fallback_value()
+        .map_char('A')
+        .and_then(|gid| fm.fallback_value().glyph_advance(gid, 16))
+        .expect("bundled primary font maps ASCII 'A'");
+    assert_ne!(
+        primary_a_adv,
+        Fixed::from_int(13),
+        "test requires distinct ASCII advances between primary and FALLBACK"
+    );
+
+    fm.add_static(
+        FontToken::FALLBACK.cache_key(),
+        Font::from_provider("cjk-plus-ascii", 16, Rc::new(CjkPlusAsciiFallback)),
+    );
+
+    let expected = primary_a_adv + Fixed::from_int(20);
+    assert_eq!(
+        crate::ui::widgets::cell_helpers::measure_inline_text(
+            Some(fm),
+            None,
+            Some(16),
+            "A保",
+            false,
+        ),
+        expected,
+        "stack=None must resolve primary before FontToken::FALLBACK"
+    );
+    assert_eq!(
+        crate::ui::widgets::cell_helpers::measure_inline_text(
+            Some(fm),
+            Some(&FontStack::default()),
+            Some(16),
+            "A保",
+            false,
+        ),
+        expected,
+        "FontStack::default() must resolve primary before FontToken::FALLBACK"
+    );
 }

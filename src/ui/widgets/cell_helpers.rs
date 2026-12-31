@@ -228,12 +228,10 @@ fn collect_stack_faces(
     };
     if let Some(stack) = stack {
         for token in stack.iter() {
-            if let Some(found) = manager.resolve_registered(token.cache_key()) {
-                push_unique(found);
-            }
+            push_unique(manager.resolve(token.cache_key()));
         }
-    } else if let Some(found) = manager.resolve_registered(FontToken::Default.cache_key()) {
-        push_unique(found);
+    } else {
+        push_unique(manager.resolve(FontToken::Default.cache_key()));
     }
     if let Some(found) = manager.resolve_registered(FontToken::FALLBACK.cache_key()) {
         push_unique(found);

@@ -541,11 +541,60 @@ fn ensure_menu_popup_synced(world: &mut World, owner: Entity) {
     let default_style = Style::default();
     let owner_style = world.get::<Style>(owner).unwrap_or(&default_style);
     let lh = crate::ui::render_system::resolve_inherited_line_height(world, owner, owner_style);
+    let is_tui = lh <= Fixed::ONE;
+    let owner_stack = super::cell_helpers::resolve_inherited_font_stack(world, owner);
+    let owner_font_size = match super::cell_helpers::resolve_inherited_font_size(world, owner) {
+        crate::ui::FontSize::Pixels(px) => Some(px.max(1)),
+        crate::ui::FontSize::Inherit | crate::ui::FontSize::Native => None,
+    };
+    let fonts = world.resource::<FontManager>();
+    let vp_max_w = (super::cell_helpers::viewport_rect(world).w - Fixed::from_int(16))
+        .max(Fixed::from_int(64));
     let (pw, ph, bg_color, border_color, anchor_point, placement) = {
         let Some(menu) = world.get::<ContextMenu>(owner) else {
             return;
         };
-        let (pw, ph) = menu.popup_size(lh);
+        let (base_w, ph) = menu.popup_size(lh);
+        let pad_x = if is_tui {
+            Fixed::ONE
+        } else {
+            Fixed::from_int(12)
+        };
+        let sc_gap = if is_tui {
+            Fixed::from_int(2)
+        } else {
+            Fixed::from_int(16)
+        };
+        let mut needed_w = base_w;
+        for item in menu.items.iter() {
+            if let ContextMenuItem::Action {
+                label, shortcut, ..
+            } = item
+            {
+                let lw = super::cell_helpers::measure_inline_text(
+                    fonts,
+                    owner_stack,
+                    owner_font_size,
+                    label.as_ref(),
+                    is_tui,
+                );
+                let sw = shortcut.as_ref().map_or(Fixed::ZERO, |sc| {
+                    sc_gap
+                        + super::cell_helpers::measure_inline_text(
+                            fonts,
+                            owner_stack,
+                            owner_font_size,
+                            sc.as_ref(),
+                            is_tui,
+                        )
+                });
+                let row_w = lw + sw + pad_x * Fixed::from_int(2) + Fixed::from_int(10);
+                if row_w > needed_w {
+                    needed_w = row_w;
+                }
+            }
+        }
+        let pw = needed_w.min(vp_max_w.max(base_w));
         (
             pw,
             ph,
@@ -1067,16 +1116,7 @@ fn context_menu_popup_render(
                         text_fg
                     };
                     let ty = cur_y + ((row_h - lh) / Fixed::from_int(2)).max(Fixed::ZERO);
-                    super::cell_helpers::draw_inline_text(
-                        paint,
-                        fonts_opt,
-                        label.as_ref(),
-                        Point::new(row_rect.x + pad_x, ty),
-                        fg,
-                        rc,
-                        is_tui,
-                    );
-                    if let Some(sc) = shortcut {
+                    let shortcut_layout = shortcut.as_ref().map(|sc| {
                         let sw = {
                             let typo = paint.typography();
                             super::cell_helpers::measure_inline_text(
@@ -1088,6 +1128,36 @@ fn context_menu_popup_render(
                             )
                         };
                         let sx = (row_rect.x + row_rect.w - pad_x - sw).max(row_rect.x + pad_x);
+                        (sc, sx)
+                    });
+                    let label_clip = if let Some((_, sx)) = shortcut_layout {
+                        let sc_gap = if is_tui {
+                            Fixed::ONE
+                        } else {
+                            Fixed::from_int(8)
+                        };
+                        let max_x = (sx - sc_gap).max(row_rect.x + pad_x);
+                        rc.intersect(&Rect::new(
+                            row_rect.x,
+                            row_rect.y,
+                            (max_x - row_rect.x).max(Fixed::ZERO),
+                            row_rect.h,
+                        ))
+                    } else {
+                        Some(rc)
+                    };
+                    if let Some(lc) = label_clip {
+                        super::cell_helpers::draw_inline_text(
+                            paint,
+                            fonts_opt,
+                            label.as_ref(),
+                            Point::new(row_rect.x + pad_x, ty),
+                            fg,
+                            lc,
+                            is_tui,
+                        );
+                    }
+                    if let Some((sc, sx)) = shortcut_layout {
                         let sc_col = if is_hl { active_fg } else { shortcut_fg };
                         super::cell_helpers::draw_inline_text(
                             paint,

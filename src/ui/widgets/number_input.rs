@@ -314,9 +314,15 @@ impl NumberInput {
         let num = format_number(self.value, self.precision, &mut num_buf);
         let mut len = 0usize;
         for part in [self.prefix.as_ref(), num, self.suffix.as_ref()] {
-            let bytes = part.as_bytes();
-            let take = bytes.len().min(out.len().saturating_sub(len));
-            out[len..len + take].copy_from_slice(&bytes[..take]);
+            let remaining = out.len().saturating_sub(len);
+            if remaining == 0 {
+                break;
+            }
+            let mut take = part.len().min(remaining);
+            while take > 0 && !part.is_char_boundary(take) {
+                take -= 1;
+            }
+            out[len..len + take].copy_from_slice(&part.as_bytes()[..take]);
             len += take;
         }
         core::str::from_utf8(&out[..len]).unwrap_or("0")

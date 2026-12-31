@@ -143,7 +143,7 @@ impl MmapBacking {
                 0,
             )
         };
-        if ptr == libc::MAP_FAILED {
+        if ptr == libc::MAP_FAILED || ptr.is_null() {
             return Err(std::io::Error::last_os_error());
         }
         Ok(Self { ptr, len })

@@ -653,6 +653,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// loops) should use this to schedule `ControlFlow::WaitUntil` instead of
     /// sleeping indefinitely on `ControlFlow::Wait`.
     pub fn idle_wait_ns(&self) -> Option<u64> {
+        if self.is_suspended() || self.quitting {
+            return None;
+        }
         crate::ui::widgets::tooltip::pending_delay_wait_ns(&self.world)
     }
 

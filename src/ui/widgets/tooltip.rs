@@ -271,6 +271,11 @@ pub(crate) fn pending_delay_wait_ns(world: &World) -> Option<u64> {
     if st.showing_for == Some(target) {
         return None;
     }
+    if let Some(cursor) = world.resource::<PointerCursor>()
+        && (!cursor.present || !cursor.hover_capable || cursor.down)
+    {
+        return None;
+    }
     if !world.is_alive(target)
         || crate::ui::branch::is_hidden_in_tree(world, target)
         || matches!(world.get::<UserState>(target), Some(UserState::Disabled))
