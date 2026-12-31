@@ -536,6 +536,7 @@ struct ColorPickerState {
     cached_rgb: (u8, u8, u8),
     synced_color: Color,
     synced_hsva: Hsva,
+    synced_picker_rev: u64,
 }
 
 impl crate::ecs::Component for ColorPickerState {}
@@ -583,6 +584,7 @@ impl ColorPickerState {
             cached_rgb: (picker.color.r, picker.color.g, picker.color.b),
             synced_color: picker.color,
             synced_hsva: picker.hsva,
+            synced_picker_rev: 0,
         }
     }
 
@@ -709,6 +711,8 @@ fn ensure_color_popup_synced(world: &mut World, owner: Entity) {
             let _ = picker.set_color(picker.color);
         } else if (hsva_changed && !color_changed) || hsva_non_finite {
             let _ = picker.set_hsva(picker.hsva);
+        } else if color_changed && hsva_changed && hsva_to_color(picker.hsva) != picker.color {
+            let _ = picker.set_color(picker.color);
         } else if !picker.show_alpha && (picker.color.a != 255 || picker.hsva.a != 255) {
             picker.color.a = 255;
             picker.hsva.a = 255;
@@ -745,17 +749,15 @@ fn ensure_color_popup_synced(world: &mut World, owner: Entity) {
         st.sync_paints(&picker);
     }
 
-    if picker.mode != ColorPickerMode::Popover {
-        return;
-    }
-
     let existing = world
         .get::<ColorPickerState>(owner)
         .and_then(|s| s.popup)
         .filter(|&e| world.is_alive(e));
 
-    if !picker.open {
-        if let Some(popup) = existing {
+    if picker.mode != ColorPickerMode::Popover || !picker.open {
+        if let Some(popup) = existing
+            && !world.has::<crate::ui::Hidden>(popup)
+        {
             super::cell_helpers::set_entity_hidden(world, popup, true);
         }
         return;
@@ -854,8 +856,19 @@ fn ensure_color_popup_synced(world: &mut World, owner: Entity) {
         super::cell_helpers::set_entity_hidden(world, popup, false);
         changed = true;
     }
+    let picker_rev = world.component_revision::<ColorPicker>();
+    let rev_changed = world
+        .get::<ColorPickerState>(owner)
+        .is_some_and(|st| st.synced_picker_rev != picker_rev);
+    if (changed || rev_changed || needs_sync)
+        && let Some(st) = world.get_mut::<ColorPickerState>(owner)
+    {
+        st.synced_picker_rev = picker_rev;
+    }
     if changed {
         world.invalidate(popup);
+    } else if needs_sync || rev_changed {
+        world.invalidate_visual(popup);
     }
 }
 

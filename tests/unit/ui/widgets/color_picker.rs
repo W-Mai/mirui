@@ -381,3 +381,57 @@ fn color_picker_reactive_ui_dsl_syncs_color_and_hsva() {
     let cp_b = app.world.get::<ColorPicker>(by_hsva).unwrap();
     assert!(cp_b.hsva.h.is_finite());
 }
+
+#[test]
+fn color_picker_reactive_mode_switch_hides_popup_and_open_color_update_invalidates_popup() {
+    use crate::app::App;
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let mode = Signal::new(ColorPickerMode::Popover);
+    let open = Signal::new(true);
+    let color = Signal::new(Color::rgb(255, 0, 0));
+
+    let mut app = App::headless(280, 240);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let m = mode.clone();
+        let o = open.clone();
+        let c = color.clone();
+        ui! {
+            ColorPicker (
+                mode: ${ m.get() },
+                open: ${ o.get() },
+                color: ${ c.get() },
+                width: 96,
+                height: 28
+            )
+        }
+    });
+    app.render().unwrap();
+    app.render().unwrap();
+    let popup = app
+        .world
+        .get::<ColorPickerState>(entity)
+        .and_then(|s| s.popup)
+        .expect("popover created");
+    assert!(!app.world.has::<Hidden>(popup));
+
+    // Reactive color change while Popover is open must visually invalidate the popup entity.
+    color.set(Color::rgb(0, 200, 120));
+    crate::ui::lifecycle::prepare(&mut app.world);
+    assert!(
+        app.world.has::<crate::ui::dirty::VisualDirty>(popup)
+            || app.world.has::<crate::ui::dirty::Dirty>(popup),
+        "reactive color update while ColorPicker popover is open must invalidate popup"
+    );
+    app.render().unwrap();
+
+    // Switching mode from Popover -> Inline while open MUST hide the popup (no orphan overlay).
+    mode.set(ColorPickerMode::Inline);
+    app.render().unwrap();
+    assert!(
+        app.world.has::<Hidden>(popup),
+        "switching ColorPicker from Popover to Inline must hide existing popup"
+    );
+}

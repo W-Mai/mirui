@@ -528,4 +528,58 @@ fn app_defaults_to_system_theme_tracks_live_changes_and_syncs_window_theme() {
         fixed_dark.backend.window_themes,
         vec![Some(ColorScheme::Dark)]
     );
+
+    // 4. `commands.set_theme(...)` executed inside an event notification callback
+    // syncs OS window chrome in the SAME `step()` tick (not deferred).
+    let mut notif_app = App::builder(SchemeSurface::new(Some(ColorScheme::Dark))).build();
+    let root = notif_app.spawn_root().id();
+    let btn = notif_app.compose(root, |cx| {
+        mirui_macros::ui! {
+            Button (
+                "Light",
+                position: crate::ui::layout::Position::Absolute,
+                left: 10,
+                top: 10,
+                width: 80,
+                height: 28
+            ) on Tap(switch_to_light::callback())
+        }
+    });
+    notif_app.step();
+    let count_before = notif_app.backend.window_themes.len();
+    let rect = notif_app
+        .world
+        .get::<crate::ui::ComputedRect>(btn)
+        .unwrap()
+        .0;
+    notif_app.send_input(InputEvent::PointerDown {
+        kind: crate::input::event::input::PointerKind::Mouse,
+        id: 1,
+        button: crate::input::event::input::PointerButton::Primary,
+        x: rect.x + crate::types::Fixed::from_int(10),
+        y: rect.y + crate::types::Fixed::from_int(10),
+    });
+    notif_app.send_input(InputEvent::PointerUp {
+        kind: crate::input::event::input::PointerKind::Mouse,
+        id: 1,
+        button: crate::input::event::input::PointerButton::Primary,
+        x: rect.x + crate::types::Fixed::from_int(10),
+        y: rect.y + crate::types::Fixed::from_int(10),
+    });
+    notif_app.step();
+    assert_eq!(notif_app.theme().id().as_str(), "light");
+    assert_eq!(
+        notif_app.backend.window_themes.len(),
+        count_before + 1,
+        "notification commands.set_theme must sync window theme within the same tick"
+    );
+    assert_eq!(
+        notif_app.backend.window_themes.last().copied(),
+        Some(Some(ColorScheme::Light))
+    );
+}
+
+#[crate::event]
+fn switch_to_light(commands: commands!()) {
+    commands.set_theme("light");
 }

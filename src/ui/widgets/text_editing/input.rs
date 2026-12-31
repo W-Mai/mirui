@@ -13,7 +13,7 @@ use crate::ui::widgets::TextInput;
 
 use super::geometry::{Motion, visual_target};
 
-use super::super::text_document::{TextDocument, TextEditKind, TextSlice};
+use super::super::text_document::{TextEditKind, TextSlice};
 use super::{
     Changed, SelectionChanged, Submitted, TabKey, TextEditError, TextEditing, TextSelection,
 };
@@ -443,8 +443,11 @@ pub(super) fn key(
         .modifiers
         .is_some_and(|m| (m.meta || m.control) && !m.alt);
     let extend = event.modifiers.is_some_and(|modifiers| modifiers.shift);
-    let has_history = editor.is_some_and(TextEditing::has_history);
-    let history_edit = if has_history && primary_mod {
+    let has_history = primary_mod
+        && editor.is_some_and(|editor| {
+            editor.usable_by(crate::core::reactive::current_world_id()) && editor.has_history()
+        });
+    let history_edit = if has_history {
         match event.physical {
             Some(PhysicalKey::KeyZ) if extend => Some(Edit::Redo),
             Some(PhysicalKey::KeyZ) => Some(Edit::Undo),
@@ -553,44 +556,89 @@ fn apply_history(
     node: Entity,
     is_undo: bool,
 ) -> Result<EditOutcome, EditFailure> {
-    let Some(identity) = super::edit_target::EditorIdentity::capture(world, node) else {
+    let Some(target) = super::edit_target::EditTarget::capture(world, node) else {
         return Err(EditFailure::Unavailable);
     };
-    let Some(editor) = identity.resolve(world) else {
+    let Some(editor) = target.identity.resolve(world) else {
         return Err(EditFailure::Unavailable);
     };
     if !editor.has_history() {
         return Ok(EditOutcome::Complete);
     }
-    let before_rev = editor.read_document(TextDocument::revision);
-    let before_sel = editor.selection();
-    let next_sel_rev = editor
-        .selection_revision
-        .checked_add(1)
-        .ok_or(TextEditError::RevisionExhausted)?;
+    let can_apply = editor.read_document(|doc| {
+        let summary = doc.history_summary();
+        if is_undo {
+            summary.can_undo
+        } else {
+            summary.can_redo
+        }
+    });
+    if !can_apply && editor.preedit_range().is_none() {
+        return Ok(EditOutcome::Complete);
+    }
 
     let interrupted = crate::ui::text_input::interrupt_edit(world, node);
+    let Some(target) = super::edit_target::EditTarget::capture(world, node) else {
+        interrupted.finish(world);
+        return Err(EditFailure::Unavailable);
+    };
+    let Some(editor) = target.identity.resolve(world) else {
+        interrupted.finish(world);
+        return Err(EditFailure::Unavailable);
+    };
+    let can_apply = editor.read_document(|doc| {
+        let summary = doc.history_summary();
+        if is_undo {
+            summary.can_undo
+        } else {
+            summary.can_redo
+        }
+    });
+    if !can_apply {
+        interrupted.finish(world);
+        return Ok(EditOutcome::Complete);
+    }
+    let before_sel = editor.selection();
+    let next_sel_rev = match editor.selection_revision.checked_add(1) {
+        Some(rev) => rev,
+        None => {
+            interrupted.finish(world);
+            return Err(EditFailure::Rejected(TextEditError::RevisionExhausted));
+        }
+    };
+
     let mut restored = Vec::new();
-    let op_result = {
-        let editor = world.get_mut::<TextEditing>(node).unwrap();
-        editor.mutate_document(|doc| {
+    let op_result = match &target.identity.document {
+        Some(document) => {
+            let mut result = Ok(());
+            crate::core::model::ModelHandle::update(document, |doc| {
+                result = if is_undo {
+                    doc.undo_into(&mut restored)
+                } else {
+                    doc.redo_into(&mut restored)
+                };
+            });
+            result
+        }
+        None => {
+            let editor = world.get_mut::<TextEditing>(node).unwrap();
+            let doc = editor
+                .local
+                .as_mut()
+                .expect("local editor owns its document");
             if is_undo {
                 doc.undo_into(&mut restored)
             } else {
                 doc.redo_into(&mut restored)
             }
-        })
+        }
     };
     interrupted.finish(world);
     op_result?;
 
-    let Some(editor) = identity.resolve(world) else {
+    let Some(editor) = target.after_edit(world, true) else {
         return Err(EditFailure::Unavailable);
     };
-    let after_rev = editor.read_document(TextDocument::revision);
-    if after_rev == before_rev {
-        return Ok(EditOutcome::Complete);
-    }
     let len = editor.len() as u32;
     let next_sel = editor.read(|text| {
         if let Some(&(anchor, cursor)) = restored.first() {
@@ -709,8 +757,9 @@ fn commit_edit(
             .replacement
             .as_ref()
             .expect("content edit has a replacement");
-        let has_history = world
-            .get::<TextEditing>(node)
+        let has_history = target
+            .identity
+            .resolve(world)
             .is_some_and(TextEditing::has_history);
         let result = if has_history {
             let kind = if range.is_empty() && !text.is_empty() {
@@ -723,10 +772,23 @@ fn commit_edit(
             let before = vec![(before_selection.anchor, before_selection.cursor)];
             let after = vec![(plan.selection.anchor, plan.selection.cursor)];
             let ts = world.resource::<MonoClock>().map(|c| u64::from(c.now_ms()));
-            let editor = world.get_mut::<TextEditing>(node).unwrap();
-            editor.mutate_document(|doc| {
-                doc.replace_with_history(range.clone(), text, kind, before, after, ts)
-            })
+            match &target.identity.document {
+                Some(document) => {
+                    let mut out = Ok(());
+                    crate::core::model::ModelHandle::update(document, |doc| {
+                        out =
+                            doc.replace_with_history(range.clone(), text, kind, before, after, ts);
+                    });
+                    out
+                }
+                None => world
+                    .get_mut::<TextEditing>(node)
+                    .unwrap()
+                    .local
+                    .as_mut()
+                    .unwrap()
+                    .replace_with_history(range.clone(), text, kind, before, after, ts),
+            }
         } else {
             match &target.identity.document {
                 Some(document) => document.replace(range.clone(), text),

@@ -59,6 +59,11 @@ fn on_stage_menu_selected(state: model!(MaterialStudioState), ev: event!(Context
 }
 
 #[crate::event]
+fn on_stage_menu_opened(state: model!(MaterialStudioState), ev: event!(ContextMenuOpened)) {
+    state.open_stage_menu_at(ev.point);
+}
+
+#[crate::event]
 fn on_stage_menu_closed(state: model!(MaterialStudioState)) {
     state.close_stage_menu();
 }
@@ -383,6 +388,7 @@ pub(super) fn studio_view(
                         )
                     }
                 }
+                    on ContextMenuOpened(on_stage_menu_opened::callback(state.clone()))
                     on ContextMenuSelected(on_stage_menu_selected::callback(state.clone()))
                     on ContextMenuClosed(on_stage_menu_closed::callback(state.clone()))
 

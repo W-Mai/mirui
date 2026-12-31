@@ -562,8 +562,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.snapshot_system_perf();
         self.sync_cursor();
-        self.sync_window_theme();
         self.flush_event_notifications();
+        self.sync_window_theme();
         self.apply_suspend_request();
         if let Some(keyboard) = self
             .world

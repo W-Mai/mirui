@@ -421,7 +421,6 @@ pub(crate) struct WinitInputState {
     file_drop: WinitFileDropState,
 }
 
-#[cfg(feature = "softbuffer")]
 /// Map `winit::window::Theme` to [`crate::ui::ColorScheme`].
 #[inline]
 pub(crate) const fn color_scheme_from_winit(theme: winit::window::Theme) -> crate::ui::ColorScheme {
@@ -442,6 +441,7 @@ pub(crate) const fn winit_theme_from_color_scheme(
     }
 }
 
+#[cfg(feature = "softbuffer")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WinitEventOutcome {
     pub quit: bool,

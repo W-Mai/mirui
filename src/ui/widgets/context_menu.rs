@@ -493,6 +493,7 @@ impl DeferredCommands<'_> {
 #[derive(Default)]
 struct ContextMenuPopupLink {
     popup: Option<Entity>,
+    synced_rev: u64,
 }
 
 impl crate::ecs::Component for ContextMenuPopupLink {}
@@ -669,7 +670,13 @@ fn ensure_menu_popup_synced(world: &mut World, owner: Entity) {
                 snapshot.invalidate();
             }
             crate::ui::attach_handlers_for(world, popup);
-            world.insert(owner, ContextMenuPopupLink { popup: Some(popup) });
+            world.insert(
+                owner,
+                ContextMenuPopupLink {
+                    popup: Some(popup),
+                    synced_rev: 0,
+                },
+            );
             (popup, true)
         }
     };
@@ -707,8 +714,19 @@ fn ensure_menu_popup_synced(world: &mut World, owner: Entity) {
         super::cell_helpers::set_entity_hidden(world, popup, false);
         changed = true;
     }
+    let menu_rev = world.component_revision::<ContextMenu>();
+    let rev_changed = world
+        .get::<ContextMenuPopupLink>(owner)
+        .is_some_and(|link| link.synced_rev != menu_rev);
+    if (changed || rev_changed)
+        && let Some(link) = world.get_mut::<ContextMenuPopupLink>(owner)
+    {
+        link.synced_rev = menu_rev;
+    }
     if changed {
         world.invalidate(popup);
+    } else if rev_changed {
+        world.invalidate_visual(popup);
     }
 }
 

@@ -860,6 +860,9 @@ fn probe_terminal_color_scheme(in_tmux: bool) -> Option<crate::ui::ColorScheme> 
                     };
                     // SAFETY: `pfd` points to one valid `pollfd` for the duration of `poll`.
                     let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+                    if ready < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
                     if ready <= 0 || (pfd.revents & libc::POLLIN) == 0 {
                         break;
                     }
@@ -871,6 +874,9 @@ fn probe_terminal_color_scheme(in_tmux: bool) -> Option<crate::ui::ColorScheme> 
                             buf.len() - len,
                         )
                     };
+                    if n < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
                     if n <= 0 {
                         break;
                     }

@@ -440,6 +440,7 @@ impl<
 #[derive(Default)]
 struct SelectPopupLink {
     popup: Option<Entity>,
+    synced_rev: u64,
 }
 
 impl crate::ecs::Component for SelectPopupLink {}
@@ -574,7 +575,13 @@ fn ensure_popup_synced(world: &mut World, owner: Entity) {
                 snapshot.invalidate();
             }
             crate::ui::attach_handlers_for(world, popup);
-            world.insert(owner, SelectPopupLink { popup: Some(popup) });
+            world.insert(
+                owner,
+                SelectPopupLink {
+                    popup: Some(popup),
+                    synced_rev: 0,
+                },
+            );
             (popup, true)
         }
     };
@@ -607,9 +614,20 @@ fn ensure_popup_synced(world: &mut World, owner: Entity) {
         super::cell_helpers::set_entity_hidden(world, popup, false);
         changed = true;
     }
+    let select_rev = world.component_revision::<Select>();
+    let rev_changed = world
+        .get::<SelectPopupLink>(owner)
+        .is_some_and(|link| link.synced_rev != select_rev);
+    if (changed || rev_changed)
+        && let Some(link) = world.get_mut::<SelectPopupLink>(owner)
+    {
+        link.synced_rev = select_rev;
+    }
     if changed {
         world.invalidate(popup);
         world.invalidate_visual(owner);
+    } else if rev_changed {
+        world.invalidate_visual(popup);
     }
 }
 

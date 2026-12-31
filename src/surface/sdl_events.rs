@@ -120,6 +120,12 @@ pub(crate) struct SdlWindowController {
     window_control_host: Option<WindowControlHost>,
     close_requested: bool,
     last_window_theme: Option<Option<crate::ui::ColorScheme>>,
+    #[cfg(target_os = "macos")]
+    last_system_scheme: Option<crate::ui::ColorScheme>,
+    #[cfg(target_os = "macos")]
+    pending_scheme: Option<crate::ui::ColorScheme>,
+    #[cfg(target_os = "macos")]
+    last_scheme_check: std::time::Instant,
 }
 
 impl SdlWindowController {
@@ -132,6 +138,12 @@ impl SdlWindowController {
             window_control_host: None,
             close_requested: false,
             last_window_theme: None,
+            #[cfg(target_os = "macos")]
+            last_system_scheme: super::macos_chrome::system_color_scheme(),
+            #[cfg(target_os = "macos")]
+            pending_scheme: None,
+            #[cfg(target_os = "macos")]
+            last_scheme_check: std::time::Instant::now(),
         }
     }
 
@@ -139,6 +151,33 @@ impl SdlWindowController {
         #[cfg(target_os = "macos")]
         {
             super::macos_chrome::system_color_scheme()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_system_color_scheme(&mut self, force: bool) {
+        const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+        if !force && self.last_scheme_check.elapsed() < POLL_INTERVAL {
+            return;
+        }
+        self.last_scheme_check = std::time::Instant::now();
+        if let Some(current) = super::macos_chrome::system_color_scheme()
+            && self.last_system_scheme != Some(current)
+        {
+            self.last_system_scheme = Some(current);
+            self.pending_scheme = Some(current);
+        }
+    }
+
+    pub(crate) fn poll_color_scheme_change(&mut self) -> Option<crate::ui::ColorScheme> {
+        #[cfg(target_os = "macos")]
+        {
+            self.refresh_system_color_scheme(false);
+            self.pending_scheme.take()
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -266,6 +305,16 @@ impl SdlWindowController {
         event: sdl2::event::WindowEvent,
     ) {
         use sdl2::event::WindowEvent;
+        #[cfg(target_os = "macos")]
+        if matches!(
+            event,
+            WindowEvent::Exposed
+                | WindowEvent::FocusGained
+                | WindowEvent::Restored
+                | WindowEvent::Shown
+        ) {
+            self.refresh_system_color_scheme(true);
+        }
         if matches!(
             event,
             WindowEvent::Resized(..)

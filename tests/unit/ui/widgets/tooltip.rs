@@ -603,3 +603,68 @@ fn tooltip_reactive_ui_dsl_updates_text_and_delay() {
     assert_eq!(app.world.get::<Tooltip>(entity).unwrap().text, "Saved!");
     assert_eq!(app.world.get::<Tooltip>(entity).unwrap().delay_ms, 150);
 }
+
+#[test]
+fn tooltip_reactive_text_and_placement_update_while_already_visible() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let tip = Signal::new("Hi");
+    let placement = Signal::new(Placement::TopCenter);
+    let mut app = App::headless(320, 140);
+    app.world.insert_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let _top = app.spawn_layer(crate::ui::AppLayer::Top).id();
+
+    let target = app.compose(root, |cx| {
+        let t = tip.clone();
+        let p = placement.clone();
+        ui! {
+            Tooltip (
+                text: ${ t.get() },
+                placement: ${ p.get() },
+                delay_ms: 0_u32,
+                position: Position::Absolute,
+                left: 80,
+                top: 56,
+                width: 80,
+                height: 28
+            )
+        }
+    });
+    app.step();
+
+    let r = app.world.get::<ComputedRect>(target).unwrap().0;
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    let overlay = app
+        .world
+        .resource::<TooltipState>()
+        .and_then(|s| s.overlay)
+        .expect("overlay shown");
+    let w_short = app.world.get::<ComputedRect>(overlay).unwrap().0.w;
+    assert_eq!(
+        app.world.get::<Popover>(overlay).unwrap().placement,
+        Placement::TopCenter
+    );
+
+    // Mutate tooltip text & placement reactively while already showing.
+    tip.set("Much Longer Reactive Tooltip");
+    placement.set(Placement::BottomStart);
+    app.step();
+
+    let w_long = app.world.get::<ComputedRect>(overlay).unwrap().0.w;
+    assert!(
+        w_long > w_short,
+        "live reactive tooltip text update must re-measure visible overlay ({w_long} > {w_short})"
+    );
+    assert_eq!(
+        app.world.get::<Popover>(overlay).unwrap().placement,
+        Placement::BottomStart
+    );
+}

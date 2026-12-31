@@ -114,6 +114,7 @@ pub struct TooltipState {
     last_cursor_x: Fixed,
     last_cursor_y: Fixed,
     last_geometry_rev: u64,
+    showing_tooltip_rev: u64,
     pointer_initialized: bool,
 }
 
@@ -428,6 +429,7 @@ pub(crate) fn step_tooltips(world: &mut World) {
     };
 
     if ready {
+        let tooltip_rev = world.component_revision::<Tooltip>();
         if !already_showing {
             let Some((placement, offset)) = world
                 .get::<Tooltip>(target)
@@ -439,9 +441,28 @@ pub(crate) fn step_tooltips(world: &mut World) {
             let overlay = ensure_shared_overlay(world, target, placement, offset);
             if let Some(st) = world.resource_mut::<TooltipState>() {
                 st.showing_for = Some(target);
+                st.showing_tooltip_rev = tooltip_rev;
             }
             super::cell_helpers::set_entity_hidden(world, overlay, false);
             world.invalidate(overlay);
+        } else {
+            let rev_changed = world
+                .resource::<TooltipState>()
+                .is_some_and(|st| st.showing_tooltip_rev != tooltip_rev);
+            if rev_changed {
+                let Some((placement, offset)) = world
+                    .get::<Tooltip>(target)
+                    .map(|t| (t.placement, t.offset))
+                else {
+                    hide_overlay(world);
+                    return;
+                };
+                let overlay = ensure_shared_overlay(world, target, placement, offset);
+                if let Some(st) = world.resource_mut::<TooltipState>() {
+                    st.showing_tooltip_rev = tooltip_rev;
+                }
+                world.invalidate(overlay);
+            }
         }
     } else {
         hide_overlay(world);

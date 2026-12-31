@@ -845,6 +845,10 @@ impl Surface for SdlSurface {
         if self.controller.take_close_requested() {
             self.pending.push_back(InputEvent::Quit);
         }
+        if let Some(scheme) = self.controller.poll_color_scheme_change() {
+            self.pending
+                .push_back(InputEvent::ColorSchemeChanged(scheme));
+        }
         self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.pending.pop_front() {

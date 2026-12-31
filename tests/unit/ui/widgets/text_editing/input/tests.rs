@@ -706,3 +706,63 @@ fn primary_undo_and_redo_shortcuts_restore_text_and_selection_when_history_enabl
         .read(|t| assert_eq!(t, "hello world"));
     assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 11);
 }
+
+#[test]
+fn primary_undo_guards_foreign_model_and_skips_mutation_on_empty_history() {
+    use crate::core::history::HistoryLimits;
+    use crate::input::event::focus::FocusState;
+    use crate::input::event::input::{InputEvent, Key, KeyModifiers, PhysicalKey};
+
+    // 1. Foreign / detached ModelHandle<TextDocument> MUST NOT panic on Primary+Z key dispatch.
+    let mut other_app = App::headless(160, 80);
+    let foreign_doc = other_app.add_model(TextDocument::new()).finish();
+    drop(other_app); // retire the owning World so `foreign_doc` registration is dead
+
+    let mut app = App::headless(240, 100);
+    let root = app.spawn_root().id();
+    let detached_node = app.compose(root, |cx| {
+        cx.spawn((
+            crate::ui::widgets::TextInput::new(),
+            TextEditing::default(),
+            crate::input::event::focus::Focusable,
+        ))
+    });
+    app.step();
+    *app.world.get_mut::<TextEditing>(detached_node).unwrap() = TextEditing::new(foreign_doc);
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(detached_node);
+    let primary_z = Key {
+        code: b'z' as u32,
+        physical: Some(PhysicalKey::KeyZ),
+        pressed: true,
+        modifiers: Some(KeyModifiers::PRIMARY),
+        repeat: None,
+    };
+    let _ = crate::input::event::runtime::keyboard(&mut app.world, Some(detached_node), &primary_z);
+    app.world.despawn(detached_node);
+
+    // 2. Empty undo stack must not mutably borrow TextEditing or bump its component revision.
+    let live_doc = app.add_model(TextDocument::new()).finish();
+    let live_node = app.compose(root, |cx| {
+        cx.spawn((
+            crate::ui::widgets::TextInput::new(),
+            TextEditing::new(live_doc).with_history(HistoryLimits::EDITOR_DEFAULT),
+            crate::input::event::focus::Focusable,
+        ))
+    });
+    app.step();
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(live_node);
+    let rev_before = app.world.component_revision::<TextEditing>();
+    app.send_input(InputEvent::from(Key {
+        code: b'z' as u32,
+        physical: Some(PhysicalKey::KeyZ),
+        pressed: true,
+        modifiers: Some(KeyModifiers::PRIMARY),
+        repeat: None,
+    }));
+    app.step();
+    assert_eq!(
+        app.world.component_revision::<TextEditing>(),
+        rev_before,
+        "no-op Primary+Z on empty history must not bump TextEditing revision"
+    );
+}

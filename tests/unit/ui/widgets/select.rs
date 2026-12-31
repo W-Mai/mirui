@@ -346,3 +346,44 @@ fn select_reactive_ui_dsl_updates_selection_and_open() {
     app.render().unwrap();
     assert!(app.world.has::<Hidden>(popup));
 }
+
+#[test]
+fn select_reactive_highlight_change_invalidates_open_popup_without_idle_churn() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let highlighted = Signal::new(Some(0usize));
+    let mut app = App::headless(260, 180);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let hi = highlighted.clone();
+        ui! {
+            Select (
+                options: STATIC_OPTIONS,
+                open: true,
+                highlighted: ${ hi.get() },
+                width: 140,
+                height: 28
+            )
+        }
+    });
+    app.render().unwrap();
+    app.render().unwrap();
+    let popup = app
+        .world
+        .get::<SelectPopupLink>(entity)
+        .and_then(|l| l.popup)
+        .expect("popup spawned");
+
+    highlighted.set(Some(1));
+    crate::ui::lifecycle::prepare(&mut app.world);
+    assert!(
+        app.world.has::<crate::ui::dirty::VisualDirty>(popup)
+            || app.world.has::<crate::ui::dirty::Dirty>(popup),
+        "reactive highlight update while Select popup is open must invalidate popup"
+    );
+    app.render().unwrap();
+    app.step();
+    assert!(!app.world.has::<crate::ui::dirty::VisualDirty>(popup));
+    assert!(!app.world.has::<crate::ui::dirty::Dirty>(popup));
+}

@@ -321,3 +321,45 @@ fn context_menu_reactive_ui_dsl_updates_open_and_anchor() {
     app.render().unwrap();
     assert!(app.world.has::<Hidden>(popup));
 }
+
+#[test]
+fn context_menu_reactive_highlight_change_invalidates_open_popup_without_idle_churn() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let highlighted = Signal::new(Some(0usize));
+    let mut app = App::headless(300, 200);
+    let root = app.spawn_root().id();
+    let target = app.compose(root, |cx| {
+        let hi = highlighted.clone();
+        ui! {
+            ContextMenu (
+                items: MENU_ITEMS,
+                open: true,
+                anchor_point: Point::new(40, 40),
+                highlighted: ${ hi.get() },
+                width: 120,
+                height: 80
+            )
+        }
+    });
+    app.render().unwrap();
+    app.render().unwrap();
+    let popup = app
+        .world
+        .get::<ContextMenuPopupLink>(target)
+        .and_then(|l| l.popup)
+        .expect("popup spawned");
+
+    highlighted.set(Some(1));
+    crate::ui::lifecycle::prepare(&mut app.world);
+    assert!(
+        app.world.has::<crate::ui::dirty::VisualDirty>(popup)
+            || app.world.has::<crate::ui::dirty::Dirty>(popup),
+        "reactive highlight update while ContextMenu popup is open must invalidate popup"
+    );
+    app.render().unwrap();
+    app.step();
+    assert!(!app.world.has::<crate::ui::dirty::VisualDirty>(popup));
+    assert!(!app.world.has::<crate::ui::dirty::Dirty>(popup));
+}
