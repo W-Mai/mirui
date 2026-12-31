@@ -316,6 +316,7 @@ pub(crate) struct WgpuRuntime {
     native_touches: NativeTouchMap<MAX_NATIVE_TOUCHES>,
     modifiers: Option<crate::input::event::input::KeyModifiers>,
     text_input: NativeTextInput,
+    file_drop: super::winit_input::WinitFileDropState,
     reconfigure_before_acquire: bool,
     frame_texture: Option<wgpu::SurfaceTexture>,
     needs_redraw: bool,
@@ -399,6 +400,7 @@ impl WgpuRuntime {
             native_touches: NativeTouchMap::new(),
             modifiers: None,
             text_input: NativeTextInput::default(),
+            file_drop: super::winit_input::WinitFileDropState::default(),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             clipboard: Default::default(),
             reconfigure_before_acquire: false,
@@ -804,6 +806,21 @@ impl WgpuRuntime {
                 if let Some(event) = self.text_input.ime(event) {
                     self.event_queue.push_back(event);
                 }
+                false
+            }
+            WindowEvent::HoveredFile(_) => {
+                let event = self.file_drop.on_hovered(self.last_cursor);
+                self.event_queue.push_back(event);
+                false
+            }
+            WindowEvent::HoveredFileCancelled => {
+                let event = self.file_drop.on_cancelled();
+                self.event_queue.push_back(event);
+                false
+            }
+            WindowEvent::DroppedFile(path) => {
+                let event = self.file_drop.on_dropped(path);
+                self.event_queue.push_back(event);
                 false
             }
             _ => false,

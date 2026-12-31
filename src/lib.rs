@@ -391,6 +391,10 @@ pub mod prelude {
         DragCancel, DragEnd, DragMove, DragStart, GestureSelectors, LongPress, Pinch, Rotate, Tap,
     };
     pub use crate::input::event::hover::{HoverChanged, HoverSelectors};
+    #[cfg(feature = "std")]
+    pub use crate::input::event::input::{
+        ExternalFile, FileDropped, FileHoverCancelled, FileHovered,
+    };
     pub use crate::input::event::input::{
         InputSelectors, Key, KeyModifiers, Magnify, PhysicalKey, PointerButton, PointerCancel,
         PointerDown, PointerKind, PointerMove, PointerUp, Rotary, TextCommitted, Wheel,

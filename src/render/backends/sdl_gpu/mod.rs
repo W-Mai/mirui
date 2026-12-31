@@ -335,6 +335,7 @@ impl SdlGpuSurfaceBuilder {
             last_mouse_x: 0,
             last_mouse_y: 0,
             multi: MultiGestureState::default(),
+            file_drop: crate::surface::sdl_events::SdlFileDropState::default(),
             pending: alloc::collections::VecDeque::new(),
             geometry_cache_budget: self.geometry_cache_budget,
             texture_cache_budget: self.texture_cache_budget,
@@ -367,6 +368,7 @@ pub struct SdlGpuSurface {
     last_mouse_x: i32,
     last_mouse_y: i32,
     multi: MultiGestureState,
+    file_drop: crate::surface::sdl_events::SdlFileDropState,
     pending: alloc::collections::VecDeque<InputEvent>,
     geometry_cache_budget: Option<usize>,
     texture_cache_budget: Option<usize>,
@@ -1004,6 +1006,17 @@ impl Surface for SdlGpuSurface {
                     if let Some(input) = crate::surface::sdl_events::pointer_window_input(win_event)
                         .or_else(|| crate::surface::sdl_events::host_window_input(win_event))
                     {
+                        self.pending.push_back(input);
+                    }
+                }
+                event @ (Event::DropBegin { .. }
+                | Event::DropFile { .. }
+                | Event::DropComplete { .. }) => {
+                    if let Some(input) = self.file_drop.translate(
+                        &event,
+                        Fixed::from_int(self.last_mouse_x),
+                        Fixed::from_int(self.last_mouse_y),
+                    ) {
                         self.pending.push_back(input);
                     }
                 }

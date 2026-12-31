@@ -1080,6 +1080,37 @@ pub(crate) fn dispatch_input(
                     .run(world)?;
             }
         }
+        #[cfg(feature = "std")]
+        InputEvent::FileHovered { count, x, y } => {
+            let input = super::input::FileHovered {
+                count: *count,
+                x: *x,
+                y: *y,
+            };
+            runtime
+                .listeners
+                .snapshot(world, &input, ListenerTarget::App)?
+                .run(world)?;
+        }
+        #[cfg(feature = "std")]
+        InputEvent::FileHoverCancelled => {
+            runtime
+                .listeners
+                .snapshot(
+                    world,
+                    &super::input::FileHoverCancelled,
+                    ListenerTarget::App,
+                )?
+                .run(world)?;
+        }
+        #[cfg(feature = "std")]
+        InputEvent::FileDropped(file) => {
+            let input = super::input::FileDropped(file.clone());
+            runtime
+                .listeners
+                .snapshot(world, &input, ListenerTarget::App)?
+                .run(world)?;
+        }
         _ => return Ok(false),
     }
     Ok(true)

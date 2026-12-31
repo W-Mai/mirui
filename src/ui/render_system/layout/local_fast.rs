@@ -150,6 +150,7 @@ pub(super) fn prepare_local_layout(
     root: Entity,
     logical_w: u16,
     logical_h: u16,
+    text_inputs: Option<TextInputRevisions>,
 ) -> Result<bool, TextLayoutFailure> {
     use ui::layout::solve::SolveScope;
 
@@ -188,8 +189,17 @@ pub(super) fn prepare_local_layout(
     };
     // Local preparation skips the full tree's text frame boundary. Reclaim
     // the old measurement and layout of this leaf before measuring its new
-    // value. Other labels still need their existing handles for painting.
-    if world.has::<crate::text::TextLayoutHandle>(target)
+    // value whenever its text inputs may have changed, so a long label drag
+    // cannot fill the glyph arena while non-text updates on the same entity
+    // (such as `TextEditing`) keep the existing `TextLayoutHandle` intact.
+    let text_inputs_unchanged = text_inputs.is_some()
+        && snapshot.inputs.text_inputs == text_inputs
+        && !world.has::<crate::text::TextPath>(target)
+        && world
+            .get::<crate::ui::widgets::Text>(target)
+            .is_some_and(|text| !text.is_localized());
+    if !text_inputs_unchanged
+        && world.has::<crate::text::TextLayoutHandle>(target)
         && let Some(cache) = world.resource::<Outputs<TextGeometry>>()
     {
         let owner = text_layout_owner(target);
@@ -233,6 +243,7 @@ pub(super) fn prepare_local_layout(
         snapshot.invalidate();
         return Ok(false);
     }
+    snapshot.inputs.text_inputs = text_inputs;
     snapshot.prepared_paint.resize_for_world(
         snapshot.entities.len(),
         world

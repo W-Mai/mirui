@@ -247,6 +247,7 @@ impl SdlSurfaceBuilder {
             last_mouse_x: Fixed::ZERO,
             last_mouse_y: Fixed::ZERO,
             multi: MultiGestureState::default(),
+            file_drop: super::sdl_events::SdlFileDropState::default(),
             pending: VecDeque::new(),
         })
     }
@@ -314,6 +315,7 @@ pub struct SdlSurface {
     last_mouse_x: Fixed,
     last_mouse_y: Fixed,
     multi: MultiGestureState,
+    file_drop: super::sdl_events::SdlFileDropState,
     /// Each SDL event can expand into multiple mirui events
     /// (MultiGesture → 2 PointerDowns / 2 PointerMoves; timeout → 2
     /// PointerUps). Surface returns one per `poll_event` call, so
@@ -996,6 +998,16 @@ impl Surface for SdlSurface {
                     }
                     if let Some(input) = super::sdl_events::pointer_window_input(win_event)
                         .or_else(|| super::sdl_events::host_window_input(win_event))
+                    {
+                        self.pending.push_back(input);
+                    }
+                }
+                event @ (Event::DropBegin { .. }
+                | Event::DropFile { .. }
+                | Event::DropComplete { .. }) => {
+                    if let Some(input) =
+                        self.file_drop
+                            .translate(&event, self.last_mouse_x, self.last_mouse_y)
                     {
                         self.pending.push_back(input);
                     }

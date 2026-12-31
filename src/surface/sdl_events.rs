@@ -1,8 +1,8 @@
 use core::mem::MaybeUninit;
 
 use crate::surface::{
-    CursorIcon, InputEvent, MaximizeRequest, WindowChrome, WindowChromeInsets, WindowControl,
-    WindowControlHost, WindowMode, WindowState, sdl_window_mode,
+    CursorIcon, ExternalFile, InputEvent, MaximizeRequest, WindowChrome, WindowChromeInsets,
+    WindowControl, WindowControlHost, WindowMode, WindowState, sdl_window_mode,
 };
 use crate::types::Fixed;
 use sdl2::event::Event;
@@ -43,6 +43,38 @@ pub(crate) const fn sdl_system_cursor(cursor: CursorIcon) -> sdl2::mouse::System
         CursorIcon::Grab | CursorIcon::Grabbing => SystemCursor::Hand,
         CursorIcon::Crosshair => SystemCursor::Crosshair,
         CursorIcon::NotAllowed => SystemCursor::No,
+    }
+}
+
+/// Shared SDL2 file-drop state translating `DropBegin` / `DropFile` / `DropComplete`.
+#[derive(Default)]
+pub(crate) struct SdlFileDropState {
+    active: bool,
+    dropped_any: bool,
+}
+
+impl SdlFileDropState {
+    pub(crate) fn translate(&mut self, event: &Event, x: Fixed, y: Fixed) -> Option<InputEvent> {
+        match event {
+            Event::DropBegin { .. } => {
+                self.active = true;
+                self.dropped_any = false;
+                Some(InputEvent::FileHovered { count: 1, x, y })
+            }
+            Event::DropFile { filename, .. } => {
+                self.dropped_any = true;
+                Some(InputEvent::FileDropped(ExternalFile::from_path(
+                    std::path::PathBuf::from(filename),
+                )))
+            }
+            Event::DropComplete { .. } => {
+                let cancelled = self.active && !self.dropped_any;
+                self.active = false;
+                self.dropped_any = false;
+                cancelled.then_some(InputEvent::FileHoverCancelled)
+            }
+            _ => None,
+        }
     }
 }
 

@@ -8,12 +8,40 @@ use winit::event::{KeyEvent, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::Window;
 
-use super::InputEvent;
+use super::{ExternalFile, InputEvent};
 use crate::input::event::input::{
     KeyModifiers, PhysicalKey, PointerButton, PointerKind, WHEEL_LINE_PIXELS,
 };
 use crate::types::Fixed;
 use crate::ui::text_input::{TextInputSession, TextInputState};
+
+/// Shared file-drop hover counter for `winit`-backed surfaces (`SoftbufferSurface`,
+/// `WgpuSurface`, `WgpuHost`).
+#[derive(Default)]
+pub(crate) struct WinitFileDropState {
+    hovered_count: u16,
+}
+
+impl WinitFileDropState {
+    pub(crate) fn on_hovered(&mut self, cursor: (Fixed, Fixed)) -> InputEvent {
+        self.hovered_count = self.hovered_count.saturating_add(1);
+        InputEvent::FileHovered {
+            count: self.hovered_count,
+            x: cursor.0,
+            y: cursor.1,
+        }
+    }
+
+    pub(crate) fn on_cancelled(&mut self) -> InputEvent {
+        self.hovered_count = 0;
+        InputEvent::FileHoverCancelled
+    }
+
+    pub(crate) fn on_dropped(&mut self, path: std::path::PathBuf) -> InputEvent {
+        self.hovered_count = 0;
+        InputEvent::FileDropped(ExternalFile::from_path(path))
+    }
+}
 
 pub(crate) fn mouse_button(button: MouseButton) -> Option<PointerButton> {
     match button {
@@ -390,6 +418,7 @@ pub(crate) struct WinitInputState {
     native_touches: NativeTouchMap<MAX_NATIVE_TOUCHES>,
     modifiers: Option<KeyModifiers>,
     text_input: NativeTextInput,
+    file_drop: WinitFileDropState,
 }
 
 #[cfg(feature = "softbuffer")]
@@ -409,6 +438,7 @@ impl WinitInputState {
             native_touches: NativeTouchMap::new(),
             modifiers: None,
             text_input: NativeTextInput::default(),
+            file_drop: WinitFileDropState::default(),
         }
     }
 
@@ -610,6 +640,21 @@ impl WinitInputState {
                 if let Some(event) = self.text_input.ime(event) {
                     self.event_queue.push_back(event);
                 }
+                WinitEventOutcome::default()
+            }
+            WindowEvent::HoveredFile(_) => {
+                let event = self.file_drop.on_hovered(self.last_cursor);
+                self.event_queue.push_back(event);
+                WinitEventOutcome::default()
+            }
+            WindowEvent::HoveredFileCancelled => {
+                let event = self.file_drop.on_cancelled();
+                self.event_queue.push_back(event);
+                WinitEventOutcome::default()
+            }
+            WindowEvent::DroppedFile(path) => {
+                let event = self.file_drop.on_dropped(path);
+                self.event_queue.push_back(event);
                 WinitEventOutcome::default()
             }
             _ => WinitEventOutcome::default(),

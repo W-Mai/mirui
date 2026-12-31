@@ -64,6 +64,30 @@ pub struct KeyModifiers {
     pub meta: bool,
 }
 
+impl KeyModifiers {
+    /// Platform primary command modifier (`Meta` / Command on macOS and iOS,
+    /// `Control` on all other targets).
+    pub const PRIMARY: Self = Self {
+        shift: false,
+        control: !cfg!(any(target_os = "macos", target_os = "ios")),
+        alt: false,
+        meta: cfg!(any(target_os = "macos", target_os = "ios")),
+    };
+
+    /// Returns `true` when the platform primary command modifier is active.
+    #[inline]
+    pub const fn has_primary(self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            self.meta
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            self.control
+        }
+    }
+}
+
 pub(crate) fn selection_shortcut_key(key: &str, modifiers: KeyModifiers) -> Option<u32> {
     if (!modifiers.control && !modifiers.meta) || modifiers.alt || modifiers.shift {
         return None;
@@ -155,6 +179,124 @@ impl From<TextCommitted> for InputEvent {
     }
 }
 
+/// External file metadata or in-memory bytes dropped onto a desktop or web surface.
+#[cfg(feature = "std")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalFile {
+    pub name: alloc::string::String,
+    pub path: Option<std::path::PathBuf>,
+    pub bytes: Option<alloc::sync::Arc<[u8]>>,
+}
+
+#[cfg(feature = "std")]
+impl ExternalFile {
+    /// Build an [`ExternalFile`] from a local filesystem path, deriving `name`
+    /// from its final path component when available.
+    pub fn from_path(path: std::path::PathBuf) -> Self {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self {
+            name,
+            path: Some(path),
+            bytes: None,
+        }
+    }
+
+    /// Build an [`ExternalFile`] from an in-memory byte buffer (e.g. Web drag-and-drop).
+    pub fn from_bytes(
+        name: impl Into<alloc::string::String>,
+        bytes: alloc::sync::Arc<[u8]>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            path: None,
+            bytes: Some(bytes),
+        }
+    }
+}
+
+/// One or more external files are being dragged over the surface.
+#[cfg(feature = "std")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileHovered {
+    pub count: u16,
+    pub x: Fixed,
+    pub y: Fixed,
+}
+
+#[cfg(feature = "std")]
+impl Event for FileHovered {
+    type Route = InputFallback;
+    type Source = AppSource;
+    type Options = ();
+}
+
+#[cfg(feature = "std")]
+impl sealed::InputPayload for FileHovered {}
+#[cfg(feature = "std")]
+impl InputPayload for FileHovered {}
+
+#[cfg(feature = "std")]
+impl From<FileHovered> for InputEvent {
+    fn from(payload: FileHovered) -> Self {
+        Self::FileHovered {
+            count: payload.count,
+            x: payload.x,
+            y: payload.y,
+        }
+    }
+}
+
+/// An external file drag left the surface or was cancelled without dropping.
+#[cfg(feature = "std")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileHoverCancelled;
+
+#[cfg(feature = "std")]
+impl Event for FileHoverCancelled {
+    type Route = InputFallback;
+    type Source = AppSource;
+    type Options = ();
+}
+
+#[cfg(feature = "std")]
+impl sealed::InputPayload for FileHoverCancelled {}
+#[cfg(feature = "std")]
+impl InputPayload for FileHoverCancelled {}
+
+#[cfg(feature = "std")]
+impl From<FileHoverCancelled> for InputEvent {
+    fn from(_: FileHoverCancelled) -> Self {
+        Self::FileHoverCancelled
+    }
+}
+
+/// An external file was dropped onto the surface.
+#[cfg(feature = "std")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileDropped(pub ExternalFile);
+
+#[cfg(feature = "std")]
+impl Event for FileDropped {
+    type Route = InputFallback;
+    type Source = AppSource;
+    type Options = ();
+}
+
+#[cfg(feature = "std")]
+impl sealed::InputPayload for FileDropped {}
+#[cfg(feature = "std")]
+impl InputPayload for FileDropped {}
+
+#[cfg(feature = "std")]
+impl From<FileDropped> for InputEvent {
+    fn from(payload: FileDropped) -> Self {
+        Self::FileDropped(payload.0)
+    }
+}
+
 macro_rules! typed_inputs {
     ($($(#[$doc:meta])* $kind:ident($source:ty) { $($(#[$field_doc:meta])* $field:ident: $ty:ty),+ $(,)? }),+ $(,)?) => {
         /// Raw input event produced by the platform layer.
@@ -196,6 +338,12 @@ macro_rules! typed_inputs {
             TextInput(crate::ui::text_input::TextInputEvent),
             Clipboard(crate::ui::clipboard::ClipboardResponse),
             ClipboardInput(crate::ui::clipboard::ClipboardInput),
+            #[cfg(feature = "std")]
+            FileHovered { count: u16, x: Fixed, y: Fixed },
+            #[cfg(feature = "std")]
+            FileHoverCancelled,
+            #[cfg(feature = "std")]
+            FileDropped(ExternalFile),
             $($(#[$doc])* $kind { $($(#[$field_doc])* $field: $ty),+ },)+
             AppSuspend,
             AppResume,
@@ -467,6 +615,8 @@ impl InputEvent {
             | Self::TextCommitted(_)
             | Self::TextInput(_)
             | Self::ClipboardInput(_) => true,
+            #[cfg(feature = "std")]
+            Self::FileHovered { .. } | Self::FileHoverCancelled | Self::FileDropped(_) => true,
             Self::AppSuspend
             | Self::Clipboard(_)
             | Self::AppResume

@@ -537,7 +537,7 @@ pub(super) fn compute_layout_snapshot(
         && let Some(snapshot) = &mut previous
         && snapshot.inputs.font_inputs.matches(&font_inputs)
     {
-        match prepare_local_layout(world, snapshot, root, logical_w, logical_h) {
+        match prepare_local_layout(world, snapshot, root, logical_w, logical_h, text_inputs) {
             Ok(true) => return Ok(previous),
             Ok(false) => {}
             Err(error) => {

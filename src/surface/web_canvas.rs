@@ -13,16 +13,17 @@ use core::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
-    CanvasRenderingContext2d, EventTarget, HtmlCanvasElement, KeyboardEvent, PointerEvent,
-    WheelEvent,
+    CanvasRenderingContext2d, DragEvent, EventTarget, HtmlCanvasElement, KeyboardEvent,
+    PointerEvent, WheelEvent,
 };
 
 use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
 use super::{
-    BackbufferPersistence, DisplayInfo, DisplayRotation, HostCapabilities, InputDeviceKind,
-    InputEvent, PointerKind, PresentFilter, PresentationOptions, PresentationSurfaceBuilder,
-    ResolvedPresentation, SafeAreaInsets, ScalePolicy, Surface, VirtualFit, resolve_presentation,
+    BackbufferPersistence, CursorIcon, DisplayInfo, DisplayRotation, ExternalFile,
+    HostCapabilities, InputDeviceKind, InputEvent, PointerKind, PresentFilter, PresentationOptions,
+    PresentationSurfaceBuilder, ResolvedPresentation, SafeAreaInsets, ScalePolicy, Surface,
+    VirtualFit, resolve_presentation,
 };
 use crate::render::ProjectiveFallback;
 use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
@@ -197,6 +198,7 @@ impl WebCanvasSurfaceBuilder {
             presentation,
             _listeners: listeners,
             text_input,
+            cursor: CursorIcon::Default,
         })
     }
 }
@@ -314,6 +316,7 @@ pub struct WebCanvasSurface {
     presentation: SharedPresentation,
     _listeners: Vec<Listener>,
     text_input: NativeTextInput,
+    cursor: CursorIcon,
 }
 
 impl WebCanvasSurface {
@@ -721,6 +724,27 @@ impl Surface for WebCanvasSurface {
         self.text_input.set(state);
     }
 
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        if self.cursor == cursor {
+            return;
+        }
+        self.cursor = cursor;
+        let css = match cursor {
+            CursorIcon::Default => "default",
+            CursorIcon::Pointer => "pointer",
+            CursorIcon::Text => "text",
+            CursorIcon::ColResize => "col-resize",
+            CursorIcon::RowResize => "row-resize",
+            CursorIcon::NwseResize => "nwse-resize",
+            CursorIcon::NeswResize => "nesw-resize",
+            CursorIcon::Grab => "grab",
+            CursorIcon::Grabbing => "grabbing",
+            CursorIcon::Crosshair => "crosshair",
+            CursorIcon::NotAllowed => "not-allowed",
+        };
+        let _ = self.canvas.style().set_property("cursor", css);
+    }
+
     fn write_clipboard(
         &mut self,
         request: crate::ui::clipboard::ClipboardWrite,
@@ -1034,10 +1058,103 @@ fn attach_listeners(
         }),
     ));
     enqueue_host_focus(focus.focused(&document), queue, &pointers);
+    attach_file_drop_listeners(canvas, queue, logical_size, presentation, &mut listeners);
     queue.borrow_mut().push_back(InputEvent::HostVisibility {
         visible: !document.hidden(),
     });
     listeners
+}
+
+fn attach_file_drop_listeners(
+    canvas: &HtmlCanvasElement,
+    queue: &EventQueue,
+    logical_size: &LogicalSize,
+    presentation: &SharedPresentation,
+    listeners: &mut Vec<Listener>,
+) {
+    // dragover
+    {
+        let q = queue.clone();
+        let canvas_for_rect = canvas.clone();
+        let logical_size = logical_size.clone();
+        let presentation = presentation.clone();
+        let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
+            let evt: DragEvent = raw.unchecked_into();
+            evt.prevent_default();
+            let rect = canvas_for_rect.get_bounding_client_rect();
+            let state = presentation.get();
+            let (x, y) = map_event_coordinates(
+                &rect,
+                evt.client_x() as f64,
+                evt.client_y() as f64,
+                &canvas_for_rect,
+                logical_size.get(),
+                state,
+            );
+            let raw_count = evt.data_transfer().map_or(1, |dt| {
+                let items = dt.items().length();
+                let files = dt.files().map_or(0, |f| f.length());
+                items.max(files).max(1)
+            });
+            let count = crate::surface::saturating_u16_from_u32(raw_count).max(1);
+            q.borrow_mut()
+                .push_back(InputEvent::FileHovered { count, x, y });
+        });
+        listeners.push(register_listener(
+            canvas.clone().into(),
+            "dragover",
+            closure,
+        ));
+    }
+    // dragleave
+    {
+        let q = queue.clone();
+        let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
+            let evt: DragEvent = raw.unchecked_into();
+            evt.prevent_default();
+            q.borrow_mut().push_back(InputEvent::FileHoverCancelled);
+        });
+        listeners.push(register_listener(
+            canvas.clone().into(),
+            "dragleave",
+            closure,
+        ));
+    }
+    // drop
+    {
+        let q = queue.clone();
+        let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
+            let evt: DragEvent = raw.unchecked_into();
+            evt.prevent_default();
+            let Some(files) = evt.data_transfer().and_then(|dt| dt.files()) else {
+                q.borrow_mut().push_back(InputEvent::FileHoverCancelled);
+                return;
+            };
+            let len = files.length();
+            if len == 0 {
+                q.borrow_mut().push_back(InputEvent::FileHoverCancelled);
+                return;
+            }
+            for i in 0..len {
+                let Some(file) = files.get(i) else {
+                    continue;
+                };
+                let name = file.name();
+                let promise = file.array_buffer();
+                let q_file = q.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(buf) = wasm_bindgen_futures::JsFuture::from(promise).await {
+                        let bytes: alloc::sync::Arc<[u8]> =
+                            js_sys::Uint8Array::new(&buf).to_vec().into();
+                        q_file.borrow_mut().push_back(InputEvent::FileDropped(
+                            ExternalFile::from_bytes(name, bytes),
+                        ));
+                    }
+                });
+            }
+        });
+        listeners.push(register_listener(canvas.clone().into(), "drop", closure));
+    }
 }
 
 fn enqueue_host_focus(

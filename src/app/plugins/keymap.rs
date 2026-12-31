@@ -85,12 +85,18 @@ impl KeymapPlugin {
 fn keymap_fallback_key(
     key: event!(Key),
     state: res!(mut KeymapState),
+    focus: res!(optional crate::input::event::focus::FocusState),
+    editors: query!(crate::ui::widgets::TextEditing),
     clock: res!(optional MonoClock),
     commands: commands!(),
 ) -> bool {
+    let in_text_input = focus
+        .as_deref()
+        .and_then(|f| f.focused)
+        .is_some_and(|e| editors.get(e).is_some());
     let now_ms = clock.as_deref().map_or(0, MonoClock::now_ms);
     let prev_rev = state.revision();
-    let (consumed, triggered) = state.process_key_all(key, now_ms);
+    let (consumed, triggered) = state.process_key_all_with_text_input(key, now_ms, in_text_input);
     if triggered[0].is_some() || triggered[1].is_some() || state.revision() != prev_rev {
         commands.apply_resource(triggered, emit_keymap_notices);
     }
@@ -101,9 +107,16 @@ fn keymap_fallback_key(
 fn keymap_tick_expiry(
     state: res!(mut KeymapState),
     sync: res!(mut KeymapBarSync),
+    focus: res!(optional crate::input::event::focus::FocusState),
+    editors: query!(crate::ui::widgets::TextEditing),
     clock: res!(optional MonoClock),
     commands: commands!(),
 ) {
+    let in_text_input = focus
+        .as_deref()
+        .and_then(|f| f.focused)
+        .is_some_and(|e| editors.get(e).is_some());
+    state.set_text_input_focused(in_text_input);
     let now_ms = clock.as_deref().map_or(0, MonoClock::now_ms);
     let expired = state.expire_pending(now_ms);
     let rev = state.revision();

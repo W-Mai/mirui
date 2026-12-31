@@ -117,3 +117,33 @@ fn text_keeps_owned_and_static_storage_without_copying() {
     });
     assert_eq!(allocations, 0);
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn file_drop_events_preserve_payload_and_user_input_classification() {
+    let from_path = ExternalFile::from_path(std::path::PathBuf::from("/tmp/example/sprite.png"));
+    assert_eq!(from_path.name, "sprite.png");
+    assert_eq!(
+        from_path.path,
+        Some(std::path::PathBuf::from("/tmp/example/sprite.png"))
+    );
+    assert!(from_path.bytes.is_none());
+
+    let bytes: alloc::sync::Arc<[u8]> = alloc::vec![1u8, 2, 3].into();
+    let from_bytes = ExternalFile::from_bytes("icon.bin", bytes.clone());
+    assert_eq!(from_bytes.name, "icon.bin");
+    assert!(from_bytes.path.is_none());
+    assert_eq!(from_bytes.bytes.as_deref(), Some(&[1u8, 2, 3][..]));
+
+    for event in [
+        InputEvent::from(FileHovered {
+            count: 2,
+            x: Fixed::from_int(12),
+            y: Fixed::from_int(24),
+        }),
+        InputEvent::from(FileHoverCancelled),
+        InputEvent::from(FileDropped(from_path)),
+    ] {
+        assert!(event.is_user_input());
+    }
+}

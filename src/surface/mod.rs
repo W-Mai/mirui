@@ -605,6 +605,8 @@ impl DisplayInfo {
     }
 }
 
+#[cfg(feature = "std")]
+pub use crate::input::event::input::ExternalFile;
 pub use crate::input::event::input::{
     InputEvent, KEY_HW_BUTTON_0, KEY_ROTARY_PRESS, PointerButton, PointerKind,
 };

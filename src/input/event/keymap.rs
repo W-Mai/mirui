@@ -99,6 +99,15 @@ impl KeyStroke {
         }
     }
 
+    /// Platform primary command shortcut (`Meta+key` on macOS/iOS, `Ctrl+key` elsewhere).
+    pub const fn primary(physical: PhysicalKey) -> Self {
+        Self {
+            physical: Some(physical),
+            code: 0,
+            modifiers: KeyModifiers::PRIMARY,
+        }
+    }
+
     pub const fn with_modifiers(mut self, modifiers: KeyModifiers) -> Self {
         self.modifiers = modifiers;
         self
@@ -312,6 +321,11 @@ impl KeyChord {
     }
 
     #[inline]
+    pub const fn first(&self) -> KeyStroke {
+        self.keys[0]
+    }
+
+    #[inline]
     pub fn as_slice(&self) -> &[KeyStroke] {
         &self.keys[..usize::from(self.len)]
     }
@@ -336,6 +350,11 @@ impl KeyChord {
     }
 }
 
+const fn default_suppress_in_text_input(chord: KeyChord) -> bool {
+    let mods = chord.first().modifiers;
+    !(mods.control || mods.alt || mods.meta)
+}
+
 /// One registered keymap entry binding a [`KeyChord`] in `scope` (`""` = global) to `action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyBinding {
@@ -343,6 +362,9 @@ pub struct KeyBinding {
     pub action: &'static str,
     pub label: &'static str,
     pub scope: &'static str,
+    /// When `true`, this binding yields while a `TextEditing` widget holds keyboard focus.
+    /// Defaults to `true` for bindings without `control`, `alt`, or `meta` modifiers.
+    pub suppress_in_text_input: bool,
 }
 
 impl KeyBinding {
@@ -352,6 +374,7 @@ impl KeyBinding {
             action,
             label,
             scope: "",
+            suppress_in_text_input: default_suppress_in_text_input(chord),
         }
     }
 
@@ -366,7 +389,14 @@ impl KeyBinding {
             action,
             label,
             scope,
+            suppress_in_text_input: default_suppress_in_text_input(chord),
         }
+    }
+
+    /// Override whether this binding is suppressed while a `TextEditing` widget is focused.
+    pub const fn with_suppress_in_text_input(mut self, suppress: bool) -> Self {
+        self.suppress_in_text_input = suppress;
+        self
     }
 }
 
@@ -398,6 +428,7 @@ pub struct KeymapState {
     pending_since_ms: u32,
     timeout_ms: u32,
     revision: u64,
+    text_input_focused: bool,
 }
 
 impl Default for KeymapState {
@@ -418,7 +449,20 @@ impl KeymapState {
             pending_since_ms: 0,
             timeout_ms: 1000,
             revision: 0,
+            text_input_focused: false,
         }
+    }
+
+    /// Whether a `TextEditing` widget currently holds focus as observed by [`KeymapPlugin`].
+    #[inline]
+    pub const fn text_input_focused(&self) -> bool {
+        self.text_input_focused
+    }
+
+    /// Update the cached text-input focus state used for shortcut arbitration.
+    #[inline]
+    pub const fn set_text_input_focused(&mut self, focused: bool) {
+        self.text_input_focused = focused;
     }
 
     pub fn set_scope(&mut self, scope: &'static str) {
@@ -505,7 +549,18 @@ impl KeymapState {
     /// key arrives, this commits the deferred exact binding; use [`Self::process_key_all`]
     /// when callers also want to observe a second binding triggered by the continuation key.
     pub fn process_key(&mut self, key: &Key, now_ms: u32) -> (bool, Option<KeymapTriggered>) {
-        let (consumed, events) = self.process_key_all(key, now_ms);
+        self.process_key_with_text_input(key, now_ms, false)
+    }
+
+    /// Feed a pressed [`Key`] at `now_ms`, suppressing bindings with
+    /// [`KeyBinding::suppress_in_text_input`] when `in_text_input` is `true`.
+    pub fn process_key_with_text_input(
+        &mut self,
+        key: &Key,
+        now_ms: u32,
+        in_text_input: bool,
+    ) -> (bool, Option<KeymapTriggered>) {
+        let (consumed, events) = self.process_key_all_with_text_input(key, now_ms, in_text_input);
         (consumed, events[0].or(events[1]))
     }
 
@@ -518,6 +573,18 @@ impl KeymapState {
         key: &Key,
         now_ms: u32,
     ) -> (bool, [Option<KeymapTriggered>; 2]) {
+        self.process_key_all_with_text_input(key, now_ms, false)
+    }
+
+    /// Feed a pressed [`Key`] at `now_ms` with text-input focus arbitration, returning
+    /// `(consumed, [first_trigger, second_trigger])`.
+    pub fn process_key_all_with_text_input(
+        &mut self,
+        key: &Key,
+        now_ms: u32,
+        in_text_input: bool,
+    ) -> (bool, [Option<KeymapTriggered>; 2]) {
+        self.text_input_focused = in_text_input;
         if !key.pressed {
             return (false, [None, None]);
         }
@@ -532,7 +599,11 @@ impl KeymapState {
             return (true, [first, None]);
         }
 
-        let (consumed, second) = self.step_key(key, now_ms);
+        if in_text_input && self.pending_len > 0 && !self.has_pending_non_suppressed_binding() {
+            self.clear_pending();
+        }
+
+        let (consumed, second) = self.step_key(key, now_ms, in_text_input);
         if consumed {
             if let Some(ev) = second {
                 if first.is_none() {
@@ -553,7 +624,7 @@ impl KeymapState {
                     action: deferred.action,
                     scope: deferred.scope,
                 };
-                let (re_consumed, re_ev) = self.step_key(key, now_ms);
+                let (re_consumed, re_ev) = self.step_key(key, now_ms, in_text_input);
                 if first.is_none() {
                     return (re_consumed, [Some(deferred_ev), re_ev]);
                 }
@@ -566,7 +637,23 @@ impl KeymapState {
         (false, [first, None])
     }
 
-    fn step_key(&mut self, key: &Key, now_ms: u32) -> (bool, Option<KeymapTriggered>) {
+    fn has_pending_non_suppressed_binding(&self) -> bool {
+        let scope = self.active_scope;
+        let cur_len = usize::from(self.pending_len);
+        self.bindings.iter().any(|b| {
+            !b.suppress_in_text_input
+                && (b.scope.is_empty() || b.scope == scope)
+                && b.chord.as_slice().len() > cur_len
+                && b.chord.as_slice()[..cur_len] == self.pending[..cur_len]
+        })
+    }
+
+    fn step_key(
+        &mut self,
+        key: &Key,
+        now_ms: u32,
+        in_text_input: bool,
+    ) -> (bool, Option<KeymapTriggered>) {
         let scope = self.active_scope;
         let cur_len = usize::from(self.pending_len);
 
@@ -575,6 +662,9 @@ impl KeymapState {
         let mut matched_stroke: Option<KeyStroke> = None;
 
         for &binding in &self.bindings {
+            if in_text_input && binding.suppress_in_text_input {
+                continue;
+            }
             if !binding.scope.is_empty() && binding.scope != scope {
                 continue;
             }
@@ -626,3 +716,7 @@ impl KeymapState {
         (false, None)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/input/event/keymap.rs"]
+mod tests;
