@@ -174,7 +174,7 @@ softbuffer = { version = "0.4", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 sdl2 = { version = "0.39", optional = true, features = ["raw-window-handle"] }
 raw-window-handle = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView", "NSWindow"] }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

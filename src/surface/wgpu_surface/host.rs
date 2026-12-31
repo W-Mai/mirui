@@ -260,6 +260,20 @@ impl Surface for WgpuHostSurface {
         self.controller.screen_radius()
     }
 
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        self.runtime
+            .state
+            .as_ref()
+            .and_then(|state| state.window.theme())
+            .map(super::super::winit_input::color_scheme_from_winit)
+    }
+
+    fn set_window_theme(&mut self, scheme: Option<crate::ui::ColorScheme>) {
+        if let Some(state) = self.runtime.state.as_ref() {
+            self.controller.set_window_theme(&state.window, scheme);
+        }
+    }
+
     fn safe_area_insets(&self) -> SafeAreaInsets {
         SafeAreaInsets::ZERO
     }

@@ -119,6 +119,7 @@ pub(crate) struct SdlWindowController {
     cached_screen_radius: Fixed,
     window_control_host: Option<WindowControlHost>,
     close_requested: bool,
+    last_window_theme: Option<Option<crate::ui::ColorScheme>>,
 }
 
 impl SdlWindowController {
@@ -130,7 +131,36 @@ impl SdlWindowController {
             cached_screen_radius: Fixed::ZERO,
             window_control_host: None,
             close_requested: false,
+            last_window_theme: None,
         }
+    }
+
+    pub(crate) fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        #[cfg(target_os = "macos")]
+        {
+            super::macos_chrome::system_color_scheme()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
+    pub(crate) fn set_window_theme(
+        &mut self,
+        window: &sdl2::video::Window,
+        scheme: Option<crate::ui::ColorScheme>,
+    ) {
+        if self.last_window_theme == Some(scheme) {
+            return;
+        }
+        self.last_window_theme = Some(scheme);
+        #[cfg(target_os = "macos")]
+        if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
+            super::macos_chrome::set_window_appearance(&ns_window, scheme);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
     }
 
     pub(crate) fn set_cursor(&mut self, cursor: CursorIcon) {

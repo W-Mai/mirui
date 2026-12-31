@@ -177,3 +177,45 @@ fn input_budget_prevents_render_starvation_while_guaranteeing_forward_progress()
         Duration::ZERO
     ));
 }
+
+#[test]
+fn osc11_and_colorfgbg_parsers_detect_light_and_dark_terminals() {
+    use crate::ui::ColorScheme;
+
+    // 16-bit XTerm OSC 11 responses (ST and BEL terminators, with trailing DA1 sentinel).
+    assert_eq!(
+        parse_osc11_color_scheme(b"\x1b]11;rgb:0d0d/1111/1717\x1b\\\x1b[?62;c"),
+        Some(ColorScheme::Dark)
+    );
+    assert_eq!(
+        parse_osc11_color_scheme(b"\x1b]11;rgb:f8f8/f8f8/fafa\x07\x1b[?62;c"),
+        Some(ColorScheme::Light)
+    );
+    // 1-digit and 2-digit channels per XParseColor.
+    assert_eq!(
+        parse_osc11_color_scheme(b"\x1b]11;rgb:f/f/f\x07"),
+        Some(ColorScheme::Light)
+    );
+    assert_eq!(
+        parse_osc11_color_scheme(b"\x1b]11;rgb:10/10/14\x1b\\"),
+        Some(ColorScheme::Dark)
+    );
+    // Malformed / missing OSC 11 returns None cleanly.
+    assert_eq!(parse_osc11_color_scheme(b"\x1b[?62;c"), None);
+    assert_eq!(parse_osc11_color_scheme(b"\x1b]11;rgb:zz/00/00\x07"), None);
+
+    // $COLORFGBG parsing.
+    assert_eq!(
+        parse_colorfgbg_color_scheme("15;0"),
+        Some(ColorScheme::Dark)
+    );
+    assert_eq!(
+        parse_colorfgbg_color_scheme("0;15"),
+        Some(ColorScheme::Light)
+    );
+    assert_eq!(
+        parse_colorfgbg_color_scheme("15;default;7"),
+        Some(ColorScheme::Light)
+    );
+    assert_eq!(parse_colorfgbg_color_scheme("invalid"), None);
+}

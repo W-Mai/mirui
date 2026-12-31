@@ -659,6 +659,16 @@ impl Surface for SdlGpuSurface {
         self.controller.screen_radius()
     }
 
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        self.controller.color_scheme()
+    }
+
+    fn set_window_theme(&mut self, scheme: Option<crate::ui::ColorScheme>) {
+        if let Ok(canvas) = self.device.canvas() {
+            self.controller.set_window_theme(canvas.window(), scheme);
+        }
+    }
+
     fn safe_area_insets(&self) -> crate::surface::SafeAreaInsets {
         crate::surface::SafeAreaInsets::ZERO
     }

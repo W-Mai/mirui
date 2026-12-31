@@ -702,6 +702,27 @@ impl Surface for WebCanvasSurface {
         }
     }
 
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        let window = web_sys::window()?;
+        if window
+            .match_media("(prefers-color-scheme: dark)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches())
+        {
+            return Some(crate::ui::ColorScheme::Dark);
+        }
+        if window
+            .match_media("(prefers-color-scheme: light)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches())
+        {
+            return Some(crate::ui::ColorScheme::Light);
+        }
+        None
+    }
+
     fn flush(
         &mut self,
         _area: crate::types::PhysicalRect,
@@ -1047,6 +1068,24 @@ fn attach_listeners(
     ));
     let pagehide_queue = queue.clone();
     let pagehide_pointers = pointers.clone();
+    if let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: dark)") {
+        let scheme_queue = queue.clone();
+        let observed_mql = mql.clone();
+        listeners.push(register_listener(
+            mql.into(),
+            "change",
+            Closure::<dyn FnMut(JsValue)>::new(move |_| {
+                let scheme = if observed_mql.matches() {
+                    crate::ui::ColorScheme::Dark
+                } else {
+                    crate::ui::ColorScheme::Light
+                };
+                scheme_queue
+                    .borrow_mut()
+                    .push_back(InputEvent::ColorSchemeChanged(scheme));
+            }),
+        ));
+    }
     listeners.push(register_listener(
         window.into(),
         "pagehide",

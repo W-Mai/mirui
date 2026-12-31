@@ -702,6 +702,7 @@ impl CrosstermSurfaceBuilder {
         let color_tier = self.options.color.resolve();
         let in_tmux = std::env::var_os("TMUX").is_some_and(|v| !v.is_empty());
         let detected_cell_aspect = probe_terminal_cell_aspect();
+        let detected_color_scheme = probe_terminal_color_scheme(in_tmux);
 
         let mut options = self.options;
         options.graphics = resolve_live_graphics(options.graphics);
@@ -718,6 +719,7 @@ impl CrosstermSurfaceBuilder {
             tty: self.tty,
             color_tier,
             detected_cell_aspect,
+            detected_color_scheme,
             last_term_size: (term_cols, term_rows),
             row_origin,
             in_tmux,
@@ -774,6 +776,126 @@ fn probe_terminal_cell_aspect() -> Fixed {
     Fixed::HALF
 }
 
+/// Parse an XTerm OSC 11 background-color response (`ESC ] 11 ; rgb:r/g/b ST|BEL`)
+/// into [`crate::ui::ColorScheme`]. Supports 1- to 4-digit hex channels per `XParseColor`.
+pub(crate) fn parse_osc11_color_scheme(buf: &[u8]) -> Option<crate::ui::ColorScheme> {
+    const PREFIX: &[u8] = b"\x1b]11;rgb:";
+    let start = buf.windows(PREFIX.len()).position(|w| w == PREFIX)? + PREFIX.len();
+    let tail = &buf[start..];
+    let end = tail
+        .iter()
+        .position(|&b| b == 0x07 || b == 0x1b)
+        .unwrap_or(tail.len());
+    let payload = core::str::from_utf8(&tail[..end]).ok()?;
+    let mut parts = payload.split('/');
+    let parse_chan = |s: &str| -> Option<u8> {
+        let len = s.len();
+        if !(1..=4).contains(&len) {
+            return None;
+        }
+        let val = u16::from_str_radix(s, 16).ok()?;
+        Some(match len {
+            1 => (val as u8).saturating_mul(17),
+            2 => val as u8,
+            3 => (val >> 4) as u8,
+            4 => (val >> 8) as u8,
+            _ => unreachable!(),
+        })
+    };
+    let r = parse_chan(parts.next()?)?;
+    let g = parse_chan(parts.next()?)?;
+    let b = parse_chan(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let luma = (r as u32) * 299 + (g as u32) * 587 + (b as u32) * 114;
+    Some(if luma > 128_000 {
+        crate::ui::ColorScheme::Light
+    } else {
+        crate::ui::ColorScheme::Dark
+    })
+}
+
+/// Parse `$COLORFGBG` (e.g. `"15;0"` or `"0;default;15"`) into [`crate::ui::ColorScheme`].
+pub(crate) fn parse_colorfgbg_color_scheme(val: &str) -> Option<crate::ui::ColorScheme> {
+    let bg = val
+        .rsplit(';')
+        .find(|part| !part.is_empty())?
+        .trim()
+        .parse::<u8>()
+        .ok()?;
+    match bg {
+        0..=6 | 8 => Some(crate::ui::ColorScheme::Dark),
+        7 | 9..=15 => Some(crate::ui::ColorScheme::Light),
+        _ => None,
+    }
+}
+
+/// Probe the terminal background polarity using a bounded non-stalling OSC 11 + DA1
+/// sentinel query (`<= 40 ms`), falling back to `$COLORFGBG` or `None`.
+fn probe_terminal_color_scheme(in_tmux: bool) -> Option<crate::ui::ColorScheme> {
+    #[cfg(unix)]
+    if !in_tmux && std::env::var_os("STY").is_none() {
+        // SAFETY: `isatty` queries whether standard file descriptors refer to a TTY.
+        let is_tty = unsafe {
+            libc::isatty(libc::STDIN_FILENO) != 0 && libc::isatty(libc::STDOUT_FILENO) != 0
+        };
+        if is_tty {
+            let mut out = io::stdout().lock();
+            if out.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() && out.flush().is_ok() {
+                drop(out);
+                let deadline = Instant::now() + Duration::from_millis(40);
+                let mut buf = [0u8; 256];
+                let mut len = 0usize;
+                while len < buf.len() {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let timeout_ms = remaining.as_millis().clamp(1, 40) as libc::c_int;
+                    let mut pfd = libc::pollfd {
+                        fd: libc::STDIN_FILENO,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: `pfd` points to one valid `pollfd` for the duration of `poll`.
+                    let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+                    if ready <= 0 || (pfd.revents & libc::POLLIN) == 0 {
+                        break;
+                    }
+                    // SAFETY: `buf[len..]` is a valid writable slice of length `buf.len() - len`.
+                    let n = unsafe {
+                        libc::read(
+                            libc::STDIN_FILENO,
+                            buf[len..].as_mut_ptr().cast::<libc::c_void>(),
+                            buf.len() - len,
+                        )
+                    };
+                    if n <= 0 {
+                        break;
+                    }
+                    len += n as usize;
+                    // Stop as soon as the trailing DA1 (`ESC [ ... c`) response completes.
+                    if let Some(da_pos) = buf[..len].windows(2).rposition(|w| w == b"\x1b[")
+                        && buf[da_pos + 2..len].contains(&b'c')
+                    {
+                        break;
+                    }
+                }
+                if let Some(scheme) = parse_osc11_color_scheme(&buf[..len]) {
+                    return Some(scheme);
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = in_tmux;
+
+    std::env::var("COLORFGBG")
+        .ok()
+        .and_then(|v| parse_colorfgbg_color_scheme(&v))
+}
+
 /// Number of consecutive quiet frames (no emitted ANSI diff and no input) before
 /// `CrosstermSurface::poll_event` engages its interruptible 16ms idle wait.
 ///
@@ -814,6 +936,7 @@ pub struct CrosstermSurface {
     tty: LiveTtyConfig,
     color_tier: ResolvedTuiColor,
     detected_cell_aspect: Fixed,
+    detected_color_scheme: Option<crate::ui::ColorScheme>,
     last_term_size: (u16, u16),
     row_origin: u16,
     in_tmux: bool,
@@ -1067,6 +1190,10 @@ impl Surface for CrosstermSurface {
             coarse_pointer: false,
             ..HostCapabilities::default()
         }
+    }
+
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        self.detected_color_scheme
     }
 
     fn persistence(&self) -> BackbufferPersistence {

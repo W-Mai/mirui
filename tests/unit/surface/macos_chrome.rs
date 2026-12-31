@@ -76,3 +76,27 @@ fn titlebar_double_click_action_parses_macos_defaults() {
         TitlebarDoubleClickAction::Zoom
     );
 }
+
+#[test]
+fn appearance_name_maps_to_color_scheme() {
+    use super::color_scheme_from_appearance_name;
+    use crate::ui::ColorScheme;
+
+    assert_eq!(
+        color_scheme_from_appearance_name("NSAppearanceNameDarkAqua"),
+        Some(ColorScheme::Dark)
+    );
+    assert_eq!(
+        color_scheme_from_appearance_name("NSAppearanceNameAccessibilityHighContrastDarkAqua"),
+        Some(ColorScheme::Dark)
+    );
+    assert_eq!(
+        color_scheme_from_appearance_name("NSAppearanceNameAqua"),
+        Some(ColorScheme::Light)
+    );
+    assert_eq!(
+        color_scheme_from_appearance_name("NSAppearanceNameVibrantLight"),
+        Some(ColorScheme::Light)
+    );
+    assert_eq!(color_scheme_from_appearance_name("Unknown"), None);
+}

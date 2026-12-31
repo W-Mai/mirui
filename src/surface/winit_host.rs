@@ -246,6 +246,7 @@ pub(crate) struct WinitWindowController {
     resize_revision: u64,
     observed_size_revision: u64,
     close_requested: bool,
+    last_window_theme: Option<Option<crate::ui::ColorScheme>>,
 }
 
 impl WinitWindowController {
@@ -264,7 +265,20 @@ impl WinitWindowController {
             resize_revision: 0,
             observed_size_revision: 0,
             close_requested: false,
+            last_window_theme: None,
         }
+    }
+
+    pub(crate) fn set_window_theme(
+        &mut self,
+        window: &Window,
+        scheme: Option<crate::ui::ColorScheme>,
+    ) {
+        if self.last_window_theme == Some(scheme) {
+            return;
+        }
+        self.last_window_theme = Some(scheme);
+        window.set_theme(scheme.map(super::winit_input::winit_theme_from_color_scheme));
     }
 
     #[inline]

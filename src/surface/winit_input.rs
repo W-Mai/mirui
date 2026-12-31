@@ -422,6 +422,26 @@ pub(crate) struct WinitInputState {
 }
 
 #[cfg(feature = "softbuffer")]
+/// Map `winit::window::Theme` to [`crate::ui::ColorScheme`].
+#[inline]
+pub(crate) const fn color_scheme_from_winit(theme: winit::window::Theme) -> crate::ui::ColorScheme {
+    match theme {
+        winit::window::Theme::Dark => crate::ui::ColorScheme::Dark,
+        winit::window::Theme::Light => crate::ui::ColorScheme::Light,
+    }
+}
+
+/// Map [`crate::ui::ColorScheme`] to `winit::window::Theme`.
+#[inline]
+pub(crate) const fn winit_theme_from_color_scheme(
+    scheme: crate::ui::ColorScheme,
+) -> winit::window::Theme {
+    match scheme {
+        crate::ui::ColorScheme::Dark => winit::window::Theme::Dark,
+        crate::ui::ColorScheme::Light => winit::window::Theme::Light,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WinitEventOutcome {
     pub quit: bool,
@@ -655,6 +675,12 @@ impl WinitInputState {
             WindowEvent::DroppedFile(path) => {
                 let event = self.file_drop.on_dropped(path);
                 self.event_queue.push_back(event);
+                WinitEventOutcome::default()
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                self.event_queue.push_back(InputEvent::ColorSchemeChanged(
+                    color_scheme_from_winit(theme),
+                ));
                 WinitEventOutcome::default()
             }
             _ => WinitEventOutcome::default(),

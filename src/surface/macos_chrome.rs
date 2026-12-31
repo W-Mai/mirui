@@ -6,11 +6,12 @@
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSApplication, NSEventType, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
     NSWindowTitleVisibility,
 };
 use objc2_core_foundation::CGFloat;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{WindowChrome, WindowChromeInsets};
@@ -325,6 +326,59 @@ pub(crate) fn perform_titlebar_double_click(ns_window: &NSWindow) -> bool {
         }
         TitlebarDoubleClickAction::None => false,
     }
+}
+
+/// Map an AppKit `NSAppearanceName` string to [`crate::ui::ColorScheme`].
+pub(crate) fn color_scheme_from_appearance_name(name: &str) -> Option<crate::ui::ColorScheme> {
+    match name {
+        "NSAppearanceNameDarkAqua"
+        | "NSAppearanceNameVibrantDark"
+        | "NSAppearanceNameAccessibilityHighContrastDarkAqua"
+        | "NSAppearanceNameAccessibilityHighContrastVibrantDark" => {
+            Some(crate::ui::ColorScheme::Dark)
+        }
+        "NSAppearanceNameAqua"
+        | "NSAppearanceNameVibrantLight"
+        | "NSAppearanceNameAccessibilityHighContrastAqua"
+        | "NSAppearanceNameAccessibilityHighContrastVibrantLight" => {
+            Some(crate::ui::ColorScheme::Light)
+        }
+        _ => None,
+    }
+}
+
+/// Query the live macOS application appearance (`NSApp.effectiveAppearance`).
+#[cfg_attr(not(feature = "sdl"), allow(dead_code))]
+pub(crate) fn system_color_scheme() -> Option<crate::ui::ColorScheme> {
+    let mtm = MainThreadMarker::new()?;
+    let app = NSApplication::sharedApplication(mtm);
+    let effective = app.effectiveAppearance();
+    // SAFETY: `NSAppearanceNameDarkAqua` and `NSAppearanceNameAqua` are immutable
+    // AppKit extern `NSAppearanceName` constants with static lifetime.
+    let (dark_name, light_name) = unsafe { (NSAppearanceNameDarkAqua, NSAppearanceNameAqua) };
+    let candidates = NSArray::from_slice(&[dark_name, light_name]);
+    let matched = effective.bestMatchFromAppearancesWithNames(&candidates)?;
+    color_scheme_from_appearance_name(&matched.to_string())
+}
+
+/// Synchronize a macOS [`NSWindow`]'s appearance with the active UI theme.
+///
+/// `Some(scheme)` locks the window frame to Dark or Light; `None` clears the
+/// override so the window inherits the live system appearance.
+#[cfg_attr(not(feature = "sdl"), allow(dead_code))]
+pub(crate) fn set_window_appearance(ns_window: &NSWindow, scheme: Option<crate::ui::ColorScheme>) {
+    let appearance = scheme.and_then(|s| {
+        // SAFETY: `NSAppearanceNameDarkAqua` / `NSAppearanceNameAqua` are
+        // immutable AppKit extern `NSAppearanceName` constants.
+        let name = unsafe {
+            match s {
+                crate::ui::ColorScheme::Dark => NSAppearanceNameDarkAqua,
+                crate::ui::ColorScheme::Light => NSAppearanceNameAqua,
+            }
+        };
+        NSAppearance::appearanceNamed(name)
+    });
+    ns_window.setAppearance(appearance.as_deref());
 }
 
 #[inline]

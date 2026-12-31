@@ -823,6 +823,12 @@ impl WgpuRuntime {
                 self.event_queue.push_back(event);
                 false
             }
+            WindowEvent::ThemeChanged(theme) => {
+                self.event_queue.push_back(InputEvent::ColorSchemeChanged(
+                    super::winit_input::color_scheme_from_winit(theme),
+                ));
+                false
+            }
             _ => false,
         }
     }
@@ -1324,6 +1330,23 @@ impl Surface for WgpuSurface {
 
     fn screen_radius(&self) -> Fixed {
         self.handler.controller.screen_radius()
+    }
+
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        self.handler
+            .runtime
+            .state
+            .as_ref()
+            .and_then(|state| state.window.theme())
+            .map(super::winit_input::color_scheme_from_winit)
+    }
+
+    fn set_window_theme(&mut self, scheme: Option<crate::ui::ColorScheme>) {
+        if let Some(state) = self.handler.runtime.state.as_ref() {
+            self.handler
+                .controller
+                .set_window_theme(&state.window, scheme);
+        }
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
@@ -1976,6 +1999,22 @@ impl Surface for MobileWgpuSurface {
             touch_capable: true,
             coarse_pointer: true,
             last_input: super::InputDeviceKind::Unknown,
+        }
+    }
+
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        self.runtime
+            .state
+            .as_ref()
+            .and_then(|state| state.window.theme())
+            .map(super::winit_input::color_scheme_from_winit)
+    }
+
+    fn set_window_theme(&mut self, scheme: Option<crate::ui::ColorScheme>) {
+        if let Some(state) = self.runtime.state.as_ref() {
+            state
+                .window
+                .set_theme(scheme.map(super::winit_input::winit_theme_from_color_scheme));
         }
     }
 
