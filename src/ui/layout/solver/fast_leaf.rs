@@ -272,14 +272,7 @@ fn compute_fixed_box_leaf_rect(
             }
         }
     };
-    let final_w = constrain_size(w, next_style.min_width, next_style.max_width, w, None);
-    let final_h = constrain_size(h, next_style.min_height, next_style.max_height, h, None);
-    Some(Rect {
-        x,
-        y,
-        w: final_w,
-        h: final_h,
-    })
+    Some(Rect { x, y, w, h })
 }
 
 fn compute_fixed_box_intrinsic_leaf_rect(
@@ -389,15 +382,8 @@ fn compute_fixed_box_intrinsic_leaf_rect(
             }
         }
     };
-    let final_w = constrain_size(w, style.min_width, style.max_width, w, w_hint);
-    let final_h = constrain_size(h, style.min_height, style.max_height, h, h_hint);
-    if depends_w && final_w < intrinsic_w {
+    if depends_w && w < intrinsic_w {
         return None;
     }
-    Some(Rect {
-        x,
-        y,
-        w: final_w,
-        h: final_h,
-    })
+    Some(Rect { x, y, w, h })
 }

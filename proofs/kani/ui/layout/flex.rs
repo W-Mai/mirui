@@ -675,12 +675,14 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
 #[kani::proof]
 #[kani::unwind(2)]
 fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
-    let is_row: bool = kani::any();
-    let dir = if is_row {
-        FlexDirection::Row
-    } else {
-        FlexDirection::Column
+    let dir_tag: u8 = kani::any();
+    kani::assume(dir_tag < 3);
+    let dir = match dir_tag {
+        0 => FlexDirection::Row,
+        1 => FlexDirection::Column,
+        _ => FlexDirection::Stack,
     };
+    let is_row = dir == FlexDirection::Row;
     let justify = any_justify();
     let align = any_align();
     let parent_w = any_u8_px(16, 128);
@@ -688,6 +690,13 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
     let pct_w: u8 = kani::any();
     let pct_h: u8 = kani::any();
     kani::assume(pct_w <= 100 && pct_h <= 100);
+    let any_opt_pct = || {
+        if kani::any() {
+            Dimension::Percent(any_u8_px(0, 100))
+        } else {
+            Dimension::Auto
+        }
+    };
 
     let mut parent_style = LayoutStyle::default();
     parent_style.direction = dir;
@@ -704,6 +713,10 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
     let next_style = LayoutStyle {
         width: Dimension::Percent(Fixed::from_int(i32::from(pct_w))),
         height: Dimension::Percent(Fixed::from_int(i32::from(pct_h))),
+        min_width: any_opt_pct(),
+        max_width: any_opt_pct(),
+        min_height: any_opt_pct(),
+        max_height: any_opt_pct(),
         ..LayoutStyle::default()
     };
 
@@ -735,33 +748,44 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
     let inner = fast_tree
         .node(0)
         .content_rect(parent_style.padding, parent_insets);
-    let (main_size, cross_size) = if is_row {
-        (inner.w, inner.h)
-    } else {
-        (inner.h, inner.w)
-    };
-    let layout = LineLayout {
-        inner_x: inner.x,
-        inner_y: inner.y,
-        axis: FlexAxis {
-            is_row,
-            main_size,
-            cross_size,
-            main_gap: Fixed::ZERO,
-            should_wrap: false,
-            scrolls_x: false,
-            align,
-        },
-        line_cross: cross_size,
-        line_offset: Fixed::ZERO,
-        justify,
-        align,
-        item_count: 1,
-        single_line: true,
-    };
     let slow_styles = ArrayStyles::new([next_style]);
     let mut slow_children = [SnapshotNode::new(entity(0), &next_style)];
-    layout_line(&mut slow_children, &slow_styles, layout);
+    if dir == FlexDirection::Stack {
+        layout_stack(
+            &mut slow_children,
+            &slow_styles,
+            inner,
+            justify,
+            align,
+            false,
+        );
+    } else {
+        let (main_size, cross_size) = if is_row {
+            (inner.w, inner.h)
+        } else {
+            (inner.h, inner.w)
+        };
+        let layout = LineLayout {
+            inner_x: inner.x,
+            inner_y: inner.y,
+            axis: FlexAxis {
+                is_row,
+                main_size,
+                cross_size,
+                main_gap: Fixed::ZERO,
+                should_wrap: false,
+                scrolls_x: false,
+                align,
+            },
+            line_cross: cross_size,
+            line_offset: Fixed::ZERO,
+            justify,
+            align,
+            item_count: 1,
+            single_line: true,
+        };
+        layout_line(&mut slow_children, &slow_styles, layout);
+    }
 
     assert_eq!(slow_children[0].rect, fast_rect);
 }

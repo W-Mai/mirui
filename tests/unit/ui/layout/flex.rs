@@ -2111,4 +2111,99 @@ fn layout_oversight_regression_suite() {
         .0;
     assert_eq!(z0, Rect::new(0, 0, 1000, 12));
     assert_eq!(z1, Rect::new(0, 12, 1000, 12));
+
+    // 8. Dynamic ancestor font_size change invalidates GridConfig.row_height Em hash and re-lays out.
+    let mut app_dyn_em = App::headless(200, 200);
+    let root_dyn_em = app_dyn_em.spawn_root().id();
+    app_dyn_em.compose(root_dyn_em, |cx| {
+        ui! {
+            Column (id: "em_parent", frame: (200, 200), font_size: 12) {
+                Grid (id: "dyn_em_grid", frame: (200, Dimension::Content), columns: 2, row_height: 2.em()) {
+                    View (id: "dyn_em_cell")
+                }
+            }
+        }
+    });
+    let vp_em = Viewport::new(200, 200, Fixed::ONE);
+    try_update_layout(&mut app_dyn_em.world, root_dyn_em, &vp_em).unwrap();
+    let h_before = app_dyn_em
+        .world
+        .get::<ComputedRect>(app_dyn_em.world.find_by_id("dyn_em_cell").unwrap())
+        .unwrap()
+        .0
+        .h;
+    let parent_e = app_dyn_em.world.find_by_id("em_parent").unwrap();
+    app_dyn_em
+        .world
+        .get_mut::<crate::ui::Style>(parent_e)
+        .unwrap()
+        .font_size = 24.into();
+    try_update_layout(&mut app_dyn_em.world, root_dyn_em, &vp_em).unwrap();
+    let h_after = app_dyn_em
+        .world
+        .get::<ComputedRect>(app_dyn_em.world.find_by_id("dyn_em_cell").unwrap())
+        .unwrap()
+        .0
+        .h;
+    assert!(
+        h_after > h_before,
+        "ancestor font_size 12 -> 24 must invalidate Grid.row_height Em hash ({h_before} -> {h_after})"
+    );
+
+    // 9. Fast-leaf fixed-box solver matches full solver on Percent max_width/max_height.
+    for dir in [FlexDirection::Row, FlexDirection::Stack] {
+        let mut app_fl = App::headless(200, 100);
+        let root_fl = app_fl.spawn_root().id();
+        app_fl.compose(root_fl, |cx| {
+            ui! {
+                View (id: "fl_parent", frame: (200, 100), direction: dir) {
+                    View (
+                        id: "fl_leaf",
+                        width: 60.px(),
+                        height: 40.px(),
+                        max_width: 50.pct(),
+                        max_height: 50.pct(),
+                    )
+                }
+            }
+        });
+        let vp_fl = Viewport::new(200, 100, Fixed::ONE);
+        try_update_layout(&mut app_fl.world, root_fl, &vp_fl).unwrap();
+        let leaf_e = app_fl.world.find_by_id("fl_leaf").unwrap();
+        // Mutate leaf width 60 -> 100 to engage the fixed-box local fast-leaf path.
+        app_fl
+            .world
+            .get_mut::<crate::ui::Style>(leaf_e)
+            .unwrap()
+            .layout
+            .width = 100.px();
+        try_update_layout(&mut app_fl.world, root_fl, &vp_fl).unwrap();
+        let fast_rect = app_fl.world.get::<ComputedRect>(leaf_e).unwrap().0;
+        assert_eq!(fast_rect.w, Fixed::from_int(100));
+        assert_eq!(fast_rect.h, Fixed::from_int(40));
+
+        // Compare bit-for-bit against a fresh full-tree layout.
+        let mut app_full = App::headless(200, 100);
+        let root_full = app_full.spawn_root().id();
+        app_full.compose(root_full, |cx| {
+            ui! {
+                View (id: "fl_parent", frame: (200, 100), direction: dir) {
+                    View (
+                        id: "fl_leaf",
+                        width: 100.px(),
+                        height: 40.px(),
+                        max_width: 50.pct(),
+                        max_height: 50.pct(),
+                    )
+                }
+            }
+        });
+        try_update_layout(&mut app_full.world, root_full, &vp_fl).unwrap();
+        let full_rect = app_full
+            .world
+            .get::<ComputedRect>(app_full.world.find_by_id("fl_leaf").unwrap())
+            .unwrap()
+            .0;
+        assert_eq!(fast_rect, full_rect);
+    }
 }

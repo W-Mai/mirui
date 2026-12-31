@@ -278,9 +278,9 @@ impl crate::ecs::Component for GridConfig {}
 
 impl GridConfig {
     #[inline]
-    pub(crate) fn hash_into(&self, h: u64) -> u64 {
+    pub(crate) fn hash_into_with_row_height(&self, h: u64, row_height: Dimension) -> u64 {
         let h = self.columns.hash_into(h);
-        mix_hash(h, dim_word(self.row_height))
+        mix_hash(h, dim_word(row_height))
     }
 }
 

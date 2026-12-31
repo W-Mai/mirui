@@ -61,27 +61,33 @@ fn world_grid_has_em(world: &World) -> bool {
     })
 }
 
-fn resolve_row_height(
-    world: &World,
-    entity: Entity,
-    row_height: Dimension,
-    inner_ref_h: Fixed,
-) -> Option<Fixed> {
-    let dim = if matches!(row_height, Dimension::Em(_)) {
+fn resolve_row_height_dim(world: &World, entity: Entity, row_height: Dimension) -> Dimension {
+    if matches!(row_height, Dimension::Em(_)) {
         let fallback = crate::ui::Style::default();
         let style = world.get::<crate::ui::Style>(entity).unwrap_or(&fallback);
         let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
         row_height.resolve_em(lh)
     } else {
         row_height
-    };
-    dim.resolve(inner_ref_h).map(|h| h.max(Fixed::ZERO))
+    }
+}
+
+fn resolve_row_height(
+    world: &World,
+    entity: Entity,
+    row_height: Dimension,
+    inner_ref_h: Fixed,
+) -> Option<Fixed> {
+    resolve_row_height_dim(world, entity, row_height)
+        .resolve(inner_ref_h)
+        .map(|h| h.max(Fixed::ZERO))
 }
 
 fn world_hash_grid_entity(world: &World, entity: Entity, mut h: u64) -> u64 {
     if let Some(cfg) = world.get::<GridConfig>(entity) {
         h = mix_hash(h, 0x4752_4944);
-        h = cfg.hash_into(h);
+        let resolved_row_h = resolve_row_height_dim(world, entity, cfg.row_height);
+        h = cfg.hash_into_with_row_height(h, resolved_row_h);
     }
     if let Some(item) = world.get::<GridItem>(entity)
         && item.col_span > 1
