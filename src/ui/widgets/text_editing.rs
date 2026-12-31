@@ -1,6 +1,7 @@
 #![allow(rustdoc::invalid_html_tags)]
 #![doc = include_str!("../../../docs/en/text-editing.md")]
 
+use crate::core::history::HistoryLimits;
 use crate::core::model::{BindType, ModelHandle};
 
 use super::text::TabSize;
@@ -134,6 +135,37 @@ impl TextEditing {
             Some(document) => ModelHandle::read(document, read),
             None => read(self.local.as_ref().expect("local editor owns its document")),
         }
+    }
+
+    pub(crate) fn mutate_document<R>(&mut self, update: impl FnOnce(&mut TextDocument) -> R) -> R {
+        match &self.document {
+            Some(document) => {
+                let mut out = None;
+                ModelHandle::update(document, |doc| {
+                    out = Some(update(doc));
+                });
+                out.expect("ModelHandle::update executes closure once")
+            }
+            None => update(self.local.as_mut().expect("local editor owns its document")),
+        }
+    }
+
+    /// Enable bounded Undo/Redo transaction history on this editor's document.
+    #[native(skip)]
+    pub fn with_history(mut self, limits: HistoryLimits) -> Self {
+        self.enable_history(limits);
+        self
+    }
+
+    /// Enable bounded Undo/Redo transaction history on the bound or local document.
+    #[native(skip)]
+    pub fn enable_history(&mut self, limits: HistoryLimits) {
+        self.mutate_document(|doc| doc.enable_history(limits));
+    }
+
+    /// Returns `true` when Undo/Redo transaction history is active on the bound document.
+    pub fn has_history(&self) -> bool {
+        self.read_document(TextDocument::has_history)
     }
 
     /// Read the bound document through a zero-copy [`TextSlice`] view.

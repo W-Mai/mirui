@@ -1,7 +1,9 @@
+use alloc::vec;
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::core::model::ModelHandle;
-use crate::ecs::{CommandError, Entity, World};
+use crate::ecs::{CommandError, Entity, MonoClock, World};
 use crate::input::event::focus::{FocusState, Focusable};
 use crate::input::event::input::{
     KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT, KEY_TAB, Key,
@@ -11,7 +13,7 @@ use crate::ui::widgets::TextInput;
 
 use super::geometry::{Motion, visual_target};
 
-use super::super::text_document::TextSlice;
+use super::super::text_document::{TextDocument, TextEditKind, TextSlice};
 use super::{
     Changed, SelectionChanged, Submitted, TabKey, TextEditError, TextEditing, TextSelection,
 };
@@ -93,6 +95,8 @@ enum Edit<'a> {
     /// A move that follows the lines of the layout; it becomes a selection
     /// once the layout has said where it goes.
     Visual(Motion, bool),
+    Undo,
+    Redo,
 }
 
 struct Plan<'a> {
@@ -153,7 +157,9 @@ impl<'a> Edit<'a> {
                             content_changed: false,
                         });
                     }
-                    Self::Normalize | Self::Submit | Self::Visual(..) => None,
+                    Self::Normalize | Self::Submit | Self::Visual(..) | Self::Undo | Self::Redo => {
+                        None
+                    }
                 };
                 let Some(replacement) = replacement else {
                     return Ok(Plan {
@@ -433,6 +439,25 @@ pub(super) fn key(
     let shortcut = event
         .modifiers
         .is_some_and(|m| m.meta || (m.control && !m.alt));
+    let primary_mod = event
+        .modifiers
+        .is_some_and(|m| (m.meta || m.control) && !m.alt);
+    let extend = event.modifiers.is_some_and(|modifiers| modifiers.shift);
+    let has_history = editor.is_some_and(TextEditing::has_history);
+    let history_edit = if has_history && primary_mod {
+        match event.physical {
+            Some(PhysicalKey::KeyZ) if extend => Some(Edit::Redo),
+            Some(PhysicalKey::KeyZ) => Some(Edit::Undo),
+            Some(PhysicalKey::KeyY) if !extend => Some(Edit::Redo),
+            None if matches!(event.code, 0x7A | 0x5A) => {
+                Some(if extend { Edit::Redo } else { Edit::Undo })
+            }
+            None if !extend && matches!(event.code, 0x79 | 0x59) => Some(Edit::Redo),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let any_modifier = event
         .modifiers
         .is_some_and(|m| m.shift || m.control || m.alt || m.meta);
@@ -441,6 +466,7 @@ pub(super) fn key(
         && (event.code == KEY_TAB || event.physical == Some(PhysicalKey::Tab));
     if !event.pressed {
         return (text_position && !shortcut)
+            || history_edit.is_some()
             || vertical.is_some()
             || is_plain_tab
             || matches!(
@@ -448,8 +474,9 @@ pub(super) fn key(
                 KEY_RETURN | KEY_BACKSPACE | KEY_DELETE | KEY_LEFT | KEY_RIGHT | KEY_HOME | KEY_END
             );
     }
-    let extend = event.modifiers.is_some_and(|modifiers| modifiers.shift);
-    let edit = if is_plain_tab {
+    let edit = if let Some(history_edit) = history_edit {
+        history_edit
+    } else if is_plain_tab {
         Edit::Replace("\t")
     } else {
         match (vertical, event.code) {
@@ -505,6 +532,9 @@ fn apply_checked(
     node: Entity,
     edit: Edit<'_>,
 ) -> Result<EditOutcome, EditFailure> {
+    if matches!(edit, Edit::Undo | Edit::Redo) {
+        return apply_history(world, node, matches!(edit, Edit::Undo));
+    }
     let edit = match edit {
         Edit::Visual(motion, extend) => match visual_selection(world, node, motion, extend) {
             Some(selection) => Edit::Select(selection),
@@ -516,6 +546,83 @@ fn apply_checked(
         Some(edit) => commit_edit(world, node, edit),
         None => Ok(EditOutcome::Complete),
     }
+}
+
+fn apply_history(
+    world: &mut World,
+    node: Entity,
+    is_undo: bool,
+) -> Result<EditOutcome, EditFailure> {
+    let Some(identity) = super::edit_target::EditorIdentity::capture(world, node) else {
+        return Err(EditFailure::Unavailable);
+    };
+    let Some(editor) = identity.resolve(world) else {
+        return Err(EditFailure::Unavailable);
+    };
+    if !editor.has_history() {
+        return Ok(EditOutcome::Complete);
+    }
+    let before_rev = editor.read_document(TextDocument::revision);
+    let before_sel = editor.selection();
+    let next_sel_rev = editor
+        .selection_revision
+        .checked_add(1)
+        .ok_or(TextEditError::RevisionExhausted)?;
+
+    let interrupted = crate::ui::text_input::interrupt_edit(world, node);
+    let mut restored = Vec::new();
+    let op_result = {
+        let editor = world.get_mut::<TextEditing>(node).unwrap();
+        editor.mutate_document(|doc| {
+            if is_undo {
+                doc.undo_into(&mut restored)
+            } else {
+                doc.redo_into(&mut restored)
+            }
+        })
+    };
+    interrupted.finish(world);
+    op_result?;
+
+    let Some(editor) = identity.resolve(world) else {
+        return Err(EditFailure::Unavailable);
+    };
+    let after_rev = editor.read_document(TextDocument::revision);
+    if after_rev == before_rev {
+        return Ok(EditOutcome::Complete);
+    }
+    let len = editor.len() as u32;
+    let next_sel = editor.read(|text| {
+        if let Some(&(anchor, cursor)) = restored.first() {
+            TextSelection { anchor, cursor }.normalized(text)
+        } else {
+            before_sel.normalized(text)
+        }
+    });
+    let selection_changed = next_sel != before_sel;
+    if selection_changed {
+        let editor = world.get_mut::<TextEditing>(node).unwrap();
+        editor.selection = next_sel;
+        editor.selection_revision = next_sel_rev;
+    }
+    let content_result =
+        crate::input::event::emission::submit_if_listened(world, node, Changed { len });
+    let selection_result = if selection_changed {
+        crate::input::event::emission::submit_if_listened(
+            world,
+            node,
+            SelectionChanged {
+                anchor: next_sel.anchor as u32,
+                cursor: next_sel.cursor as u32,
+            },
+        )
+    } else {
+        Ok(())
+    };
+    Ok(match content_result.and(selection_result) {
+        Ok(()) => EditOutcome::Complete,
+        Err(error) => EditOutcome::NotificationFailed(error),
+    })
 }
 
 /// The selection a move along the lines leads to: the caret goes there, and
@@ -541,6 +648,7 @@ fn visual_selection(
 struct PreparedEdit<'a> {
     plan: Plan<'a>,
     target: super::edit_target::EditTarget,
+    before_selection: TextSelection,
     selection_changed: bool,
     selection_revision: u64,
     submit: bool,
@@ -561,7 +669,8 @@ fn prepare_edit<'a>(
         .get::<TextInput>(node)
         .is_some_and(TextInput::is_multiline);
     let plan = edit.plan(input, multiline)?;
-    let selection_changed = input.selection != plan.selection;
+    let before_selection = input.selection;
+    let selection_changed = before_selection != plan.selection;
     let selection_revision = input
         .selection_revision
         .checked_add(u64::from(selection_changed))
@@ -575,6 +684,7 @@ fn prepare_edit<'a>(
     Ok(Some(PreparedEdit {
         plan,
         target,
+        before_selection,
         selection_changed,
         selection_revision,
         submit: matches!(edit, Edit::Submit),
@@ -589,6 +699,7 @@ fn commit_edit(
     let PreparedEdit {
         plan,
         target,
+        before_selection,
         selection_changed,
         selection_revision,
         submit,
@@ -598,15 +709,35 @@ fn commit_edit(
             .replacement
             .as_ref()
             .expect("content edit has a replacement");
-        let result = match &target.identity.document {
-            Some(document) => document.replace(range.clone(), text),
-            None => world
-                .get_mut::<TextEditing>(node)
-                .unwrap()
-                .local
-                .as_mut()
-                .unwrap()
-                .replace(range.clone(), text),
+        let has_history = world
+            .get::<TextEditing>(node)
+            .is_some_and(TextEditing::has_history);
+        let result = if has_history {
+            let kind = if range.is_empty() && !text.is_empty() {
+                TextEditKind::Insert
+            } else if text.is_empty() {
+                TextEditKind::Delete
+            } else {
+                TextEditKind::Other
+            };
+            let before = vec![(before_selection.anchor, before_selection.cursor)];
+            let after = vec![(plan.selection.anchor, plan.selection.cursor)];
+            let ts = world.resource::<MonoClock>().map(|c| u64::from(c.now_ms()));
+            let editor = world.get_mut::<TextEditing>(node).unwrap();
+            editor.mutate_document(|doc| {
+                doc.replace_with_history(range.clone(), text, kind, before, after, ts)
+            })
+        } else {
+            match &target.identity.document {
+                Some(document) => document.replace(range.clone(), text),
+                None => world
+                    .get_mut::<TextEditing>(node)
+                    .unwrap()
+                    .local
+                    .as_mut()
+                    .unwrap()
+                    .replace(range.clone(), text),
+            }
         };
         result?;
     }

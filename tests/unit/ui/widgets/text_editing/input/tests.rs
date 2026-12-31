@@ -602,3 +602,107 @@ fn document_effect_retiring_the_bound_item_does_not_publish_stale_editor_state()
     assert_eq!(crate::ui::delivery::flush(&mut app.world).unwrap(), 0);
     assert!(app.world.resource::<Notices>().unwrap().0.is_empty());
 }
+
+#[derive(Default)]
+struct FallbackKeyCount(u32);
+
+#[crate::event]
+fn on_fallback_key(_ev: event!(Key), count: res!(mut FallbackKeyCount)) {
+    count.0 += 1;
+}
+
+#[test]
+fn primary_undo_and_redo_shortcuts_restore_text_and_selection_when_history_enabled() {
+    use crate::core::history::HistoryLimits;
+    use crate::ecs::MonoClock;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{InputEvent, Key, KeyModifiers, PhysicalKey};
+
+    let (mut app, node) = fixture();
+    app.world.insert_resource(MonoClock::manual(0));
+    app.world.insert_resource(FallbackKeyCount::default());
+    app.on_event(Key::EVENT, on_fallback_key::callback());
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(node);
+
+    // Without history enabled, Primary+Z does not consume the shortcut so app-level undo receives it.
+    let key_z = |pressed: bool, shift: bool| Key {
+        code: b'z' as u32,
+        physical: Some(PhysicalKey::KeyZ),
+        pressed,
+        modifiers: Some(KeyModifiers {
+            meta: true,
+            shift,
+            ..KeyModifiers::default()
+        }),
+        repeat: None,
+    };
+    let key_y = |pressed: bool| Key {
+        code: b'y' as u32,
+        physical: Some(PhysicalKey::KeyY),
+        pressed,
+        modifiers: Some(KeyModifiers {
+            control: true,
+            ..KeyModifiers::default()
+        }),
+        repeat: None,
+    };
+    app.send_input(InputEvent::from(key_z(true, false)));
+    app.step();
+    assert_eq!(
+        app.world.resource::<FallbackKeyCount>().unwrap().0,
+        1,
+        "without history enabled, Primary+Z must bubble to app-level handlers"
+    );
+
+    // Enable bounded Undo/Redo history on the editor and record two distinct edits separated in time.
+    app.world
+        .get_mut::<TextEditing>(node)
+        .unwrap()
+        .enable_history(HistoryLimits::EDITOR_DEFAULT);
+    apply(&mut app.world, node, Edit::Replace("hello")).unwrap();
+    app.advance_clock_ns(2_000_000_000);
+    apply(&mut app.world, node, Edit::Replace(" world")).unwrap();
+    app.world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|t| assert_eq!(t, "hello world"));
+    assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 11);
+
+    // Primary+Z consumes the shortcut (fallback count stays 1), undoes " world", restores cursor to 5.
+    app.send_input(InputEvent::from(key_z(true, false)));
+    app.send_input(InputEvent::from(key_z(false, false)));
+    app.step();
+    assert_eq!(app.world.resource::<FallbackKeyCount>().unwrap().0, 1);
+    app.world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|t| assert_eq!(t, "hello"));
+    assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 5);
+
+    // Primary+Shift+Z redoes " world" and restores cursor to 11.
+    app.send_input(InputEvent::from(key_z(true, true)));
+    app.send_input(InputEvent::from(key_z(false, true)));
+    app.step();
+    assert_eq!(app.world.resource::<FallbackKeyCount>().unwrap().0, 1);
+    app.world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|t| assert_eq!(t, "hello world"));
+    assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 11);
+
+    // Primary+Z then Ctrl+Y also redoes cleanly without bubbling.
+    app.send_input(InputEvent::from(key_z(true, false)));
+    app.step();
+    app.world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|t| assert_eq!(t, "hello"));
+    app.send_input(InputEvent::from(key_y(true)));
+    app.step();
+    assert_eq!(app.world.resource::<FallbackKeyCount>().unwrap().0, 1);
+    app.world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|t| assert_eq!(t, "hello world"));
+    assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 11);
+}
