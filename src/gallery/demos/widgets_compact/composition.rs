@@ -14,14 +14,8 @@ pub fn build_widgets() {
     ui! {
         View (
             id: "compact_widgets_shell",
-            direction: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                super::compact_layout::shell_direction(
-                    compact_widgets_shell.width,
-                    compact_widgets_shell.height,
-                )
-            },
-            padding: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                super::compact_layout::padding(
+            style: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                super::compact_layout::shell_style(
                     compact_widgets_shell.width,
                     compact_widgets_shell.height,
                     4,
@@ -34,39 +28,20 @@ pub fn build_widgets() {
         ) {
             View (
                 id: "compact_widgets_header",
-                width: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                    super::compact_layout::header_width(
+                style: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                    super::compact_layout::header_style(
                         compact_widgets_shell.width,
                         compact_widgets_shell.height,
                         30,
                     )
                 },
-                height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                    super::compact_layout::header_height(
-                        compact_widgets_shell.width,
-                        compact_widgets_shell.height,
-                    )
-                },
-                direction: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                    super::compact_layout::header_direction(
-                        compact_widgets_shell.width,
-                        compact_widgets_shell.height,
-                    )
-                },
-                style: StylePreset::CENTER,
                 row_gap: 3,
                 column_gap: 4
             ) {
                 View (
                     id: "compact_widgets_marker",
-                    width: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::marker_width(
-                            compact_widgets_shell.width,
-                            compact_widgets_shell.height,
-                        )
-                    },
-                    height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::marker_height(
+                    frame: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                        super::compact_layout::marker_frame(
                             compact_widgets_shell.width,
                             compact_widgets_shell.height,
                         )
@@ -78,70 +53,37 @@ pub fn build_widgets() {
                     id: "compact_widgets_title",
                     "WIDGETS",
                     grow: 1,
-                    width: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::title_width(
+                    style: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                        super::compact_layout::title_style(
                             compact_widgets_shell.width,
                             compact_widgets_shell.height,
-                        )
-                    },
-                    height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::title_height(
-                            compact_widgets_shell.width,
-                            compact_widgets_shell.height,
+                            bitmap_label,
                         )
                     },
                     font: FontToken::Default,
                     font_size: 6,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        bitmap_label(
-                            super::compact_layout::text_align(
-                                compact_widgets_shell.width,
-                                compact_widgets_shell.height,
-                            ),
-                        )
-                    }
+                    text_color: ColorToken::OnSurface
                 )
                 Text (
                     id: "compact_widgets_mode",
                     "AUTO",
-                    width: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::mode_width(
+                    style: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                        super::compact_layout::mode_style(
                             compact_widgets_shell.width,
                             compact_widgets_shell.height,
                             30,
-                        )
-                    },
-                    height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        super::compact_layout::mode_height(
-                            compact_widgets_shell.width,
-                            compact_widgets_shell.height,
+                            bitmap_label,
                         )
                     },
                     font: FontToken::Default,
                     font_size: 6,
-                    text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                        bitmap_label(
-                            super::compact_layout::mode_align(
-                                compact_widgets_shell.width,
-                                compact_widgets_shell.height,
-                            ),
-                        )
-                    }
+                    text_color: ColorToken::OnSurfaceVariant
                 )
             }
             Column (
                 id: "compact_widgets_body",
-                style: StylePreset::EXPAND,
-                width: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                    super::compact_layout::content_width(
-                        compact_widgets_shell.width,
-                        compact_widgets_shell.height,
-                    )
-                },
-                height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
-                    super::compact_layout::content_height(
+                style: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
+                    super::compact_layout::content_style(
                         compact_widgets_shell.width,
                         compact_widgets_shell.height,
                     )

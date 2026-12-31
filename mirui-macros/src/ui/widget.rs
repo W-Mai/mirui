@@ -116,7 +116,13 @@ impl MiruiRune {
         let var = &cmd.var;
         let host = quote::format_ident!("{var}_primary");
         let styles = quote::format_ident!("{var}_inline");
-        let initial = usize::from(cmd.preset.is_some());
+        let initial = usize::from(
+            cmd.preset.is_some()
+                || cmd
+                    .layout_binds
+                    .iter()
+                    .any(|b| matches!(b.kind, LayoutBindKind::Style)),
+        );
         checks.extend(quote!(let mut #styles=#initial;));
         if cmd.kind == WidgetKind::Component {
             checks.extend(quote!(let #host=::core::marker::PhantomData::<fn()->_>;));
@@ -424,31 +430,44 @@ impl MiruiRune {
             });
         }
 
-        let class_installation = cmd.classes.as_ref().map(|classes| {
+        let has_responsive_class = cmd
+            .layout_binds
+            .iter()
+            .any(|b| matches!(b.kind, LayoutBindKind::Class));
+        let class_installation = if let Some(classes) = cmd.classes.as_ref() {
             if !classes.reactive {
                 let names = &classes.value;
-                return quote! {
+                Some(quote! {
                     ::mirui::ui::style::install_classes(#world, #var, #names, #fields);
-                };
+                })
+            } else {
+                let run = syn::Ident::new("__mirui_class_binding", proc_macro2::Span::mixed_site());
+                let once = syn::Ident::new("__mirui_class_once", proc_macro2::Span::mixed_site());
+                let static_input = classes
+                    .static_input
+                    .as_ref()
+                    .map_or_else(|| quote!(false), |prop| quote!(#prop.__mirui_is_static()));
+                let read = reactive_read(&classes.value);
+                tokens.extend(quote! {
+                    let #once = #static_input;
+                    let #run = ::mirui::ui::style::prepare_class_binding(#var, move || #read);
+                });
+                Some(quote! {
+                    ::mirui::ui::style::install_classes(
+                        #world, #var, ::mirui::ui::ClassList::default(), #fields,
+                    );
+                    #run(#world, #once);
+                })
             }
-            let run = syn::Ident::new("__mirui_class_binding", proc_macro2::Span::mixed_site());
-            let once = syn::Ident::new("__mirui_class_once", proc_macro2::Span::mixed_site());
-            let static_input = classes
-                .static_input
-                .as_ref()
-                .map_or_else(|| quote!(false), |prop| quote!(#prop.__mirui_is_static()));
-            let read = reactive_read(&classes.value);
-            tokens.extend(quote! {
-                let #once = #static_input;
-                let #run = ::mirui::ui::style::prepare_class_binding(#var, move || #read);
-            });
-            quote! {
+        } else if has_responsive_class {
+            Some(quote! {
                 ::mirui::ui::style::install_classes(
                     #world, #var, ::mirui::ui::ClassList::default(), #fields,
                 );
-                #run(#world, #once);
-            }
-        });
+            })
+        } else {
+            None
+        };
 
         let preset_binding = cmd
             .preset
@@ -647,7 +666,7 @@ impl MiruiRune {
             if dependencies.len() > 4 {
                 tokens.extend(
                     syn::Error::new(
-                        cmd.layout_binds[0].property.span(),
+                        cmd.layout_binds[0].span,
                         "layout-responsive properties on one widget use more than four distinct dependencies",
                     )
                     .to_compile_error(),
@@ -657,7 +676,14 @@ impl MiruiRune {
                 let mut applies = Vec::new();
                 for binding in &cmd.layout_binds {
                     let mut value = binding.value.clone();
-                    match value.emit_apply(&binding.property, &dependencies) {
+                    let result = match &binding.kind {
+                        LayoutBindKind::Prop(property) => value.emit_apply(property, &dependencies),
+                        LayoutBindKind::Style => {
+                            value.emit_apply_style(&widget, &explicit, &dependencies)
+                        }
+                        LayoutBindKind::Class => value.emit_apply_class(&dependencies),
+                    };
+                    match result {
                         Ok(apply) => applies.push(apply),
                         Err(error) => tokens.extend(error.to_compile_error()),
                     }

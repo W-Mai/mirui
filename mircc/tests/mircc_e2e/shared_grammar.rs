@@ -168,7 +168,7 @@ fn model_declarations() {
     rejects(&[
         (
             "#[model(cache)]\nstruct State { value: i32 }",
-            "expected change, watch, persistence, export, or singleton",
+            "expected change, watch, persistence, export, singleton, or inspect",
         ),
         (
             "#[model]\nstruct State { #[observe(always)] value: i32 }",
@@ -216,8 +216,8 @@ fn ui_attribute_rules() {
     };
     for (widget, expected) in [
         (
-            "View (frame: $ n)",
-            "`frame` does not support reactive `$` binding; bind `width` and `height` separately",
+            "View (border: $ n)",
+            "`border` does not support reactive `$` binding; bind `border_color` and `border_width` separately",
         ),
         (
             "View (width: 4, frame: 4)",

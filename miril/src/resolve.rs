@@ -71,10 +71,14 @@ pub fn outline_fields(name: &str) -> &'static [&'static str] {
 pub enum Class<'a> {
     /// A static `id`.
     Id,
-    /// `style`
+    /// `style` (static or reactive `$`)
     Preset,
-    /// `class`
+    /// `style: @(...)`
+    ResponsivePreset(Box<LayoutValue>),
+    /// `class` (static or reactive `$`)
     Classes,
+    /// `class: @(...)`
+    ResponsiveClasses(Box<LayoutValue>),
     /// `capacity` / `preedit_capacity` on a widget that stores text.
     Capacity {
         preedit: bool,
@@ -145,6 +149,9 @@ impl Authored<'_> {
     pub fn written_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
         let (fixed, named): (&[&'static str], bool) = match self.class {
             Class::Frame { .. } => (&["width", "height"], false),
+            Class::Bound(_) | Class::Responsive(..) if self.name == "frame" => {
+                (&["width", "height"], false)
+            }
             Class::Border { .. } => (&["border_color", "border_width"], false),
             Class::OutlineShorthand { .. } => (&["outline_color", "outline_width"], false),
             Class::Outline(OutlineAttr::Color) => (&["outline_color"], false),
@@ -155,7 +162,9 @@ impl Authored<'_> {
             }
             Class::Id
             | Class::Preset
+            | Class::ResponsivePreset(_)
             | Class::Classes
+            | Class::ResponsiveClasses(_)
             | Class::Capacity { .. }
             | Class::Gap
             | Class::Style(_)
@@ -502,9 +511,21 @@ fn classify<'a>(
         _ => None,
     };
     match name {
-        "style" => return Ok(Class::Preset),
-        "class" => return Ok(Class::Classes),
-        "frame" => {
+        "style" => {
+            if binding == Binding::Responsive {
+                let layout = LayoutValue::parse_expr(value)?.expect("a layout placeholder");
+                return Ok(Class::ResponsivePreset(Box::new(layout)));
+            }
+            return Ok(Class::Preset);
+        }
+        "class" => {
+            if binding == Binding::Responsive {
+                let layout = LayoutValue::parse_expr(value)?.expect("a layout placeholder");
+                return Ok(Class::ResponsiveClasses(Box::new(layout)));
+            }
+            return Ok(Class::Classes);
+        }
+        "frame" if binding == Binding::Static => {
             let (width, height) = pair.unwrap_or((value, value));
             return Ok(Class::Frame {
                 width,

@@ -86,7 +86,7 @@ pub fn apply_style_binding<W: 'static, S: StyleInput<W>>(
     if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
         return applied;
     }
-    let (previous, explicit) =
+    let (previous, explicit, _) =
         super::classes::release_inline_fields::<W, _>(world, entity, &style, explicit, applied);
     let mut transitions = super::TransitionList::default();
     style.collect_transitions(&mut transitions);
@@ -95,6 +95,32 @@ pub fn apply_style_binding<W: 'static, S: StyleInput<W>>(
     style.collect_presence(&mut presence);
     super::install_inline_presence(world, entity, presence);
     reconcile_style::<W, S>(world, entity, style, explicit, previous, initial)
+}
+
+/// One run of a layout-responsive `style: @(...)` binding: apply `style`
+/// immediately over the widget's prior inline fields, restoring any removed
+/// fields, and report whether the widget changed.
+#[doc(hidden)]
+pub fn apply_responsive_style<W: 'static, S: StyleInput<W>>(
+    world: &mut World,
+    entity: Entity,
+    style: S,
+    explicit: u64,
+) -> bool {
+    if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
+        return false;
+    }
+    let (previous, explicit, released_to_class) =
+        super::classes::release_inline_fields::<W, _>(world, entity, &style, explicit, 0);
+    let mut transitions = super::TransitionList::default();
+    style.collect_transitions(&mut transitions);
+    super::install_inline_transitions(world, entity, transitions);
+    let mut presence = super::PresenceList::default();
+    style.collect_presence(&mut presence);
+    super::install_inline_presence(world, entity, presence);
+    let (_, changed) =
+        reconcile_style_with_change::<W, S>(world, entity, style, explicit, previous, true);
+    released_to_class || changed
 }
 
 /// Only a Button construction owns conditional metrics. Attaching its data
@@ -124,27 +150,39 @@ pub(crate) fn refresh_button(world: &mut World, entity: Entity, initial: bool) {
 pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
     world: &mut World,
     entity: Entity,
-    mut style: S,
+    style: S,
     explicit: u64,
     previous: u64,
     initial: bool,
 ) -> u64 {
+    reconcile_style_with_change::<W, S>(world, entity, style, explicit, previous, initial).0
+}
+
+fn reconcile_style_with_change<W: 'static, S: StyleInput<W>>(
+    world: &mut World,
+    entity: Entity,
+    mut style: S,
+    explicit: u64,
+    previous: u64,
+    initial: bool,
+) -> (u64, bool) {
     let declared = style.declared() & StyleField::COMMON & !explicit;
-    let widget_fields = style.update_widget(world, entity, explicit, previous, initial);
+    let (widget_fields, mut changed) =
+        style.update_widget(world, entity, explicit, previous, initial);
     let mut fields = style.fields();
     let removed = previous & StyleField::COMMON & !declared & !explicit;
     let affected = declared | removed;
     if affected == 0 {
-        return widget_fields;
+        return (widget_fields, changed);
     }
 
     if !world.has::<Style>(entity) {
-        return widget_fields;
+        return (widget_fields, changed);
     }
-    fields
+    changed |= fields
         .transform
         .reconcile(world, entity, explicit, removed, initial);
-    fields
+    changed |= fields
         .outline
         .reconcile(world, entity, explicit, removed, initial);
     let mut defaults = Style::default();
@@ -194,7 +232,7 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         }
     }
     fields.restore(removed, defaults);
-    fields.reconcile_animated(world, entity, explicit, initial);
+    changed |= fields.reconcile_animated(world, entity, explicit, initial);
     if let Some(current) = world.get::<Style>(entity)
         && let Some(change) = fields.change(current, explicit)
     {
@@ -215,7 +253,8 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
                     PropertyChange::Visual
                 },
             );
+            changed = true;
         }
     }
-    declared | widget_fields
+    (declared | widget_fields, changed)
 }

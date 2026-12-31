@@ -1,0 +1,344 @@
+//! Native and VM parity for responsive `style:`/`class:` `@(...)`, reactive
+//! and responsive `frame:`/`gap:`, and unified `$`/`@` across layout/border/clip
+//! style fields.
+
+use mirui::ecs::World;
+use mirui::types::{Dimension, Fixed};
+use mirui::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
+use mirui::ui::widgets::{Button, Text, TextAlign};
+use mirui::ui::{ComputedRect, Style};
+use mirvm::MirvmAppExt;
+
+use crate::support::conformance::Dual;
+
+crate::dual_module!(module {
+    #[model(export)]
+    pub struct Mode {
+        #[observe]
+        pub compact: bool,
+    }
+
+    #[model]
+    impl Mode {
+        pub fn new() -> Self {
+            Self { compact: false }
+        }
+
+        pub fn toggle(&mut self) {
+            self.compact = !self.compact;
+        }
+    }
+
+    const WIDE_CARD: StylePreset = style! {
+        direction: FlexDirection::Row,
+        border_radius: 12,
+        padding: (10, 6),
+        bg_color: Color::rgb(30, 40, 50),
+    };
+
+    const COMPACT_CARD: StylePreset = style! {
+        direction: FlexDirection::Column,
+    };
+
+    fn label_preset(wide: bool) -> StylePreset<Text> {
+        if wide {
+            style! {
+                width: 100,
+                paragraph: ParagraphStyle::new().with_align(TextAlign::End),
+            }
+        } else {
+            style! {
+                width: 60,
+                paragraph: ParagraphStyle::new().with_align(TextAlign::Start),
+            }
+        }
+    }
+
+    fn action_preset(wide: bool) -> StylePreset<Button> {
+        if wide {
+            style! {
+                height: 28,
+                normal_color: Color::rgb(40, 120, 200),
+            }
+        } else {
+            style! {
+                height: 20,
+                normal_color: Color::rgb(180, 70, 60),
+            }
+        }
+    }
+
+    const WIDE_CLASS: StylePreset = style! {
+        bg_color: Color::rgb(10, 80, 120),
+        padding: 12,
+    };
+
+    const COMPACT_CLASS: StylePreset = style! {
+        bg_color: Color::rgb(90, 30, 40),
+        padding: 4,
+    };
+
+    #[install(export)]
+    pub fn setup(app: &mut Setup<'_>) {
+        app.with_style_sheet(
+            StyleSheet::new()
+                .class("wide", WIDE_CLASS)
+                .class("compact", COMPACT_CLASS),
+        );
+    }
+
+    #[compose(export)]
+    pub fn panel(mode: model!(Mode)) -> Entity {
+        ui! {
+            Column (
+                id: "shell",
+                container: true,
+                frame: Dimension::FULL,
+                gap: ${ if mode.compact() { (2, 4) } else { (8, 12) } },
+                padding: ${ if mode.compact() { (4, 2) } else { (10, 6) } },
+                wrap: ${ if mode.compact() { FlexWrap::Wrap } else { FlexWrap::NoWrap } },
+                justify: ${ if mode.compact() { JustifyContent::Center } else { JustifyContent::FlexStart } },
+                align: ${ if mode.compact() { AlignItems::FlexEnd } else { AlignItems::FlexStart } },
+                clip_children: ${ mode.compact() }
+            ) {
+                View (
+                    id: "style_card",
+                    row_gap: 4,
+                    style: @width { if width >= 200 { WIDE_CARD } else { COMPACT_CARD } }
+                ) {
+                    Text (
+                        id: "label",
+                        "HI",
+                        style: @width { label_preset(width >= 200) }
+                    )
+                    Button (
+                        id: "action",
+                        "GO",
+                        style: @width { action_preset(width >= 200) }
+                    ) on Tap { mode.toggle(); }
+                }
+                View (
+                    id: "class_box",
+                    frame: @width { if width >= 200 { (120, 24) } else { (64, 16) } },
+                    class: @width { if width >= 200 { "wide" } else { "compact" } }
+                )
+                View (
+                    id: "reactive_box",
+                    frame: ${ if mode.compact() { (40, 20) } else { (90, 30) } },
+                    grow: ${ if mode.compact() { 2 } else { 1 } },
+                    shrink: ${ if mode.compact() { 0 } else { 1 } },
+                    position: ${ if mode.compact() { Position::Absolute } else { Position::Flex } },
+                    border_width: ${ if mode.compact() { 2 } else { 1 } },
+                    border_color: ${ if mode.compact() { Color::rgb(200, 80, 60) } else { Color::rgb(60, 140, 200) } }
+                )
+                View (
+                    id: "responsive_box",
+                    gap: @width { if width >= 200 { (10, 10) } else { (2, 6) } },
+                    padding: @width { if width >= 200 { (8, 4) } else { (3, 3) } },
+                    wrap: @width { if width >= 200 { FlexWrap::NoWrap } else { FlexWrap::Wrap } },
+                    justify: @width { if width >= 200 { JustifyContent::SpaceBetween } else { JustifyContent::Center } },
+                    align: @width { if width >= 200 { AlignItems::Center } else { AlignItems::Stretch } },
+                    grow: @width { if width >= 200 { 1 } else { 0 } },
+                    shrink: @width { if width >= 200 { 1 } else { 0 } },
+                    position: @width { if width >= 200 { Position::Flex } else { Position::Absolute } },
+                    clip_children: @width { width < 200 },
+                    border_width: @width { if width >= 200 { 1 } else { 3 } },
+                    border_color: @width { if width >= 200 { Color::rgb(90, 180, 90) } else { Color::rgb(220, 160, 40) } }
+                )
+                View (
+                    id: "scalar_box",
+                    frame: @width { if width >= 200 { 28 } else { 14 } },
+                    gap: @width { if width >= 200 { 6 } else { 2 } },
+                    padding: @width { if width >= 200 { 5 } else { 2 } }
+                )
+            }
+        }
+    }
+});
+
+const IDS: &[&str] = &[
+    "shell",
+    "style_card",
+    "label",
+    "action",
+    "class_box",
+    "reactive_box",
+    "responsive_box",
+    "scalar_box",
+];
+
+fn snapshot_styles(world: &World) -> Vec<String> {
+    IDS.iter()
+        .map(|name| {
+            let e = world
+                .find_by_id(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            let style = world.get::<Style>(e).unwrap();
+            let rect = world.get::<ComputedRect>(e).map(|r| r.0);
+            let text_align = world.get::<Text>(e).map(|t| t.paragraph().align);
+            let btn_normal = world.get::<Button>(e).map(|b| b.normal_color);
+            format!(
+                "{name}: layout={:?} bg={:?} border={:?}/{:?} radius={:?} clip={} rect={:?} align={:?} btn={:?}",
+                style.layout,
+                style.bg_color,
+                style.border_color,
+                style.border_width,
+                style.border_radius,
+                style.clip_children,
+                rect,
+                text_align,
+                btn_normal,
+            )
+        })
+        .collect()
+}
+
+fn resize_both(dual: &mut Dual, w: u16, h: u16) {
+    dual.native.backend.resize(w, h);
+    dual.vm.backend.resize(w, h);
+    dual.step();
+}
+
+#[test]
+fn responsive_style_class_frame_gap_and_layout_props_match_native_and_vm() {
+    let mut dual = Dual::new(module::SOURCE, "panel", (240, 160), |app, root| {
+        app.install(module::setup);
+        let mode = app.add_model(module::Mode::new()).finish();
+        app.compose(root, module::panel(mode));
+    });
+    dual.vm.install_module((dual.module, "setup")).unwrap();
+    dual.step();
+
+    // 1. Wide (240x160), compact = false
+    assert_eq!(
+        snapshot_styles(&dual.native.world),
+        snapshot_styles(&dual.vm.world)
+    );
+    dual.same("wide initial");
+
+    let card = dual.native.world.find_by_id("style_card").unwrap();
+    let card_style = dual.native.world.get::<Style>(card).unwrap();
+    assert_eq!(card_style.layout.direction, FlexDirection::Row);
+    assert_eq!(card_style.layout.row_gap, Dimension::px(4));
+    assert_eq!(card_style.border_radius, Fixed::from_int(12));
+    assert_eq!(card_style.layout.padding, Padding::hv_px(10, 6));
+    assert!(card_style.bg_color.is_some());
+
+    let label = dual.native.world.find_by_id("label").unwrap();
+    assert_eq!(
+        dual.native
+            .world
+            .get::<Text>(label)
+            .unwrap()
+            .paragraph()
+            .align,
+        TextAlign::End
+    );
+    let class_box = dual.native.world.find_by_id("class_box").unwrap();
+    assert_eq!(
+        dual.native
+            .world
+            .get::<Style>(class_box)
+            .unwrap()
+            .layout
+            .padding,
+        Padding::px(12)
+    );
+    assert_eq!(
+        dual.native
+            .world
+            .get::<Style>(class_box)
+            .unwrap()
+            .layout
+            .width,
+        Dimension::px(120)
+    );
+
+    // 2. Resize to narrow (160x160): responsive style withdraws border_radius/padding/bg_color,
+    //    class switches to "compact", frame/gap/layout props flip immediately in the same frame.
+    resize_both(&mut dual, 160, 160);
+    assert_eq!(
+        snapshot_styles(&dual.native.world),
+        snapshot_styles(&dual.vm.world)
+    );
+    dual.same("narrow resize");
+
+    let card_style = dual.native.world.get::<Style>(card).unwrap();
+    assert_eq!(card_style.layout.direction, FlexDirection::Column);
+    assert_eq!(card_style.layout.row_gap, Dimension::px(4));
+    assert_eq!(card_style.border_radius, Fixed::ZERO);
+    assert_eq!(card_style.layout.padding, Padding::default());
+    assert_eq!(card_style.bg_color, None);
+    assert_eq!(
+        dual.native
+            .world
+            .get::<Text>(label)
+            .unwrap()
+            .paragraph()
+            .align,
+        TextAlign::Start
+    );
+    let class_style = dual.native.world.get::<Style>(class_box).unwrap();
+    assert_eq!(class_style.layout.padding, Padding::px(4));
+    assert_eq!(class_style.layout.width, Dimension::px(64));
+    assert_eq!(class_style.layout.height, Dimension::px(16));
+
+    let resp = dual.native.world.find_by_id("responsive_box").unwrap();
+    let resp_style = dual.native.world.get::<Style>(resp).unwrap();
+    assert_eq!(resp_style.layout.row_gap, Dimension::px(2));
+    assert_eq!(resp_style.layout.column_gap, Dimension::px(6));
+    assert_eq!(resp_style.layout.padding, Padding::px(3));
+    assert_eq!(resp_style.layout.wrap, FlexWrap::Wrap);
+    assert_eq!(resp_style.layout.justify, JustifyContent::Center);
+    assert_eq!(resp_style.layout.align, AlignItems::Stretch);
+    assert_eq!(resp_style.layout.position, Position::Absolute);
+    assert!(resp_style.clip_children);
+    assert_eq!(resp_style.border_width, Fixed::from_int(3));
+
+    let scalar = dual.native.world.find_by_id("scalar_box").unwrap();
+    let scalar_style = dual.native.world.get::<Style>(scalar).unwrap();
+    assert_eq!(scalar_style.layout.width, Dimension::px(14));
+    assert_eq!(scalar_style.layout.height, Dimension::px(14));
+    assert_eq!(scalar_style.layout.row_gap, Dimension::px(2));
+    assert_eq!(scalar_style.layout.column_gap, Dimension::px(2));
+    assert_eq!(scalar_style.layout.padding, Padding::px(2));
+
+    // 3. Toggle reactive model state (compact = true) in both Native and VM
+    dual.tap("action");
+    assert_eq!(
+        snapshot_styles(&dual.native.world),
+        snapshot_styles(&dual.vm.world)
+    );
+    dual.same("compact reactive toggle");
+
+    let shell = dual.native.world.find_by_id("shell").unwrap();
+    let shell_style = dual.native.world.get::<Style>(shell).unwrap();
+    assert_eq!(shell_style.layout.row_gap, Dimension::px(2));
+    assert_eq!(shell_style.layout.column_gap, Dimension::px(4));
+    assert_eq!(shell_style.layout.padding, Padding::hv_px(4, 2));
+    assert_eq!(shell_style.layout.wrap, FlexWrap::Wrap);
+    assert_eq!(shell_style.layout.justify, JustifyContent::Center);
+    assert_eq!(shell_style.layout.align, AlignItems::FlexEnd);
+    assert!(shell_style.clip_children);
+
+    // 4. Resize back to wide (240x160): responsive style/class re-applies cleanly
+    resize_both(&mut dual, 240, 160);
+    assert_eq!(
+        snapshot_styles(&dual.native.world),
+        snapshot_styles(&dual.vm.world)
+    );
+    dual.same("wide restore");
+    assert_eq!(
+        dual.native.world.get::<Style>(card).unwrap().border_radius,
+        Fixed::from_int(12)
+    );
+    assert_eq!(
+        dual.native
+            .world
+            .get::<Style>(class_box)
+            .unwrap()
+            .layout
+            .padding,
+        Padding::px(12)
+    );
+}

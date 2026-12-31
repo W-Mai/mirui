@@ -910,12 +910,15 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
                 }
                 _ => return Err("a bound value is not applied through a prop".into()),
             },
+            PropApply::ResponsiveCall => {
+                return Err("a layout-responsive call cannot be a reactive effect".into());
+            }
         };
         let fn_idx = prop_fn(m, id, w.entity, prop)?;
         ops.push(BlueprintOp::BindNativeProp { fn_idx, role });
     }
     for prop in w.props.iter().filter(|p| !p.layout.is_empty()) {
-        ops.push(layout_prop_op(m, id, prop)?);
+        ops.push(layout_prop_op(m, id, w.entity, prop)?);
     }
     // Event handlers after the bindings, as the native expansion installs
     // them.
@@ -1116,6 +1119,9 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
             let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
             return push(m, f);
         }
+        PropApply::ResponsiveCall => {
+            return Err("a layout-responsive call must compile through `layout_prop_op`".into());
+        }
     };
     cx.load_local(0, 1)?;
     let n = cx.slots(&prop.value.ty)?;
@@ -1135,11 +1141,9 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
 
 /// A `@` value in the widget's layout binding: `fn(widget) -> bool` reads
 /// the sizes into their locals, applies the value through the prop's apply
-/// callable and returns whether it changed the widget.
-fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> {
-    let PropApply::Prop(apply) = &prop.apply else {
-        return Err("a `@` value is applied through a prop".into());
-    };
+/// callable (or executes a responsive call returning `bool`) and returns
+/// whether it changed the widget.
+fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<BlueprintOp> {
     let dep_count = prop.layout.len();
     if dep_count > 4 {
         return Err(format!(
@@ -1163,13 +1167,26 @@ fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> 
         let (off, _) = cx.local(dep.local)?;
         cx.store_local(off, 1)?;
     }
-    cx.load_local(0, 1)?;
-    let n = cx.slots(&prop.value.ty)?;
-    cx.expr_n(&prop.value, n)?;
-    cx.push_u32(PropMode::Set as u32)?;
-    let args = 2 + n;
-    let import = cx.m.import(apply.namespace, apply.id, args, 1, prop.span)?;
-    cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 1)?;
+    match &prop.apply {
+        PropApply::Prop(apply) => {
+            cx.load_local(0, 1)?;
+            let n = cx.slots(&prop.value.ty)?;
+            cx.expr_n(&prop.value, n)?;
+            cx.push_u32(PropMode::Set as u32)?;
+            let args = 2 + n;
+            let import = cx.m.import(apply.namespace, apply.id, args, 1, prop.span)?;
+            cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 1)?;
+        }
+        PropApply::ResponsiveCall => {
+            cx.load_local(0, 1)?;
+            let (off, _) = cx.local(entity)?;
+            cx.store_local(off, 1)?;
+            cx.expr_n(&prop.value, 1)?;
+        }
+        PropApply::Call(_) => {
+            return Err("a `@` value is applied through a prop or responsive call".into());
+        }
+    }
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
     Ok(BlueprintOp::BindNativeLayoutProp {

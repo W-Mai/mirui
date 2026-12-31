@@ -61,7 +61,8 @@ macro_rules! transform_style_fields {
                 *self = rule.merge(*self);
             }
 
-            fn reconcile(self, world: &mut World, entity: Entity, explicit: u64, removed: u64, initial: bool) {
+            fn reconcile(self, world: &mut World, entity: Entity, explicit: u64, removed: u64, initial: bool) -> bool {
+                let mut changed = false;
                 $(if explicit & StyleField::$key.bit() == 0 {
                     let value = if removed & StyleField::$key.bit() != 0 {
                         Some($default)
@@ -69,9 +70,17 @@ macro_rules! transform_style_fields {
                         self.$key
                     };
                     if let Some(value) = value {
-                        prop::$prop::apply_binding(world, entity, value, initial);
+                        if initial {
+                            let change = prop::$prop::apply(world, entity, value);
+                            crate::ui::property::invalidate_for_change(world, entity, change);
+                            changed |= change.changed();
+                        } else {
+                            prop::$prop::apply_binding(world, entity, value, false);
+                            changed = true;
+                        }
                     }
                 })+
+                changed
             }
 
             fn property<P: 'static>() -> u64 {
@@ -79,6 +88,12 @@ macro_rules! transform_style_fields {
                 $(if property == core::any::TypeId::of::<prop::$prop>() {
                     return StyleField::$key.bit();
                 })+
+                if property == core::any::TypeId::of::<prop::Translate>() {
+                    return StyleField::translate_x.bit() | StyleField::translate_y.bit();
+                }
+                if property == core::any::TypeId::of::<prop::Scale>() {
+                    return StyleField::scale_x.bit() | StyleField::scale_y.bit();
+                }
                 0
             }
         }
@@ -142,7 +157,8 @@ impl OutlineStyleFields {
         explicit: u64,
         removed: u64,
         initial: bool,
-    ) {
+    ) -> bool {
+        let mut changed = false;
         if explicit & StyleField::outline_color.bit() == 0 {
             let value = if removed & StyleField::outline_color.bit() != 0 {
                 Some(None)
@@ -150,7 +166,7 @@ impl OutlineStyleFields {
                 self.outline_color
             };
             if let Some(value) = value {
-                PropertyAnimationPool::reconcile_slot(
+                changed |= PropertyAnimationPool::reconcile_slot(
                     world,
                     entity,
                     AnimSlot::OutlineColor,
@@ -166,7 +182,7 @@ impl OutlineStyleFields {
                 self.outline_width
             };
             if let Some(value) = value {
-                PropertyAnimationPool::reconcile_slot(
+                changed |= PropertyAnimationPool::reconcile_slot(
                     world,
                     entity,
                     AnimSlot::OutlineWidth,
@@ -175,6 +191,7 @@ impl OutlineStyleFields {
                 );
             }
         }
+        changed
     }
 
     fn property<P: 'static>() -> u64 {
@@ -191,13 +208,14 @@ impl OutlineStyleFields {
 
 pub(crate) mod binding;
 pub(crate) use binding::StyleBinding;
-pub use binding::{apply_style_binding, prepare_style_binding};
+pub use binding::{apply_responsive_style, apply_style_binding, prepare_style_binding};
 
 pub(crate) mod classes;
 pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, set_or_replace_classes};
 pub use classes::{
     ClassList, ClassRule, ClassValue, StyleSheet, StyleSheetPlugin, install_classes,
-    prepare_class_binding, replace_class_str, replace_classes,
+    prepare_class_binding, replace_class_str, replace_class_str_changed, replace_classes,
+    replace_classes_changed,
 };
 pub(crate) use classes::{
     has_class_membership, remove_class_membership, resume_class_reconciliation,
@@ -231,6 +249,12 @@ macro_rules! declare_styles {
 
             pub(crate) fn property<P: 'static>() -> u64 {
                 let property = core::any::TypeId::of::<P>();
+                if property == core::any::TypeId::of::<crate::ui::property::prop::Frame>() {
+                    return Self::width.bit() | Self::height.bit();
+                }
+                if property == core::any::TypeId::of::<crate::ui::property::prop::Gap>() {
+                    return Self::row_gap.bit() | Self::column_gap.bit();
+                }
                 $(if property == core::any::TypeId::of::<crate::ui::property::prop::$property>() {
                     return Self::$field.bit();
                 })*
@@ -353,25 +377,27 @@ macro_rules! declare_styles {
                 self
             }
 
-            fn update(mut self, world: &mut World, entity: Entity, explicit: u64, previous: u64, initial: bool) -> u64 {
+            fn update(mut self, world: &mut World, entity: Entity, explicit: u64, previous: u64, initial: bool) -> (u64, bool) {
                 let declared = self.declared() & !explicit;
                 let removed = previous & !declared & !explicit;
                 let defaults = Button::default();
                 $(if removed & StyleField::$button.bit() != 0 { self.$button = Some(defaults.$button); })*
+                let mut changed = false;
                 if explicit & StyleField::normal_color.bit() == 0 && let Some(color) = self.normal_color.take() {
-                    PropertyAnimationPool::reconcile_slot(
+                    changed |= PropertyAnimationPool::reconcile_slot(
                         world, entity, AnimSlot::ButtonNormalColor, AnimValue::Color(Some(color)), initial,
                     );
                 }
-                let changed = world.get::<Button>(entity).is_some_and(|button| {
+                let fields_changed = world.get::<Button>(entity).is_some_and(|button| {
                     false $(|| (explicit & StyleField::$button.bit() == 0
                         && self.$button.as_ref().is_some_and(|value| value != &button.$button)))*
                 });
-                if changed && let Some(button) = world.get_mut::<Button>(entity) {
+                if fields_changed && let Some(button) = world.get_mut::<Button>(entity) {
                     self.apply(button, explicit);
                     world.invalidate_visual(entity);
+                    changed = true;
                 }
-                declared
+                (declared, changed)
             }
         }
     };
@@ -386,12 +412,14 @@ macro_rules! animatable_style_fields {
         }
 
         impl StyleFields {
-            fn reconcile_animated(&mut self, world: &mut World, entity: Entity, explicit: u64, initial: bool) {
+            fn reconcile_animated(&mut self, world: &mut World, entity: Entity, explicit: u64, initial: bool) -> bool {
+                let mut changed = false;
                 $(if explicit & StyleField::$field.bit() == 0 && let Some(value) = self.$field.take() {
-                    PropertyAnimationPool::reconcile_slot(
+                    changed |= PropertyAnimationPool::reconcile_slot(
                         world, entity, AnimSlot::$slot, AnimValue::$value(value), initial,
                     );
                 })+
+                changed
             }
         }
     };
@@ -729,8 +757,8 @@ pub trait StyleInput<W> {
         _explicit: u64,
         _previous: u64,
         _initial: bool,
-    ) -> u64 {
-        0
+    ) -> (u64, bool) {
+        (0, false)
     }
 }
 
@@ -843,7 +871,7 @@ impl StyleInput<Text> for StylePreset<Text> {
         explicit: u64,
         previous: u64,
         _initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         update_paragraph(self.specific.take(), world, entity, explicit, previous)
     }
 }
@@ -892,7 +920,7 @@ impl StyleInput<Button> for StylePreset<Button> {
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         self.specific
             .update(world, entity, explicit, previous, initial)
     }
@@ -949,20 +977,20 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>> StyleInput<W> for (A, B) {
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let first_declared = self.0.declared();
         let second_declared = self.1.declared();
-        let second =
+        let (second, second_changed) =
             self.1
                 .update_widget(world, entity, explicit, previous & !first_declared, initial);
-        let first = self.0.update_widget(
+        let (first, first_changed) = self.0.update_widget(
             world,
             entity,
             explicit | second_declared,
             previous & !second_declared,
             initial,
         );
-        first | second
+        (first | second, first_changed || second_changed)
     }
 }
 
@@ -1033,24 +1061,24 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>> StyleInput<W> for 
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let d0 = self.0.declared();
         let d1 = self.1.declared();
         let d2 = self.2.declared();
-        let r2 = self
-            .2
-            .update_widget(world, entity, explicit, previous & !(d0 | d1), initial);
-        let r1 = self
-            .1
-            .update_widget(world, entity, explicit | d2, previous & !(d0 | d2), initial);
-        let r0 = self.0.update_widget(
+        let (r2, c2) =
+            self.2
+                .update_widget(world, entity, explicit, previous & !(d0 | d1), initial);
+        let (r1, c1) =
+            self.1
+                .update_widget(world, entity, explicit | d2, previous & !(d0 | d2), initial);
+        let (r0, c0) = self.0.update_widget(
             world,
             entity,
             explicit | d2 | d1,
             previous & !(d1 | d2),
             initial,
         );
-        r0 | r1 | r2
+        (r0 | r1 | r2, c0 || c1 || c2)
     }
 }
 
@@ -1134,36 +1162,36 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>, D: StyleInput<W>> 
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let d0 = self.0.declared();
         let d1 = self.1.declared();
         let d2 = self.2.declared();
         let d3 = self.3.declared();
-        let r3 = self
-            .3
-            .update_widget(world, entity, explicit, previous & !(d0 | d1 | d2), initial);
-        let r2 = self.2.update_widget(
+        let (r3, c3) =
+            self.3
+                .update_widget(world, entity, explicit, previous & !(d0 | d1 | d2), initial);
+        let (r2, c2) = self.2.update_widget(
             world,
             entity,
             explicit | d3,
             previous & !(d0 | d1 | d3),
             initial,
         );
-        let r1 = self.1.update_widget(
+        let (r1, c1) = self.1.update_widget(
             world,
             entity,
             explicit | d3 | d2,
             previous & !(d0 | d2 | d3),
             initial,
         );
-        let r0 = self.0.update_widget(
+        let (r0, c0) = self.0.update_widget(
             world,
             entity,
             explicit | d3 | d2 | d1,
             previous & !(d1 | d2 | d3),
             initial,
         );
-        r0 | r1 | r2 | r3
+        (r0 | r1 | r2 | r3, c0 || c1 || c2 || c3)
     }
 }
 
@@ -1241,20 +1269,23 @@ impl<W, S: StyleInput<W>, const N: usize> StyleInput<W> for [S; N] {
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let total_declared = self.declared();
         let mut claimed = explicit;
         let mut applied = 0;
+        let mut changed = false;
         let mut handled_removals = 0;
         for item in self.iter_mut().rev() {
             let declared = item.declared();
             let removed_for_item = previous & !total_declared & !handled_removals;
-            applied |=
+            let (item_applied, item_changed) =
                 item.update_widget(world, entity, claimed, removed_for_item | declared, initial);
+            applied |= item_applied;
+            changed |= item_changed;
             handled_removals |= removed_for_item;
             claimed |= declared;
         }
-        applied
+        (applied, changed)
     }
 }
 
@@ -1264,10 +1295,10 @@ fn update_paragraph(
     entity: Entity,
     explicit: u64,
     previous: u64,
-) -> u64 {
+) -> (u64, bool) {
     let bit = StyleField::paragraph.bit();
     if explicit & bit != 0 {
-        return 0;
+        return (0, false);
     }
     let declared = value.as_ref().map_or(0, |_| bit);
     let value = value.or_else(|| {
@@ -1279,16 +1310,17 @@ fn update_paragraph(
             }
         })
     });
+    let mut changed = false;
     if let Some(value) = value
         && world
             .get::<Text>(entity)
             .is_some_and(|text| text.paragraph() != &value)
     {
-        crate::ui::property::apply_to_world::<crate::ui::property::prop::Paragraph>(
-            world, entity, value,
-        );
+        let change = prop::Paragraph::apply(world, entity, value);
+        crate::ui::property::invalidate_for_change(world, entity, change);
+        changed = change.changed();
     }
-    declared
+    (declared, changed)
 }
 
 #[doc(hidden)]
@@ -1384,6 +1416,43 @@ pub fn apply_style_binding_button(
     initial: bool,
 ) -> u64 {
     apply_style_binding::<Button, _>(world, entity, preset, explicit, applied, initial)
+}
+
+/// [`apply_responsive_style`] with a common preset, for a `style: @(...)`
+/// binding of typed code.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_responsive_style_common(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset,
+    explicit: u64,
+) -> bool {
+    apply_responsive_style::<(), _>(world, entity, preset, explicit)
+}
+
+/// [`apply_responsive_style`] with a text preset on a `Text` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_responsive_style_text(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Text>,
+    explicit: u64,
+) -> bool {
+    apply_responsive_style::<Text, _>(world, entity, preset, explicit)
+}
+
+/// [`apply_responsive_style`] with a button preset on a `Button` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_responsive_style_button(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Button>,
+    explicit: u64,
+) -> bool {
+    apply_responsive_style::<Button, _>(world, entity, preset, explicit)
 }
 
 #[doc(hidden)]

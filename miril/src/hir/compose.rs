@@ -1190,6 +1190,9 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool
                 ),
                 // A widget's `style:` preset and `class:` list.
                 (Binding::Static | Binding::Reactive, Class::Preset | Class::Classes) => true,
+                (Binding::Responsive, Class::ResponsivePreset(_) | Class::ResponsiveClasses(_)) => {
+                    true
+                }
                 // A text widget's static text, its capacity and paragraph,
                 // and its `$` text.
                 (Binding::Static, Class::PrimaryText) => true,

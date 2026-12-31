@@ -79,32 +79,14 @@ impl<'widget> AttributeRules<'widget> {
         if builtin && name == "id" && (attr.reactive || placeholder) {
             return error("`id` does not support reactive `$` or responsive `@` binding".into());
         }
-        if builtin && name == "gap" && (attr.reactive || placeholder) {
-            return error(
-                "`gap` shorthand does not support `$` or `@` (use `row_gap`/`column_gap`)".into(),
-            );
-        }
         if matches!(name, "style" | "class") {
-            if placeholder {
-                return error(format!(
-                    "`{name}` does not support layout-responsive `@` binding"
-                ));
-            }
             return Ok(());
         }
         if name == "frame" {
-            if attr.reactive {
-                return error(
-                    "`frame` does not support reactive `$` binding; bind `width` and `height` separately".into(),
-                );
-            }
-            if placeholder {
-                return error(
-                    "`frame` does not support layout-responsive `@` binding; bind `width` and `height` separately".into(),
-                );
-            }
             self.claim(name, ["width", "height"], span)?;
-            if let Expr::Tuple(tuple) = &attr.value
+            if !attr.reactive
+                && !placeholder
+                && let Expr::Tuple(tuple) = &attr.value
                 && tuple.elems.len() != 2
             {
                 return Err(syn::Error::new_spanned(

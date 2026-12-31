@@ -1,114 +1,115 @@
 use crate::prelude::*;
-use crate::ui::widgets::TextAlign;
+use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 
 fn landscape(width: Fixed, height: Fixed) -> bool {
     width > height + Fixed::from_int(16)
 }
 
-pub(super) fn shell_direction(width: Fixed, height: Fixed) -> FlexDirection {
-    if landscape(width, height) {
+pub(super) fn shell_style(width: Fixed, height: Fixed, narrow: i32, regular: i32) -> StylePreset {
+    let dir = if landscape(width, height) {
         FlexDirection::Row
     } else {
         FlexDirection::Column
-    }
-}
-
-pub(super) fn header_direction(width: Fixed, height: Fixed) -> FlexDirection {
-    if landscape(width, height) {
-        FlexDirection::Column
-    } else {
-        FlexDirection::Row
-    }
-}
-
-pub(super) fn padding(width: Fixed, height: Fixed, narrow: i32, regular: i32) -> Padding {
-    Padding::all(if width.min(height) < 112 {
+    };
+    let pad = if width.min(height) < 112 {
         narrow
     } else {
         regular
-    })
-}
-
-pub(super) fn header_width(width: Fixed, height: Fixed, landscape_width: i32) -> Dimension {
-    if landscape(width, height) {
-        Dimension::px(landscape_width)
-    } else {
-        Dimension::FULL
+    };
+    style! {
+        direction: dir,
+        padding: Padding::px(pad),
     }
 }
 
-pub(super) fn header_height(width: Fixed, height: Fixed) -> Dimension {
+pub(super) fn header_style(width: Fixed, height: Fixed, landscape_width: i32) -> StylePreset {
     if landscape(width, height) {
-        Dimension::FULL
+        style! {
+            width: landscape_width,
+            height: Dimension::FULL,
+            direction: FlexDirection::Column,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+        }
     } else {
-        Dimension::px(14)
+        const PORTRAIT: StylePreset = style! {
+            width: Dimension::FULL,
+            height: 14,
+            direction: FlexDirection::Row,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+        };
+        PORTRAIT
     }
 }
 
-pub(super) fn content_width(width: Fixed, height: Fixed) -> Dimension {
+pub(super) fn content_style(width: Fixed, height: Fixed) -> StylePreset {
     if landscape(width, height) {
-        Dimension::Auto
+        const LANDSCAPE: StylePreset = style! {
+            grow: 1,
+            min_width: 0,
+            min_height: 0,
+            width: Dimension::Auto,
+            height: Dimension::FULL,
+        };
+        LANDSCAPE
     } else {
-        Dimension::FULL
+        const PORTRAIT: StylePreset = style! {
+            grow: 1,
+            min_width: 0,
+            min_height: 0,
+            width: Dimension::FULL,
+            height: Dimension::Auto,
+        };
+        PORTRAIT
     }
 }
 
-pub(super) fn content_height(width: Fixed, height: Fixed) -> Dimension {
+pub(super) fn marker_frame(width: Fixed, height: Fixed) -> (Dimension, Dimension) {
     if landscape(width, height) {
-        Dimension::FULL
+        (Dimension::px(10), Dimension::px(4))
     } else {
-        Dimension::Auto
+        (Dimension::px(4), Dimension::px(10))
     }
 }
 
-pub(super) fn marker_width(width: Fixed, height: Fixed) -> Dimension {
-    Dimension::px(if landscape(width, height) { 10 } else { 4 })
-}
-
-pub(super) fn marker_height(width: Fixed, height: Fixed) -> Dimension {
-    Dimension::px(if landscape(width, height) { 4 } else { 10 })
-}
-
-pub(super) fn title_width(width: Fixed, height: Fixed) -> Dimension {
+pub(super) fn title_style(
+    width: Fixed,
+    height: Fixed,
+    label: fn(TextAlign) -> ParagraphStyle,
+) -> StylePreset<Text> {
     if landscape(width, height) {
-        Dimension::FULL
+        style! {
+            width: Dimension::FULL,
+            height: Dimension::Auto,
+            paragraph: label(TextAlign::Center),
+        }
     } else {
-        Dimension::Auto
+        style! {
+            width: Dimension::Auto,
+            height: 14,
+            paragraph: label(TextAlign::Start),
+        }
     }
 }
 
-pub(super) fn title_height(width: Fixed, height: Fixed) -> Dimension {
+pub(super) fn mode_style(
+    width: Fixed,
+    height: Fixed,
+    portrait_width: i32,
+    label: fn(TextAlign) -> ParagraphStyle,
+) -> StylePreset<Text> {
     if landscape(width, height) {
-        Dimension::Auto
+        style! {
+            width: Dimension::FULL,
+            height: 12,
+            paragraph: label(TextAlign::Center),
+        }
     } else {
-        Dimension::px(14)
-    }
-}
-
-pub(super) fn mode_width(width: Fixed, height: Fixed, portrait_width: i32) -> Dimension {
-    if landscape(width, height) {
-        Dimension::FULL
-    } else {
-        Dimension::px(portrait_width)
-    }
-}
-
-pub(super) fn mode_height(width: Fixed, height: Fixed) -> Dimension {
-    Dimension::px(if landscape(width, height) { 12 } else { 14 })
-}
-
-pub(super) fn text_align(width: Fixed, height: Fixed) -> TextAlign {
-    if landscape(width, height) {
-        TextAlign::Center
-    } else {
-        TextAlign::Start
-    }
-}
-
-pub(super) fn mode_align(width: Fixed, height: Fixed) -> TextAlign {
-    if landscape(width, height) {
-        TextAlign::Center
-    } else {
-        TextAlign::End
+        style! {
+            width: portrait_width,
+            height: 14,
+            paragraph: label(TextAlign::End),
+        }
     }
 }

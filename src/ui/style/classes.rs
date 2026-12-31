@@ -129,10 +129,13 @@ impl StyleInput<()> for ResolvedClasses {
         explicit: u64,
         previous: u64,
         initial: bool,
-    ) -> u64 {
-        self.button
-            .update(world, entity, explicit, previous, initial)
-            | update_paragraph(self.paragraph.take(), world, entity, explicit, previous)
+    ) -> (u64, bool) {
+        let (btn_fields, btn_changed) = self
+            .button
+            .update(world, entity, explicit, previous, initial);
+        let (para_fields, para_changed) =
+            update_paragraph(self.paragraph.take(), world, entity, explicit, previous);
+        (btn_fields | para_fields, btn_changed || para_changed)
     }
 }
 
@@ -518,17 +521,26 @@ pub fn install_classes(
 #[doc(hidden)]
 #[mirui::native(path = "ui::style")]
 pub fn replace_classes(world: &mut World, entity: Entity, names: ClassList) {
+    let _ = replace_classes_changed(world, entity, names);
+}
+
+/// [`replace_classes`] reporting whether the class list changed, for
+/// layout-responsive `class: @(...)` bindings.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn replace_classes_changed(world: &mut World, entity: Entity, names: ClassList) -> bool {
     if world
         .get::<Membership>(entity)
         .is_none_or(|member| member.names == names)
     {
-        return;
+        return false;
     }
     if let Some(member) = world.get_mut::<Membership>(entity) {
         member.names = names;
         member.diagnose = true;
     }
     queue_member(world, entity);
+    true
 }
 
 /// [`replace_classes`] with a class list of one string literal, borrowed:
@@ -539,18 +551,31 @@ pub fn replace_class_str(world: &mut World, entity: Entity, names: &'static str)
     replace_classes(world, entity, ClassList::from(names));
 }
 
-/// A value a reactive `class:` binding reads. A string literal goes
-/// through [`replace_class_str`], the step typed code takes for one.
+/// [`replace_classes_changed`] with a borrowed string literal.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn replace_class_str_changed(world: &mut World, entity: Entity, names: &'static str) -> bool {
+    replace_classes_changed(world, entity, ClassList::from(names))
+}
+
+/// A value a reactive or layout-responsive `class:` binding reads. A string
+/// literal goes through [`replace_class_str`] / [`replace_class_str_changed`],
+/// the step typed code takes for one.
 #[doc(hidden)]
 pub trait ClassValue {
     fn replace_in(self, world: &mut World, entity: Entity);
+    fn replace_in_changed(self, world: &mut World, entity: Entity) -> bool;
 }
 
 impl<T: Into<ClassList> + 'static> ClassValue for T {
     fn replace_in(self, world: &mut World, entity: Entity) {
+        let _ = self.replace_in_changed(world, entity);
+    }
+
+    fn replace_in_changed(self, world: &mut World, entity: Entity) -> bool {
         match (&self as &dyn core::any::Any).downcast_ref::<&'static str>() {
-            Some(name) => replace_class_str(world, entity, name),
-            None => replace_classes(world, entity, self.into()),
+            Some(name) => replace_class_str_changed(world, entity, name),
+            None => replace_classes_changed(world, entity, self.into()),
         }
     }
 }
@@ -569,9 +594,9 @@ pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
     style: &S,
     explicit: u64,
     previous: u64,
-) -> (u64, u64) {
+) -> (u64, u64, bool) {
     let Some(node) = world.get_mut::<crate::ui::Widget>(entity) else {
-        return (previous, explicit);
+        return (previous, explicit, false);
     };
     let explicit = explicit | node.direct();
     let previous = node.inline();
@@ -580,7 +605,7 @@ pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
         node.set_inline(declared);
     }
     let Some(member) = world.get::<Membership>(entity) else {
-        return (previous, explicit);
+        return (previous, explicit, false);
     };
     let min_height = super::StyleField::min_height.bit();
     let restored = (member.written | member.released | (previous & !declared)) & min_height;
@@ -594,9 +619,9 @@ pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
         if released != 0 {
             queue_member(world, entity);
         }
-        return (previous & declared, restore_default);
+        return (previous & declared, restore_default, released != 0);
     }
-    (previous, restore_default)
+    (previous, restore_default, false)
 }
 
 #[doc(hidden)]

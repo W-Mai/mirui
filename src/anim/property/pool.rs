@@ -811,11 +811,11 @@ impl PropertyAnimationPool {
         slot: AnimSlot,
         target: AnimValue,
         initial: bool,
-    ) {
+    ) -> bool {
         if initial {
             let change = Self::snap_style_slot(world, entity, slot, target);
             invalidate_for_change(world, entity, change);
-            return;
+            return change.changed();
         }
         let Some(driver) = world
             .resource::<Self>()
@@ -824,11 +824,13 @@ impl PropertyAnimationPool {
         else {
             let change = slot.write(world, entity, target);
             invalidate_for_change(world, entity, change);
-            return;
+            return change.changed();
         };
         if Self::effective_target_for(world, entity, slot) != Some(slot.clamp_value(target)) {
             (driver.set_style_slot)(world, entity, slot, target);
+            return true;
         }
+        false
     }
 
     pub(crate) fn snap_style_slot(

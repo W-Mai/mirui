@@ -229,8 +229,8 @@ fn dynamic_only_spellings_report_their_position() {
     for body in [
         "ui! { View(id: ${ \"a\" }) }",
         "ui! { View(style: @width { Style::default() }) }",
-        "ui! { View(class: @width { \"a\" }) }",
-        "ui! { Column(gap: @width { 1 }) }",
+        "ui! { View(border: @width { (ColorToken::Primary, 1) }) }",
+        "ui! { Column(outline: @width { (ColorToken::Primary, 1) }) }",
         "ui! { Text(\"a\", capacity: @width { 8 }) }",
         "ui! { View(capacity: 8) }",
         "ui! { Slider(capacity: 8) }",

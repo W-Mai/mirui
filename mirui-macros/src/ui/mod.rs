@@ -130,8 +130,15 @@ pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
     quote! { ::mirui::__macro_support::BindingRole::#role }
 }
 
+pub(super) enum LayoutBindKind {
+    Prop(syn::Ident),
+    Style,
+    Class,
+}
+
 struct LayoutBind {
-    property: syn::Ident,
+    kind: LayoutBindKind,
+    span: proc_macro2::Span,
     value: crate::layout_reactive::LayoutValue,
 }
 

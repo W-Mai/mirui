@@ -41,7 +41,16 @@ fn every_bindable_schema_property_has_a_native_property() {
         TextColor,
         FontSize,
         Direction,
+        FlexWrap,
+        JustifyContent,
+        AlignItems,
         Padding,
+        Grow,
+        Shrink,
+        Position,
+        ClipChildren,
+        Gap,
+        Frame,
         RowGap,
         ColumnGap,
         Width,
@@ -1242,4 +1251,112 @@ fn image_mode_nine_slice_and_src_rect_properties_update_and_classify_visual_only
         PropertyChange::Unchanged
     );
     assert!(!world.has::<VisualDirty>(entity));
+}
+
+#[test]
+fn responsive_style_and_new_layout_properties_allocate_nothing_at_steady_state() {
+    use crate::ui::layout::{
+        AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position,
+    };
+    use crate::ui::{Style, StylePreset};
+
+    const WIDE: StylePreset = crate::style! {
+        direction: FlexDirection::Row,
+        border_radius: 8,
+        padding: (10, 4),
+    };
+    const COMPACT: StylePreset = crate::style! {
+        direction: FlexDirection::Column,
+    };
+
+    let mut world = World::new();
+    let entity = world.spawn_empty();
+    world.insert(entity, Widget::default());
+    world.insert(entity, Style::default());
+
+    // Warm up component storages and dirty flags once.
+    assert!(crate::ui::style::apply_responsive_style::<(), _>(
+        &mut world, entity, WIDE, 0
+    ));
+    assert_eq!(
+        apply_to_world::<prop::Frame>(&mut world, entity, (120, 40).into()),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::Gap>(&mut world, entity, (6, 8).into()),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::FlexWrap>(&mut world, entity, FlexWrap::Wrap),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::JustifyContent>(&mut world, entity, JustifyContent::Center),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::AlignItems>(&mut world, entity, AlignItems::Center),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::Grow>(&mut world, entity, Fixed::from_int(2)),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::Shrink>(&mut world, entity, Fixed::ONE),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::Position>(&mut world, entity, Position::Absolute),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::ClipChildren>(&mut world, entity, true),
+        PropertyChange::Layout
+    );
+    assert_eq!(
+        apply_to_world::<prop::Padding>(&mut world, entity, (8, 4).into()),
+        PropertyChange::Layout
+    );
+
+    let styled = world.spawn_empty();
+    world.insert(styled, Widget::default());
+    world.insert(styled, Style::default());
+    assert!(crate::ui::style::apply_responsive_style::<(), _>(
+        &mut world, styled, WIDE, 0
+    ));
+
+    // Steady-state toggles must incur zero heap allocations.
+    let allocs = tracked_allocations(|| {
+        assert!(crate::ui::style::apply_responsive_style::<(), _>(
+            &mut world, styled, COMPACT, 0
+        ));
+        assert!(!crate::ui::style::apply_responsive_style::<(), _>(
+            &mut world, styled, COMPACT, 0
+        ));
+        assert!(crate::ui::style::apply_responsive_style::<(), _>(
+            &mut world, styled, WIDE, 0
+        ));
+        assert_eq!(
+            apply_to_world::<prop::Frame>(&mut world, entity, Dimension::px(80).into()),
+            PropertyChange::Layout
+        );
+        assert_eq!(
+            apply_to_world::<prop::Gap>(&mut world, entity, 4.into()),
+            PropertyChange::Layout
+        );
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state responsive style and layout prop writes must not allocate"
+    );
+    let style = world.get::<Style>(entity).unwrap();
+    assert_eq!(style.layout.width, Dimension::px(80));
+    assert_eq!(style.layout.height, Dimension::px(80));
+    assert_eq!(style.layout.row_gap, Dimension::px(4));
+    assert_eq!(style.layout.column_gap, Dimension::px(4));
+    assert_eq!(style.layout.padding, Padding::hv_px(8, 4));
+    let styled_style = world.get::<Style>(styled).unwrap();
+    assert_eq!(styled_style.layout.padding, Padding::hv_px(10, 4));
+    assert_eq!(styled_style.border_radius, Fixed::from_int(8));
 }

@@ -1774,16 +1774,14 @@ impl FnCx<'_, '_> {
         })]
     }
 
-    /// A `@` value: its body, with each size it reads a `Fixed` local, as
-    /// the native expansion binds `__layout_values.get(i)`, converted into
-    /// the prop's type with `Into::into`. The native body is a `fn`, which
-    /// sees no local of the compose.
-    fn layout_value(
+    /// Evaluate a `@` layout-responsive expression with its dependency locals
+    /// in scope as `Fixed`.
+    fn layout_eval<T>(
         &mut self,
         layout: &crate::layout::LayoutValue,
-        ty: &Ty,
         at: Span,
-    ) -> Option<(Expr, Vec<LayoutDep>)> {
+        eval: impl FnOnce(&mut Self, &syn::Expr) -> Option<T>,
+    ) -> Option<(T, Vec<LayoutDep>)> {
         let mut layout = layout.clone();
         let capacity = 4;
         if layout.dependencies.len() > capacity {
@@ -1819,7 +1817,7 @@ impl FnCx<'_, '_> {
                     label: None,
                     block: layout.body.clone(),
                 });
-                Some(self.ui_value(&body, ty))
+                eval(self, &body)
             }
             Err(e) => {
                 let at = Span::of(self.file, e.span());
@@ -1829,6 +1827,19 @@ impl FnCx<'_, '_> {
         };
         self.scopes = outer;
         Some((value?, deps))
+    }
+
+    /// A `@` value: its body, with each size it reads a `Fixed` local, as
+    /// the native expansion binds `__layout_values.get(i)`, converted into
+    /// the prop's type with `Into::into`. The native body is a `fn`, which
+    /// sees no local of the compose.
+    fn layout_value(
+        &mut self,
+        layout: &crate::layout::LayoutValue,
+        ty: &Ty,
+        at: Span,
+    ) -> Option<(Expr, Vec<LayoutDep>)> {
+        self.layout_eval(layout, at, |this, body| Some(this.ui_value(body, ty)))
     }
 
     /// The native expansion's error for `$` control flow directly inside
@@ -2382,6 +2393,76 @@ impl FnCx<'_, '_> {
                     }
                     _ => {}
                 }
+            }
+            match &authored.class {
+                Class::ResponsivePreset(layout) => {
+                    let Some(((value, kind), deps)) = self.layout_eval(layout, at, |this, body| {
+                        let outer = std::mem::replace(&mut this.in_style_binding, true);
+                        let res = this.preset_kind(body, w);
+                        this.in_style_binding = outer;
+                        Some(res)
+                    }) else {
+                        continue;
+                    };
+                    let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+                    if let Some(call) = self.native_step(
+                        &format!("ui::style::apply_responsive_style_{kind}"),
+                        vec![
+                            StepArg::Widget,
+                            StepArg::Lowered(value),
+                            StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                        ],
+                        &[parent, entity],
+                        at,
+                    ) {
+                        props.push(UiProp {
+                            span: at,
+                            apply: PropApply::ResponsiveCall,
+                            value: call,
+                            reactive: false,
+                            layout: deps,
+                        });
+                    }
+                    continue;
+                }
+                Class::ResponsiveClasses(layout) => {
+                    let Some((value, deps)) = self.layout_eval(layout, at, |this, body| {
+                        let value = match static_class_names(body) {
+                            Some(names) => this.expr(&names, None),
+                            None => this.expr(body, None),
+                        };
+                        Some(value)
+                    }) else {
+                        continue;
+                    };
+                    let found = self.shallow(&value.ty);
+                    let call = if matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
+                        self.native_step(
+                            "ui::style::replace_class_str_changed",
+                            vec![StepArg::Widget, StepArg::Typed(value)],
+                            &[parent, entity],
+                            at,
+                        )
+                    } else {
+                        self.native_step(
+                            "ui::style::replace_classes_changed",
+                            vec![StepArg::Widget, StepArg::Lowered(value)],
+                            &[parent, entity],
+                            at,
+                        )
+                    };
+                    if let Some(call) = call {
+                        props.push(UiProp {
+                            span: at,
+                            apply: PropApply::ResponsiveCall,
+                            value: call,
+                            reactive: false,
+                            layout: deps,
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
             }
             let (reactive, prop) = match &authored.class {
                 Class::Property(_) => (false, authored.name.as_str()),
@@ -3450,7 +3531,7 @@ impl FnCx<'_, '_> {
         };
         let preset =
             authored(|c| matches!(c, Class::Preset)).filter(|p| p.binding != Binding::Reactive);
-        let classes = authored(|c| matches!(c, Class::Classes));
+        let classes = authored(|c| matches!(c, Class::Classes | Class::ResponsiveClasses(_)));
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
         let preset = preset.map(|p| self.preset_parts(p.value, w, &mut out, span));
@@ -3528,13 +3609,13 @@ impl FnCx<'_, '_> {
         if let Some(classes) = classes {
             let static_names = static_class_names(classes.value);
             let names = match classes.binding {
-                Binding::Static | Binding::Responsive => match &static_names {
+                Binding::Static => match &static_names {
                     Some(names) => StepArg::Into(names),
                     None => StepArg::Into(classes.value),
                 },
-                Binding::Reactive => StepArg::Value(Box::new(syn::parse_quote!(
-                    ::mirui::ui::ClassList::default()
-                ))),
+                Binding::Reactive | Binding::Responsive => StepArg::Value(Box::new(
+                    syn::parse_quote!(::mirui::ui::ClassList::default()),
+                )),
             };
             out.extend(self.native_step(
                 "ui::style::install_classes",
@@ -5216,17 +5297,27 @@ impl FnCx<'_, '_> {
             let body: syn::Expr = syn::parse_quote!(Some(#v));
             return self.with_bindings(vec![(v, inner, false)], &body, Some(ty), span);
         }
-        // `(x, y)` into a `TransformPair` is its generic `From`, which
-        // builds the pair through `TransformPair::new(x, y)`.
+        // `(x, y)` into a `TransformPair`, `DimensionPair`, or `Padding` uses
+        // its generic 2-tuple `From`, lowered through its typed constructor.
         if let Ty::Extern(x) = &target
-            && x.desc.name == "TransformPair"
             && matches!(&found, Ty::Tuple(ts) if ts.len() == 2)
         {
-            let span = e.span;
-            let v = self.fresh_ident("pair");
-            let body: syn::Expr =
-                syn::parse_quote!(::mirui::ui::property::prop::TransformPair::new(#v.0, #v.1));
-            return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
+            let ctor: Option<syn::Expr> = match x.desc.name {
+                "TransformPair" => Some(syn::parse_quote!(
+                    ::mirui::ui::property::prop::TransformPair::new
+                )),
+                "DimensionPair" => Some(syn::parse_quote!(
+                    ::mirui::ui::property::prop::DimensionPair::new
+                )),
+                "Padding" => Some(syn::parse_quote!(::mirui::ui::layout::Padding::hv)),
+                _ => None,
+            };
+            if let Some(ctor) = ctor {
+                let span = e.span;
+                let v = self.fresh_ident("pair");
+                let body: syn::Expr = syn::parse_quote!(#ctor(#v.0, #v.1));
+                return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
+            }
         }
         if let Ty::Extern(x) = &target
             && found != target
@@ -5294,7 +5385,10 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>, is_local_comp: bool) -> bool {
             Class::Preset | Class::Classes | Class::Transform(_),
         ) => true,
         (Binding::Reactive, Class::Bound(_) | Class::BoundField) => true,
-        (Binding::Responsive, Class::Responsive(..)) => true,
+        (
+            Binding::Responsive,
+            Class::Responsive(..) | Class::ResponsivePreset(_) | Class::ResponsiveClasses(_),
+        ) => true,
         _ => false,
     }
 }

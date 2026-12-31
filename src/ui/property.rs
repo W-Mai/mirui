@@ -351,6 +351,15 @@ pub mod prop {
 
     pub struct Paragraph;
     pub struct Direction;
+    pub struct FlexWrap;
+    pub struct JustifyContent;
+    pub struct AlignItems;
+    pub struct Grow;
+    pub struct Shrink;
+    pub struct Position;
+    pub struct ClipChildren;
+    pub struct Gap;
+    pub struct Frame;
     pub struct Width;
     pub struct MinWidth;
     pub struct MaxWidth;
@@ -905,6 +914,78 @@ pub mod prop {
     transform_pair!(Translate, TranslateX, TranslateY);
     transform_pair!(Scale, ScaleX, ScaleY);
 
+    /// The value of [`Frame`] and [`Gap`]: either a uniform dimension or a
+    /// `(first, second)` pair (`(width, height)` for `frame`, `(row_gap, column_gap)` for `gap`).
+    #[doc(hidden)]
+    #[mirui::native]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DimensionPair {
+        pub first: Dimension,
+        pub second: Dimension,
+    }
+
+    #[mirui::native]
+    impl DimensionPair {
+        /// `(first, second).into()`.
+        pub fn new(first: impl Into<Dimension>, second: impl Into<Dimension>) -> Self {
+            Self {
+                first: first.into(),
+                second: second.into(),
+            }
+        }
+    }
+
+    impl<A: Into<Dimension>, B: Into<Dimension>> From<(A, B)> for DimensionPair {
+        fn from((first, second): (A, B)) -> Self {
+            Self::new(first, second)
+        }
+    }
+
+    macro_rules! uniform_dimension_pair {
+        ($($ty:ty),* $(,)?) => {$(
+            #[mirui::native]
+            impl From<$ty> for DimensionPair {
+                fn from(value: $ty) -> Self {
+                    let value = Dimension::from(value);
+                    Self {
+                        first: value,
+                        second: value,
+                    }
+                }
+            }
+        )*};
+    }
+
+    uniform_dimension_pair!(Dimension, Fixed, i32, u16);
+
+    macro_rules! dimension_pair_property {
+        ($name:ident, $first:ident, $second:ident $(, role = $role:ident)?) => {
+            impl Property for $name {
+                type Value = DimensionPair;
+                $(const EFFECT_ROLE: crate::core::reactive::BindingRole =
+                    crate::core::reactive::BindingRole::$role;)?
+
+                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+                    $first::apply(world, entity, value.first)
+                        .merge($second::apply(world, entity, value.second))
+                }
+
+                fn apply_binding(
+                    world: &mut World,
+                    entity: Entity,
+                    value: Self::Value,
+                    initial: bool,
+                ) {
+                    $first::apply_binding(world, entity, value.first, initial);
+                    $second::apply_binding(world, entity, value.second, initial);
+                }
+            }
+        };
+    }
+
+    dimension_pair_property!(Frame, Width, Height);
+    dimension_pair_property!(Gap, RowGap, ColumnGap, role = Ordinary);
+
     impl Property for ProgressValue {
         type Value = crate::types::Fixed;
 
@@ -1019,36 +1100,54 @@ pub mod prop {
         }
     }
 
-    impl Property for Direction {
-        type Value = crate::ui::layout::FlexDirection;
+    macro_rules! layout_field_property {
+        ($name:ident, $field:ident, $ty:ty $(, role = $role:ident)?) => {
+            impl Property for $name {
+                type Value = $ty;
+                $(const EFFECT_ROLE: crate::core::reactive::BindingRole =
+                    crate::core::reactive::BindingRole::$role;)?
 
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.layout.direction != value)
-            {
-                return PropertyChange::Unchanged;
+                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+                    if !world
+                        .get::<crate::ui::Style>(entity)
+                        .is_some_and(|style| style.layout.$field != value)
+                    {
+                        return PropertyChange::Unchanged;
+                    }
+                    let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
+                        entity,
+                        crate::ecs::world::ComponentChangeKind::Layout,
+                    ) else {
+                        return PropertyChange::Unchanged;
+                    };
+                    style.layout.$field = value;
+                    PropertyChange::Layout
+                }
             }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::Layout,
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.layout.direction = value;
-            PropertyChange::Layout
-        }
+        };
     }
 
-    impl Property for Padding {
-        type Value = crate::ui::layout::Padding;
-        const EFFECT_ROLE: crate::core::reactive::BindingRole =
-            crate::core::reactive::BindingRole::Ordinary;
+    layout_field_property!(Direction, direction, crate::ui::layout::FlexDirection);
+    layout_field_property!(FlexWrap, wrap, crate::ui::layout::FlexWrap);
+    layout_field_property!(JustifyContent, justify, crate::ui::layout::JustifyContent);
+    layout_field_property!(AlignItems, align, crate::ui::layout::AlignItems);
+    layout_field_property!(
+        Padding,
+        padding,
+        crate::ui::layout::Padding,
+        role = Ordinary
+    );
+    layout_field_property!(Grow, grow, crate::types::Fixed);
+    layout_field_property!(Shrink, shrink, crate::types::Fixed);
+    layout_field_property!(Position, position, crate::ui::layout::Position);
+
+    impl Property for ClipChildren {
+        type Value = bool;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
             if !world
                 .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.layout.padding != value)
+                .is_some_and(|style| style.clip_children != value)
             {
                 return PropertyChange::Unchanged;
             }
@@ -1058,7 +1157,7 @@ pub mod prop {
             ) else {
                 return PropertyChange::Unchanged;
             };
-            style.layout.padding = value;
+            style.clip_children = value;
             PropertyChange::Layout
         }
     }
@@ -1223,7 +1322,16 @@ prop_set_commands!(
     ScrollOffset,
     Paragraph,
     Direction,
+    FlexWrap,
+    JustifyContent,
+    AlignItems,
     Padding,
+    Grow,
+    Shrink,
+    Position,
+    ClipChildren,
+    Gap,
+    Frame,
     TextPath,
     TextSpans,
 );
@@ -1815,34 +1923,19 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::ui::layout::AlignItems;
         let DynamicPropValue::U32(raw) = value else {
             return Err(PropDispatchError::TypeMismatch {
                 prop: PropId::AlignItems,
             });
         };
-        let align: AlignItems = u8::try_from(raw)
+        let align: crate::ui::layout::AlignItems = u8::try_from(raw)
             .ok()
             .and_then(mirui_schema::layout::AlignItems::from_u8)
             .ok_or(PropDispatchError::TypeMismatch {
                 prop: PropId::AlignItems,
             })?
             .into();
-        if !world
-            .get::<crate::ui::Style>(entity)
-            .is_some_and(|style| style.layout.align != align)
-        {
-            return Ok(PropertyChange::Unchanged);
-        }
-        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-            entity,
-            crate::ecs::world::ComponentChangeKind::Layout,
-        ) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        style.layout.align = align;
-        super::invalidate_for_change(world, entity, PropertyChange::Layout);
-        Ok(PropertyChange::Layout)
+        Ok(apply_typed::<prop::AlignItems>(world, entity, align))
     }
 
     fn apply_justify_content(
@@ -1850,34 +1943,19 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::ui::layout::JustifyContent;
         let DynamicPropValue::U32(raw) = value else {
             return Err(PropDispatchError::TypeMismatch {
                 prop: PropId::JustifyContent,
             });
         };
-        let justify: JustifyContent = u8::try_from(raw)
+        let justify: crate::ui::layout::JustifyContent = u8::try_from(raw)
             .ok()
             .and_then(mirui_schema::layout::JustifyContent::from_u8)
             .ok_or(PropDispatchError::TypeMismatch {
                 prop: PropId::JustifyContent,
             })?
             .into();
-        if !world
-            .get::<crate::ui::Style>(entity)
-            .is_some_and(|style| style.layout.justify != justify)
-        {
-            return Ok(PropertyChange::Unchanged);
-        }
-        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-            entity,
-            crate::ecs::world::ComponentChangeKind::Layout,
-        ) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        style.layout.justify = justify;
-        super::invalidate_for_change(world, entity, PropertyChange::Layout);
-        Ok(PropertyChange::Layout)
+        Ok(apply_typed::<prop::JustifyContent>(world, entity, justify))
     }
 
     fn apply_button_pressed_color(
@@ -2193,6 +2271,67 @@ pub mod schema_dispatch {
         unsupported(PropId::ImageSrcRect)
     }
 
+    fn apply_flex_wrap(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::FlexWrap,
+            });
+        };
+        let wrap: crate::ui::layout::FlexWrap = u8::try_from(raw)
+            .ok()
+            .and_then(mirui_schema::layout::FlexWrap::from_u8)
+            .ok_or(PropDispatchError::TypeMismatch {
+                prop: PropId::FlexWrap,
+            })?
+            .into();
+        Ok(apply_typed::<prop::FlexWrap>(world, entity, wrap))
+    }
+
+    prop_fn!(apply_grow, Grow, prop::Grow, Fixed);
+    prop_fn!(apply_shrink, Shrink, prop::Shrink, Fixed);
+
+    fn apply_position(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::Position,
+            });
+        };
+        let position: crate::ui::layout::Position = u8::try_from(raw)
+            .ok()
+            .and_then(mirui_schema::layout::Position::from_u8)
+            .ok_or(PropDispatchError::TypeMismatch {
+                prop: PropId::Position,
+            })?
+            .into();
+        Ok(apply_typed::<prop::Position>(world, entity, position))
+    }
+
+    prop_fn!(apply_clip_children, ClipChildren, prop::ClipChildren, Bool);
+
+    fn apply_gap(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::Gap)
+    }
+
+    fn apply_frame(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::Frame)
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -2274,6 +2413,13 @@ pub mod schema_dispatch {
         apply_image_mode,
         apply_image_nine_slice,
         apply_image_src_rect,
+        apply_flex_wrap,
+        apply_grow,
+        apply_shrink,
+        apply_position,
+        apply_clip_children,
+        apply_gap,
+        apply_frame,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

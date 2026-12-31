@@ -258,6 +258,25 @@ impl Padding {
     }
 }
 
+impl<H: Into<Dimension>, V: Into<Dimension>> From<(H, V)> for Padding {
+    fn from((horizontal, vertical): (H, V)) -> Self {
+        Self::hv(horizontal, vertical)
+    }
+}
+
+macro_rules! uniform_padding_from {
+    ($($ty:ty),* $(,)?) => {$(
+        #[mirui::native]
+        impl From<$ty> for Padding {
+            fn from(value: $ty) -> Self {
+                Self::from_dim(Dimension::from(value))
+            }
+        }
+    )*};
+}
+
+uniform_padding_from!(Dimension, Fixed, i32, u16);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LayoutFlags(u16);
 

@@ -16,6 +16,7 @@ mod local_components;
 mod model_watch_conformance;
 mod presence_parity;
 mod resolve_parity;
+mod responsive_parity;
 mod scheduled_extractors;
 mod slot_parity;
 mod text_parity;

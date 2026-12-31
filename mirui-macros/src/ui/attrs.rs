@@ -312,6 +312,16 @@ impl MiruiRune {
                     out.classes = Some(style);
                 }
             }
+            Class::ResponsivePreset(layout) => out.layout_binds.push(LayoutBind {
+                kind: LayoutBindKind::Style,
+                span,
+                value: (**layout).clone(),
+            }),
+            Class::ResponsiveClasses(layout) => out.layout_binds.push(LayoutBind {
+                kind: LayoutBindKind::Class,
+                span,
+                value: (**layout).clone(),
+            }),
             Class::Capacity { preedit } => {
                 let slot = if *preedit {
                     &mut out.preedit_capacity
@@ -361,7 +371,8 @@ impl MiruiRune {
                 out.builder_calls.push(call);
             }
             Class::Responsive(prop, layout) => out.layout_binds.push(LayoutBind {
-                property: property_ident(prop.rust_name),
+                kind: LayoutBindKind::Prop(property_ident(prop.rust_name)),
+                span,
                 value: (**layout).clone(),
             }),
             Class::Property(prop) => out

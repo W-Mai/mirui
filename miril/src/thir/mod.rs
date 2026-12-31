@@ -444,6 +444,10 @@ pub enum PropApply {
     /// (`page:` and `transition:` of a page widget, through their erased
     /// setters).
     Call(mirui_schema::prop::PropertyEffectRole),
+    /// A `@(...)` layout-responsive call (`style: @(...)`, `class: @(...)`)
+    /// whose expression runs with `entity` and layout dependency locals bound
+    /// and returns `bool` reporting whether the widget changed.
+    ResponsiveCall,
 }
 
 /// How a [`PageBuild`] construction callback receives its payload and binds

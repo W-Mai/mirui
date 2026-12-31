@@ -202,18 +202,18 @@ use StyleBinding::{Both, None as Static, Reactive, Responsive};
 
 define_style_fields! {
     BgColor: Common bg_color: Option<ThemedColor> => OptionalColor, Both("BackgroundColor");
-    BorderColor: Common border_color: Option<ThemedColor> => OptionalColor, Reactive("BorderColor");
-    BorderWidth: Common border_width: Fixed => Fixed, Reactive("BorderWidth"), Layout;
+    BorderColor: Common border_color: Option<ThemedColor> => OptionalColor, Both("BorderColor");
+    BorderWidth: Common border_width: Fixed => Fixed, Both("BorderWidth"), Layout;
     BorderRadius: Common border_radius: Fixed => Fixed, Both("BorderRadius"), Visual;
     TextColor: Common text_color: Option<ThemedColor> => OptionalColor, Both("TextColor"), TextColor;
     FontStack: Common font_stack("font"): Option<FontStack> => FontStack, Static, FontStack;
     FontSize: Common font_size: FontSize => FontSize, Both("FontSize"), FontSize;
-    ClipChildren: Common clip_children: bool => Plain, Static, Layout;
+    ClipChildren: Common clip_children: bool => Plain, Both("ClipChildren"), Layout;
     Direction: Layout direction: FlexDirection => Plain, Both("Direction");
-    Wrap: Layout wrap: FlexWrap => Plain, Static;
-    Justify: Layout justify: JustifyContent => Plain, Static;
-    Align: Layout align: AlignItems => Plain, Static;
-    Padding: Layout padding: Padding => Plain, Responsive("Padding");
+    Wrap: Layout wrap: FlexWrap => Plain, Both("FlexWrap");
+    Justify: Layout justify: JustifyContent => Plain, Both("JustifyContent");
+    Align: Layout align: AlignItems => Plain, Both("AlignItems");
+    Padding: Layout padding: Padding => Plain, Both("Padding");
     RowGap: Layout row_gap("gap"): Dimension => Dimension, Both("RowGap");
     ColumnGap: Layout column_gap("gap"): Dimension => Dimension, Both("ColumnGap");
     Width: Layout width: Dimension => Dimension, Both("Width");
@@ -222,9 +222,9 @@ define_style_fields! {
     Height: Layout height: Dimension => Dimension, Both("Height");
     MinHeight: Layout min_height: Dimension => Dimension, Both("MinHeight");
     MaxHeight: Layout max_height: Dimension => Dimension, Both("MaxHeight");
-    Grow: Layout grow: Fixed => FlexFactor, Static;
-    Shrink: Layout shrink: Fixed => FlexFactor, Static;
-    Position: Layout position: Position => Plain, Static;
+    Grow: Layout grow: Fixed => FlexFactor, Both("Grow");
+    Shrink: Layout shrink: Fixed => FlexFactor, Both("Shrink");
+    Position: Layout position: Position => Plain, Both("Position");
     Left: Layout left: Dimension => Dimension, Both("Left");
     Top: Layout top: Dimension => Dimension, Both("Top");
     Paragraph: Text paragraph("line_height", "text_align", "text_wrap", "overflow", "max_lines"): ParagraphStyle => Plain, Both("Paragraph");

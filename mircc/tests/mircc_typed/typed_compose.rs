@@ -85,7 +85,7 @@ fn props(w: &WidgetNode) -> Vec<(&'static str, bool)> {
                 CallableRef::CommonPropApply(prop) => (prop.name, false),
                 _ => panic!("not a prop apply"),
             },
-            PropApply::Call(_) => panic!("not a prop apply"),
+            PropApply::Call(_) | PropApply::ResponsiveCall => panic!("not a prop apply"),
         })
         .collect()
 }
