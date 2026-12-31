@@ -55,28 +55,37 @@ fn scroll_snap_shift(scale: Fixed) -> Option<u32> {
     }
     // `x * scale` is an exact integer in Q24.8 iff `(x_bits * s_bits) % 65536 == 0`,
     // i.e. `x_bits` is a multiple of `1 << (16 - tz)` where `tz = s_bits.trailing_zeros().min(16)`.
-    // Cap at 4 logical pixels (`shift <= 10`, step `<= 1024` Q8 bits) so non-binary scales
-    // (such as `1.33`) never quantize coarsely.
+    // Cap at 2 logical pixels (`shift <= 9`, step `<= 512` Q8 bits) so non-dyadic or
+    // quarter-step scales (such as `1.25x` / `1.33x` / `1.75x`) never quantize coarsely.
     let tz = s_bits.trailing_zeros().min(16);
     let shift = 16 - tz;
-    (shift <= 10).then_some(shift)
+    (shift <= 9).then_some(shift)
 }
 
 #[inline]
 fn snap_scroll_axis(value: Fixed, max: Fixed, elastic: bool, scale: Fixed) -> Fixed {
     let Some(shift) = scroll_snap_shift(scale) else {
-        return value;
+        return if elastic {
+            value
+        } else {
+            value.clamp(Fixed::ZERO, max)
+        };
     };
+    if !elastic {
+        if value <= Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        if value >= max {
+            return max;
+        }
+    }
     let step = 1i64 << shift;
     let half = step >> 1;
     let raw = i64::from(value.to_bits());
     let snapped_bits = ((raw + half) >> shift) << shift;
     let s = Fixed::from_bits(snapped_bits.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
-    if !elastic && s > max {
-        let floor_mask = !((1i32 << shift) - 1);
-        Fixed::from_bits(max.to_bits() & floor_mask)
-    } else if !elastic && s < Fixed::ZERO {
-        Fixed::ZERO
+    if !elastic {
+        s.clamp(Fixed::ZERO, max)
     } else {
         s
     }
@@ -720,9 +729,15 @@ pub(crate) fn scroll_inertia_system(world: &mut World) -> Result<(), crate::ecs:
         return Ok(());
     };
     let (mut next_x, mut next_y) = motion.tick((offset.x, offset.y), dt, bounds, elastic, now);
+    let x_in_flight = motion.has_stream() || motion.x.is_some();
+    let y_in_flight = motion.has_stream() || motion.y.is_some();
+    let stream_ended = !motion.has_stream();
     if let Some(scale) = snap_scale {
-        next_x = snap_scroll_axis(next_x, bounds.max_x, elastic, scale);
-        next_y = snap_scroll_axis(next_y, bounds.max_y, elastic, scale);
+        next_x = snap_scroll_axis(next_x, bounds.max_x, elastic && x_in_flight, scale);
+        next_y = snap_scroll_axis(next_y, bounds.max_y, elastic && y_in_flight, scale);
+    }
+    if stream_ended && let Some(state) = world.resource_mut::<ScrollDragState>() {
+        state.clear_wheel_for(target);
     }
     if let Some(scroll) = world.get_mut::<ScrollOffset>(target) {
         scroll.x = next_x;

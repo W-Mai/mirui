@@ -5,16 +5,19 @@
 //! such as auto-paired brackets (`[]` / `【】` / `「」`), emoji picker entries,
 //! dictation, and press-and-hold accents.
 //!
-//! This module wraps `WinitView`'s `insertText:replacementRange:` once per
-//! class on the main thread, unconditionally invokes the original `winit` IMP,
-//! and captures non-control text whenever `hasMarkedText()` was `false` for a
-//! registered mirui window with active IME input.
+//! This module wraps `WinitView`'s defining `insertText:replacementRange:`
+//! method once per Objective-C class, stores original IMPs process-globally
+//! with superclass lookup (surviving AppKit KVO dynamic subclasses such as
+//! `NSKVONotifying_WinitView`), unconditionally invokes the original `winit`
+//! IMP, and captures non-control text whenever `hasMarkedText()` was `false`
+//! for a registered mirui window with active IME input.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use std::sync::Mutex;
 
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_foundation::{NSAttributedString, NSRange, NSString};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -22,31 +25,34 @@ use winit::window::Window;
 
 type InsertTextFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange);
 
+/// Process-global registry mapping each swizzled Objective-C defining class
+/// pointer to its original `insertText:replacementRange:` IMP.
+///
+/// Stored globally (rather than thread-local) because `method_setImplementation`
+/// mutates the process-global Objective-C method table.
+static ORIG_IMPS: Mutex<Vec<(usize, InsertTextFn)>> = Mutex::new(Vec::new());
+
 struct ViewEntry {
     view_ptr: usize,
+    ref_count: usize,
     active: bool,
     captured: String,
 }
 
 #[derive(Default)]
 struct HookState {
-    orig_imps: Vec<(usize, InsertTextFn)>,
     views: Vec<ViewEntry>,
 }
 
 impl HookState {
-    fn orig_for_class(&self, cls_addr: usize) -> Option<InsertTextFn> {
-        self.orig_imps
-            .iter()
-            .find_map(|&(addr, imp)| (addr == cls_addr).then_some(imp))
-    }
-
     fn register_view(&mut self, view_ptr: usize) {
         if let Some(entry) = self.views.iter_mut().find(|e| e.view_ptr == view_ptr) {
+            entry.ref_count = entry.ref_count.saturating_add(1);
             entry.captured.clear();
         } else {
             self.views.push(ViewEntry {
                 view_ptr,
+                ref_count: 1,
                 active: false,
                 captured: String::new(),
             });
@@ -55,7 +61,11 @@ impl HookState {
 
     fn unregister_view(&mut self, view_ptr: usize) {
         if let Some(pos) = self.views.iter().position(|e| e.view_ptr == view_ptr) {
-            self.views.swap_remove(pos);
+            let entry = &mut self.views[pos];
+            entry.ref_count = entry.ref_count.saturating_sub(1);
+            if entry.ref_count == 0 {
+                self.views.swap_remove(pos);
+            }
         }
     }
 
@@ -112,6 +122,51 @@ fn extract_ns_text(obj: &AnyObject) -> Option<String> {
     }
 }
 
+fn lookup_orig_in_chain(
+    table: &[(usize, InsertTextFn)],
+    chain: impl IntoIterator<Item = usize>,
+) -> Option<InsertTextFn> {
+    for cls_addr in chain {
+        if let Some((_, imp)) = table.iter().find(|&&(addr, _)| addr == cls_addr) {
+            return Some(*imp);
+        }
+    }
+    None
+}
+
+/// Walk `cls` up its Objective-C superclass chain to locate the original IMP
+/// even when AppKit dynamically KVO-subclasses the view (`NSKVONotifying_*`).
+fn orig_for_class_chain(start: &AnyClass) -> Option<InsertTextFn> {
+    let guard = ORIG_IMPS.lock().unwrap_or_else(|e| e.into_inner());
+    lookup_orig_in_chain(
+        &guard,
+        core::iter::successors(Some(start), |cls| cls.superclass())
+            .map(|cls| core::ptr::from_ref::<AnyClass>(cls) as usize),
+    )
+}
+
+/// Walk up `start`'s superclass chain to find the defining class that owns the
+/// `Method` returned by `class_getInstanceMethod(start, sel)`.
+fn defining_class_for_method(
+    start: &'static AnyClass,
+    sel: Sel,
+) -> Option<(&'static AnyClass, &'static Method)> {
+    let method = start.instance_method(sel)?;
+    let target_ptr = core::ptr::from_ref(method);
+    let mut current = start;
+    while let Some(super_cls) = current.superclass() {
+        if super_cls
+            .instance_method(sel)
+            .is_some_and(|super_method| core::ptr::from_ref(super_method) == target_ptr)
+        {
+            current = super_cls;
+        } else {
+            break;
+        }
+    }
+    Some((current, method))
+}
+
 unsafe extern "C-unwind" fn mirui_insert_text(
     this: *mut AnyObject,
     cmd: Sel,
@@ -122,10 +177,9 @@ unsafe extern "C-unwind" fn mirui_insert_text(
         return;
     }
     // SAFETY: AppKit invokes `insertText:replacementRange:` on a live `NSView`
-    // (`WinitView`) on the main thread.
+    // (`WinitView` or a KVO dynamic subclass thereof).
     let view_ref = unsafe { &*this };
-    let cls_addr = core::ptr::from_ref::<AnyClass>(view_ref.class()) as usize;
-    let orig = STATE.with(|state| state.borrow().orig_for_class(cls_addr));
+    let orig = orig_for_class_chain(view_ref.class());
 
     // Check `hasMarkedText` before invoking `winit`'s original implementation,
     // which drops `insertText:` whenever `hasMarkedText` is false.
@@ -133,8 +187,8 @@ unsafe extern "C-unwind" fn mirui_insert_text(
     let had_marked: bool = unsafe { msg_send![view_ref, hasMarkedText] };
 
     if let Some(orig_imp) = orig {
-        // SAFETY: `orig_imp` is the original Objective-C IMP retrieved from this
-        // class's `insertText:replacementRange:` method with matching ABI.
+        // SAFETY: `orig_imp` is the original Objective-C IMP saved before swizzling
+        // this class (or its defining superclass) with matching ABI.
         unsafe { orig_imp(this, cmd, string, replacement_range) };
     }
 
@@ -151,27 +205,33 @@ unsafe extern "C-unwind" fn mirui_insert_text(
     }
 }
 
-fn ensure_class_hooked(cls: &AnyClass) -> bool {
-    let cls_addr = core::ptr::from_ref::<AnyClass>(cls) as usize;
-    let already_hooked = STATE.with(|state| state.borrow().orig_for_class(cls_addr).is_some());
-    if already_hooked {
-        return true;
-    }
-    let Some(method) = cls.instance_method(sel!(insertText:replacementRange:)) else {
+fn ensure_class_hooked(cls: &'static AnyClass) -> bool {
+    let Some((defining_cls, method)) =
+        defining_class_for_method(cls, sel!(insertText:replacementRange:))
+    else {
         return false;
     };
+    let defining_addr = core::ptr::from_ref::<AnyClass>(defining_cls) as usize;
+    let mut table = ORIG_IMPS.lock().unwrap_or_else(|e| e.into_inner());
+    if table.iter().any(|&(addr, _)| addr == defining_addr) {
+        return true;
+    }
     let orig_raw: Imp = method.implementation();
-    // SAFETY: `insertText:replacementRange:` on `NSTextInputClient` has Objective-C
-    // signature `void (id, SEL, id, NSRange)`, matching `InsertTextFn`.
-    let orig_fn: InsertTextFn = unsafe { core::mem::transmute(orig_raw) };
-    STATE.with(|state| {
-        state.borrow_mut().orig_imps.push((cls_addr, orig_fn));
-    });
     // SAFETY: `mirui_insert_text` has the exact `void (id, SEL, id, NSRange)` ABI of
     // `insertText:replacementRange:`, runs on the main thread, and delegates to `orig_fn`.
     let new_imp: Imp =
         unsafe { core::mem::transmute::<InsertTextFn, Imp>(mirui_insert_text as InsertTextFn) };
-    // SAFETY: Installed once per Objective-C class on the main thread after saving `orig_fn`.
+    // Never swizzle or record our own wrapper as its own original IMP (prevents infinite
+    // recursion if a subclass shares an already-swizzled method).
+    if core::ptr::fn_addr_eq(orig_raw, new_imp) {
+        return true;
+    }
+    // SAFETY: `insertText:replacementRange:` on `NSTextInputClient` has Objective-C
+    // signature `void (id, SEL, id, NSRange)`, matching `InsertTextFn`.
+    let orig_fn: InsertTextFn = unsafe { core::mem::transmute(orig_raw) };
+    table.push((defining_addr, orig_fn));
+    // SAFETY: Installed once per Objective-C defining class under `ORIG_IMPS` lock
+    // on the main thread after saving `orig_fn`.
     let _ = unsafe { method.set_implementation(new_imp) };
     true
 }
@@ -194,14 +254,24 @@ impl ViewHook {
             return None;
         }
         // SAFETY: `window` is alive on the main thread and `AppKitWindowHandle::ns_view`
-        // points to its live `NSView` (`WinitView`) instance.
-        let cls = unsafe { &*ns_view }.class();
+        // points to its live `NSView` (`WinitView`) instance; Objective-C class metadata
+        // for loaded classes lives for `'static`.
+        let cls: &'static AnyClass = unsafe { &*ns_view }.class();
         if !ensure_class_hooked(cls) {
             return None;
         }
         let view_ptr = ns_view as usize;
-        STATE.with(|state| state.borrow_mut().register_view(view_ptr));
-        Some(Self { view_ptr })
+        let registered = STATE
+            .try_with(|state| {
+                if let Ok(mut guard) = state.try_borrow_mut() {
+                    guard.register_view(view_ptr);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        registered.then_some(Self { view_ptr })
     }
 
     pub(crate) fn set_active(&self, active: bool) {

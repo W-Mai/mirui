@@ -238,7 +238,12 @@ impl ResolvedPresentation {
         let y0 = hy0.to_fixed().round().to_int();
         let x1 = hx1.to_fixed().round().to_int();
         let y1 = hy1.to_fixed().round().to_int();
-        (x0, y0, (x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32)
+        (
+            x0,
+            y0,
+            x1.saturating_sub(x0).max(1) as u32,
+            y1.saturating_sub(y0).max(1) as u32,
+        )
     }
 
     /// Map a pixel-space delta (such as trackpad scroll delta) from host physical

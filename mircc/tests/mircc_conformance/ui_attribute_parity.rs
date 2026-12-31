@@ -333,6 +333,16 @@ fn every_component_style_field_reaches_its_component() {
             assert_ne!(read(built), read(&TextInput::new()), "{field}");
         }
     }
+
+    // Explicit `None` clears the optional focus border color in dynamic modules too.
+    let app = mount(&module(
+        r#"TextInput (id: "target", focus_border_color: None)"#,
+    ));
+    let built = app
+        .world
+        .get::<TextInput>(entity(&app.world, "target"))
+        .unwrap();
+    assert_eq!(built.focus_border_color, None);
 }
 
 #[test]

@@ -1422,3 +1422,93 @@ fn fractional_wheel_snaps_to_physical_grid_with_subpixel_accumulator_and_hits_sc
         Fixed::from_int(40)
     );
 }
+
+#[test]
+fn snap_scroll_preserves_fractional_max_skips_coarse_scales_and_clamps_elastic_settle() {
+    // 1. Quarter-step / non-dyadic scales (1.25x, 1.33x, 1.75x) skip coarse >=4 lpx snapping.
+    assert_eq!(scroll_snap_shift(Fixed::from_ratio(5, 4)), None);
+    assert_eq!(scroll_snap_shift(Fixed::from_f32(1.33)), None);
+    assert_eq!(scroll_snap_shift(Fixed::from_ratio(7, 4)), None);
+    // 1x, 1.5x, 2x, 3x, 4x remain quantized with step <= 2 lpx.
+    assert_eq!(scroll_snap_shift(Fixed::ONE), Some(8));
+    assert_eq!(scroll_snap_shift(Fixed::from_ratio(3, 2)), Some(9));
+    assert_eq!(scroll_snap_shift(Fixed::from_int(2)), Some(7));
+    assert_eq!(scroll_snap_shift(Fixed::from_int(3)), Some(8));
+    assert_eq!(scroll_snap_shift(Fixed::from_int(4)), Some(6));
+
+    // 2. Non-elastic snapping never cuts off fractional bottom range (`max = 101.5` at 1.5x).
+    let max_15 = Fixed::from_f32(101.5);
+    assert_eq!(
+        snap_scroll_axis(max_15, max_15, false, Fixed::from_ratio(3, 2)),
+        max_15
+    );
+    assert_eq!(
+        snap_scroll_axis(
+            Fixed::from_f32(101.2),
+            max_15,
+            false,
+            Fixed::from_ratio(3, 2)
+        ),
+        max_15
+    );
+
+    // 3. Elastic settle on fractional `max = 100.5` at 1x must never permanently overshoot `max`.
+    use crate::surface::RenderViewport;
+    use crate::types::Viewport;
+    let (mut world, root) = fallback_scroll_world();
+    world.insert_resource(ScrollPixelSnap(true));
+    world.insert_resource(RenderViewport(Viewport::new(100, 100, Fixed::ONE)));
+    world.get_mut::<ScrollConfig>(root).unwrap().elastic = true;
+    world.get_mut::<ScrollConfig>(root).unwrap().content_height = Fixed::from_f32(200.5);
+    world.get_mut::<ScrollOffset>(root).unwrap().y = Fixed::from_f32(100.5);
+    for (event, hit, now) in [
+        (
+            InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
+                kind: crate::input::event::input::PointerKind::Mouse,
+                id: 0,
+                x: 20.into(),
+                y: 80.into(),
+            },
+            Some(root),
+            0,
+        ),
+        (
+            InputEvent::PointerMove {
+                kind: crate::input::event::input::PointerKind::Mouse,
+                id: 0,
+                x: 20.into(),
+                y: 40.into(),
+            },
+            None,
+            8,
+        ),
+        (
+            InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
+                kind: crate::input::event::input::PointerKind::Mouse,
+                id: 0,
+                x: 20.into(),
+                y: 40.into(),
+            },
+            None,
+            8,
+        ),
+    ] {
+        scroll_system_with_target(&mut world, root, &event, 100, 100, hit, now);
+    }
+    assert!(
+        world.get::<ScrollOffset>(root).unwrap().y > Fixed::from_f32(100.5),
+        "expected elastic overscroll past fractional max"
+    );
+    world.insert_resource(crate::ecs::DeltaTimeMs(16));
+    for _ in 0..160 {
+        scroll_inertia_system(&mut world).unwrap();
+        if world.resource::<ScrollMotion>().unwrap().y.is_none() {
+            break;
+        }
+    }
+    assert!(world.resource::<ScrollMotion>().unwrap().y.is_none());
+    let settled_y = world.get::<ScrollOffset>(root).unwrap().y;
+    assert_eq!(settled_y, Fixed::from_f32(100.5));
+}

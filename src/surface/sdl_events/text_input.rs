@@ -61,17 +61,6 @@ impl NativeTextInput {
         self.state = next;
     }
 
-    pub fn set(&mut self, next: Option<TextInputState>) {
-        self.set_mapped(next, |rect| {
-            sdl2::rect::Rect::new(
-                rect.x.to_int(),
-                rect.y.to_int(),
-                rect.w.to_int().max(1) as u32,
-                rect.h.to_int().max(1) as u32,
-            )
-        });
-    }
-
     pub fn has_pending_clear(&self) -> bool {
         self.pending_clear.is_some()
     }
@@ -108,6 +97,9 @@ fn filter_composing_key(composing: bool, input: InputEvent) -> Option<InputEvent
         return Some(input);
     }
     match input {
+        // Always let key releases pass through so `KeyboardState` never gets
+        // stuck pressed if `KeyDown` arrived before `TextEditing` flipped composing on.
+        InputEvent::Key { pressed: false, .. } => Some(input),
         InputEvent::Key {
             code,
             modifiers: Some(mods),

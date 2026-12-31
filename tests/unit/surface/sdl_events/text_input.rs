@@ -41,8 +41,17 @@ fn composing_suppresses_non_shortcut_keys_and_preserves_clipboard_shortcuts() {
         repeat: Some(false),
     };
 
+    let backspace_up = InputEvent::Key {
+        physical: Some(PhysicalKey::Backspace),
+        code: KEY_BACKSPACE,
+        pressed: false,
+        modifiers: Some(KeyModifiers::default()),
+        repeat: Some(false),
+    };
+
     assert!(filter_composing_key(false, backspace.clone()).is_some());
     assert!(filter_composing_key(true, backspace).is_none());
+    assert!(filter_composing_key(true, backspace_up).is_some());
     assert!(filter_composing_key(true, enter).is_none());
     assert!(filter_composing_key(true, copy).is_some());
 }

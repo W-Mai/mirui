@@ -713,7 +713,14 @@ impl Surface for SdlGpuSurface {
     }
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
-        self.text_input.set(state);
+        self.text_input.set_mapped(state, |rect| {
+            sdl2::rect::Rect::new(
+                rect.x.to_int(),
+                rect.y.to_int(),
+                rect.w.to_int().max(1) as u32,
+                rect.h.to_int().max(1) as u32,
+            )
+        });
     }
 
     fn write_clipboard(

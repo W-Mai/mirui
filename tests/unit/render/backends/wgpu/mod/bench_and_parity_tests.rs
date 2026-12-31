@@ -251,7 +251,7 @@ fn headless_renderer_pixel_parity_covers_fills_borders_blits_glyphs_and_paths() 
         renderer.fill_path(
             &triangle,
             &clip,
-            &Paint::Color(Color::rgb(250, 120, 40).into()),
+            &Paint::Color(Color::rgb(250, 120, 40)),
             255,
             FillRule::NonZero,
         );
@@ -441,6 +441,92 @@ fn instanced_rects_borders_and_glyphs_coalesce_and_reuse_device_workspace() {
 }
 
 #[test]
+fn mid_pass_arena_rollover_flushes_cleanly_and_resets_glyph_coalesce() {
+    let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut surface) = HeadlessWgpuSurface::new(256, 256, Fixed::from_int(2), 1) else {
+        return;
+    };
+    let viewport = surface.viewport();
+    let clip = Rect::new(0, 0, 128, 128);
+    let font = Font::default();
+    let top_glyphs = make_glyphs(&font, "MMMMMMMMMMMMMMMMMMMM"); // 20 glyphs
+    let bottom_glyphs = make_glyphs(&font, "WWWW");
+    let mut factory = WgpuRendererFactory::new();
+
+    {
+        let mut renderer = <WgpuRendererFactory as FullFrameFactory<HeadlessWgpuSurface>>::make(
+            &mut factory,
+            &mut surface,
+            &viewport,
+        );
+        renderer.clear(&PhysicalRect::from_size(256, 256), &Color::rgb(12, 14, 18));
+
+        // 220 runs * 20 glyphs = 4,400 glyphs > GLYPH_BUFFER_CAPACITY (4,096),
+        // forcing an automatic mid-pass flush_ops rollover inside draw_glyph_run.
+        for _ in 0..220 {
+            renderer.draw_glyph_run(
+                &Point::new(4, 10),
+                &top_glyphs,
+                &font,
+                &clip,
+                &Color::rgb(240, 120, 60),
+                255,
+            );
+        }
+        // After rollover, only the remainder glyphs live in the post-rollover pass.
+        let post_rollover_ops = renderer.factory.frame.as_ref().unwrap().ops.len();
+        assert_eq!(post_rollover_ops, 1);
+        assert!(
+            renderer.factory.frame.as_ref().unwrap().ops[0].instance_count < 4_400,
+            "expected mid-pass glyph arena rollover to flush earlier instances"
+        );
+
+        // Paint a distinct band below the top line to confirm post-rollover draws
+        // still attach to the same render target with LoadOp::Load.
+        renderer.draw_glyph_run(
+            &Point::new(8, 84),
+            &bottom_glyphs,
+            &font,
+            &clip,
+            &Color::rgb(60, 220, 240),
+            255,
+        );
+        Renderer::flush(&mut renderer).unwrap();
+    }
+
+    let pixels = surface.readback_all();
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let idx = (y * 256 + x) * 4;
+        [
+            pixels[idx],
+            pixels[idx + 1],
+            pixels[idx + 2],
+            pixels[idx + 3],
+        ]
+    };
+
+    // Pre-rollover top glyphs (orange) survived the mid-pass flush.
+    let top_lit = (20..48)
+        .flat_map(|y| (8..240).map(move |x| px(x, y)))
+        .filter(|p| p[0] > 180 && p[2] < 120)
+        .count();
+    assert!(
+        top_lit > 20,
+        "pre-rollover glyphs missing after rollover: {top_lit}"
+    );
+
+    // Post-rollover bottom glyphs (cyan) rendered cleanly on top of LoadOp::Load.
+    let bottom_lit = (168..204)
+        .flat_map(|y| (16..120).map(move |x| px(x, y)))
+        .filter(|p| p[2] > 180 && p[0] < 120)
+        .count();
+    assert!(
+        bottom_lit > 10,
+        "post-rollover glyphs missing after rollover: {bottom_lit}"
+    );
+}
+
+#[test]
 #[ignore = "solo performance benchmark; run with -- --ignored --nocapture"]
 fn bench_large_desktop_ui_frame() {
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -482,8 +568,7 @@ fn bench_large_desktop_ui_frame() {
             );
 
             // 1,200 fills + 400 borders interleaved across 5 UI panels (like real cards/rows/controls)
-            for panel in 0..5usize {
-                let clip = clips[panel];
+            for (panel, &clip) in clips.iter().enumerate() {
                 let base_x = clip.x.to_int();
                 let base_y = clip.y.to_int();
                 for i in 0..240usize {
@@ -561,7 +646,7 @@ fn bench_large_desktop_ui_frame() {
                         Fixed::from_int(260 + (i as i32) * 24),
                         Fixed::from_int(60),
                     ),
-                    paint: &Paint::Color(Color::rgb(100, 200, 240).into()),
+                    paint: &Paint::Color(Color::rgb(100, 200, 240)),
                     opa: 255,
                     fill_rule: FillRule::NonZero,
                 };
@@ -650,5 +735,11 @@ fn bench_large_desktop_ui_frame() {
         p95_cpu,
         med_tot,
         p95_tot,
+    );
+
+    let pixels = surface.readback_all();
+    assert!(
+        pixels.chunks_exact(4).any(|p| p != [18, 20, 26, 255]),
+        "benchmark frame must render visible non-background pixels"
     );
 }

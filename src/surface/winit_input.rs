@@ -104,6 +104,9 @@ impl NativeTextInput {
     pub(crate) fn attach_window(&mut self, window: &Window) {
         #[cfg(target_os = "macos")]
         {
+            // Drop any previous registration before attaching so re-attaching the
+            // same NSView never races drop-order with the new hook.
+            self.macos_ime = None;
             self.macos_ime = super::winit_macos_ime::ViewHook::attach(window);
             if let Some(hook) = self.macos_ime.as_ref() {
                 hook.set_active(self.requested.is_some());
@@ -316,11 +319,10 @@ pub(crate) fn translate_keyboard_input_with_captured(
         }
         _ => None,
     };
-    if text_input.composing() && shortcut.is_none() {
+    let pressed = state == ElementState::Pressed;
+    if text_input.composing() && pressed && shortcut.is_none() {
         return false;
     }
-
-    let pressed = state == ElementState::Pressed;
     let mut physical = physical;
     let code = match key {
         Key::Named(NamedKey::Backspace) => Some(KEY_BACKSPACE),

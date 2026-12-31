@@ -43,6 +43,38 @@ fn hook_state_captures_paired_brackets_only_when_active_and_clears_on_session_ch
 }
 
 #[test]
+fn hook_state_refcounts_reattach_and_walks_superclass_chain() {
+    let mut state = HookState::default();
+    let view = 0x2000usize;
+
+    // Simulates re-attaching a ViewHook to the same NSView before dropping the old guard:
+    // register_view increments ref_count, so dropping the old guard must NOT orphan the new one.
+    state.register_view(view);
+    state.set_active(view, true);
+    state.register_view(view);
+    state.unregister_view(view);
+    state.record(view, "【】");
+    assert_eq!(state.take(view).as_deref(), Some("【】"));
+
+    // Final drop releases the registration cleanly.
+    state.unregister_view(view);
+    state.record(view, "[]");
+    assert_eq!(state.take(view), None);
+
+    // Superclass lookup resolves a dynamic KVO subclass (`0xdead`) back to its swizzled base (`0xbeef`).
+    unsafe extern "C-unwind" fn dummy_imp(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _string: *mut AnyObject,
+        _range: NSRange,
+    ) {
+    }
+    let table = [(0xbeefusize, dummy_imp as InsertTextFn)];
+    assert!(lookup_orig_in_chain(&table, [0xdeadusize, 0xbeefusize]).is_some());
+    assert!(lookup_orig_in_chain(&table, [0xdeadusize, 0xcafeusize]).is_none());
+}
+
+#[test]
 fn winit_keyboard_translation_replaces_truncated_bracket_with_captured_pair_and_orders_arrow_left()
 {
     use alloc::collections::VecDeque;
