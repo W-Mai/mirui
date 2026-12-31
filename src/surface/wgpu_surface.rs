@@ -19,18 +19,23 @@ use winit::window::Window;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::window::WindowId;
 
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-use super::SafeAreaInsets;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use super::winit_host::{HostTick, HostWaker};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::winit_host::{
+    HostWake, WinitWindowController, apply_post_create_chrome, build_window_attributes,
+    scale_from_f64,
+};
 use super::winit_input::{
     MAX_NATIVE_TOUCHES, NativeTextInput, NativeTouchMap, physical_to_logical,
     translate_keyboard_input, wheel_delta,
 };
 use super::{
-    BackbufferPersistence, DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, Surface,
-    VsyncSurfaceBuilder, logical_from_physical,
+    BackbufferPersistence, DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, SafeAreaInsets,
+    Surface, VsyncSurfaceBuilder, logical_from_physical,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::{WindowMode, WindowOptions, WindowSurfaceBuilder};
+use super::{CursorIcon, WindowChromeInsets, WindowControl, WindowOptions, WindowSurfaceBuilder};
 use crate::render::RenderError;
 use crate::render::factory::DefaultRenderer;
 use crate::render::texture::ColorFormat;
@@ -40,6 +45,10 @@ use crate::types::Fixed;
 mod config;
 pub(crate) use config::WgpuDeviceOptions;
 pub use config::{PowerPreference, PresentMode, WgpuSurfaceError};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod host;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use host::{WgpuHost, WgpuHostSurface};
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
@@ -258,7 +267,7 @@ pub trait WgpuTarget: Surface {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct WgpuHandler {
-    resize_revision: u64,
+    controller: WinitWindowController,
     #[cfg(target_os = "macos")]
     // Detach native responders before Runtime releases its window.
     menu: Option<super::native_menu::Registration>,
@@ -268,48 +277,22 @@ struct WgpuHandler {
     #[cfg(target_os = "macos")]
     menu_generation: u64,
     #[cfg(target_os = "macos")]
-    proxy: winit::event_loop::EventLoopProxy<HostEvent>,
+    proxy: winit::event_loop::EventLoopProxy<HostWake>,
 }
-
-#[cfg(target_os = "macos")]
-struct HostEvent {
-    generation: u64,
-    action: super::native_menu::Action,
-}
-#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
-type HostEvent = ();
 
 #[cfg(target_os = "macos")]
 impl WgpuHandler {
     fn attach_menu(&mut self) -> Result<(), WgpuSurfaceError> {
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
         let error = || WgpuSurfaceError::Backend("native menu window unavailable".into());
-        let mtm = objc2::MainThreadMarker::new().ok_or_else(error)?;
         let window = &self.runtime.state.as_ref().ok_or_else(error)?.window;
-        let handle = window.window_handle().map_err(|_| error())?;
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return Err(error());
-        };
-        // The window owns this live NSView; Registration retains and detaches it before teardown.
-        let view = unsafe {
-            objc2::rc::Retained::<objc2_app_kit::NSResponder>::retain(
-                handle.ns_view.as_ptr().cast(),
-            )
-        }
-        .ok_or_else(error)?;
         self.menu_generation = self.menu_generation.checked_add(1).ok_or_else(error)?;
-        let generation = self.menu_generation;
-        let proxy = self.proxy.clone();
-        self.menu = Some(super::native_menu::Registration::new(
-            &view,
-            move |action| {
-                if proxy.send_event(HostEvent { generation, action }).is_err() {
-                    crate::warn!(target: "mirui::clipboard", "native menu event loop unavailable");
-                }
-            },
-            mtm,
-        ));
+        let reg = super::winit_host::attach_macos_menu(
+            window.as_ref(),
+            self.proxy.clone(),
+            self.menu_generation,
+        )
+        .ok_or_else(error)?;
+        self.menu = Some(reg);
         Ok(())
     }
 }
@@ -359,6 +342,24 @@ impl WgpuRuntime {
             self.event_queue.push_back(InputEvent::Clipboard(response));
         }
         self.event_queue.pop_front()
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn has_pending_input(&self) -> bool {
+        self.pending_move.is_some() || !self.event_queue.is_empty()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn push_clipboard_input(&mut self, input: crate::ui::clipboard::ClipboardInput) {
+        self.flush_pointer_move();
+        self.event_queue
+            .push_back(InputEvent::ClipboardInput(input));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn push_quit(&mut self) {
+        self.flush_pointer_move();
+        self.event_queue.push_back(InputEvent::Quit);
     }
 
     pub(crate) fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
@@ -817,7 +818,7 @@ impl WgpuRuntime {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-impl ApplicationHandler<HostEvent> for WgpuHandler {
+impl ApplicationHandler<HostWake> for WgpuHandler {
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
         self.runtime.finish_input_batch();
     }
@@ -827,36 +828,21 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
             return;
         }
 
-        let mut attrs = Window::default_attributes()
-            .with_title(self.window.title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(
-                u32::from(self.window.width),
-                u32::from(self.window.height),
-            ))
-            .with_resizable(self.window.resizable);
-        if let Some((min_w, min_h)) = self.window.min_size {
-            attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(
-                u32::from(min_w),
-                u32::from(min_h),
-            ));
-        }
-        if let Some((max_w, max_h)) = self.window.max_size {
-            attrs = attrs.with_max_inner_size(winit::dpi::LogicalSize::new(
-                u32::from(max_w),
-                u32::from(max_h),
-            ));
-        }
-        if self.window.mode == WindowMode::FullscreenDesktop {
-            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-        }
+        let attrs = build_window_attributes(&self.window);
         let result = event_loop
             .create_window(attrs)
             .map_err(|error| WgpuSurfaceError::Backend(error.to_string()))
-            .and_then(|window| self.runtime.resume(Arc::new(window)));
+            .and_then(|window| {
+                apply_post_create_chrome(&window, self.window.chrome);
+                self.runtime.resume(Arc::new(window))
+            });
         #[cfg(target_os = "macos")]
         let result = result.and_then(|()| self.attach_menu());
         if result.is_ok() {
-            self.resize_revision = self.resize_revision.wrapping_add(1);
+            self.controller.bump_resize_revision();
+            if let Some(state) = self.runtime.state.as_ref() {
+                self.controller.sync_state(&state.window);
+            }
         }
         if let Err(error) = result {
             self.error = Some(error);
@@ -878,13 +864,15 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
         self.runtime.suspend(false);
     }
 
-    #[cfg(target_os = "macos")]
-    fn user_event(&mut self, _: &ActiveEventLoop, event: HostEvent) {
-        if self.menu.is_some() && event.generation == self.menu_generation {
-            self.runtime.flush_pointer_move();
-            self.runtime
-                .event_queue
-                .push_back(InputEvent::ClipboardInput(event.action.input()));
+    fn user_event(&mut self, _: &ActiveEventLoop, event: HostWake) {
+        match event {
+            HostWake::Wake => {}
+            #[cfg(target_os = "macos")]
+            HostWake::Menu { generation, action } => {
+                if self.menu.is_some() && generation == self.menu_generation {
+                    self.runtime.push_clipboard_input(action.input());
+                }
+            }
         }
     }
 
@@ -894,11 +882,8 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        if matches!(
-            event,
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-        ) {
-            self.resize_revision = self.resize_revision.wrapping_add(1);
+        if let Some(state) = self.runtime.state.as_ref() {
+            self.controller.on_window_event(&state.window, &event);
         }
         if self.runtime.window_event(event) {
             event_loop.exit();
@@ -1085,22 +1070,18 @@ impl WgpuSurfaceBuilder {
             return Err(WgpuSurfaceError::InvalidSize);
         }
         self.device.validate()?;
-        let event_loop = EventLoop::<HostEvent>::with_user_event()
+        let event_loop = EventLoop::<HostWake>::with_user_event()
             .build()
             .map_err(|error| WgpuSurfaceError::Backend(error.to_string()))?;
         event_loop.set_control_flow(ControlFlow::Poll);
         #[cfg(target_os = "macos")]
         let proxy = event_loop.create_proxy();
 
+        let chrome = self.window.chrome;
         let mut this = WgpuSurface {
-            size_host: None,
-            window_mode_host: None,
-            window_mode_tracker: super::WinitWindowModeTracker::default(),
-            pending_size: None,
-            observed_size_revision: 0,
             event_loop,
             handler: WgpuHandler {
-                resize_revision: 0,
+                controller: WinitWindowController::new(chrome),
                 window: self.window,
                 runtime: WgpuRuntime::new(self.device),
                 error: None,
@@ -1136,12 +1117,7 @@ impl WgpuSurfaceBuilder {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct WgpuSurface {
-    size_host: Option<super::SurfaceSizeHost>,
-    window_mode_host: Option<super::WindowModeHost>,
-    window_mode_tracker: super::WinitWindowModeTracker,
-    pending_size: Option<(super::SurfaceSizeRequest, u64, WindowId)>,
-    observed_size_revision: u64,
-    event_loop: EventLoop<HostEvent>,
+    event_loop: EventLoop<HostWake>,
     handler: WgpuHandler,
     /// macOS `pump_app_events(Duration::ZERO)` costs ~6 ms per call
     /// (it spins NSApp internally even with no events). mirui calls
@@ -1164,19 +1140,42 @@ impl WgpuSurface {
         self.handler.runtime.state.as_mut()
     }
 
-    fn service_window_mode_request(&mut self) {
-        let Some(host) = self.window_mode_host.as_mut() else {
+    fn service_controls(&mut self) {
+        let Some(window) = self
+            .handler
+            .runtime
+            .state
+            .as_ref()
+            .map(|s| s.window.clone())
+        else {
+            self.handler.controller.service_window_mode(None);
             return;
         };
-        let Some(state) = self.handler.runtime.state.as_ref() else {
-            self.window_mode_tracker
-                .fail_in_flight(host, super::WindowModeError::Unavailable);
-            if let Some(request) = host.take_request() {
-                host.complete(request, Err(super::WindowModeError::Unavailable));
-            }
-            return;
-        };
-        super::service_winit_window_mode(&state.window, host, &mut self.window_mode_tracker);
+        if self.handler.controller.service_window_control(&window) {
+            self.handler.runtime.push_quit();
+        }
+        self.handler.controller.service_window_mode(Some(&window));
+        let max_dim = self
+            .handler
+            .runtime
+            .state
+            .as_ref()
+            .map_or(u32::from(u16::MAX), |s| {
+                s.device.limits().max_texture_dimension_2d
+            });
+        let runtime = &mut self.handler.runtime;
+        self.handler
+            .controller
+            .service_size_request(&window, max_dim, |actual| {
+                runtime.window_event(WindowEvent::Resized(actual));
+                let size = mobile_window_drawable_size(&window);
+                let scale = scale_from_f64(window.scale_factor());
+                logical_from_physical(
+                    u16::try_from(size.width).unwrap_or(u16::MAX),
+                    u16::try_from(size.height).unwrap_or(u16::MAX),
+                    scale,
+                )
+            });
     }
 
     /// Open a window of the given logical size and stand up the wgpu
@@ -1195,107 +1194,36 @@ impl WgpuSurface {
         let result = self
             .event_loop
             .pump_app_events(Some(Duration::ZERO), &mut self.handler);
-        if let (Some(state), Some(host)) = (
-            self.handler.runtime.state.as_ref(),
-            self.window_mode_host.as_ref(),
-        ) {
-            self.window_mode_tracker
-                .observe(host, super::winit_window_mode(&state.window));
-        }
         self.observe_size_feedback();
         result
     }
 
     fn observe_size_feedback(&mut self) {
-        if self.size_host.is_none() {
-            return;
-        }
-        if self.pending_size.is_none()
-            && self.observed_size_revision == self.handler.resize_revision
-        {
-            return;
-        }
-        let Some(state) = self.state() else {
+        let Some(window) = self
+            .handler
+            .runtime
+            .state
+            .as_ref()
+            .map(|s| s.window.clone())
+        else {
             return;
         };
-        let window_id = state.window.id();
-        let physical = mobile_window_drawable_size(&state.window);
+        let physical = mobile_window_drawable_size(&window);
         let reconfigure = physical.width > 0
             && physical.height > 0
-            && (state.config.width != physical.width || state.config.height != physical.height);
+            && self.handler.runtime.state.as_ref().is_some_and(|s| {
+                s.config.width != physical.width || s.config.height != physical.height
+            });
         if reconfigure {
             self.handler
                 .runtime
                 .window_event(WindowEvent::Resized(physical));
         }
         let info = self.display_info();
-        self.observed_size_revision = self.handler.resize_revision;
-        let host = self.size_host.as_ref().unwrap();
-        host.observe_size(info.width, info.height);
-        if let Some((request, revision, original_window)) = self.pending_size {
-            if original_window != window_id {
-                self.pending_size = None;
-                host.defer(request);
-            } else if request.size() == (info.width, info.height)
-                || revision != self.handler.resize_revision
-            {
-                self.pending_size = None;
-                host.complete(request, Ok((info.width, info.height)));
-            }
-        }
-    }
-
-    fn service_size_request(&mut self) {
-        if self.size_host.is_none() {
-            return;
-        }
-        if self.pending_size.is_some() {
-            return;
-        }
-        let Some(state) = self.state() else {
-            return;
-        };
-        if state.window.is_minimized() == Some(true) {
-            return;
-        }
-        let Some(host) = &self.size_host else {
-            return;
-        };
-        let Some(request) = host.take_request() else {
-            return;
-        };
-        if state.window.fullscreen().is_some() || state.window.is_maximized() {
-            host.complete(request, Err(super::SurfaceSizeError::Restricted));
-            return;
-        }
-        let window_id = state.window.id();
-        let scale = self.display_info().scale;
-        let size = request.size();
-        let factor = scale.to_int().max(1) as u32;
-        let physical =
-            winit::dpi::PhysicalSize::new(u32::from(size.0) * factor, u32::from(size.1) * factor);
-        let limit = state
-            .device
-            .limits()
-            .max_texture_dimension_2d
-            .min(u32::from(u16::MAX));
-        if physical.width > limit || physical.height > limit {
-            host.complete(request, Err(super::SurfaceSizeError::Restricted));
-            return;
-        }
-        let actual = state.window.request_inner_size(physical);
-        if let Some(actual) = actual {
-            self.handler
-                .runtime
-                .window_event(WindowEvent::Resized(actual));
-            let info = self.display_info();
-            self.size_host
-                .as_ref()
-                .unwrap()
-                .complete(request, Ok((info.width, info.height)));
-        } else {
-            self.pending_size = Some((request, self.handler.resize_revision, window_id));
-        }
+        self.handler.controller.sync_state(&window);
+        self.handler
+            .controller
+            .observe_size_feedback(&window, (info.width, info.height));
     }
 }
 
@@ -1356,30 +1284,55 @@ impl WgpuTarget for WgpuSurface {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Surface for WgpuSurface {
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {
-        let state = self.state()?;
-        if state.window.fullscreen().is_some() {
-            return None;
-        }
         let info = self.display_info();
-        Some(
-            self.size_host
-                .get_or_insert_with(|| super::SurfaceSizeHost::new(info.width, info.height))
-                .control(),
-        )
+        let state = self.handler.runtime.state.as_ref()?;
+        self.handler
+            .controller
+            .size_control(&state.window, (info.width, info.height))
     }
 
     fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
-        let state = self.state()?;
-        let initial = super::winit_window_mode(&state.window);
-        Some(
-            self.window_mode_host
-                .get_or_insert_with(|| super::WindowModeHost::new(initial))
-                .control(),
-        )
+        let state = self.handler.runtime.state.as_ref()?;
+        Some(self.handler.controller.window_mode_control(&state.window))
     }
+
+    fn window_control(&mut self) -> Option<WindowControl> {
+        let state = self.handler.runtime.state.as_ref()?;
+        Some(self.handler.controller.window_control(&state.window))
+    }
+
+    fn window_chrome_insets(&self) -> WindowChromeInsets {
+        self.handler
+            .runtime
+            .state
+            .as_ref()
+            .map_or(WindowChromeInsets::ZERO, |s| {
+                self.handler.controller.chrome_insets(&s.window)
+            })
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.handler
+            .runtime
+            .state
+            .as_ref()
+            .map_or(Fixed::ZERO, |s| {
+                self.handler.controller.screen_radius(&s.window)
+            })
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
+    }
+
+    fn service_user_gesture(&mut self) {
+        self.service_controls();
+    }
+
     fn needs_redraw(&self) -> bool {
         self.handler.runtime.needs_redraw
     }
+
     fn display_info(&self) -> DisplayInfo {
         let state = self
             .handler
@@ -1388,12 +1341,7 @@ impl Surface for WgpuSurface {
             .as_ref()
             .expect("WgpuSurface state must be initialised by new()");
         let size = mobile_window_drawable_size(&state.window);
-        let scale_int = state
-            .window
-            .scale_factor()
-            .round()
-            .clamp(1.0, u16::MAX as f64) as u16;
-        let scale = Fixed::from(scale_int);
+        let scale = scale_from_f64(state.window.scale_factor());
         let physical_width = u16::try_from(size.width).unwrap_or(u16::MAX);
         let physical_height = u16::try_from(size.height).unwrap_or(u16::MAX);
         let (lw, lh) = logical_from_physical(physical_width, physical_height, scale);
@@ -1423,7 +1371,7 @@ impl Surface for WgpuSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
-        self.service_window_mode_request();
+        self.service_controls();
         // Failed draws do not reach `flush`, but the next tick must still
         // pump winit so a temporarily unavailable drawable can recover.
         self.pumped_this_frame = false;
@@ -1442,8 +1390,10 @@ impl Surface for WgpuSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        self.service_window_mode_request();
-        self.service_size_request();
+        self.service_controls();
+        if self.handler.controller.take_close_requested() {
+            return Some(InputEvent::Quit);
+        }
         if let Some(e) = self.handler.runtime.poll_event() {
             return Some(e);
         }
@@ -1458,6 +1408,12 @@ impl Surface for WgpuSurface {
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
         self.handler.runtime.set_text_input(state);
+    }
+
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        if let Some(state) = self.handler.runtime.state.as_ref() {
+            self.handler.controller.set_cursor(&state.window, cursor);
+        }
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

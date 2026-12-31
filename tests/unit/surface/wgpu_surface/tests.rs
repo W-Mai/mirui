@@ -947,3 +947,29 @@ fn software_upload_region_uses_full_stride_without_copying_rows() {
         .is_none()
     );
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[test]
+fn wgpu_host_builder_validates_size_and_preserves_fractional_hidpi_scale() {
+    use crate::surface::WindowChrome;
+
+    assert_eq!(scale_from_f64(1.0), Fixed::ONE);
+    assert_eq!(scale_from_f64(1.25), Fixed::from_ratio(5, 4));
+    assert_eq!(scale_from_f64(1.5), Fixed::from_ratio(3, 2));
+    assert_eq!(scale_from_f64(1.75), Fixed::from_ratio(7, 4));
+    assert_eq!(scale_from_f64(2.0), Fixed::from_int(2));
+    assert_eq!(scale_from_f64(f64::NAN), Fixed::ONE);
+    assert_eq!(scale_from_f64(0.0), Fixed::ONE);
+
+    // 1.5x 1500x900 physical -> exact 1000x600 logical (previously rounded scale to 2x -> 750x450!).
+    assert_eq!(
+        logical_from_physical(1500, 900, scale_from_f64(1.5)),
+        (1000, 600)
+    );
+
+    let err = WgpuHost::new("zero", 0, 100)
+        .window_chrome(WindowChrome::integrated_height(40))
+        .run(|surface| App::new(surface))
+        .unwrap_err();
+    assert_eq!(err, WgpuSurfaceError::InvalidSize);
+}

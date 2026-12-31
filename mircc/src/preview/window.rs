@@ -414,7 +414,11 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 // 6. Push title, cursor pointer & resize stage targets (partial Guest damage
                 //    and coalesced input flushes are finalized in `studio_host_flush_system`
                 //    right before Host paints, ensuring zero 1-frame latency).
-                app.backend.set_cursor_pointer(st.cursor_pointer);
+                app.backend.set_cursor(if st.cursor_pointer {
+                    mirui::surface::CursorIcon::Pointer
+                } else {
+                    mirui::surface::CursorIcon::Default
+                });
                 if st.title_dirty {
                     let next_title = st.window_title();
                     app.backend.set_title(&next_title);

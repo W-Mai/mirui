@@ -644,11 +644,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.apply_suspend_request();
     }
 
-    #[cfg(any(
-        test,
-        feature = "softbuffer",
-        all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
-    ))]
+    #[cfg(any(test, feature = "softbuffer", feature = "wgpu"))]
     pub(crate) fn tick_wait_ns(&self) -> Option<u64> {
         frame_rate::remaining(&self.world)
     }

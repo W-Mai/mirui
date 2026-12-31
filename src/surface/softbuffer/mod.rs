@@ -1,8 +1,9 @@
 //! Lightweight CPU-rasterized desktop surface powered by `winit` + `softbuffer`
 //! (with a zero-copy `IOSurface` + `CALayer` partial-damage ring on macOS).
 //!
-//! Requires zero external C libraries (no SDL2, no GPU drivers) while sharing
-//! keyboard, pointer, wheel, touch, and IME translation with [`super::wgpu_surface`].
+//! Shares keyboard, pointer, wheel, touch, IME, clipboard, macOS Edit menu,
+//! `WindowChrome`, `WindowControl`, `SurfaceSizeControl`, and `HostWaker`
+//! infrastructure with [`super::wgpu_surface`].
 
 #[cfg(not(target_os = "macos"))]
 mod crate_presenter;
@@ -24,35 +25,32 @@ type PlatformPresenter = macos_iosurface::MacIoSurfacePresenter;
 type PlatformPresenter = crate_presenter::SoftbufferCratePresenter;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Window, WindowId};
+#[cfg(target_os = "macos")]
+use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
 
+#[cfg(test)]
+use super::WindowMode;
+#[cfg(test)]
+use super::winit_host::refresh_period_from_millihertz;
+pub use super::winit_host::{HostTick, HostWaker};
+use super::winit_host::{
+    HostWake, MAX_TICK_DELTA_NS, WinitWindowController, apply_post_create_chrome,
+    build_window_attributes, monitor_frame_period, next_phase_deadline, scale_from_f64,
+};
 use super::winit_input::WinitInputState;
 use super::{
-    DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface, WindowMode, WindowOptions,
-    WindowSurfaceBuilder, logical_from_physical, saturating_u16_from_u32,
+    CursorIcon, DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, SafeAreaInsets,
+    Surface, SurfaceSizeControl, WindowChromeInsets, WindowControl, WindowModeControl,
+    WindowOptions, WindowSurfaceBuilder, logical_from_physical, saturating_u16_from_u32,
 };
 use crate::app::{App, StepOutcome};
 use crate::render::RenderError;
 use crate::render::factory::RendererFactory;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
-
-/// Maximum per-tick `delta_ns` (100 ms), aligned with `mirui::anim::MAX_FRAME_DT_MS`.
-const MAX_TICK_DELTA_NS: u64 = 100_000_000;
-
-/// Fallback monitor refresh rate in millihertz (60 Hz) when the OS reports none.
-const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
-
-#[inline]
-pub(crate) fn refresh_period_from_millihertz(millihertz: Option<u32>) -> Duration {
-    let mhz = millihertz
-        .filter(|&mhz| (1_000..=1_000_000).contains(&mhz))
-        .unwrap_or(DEFAULT_REFRESH_MILLIHERTZ);
-    Duration::from_nanos((1_000_000_000_000 / u64::from(mhz)).max(1))
-}
 
 /// Errors produced when creating or running a [`SoftbufferSurface`] / [`SoftbufferHost`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,33 +78,6 @@ impl core::fmt::Display for SoftbufferError {
 
 impl std::error::Error for SoftbufferError {}
 
-#[derive(Clone, Copy, Debug)]
-struct HostWake;
-
-/// Thread-safe handle that wakes a sleeping [`SoftbufferHost`] event loop
-/// (e.g. from a background file watcher or async resource loader).
-#[derive(Clone, Debug)]
-pub struct HostWaker {
-    proxy: EventLoopProxy<HostWake>,
-}
-
-impl HostWaker {
-    /// Request an immediate wakeup of the host event loop.
-    /// Returns `false` if the event loop has already exited.
-    pub fn wake(&self) -> bool {
-        self.proxy.send_event(HostWake).is_ok()
-    }
-}
-
-/// Per-iteration context passed to [`SoftbufferHost::run_with_hooks`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HostTick {
-    /// `true` when this iteration was triggered by [`HostWaker::wake`].
-    pub woken: bool,
-    /// Elapsed nanoseconds since the previous tick (capped at 100 ms).
-    pub delta_ns: u64,
-}
-
 /// Desktop CPU-rasterized [`Surface`] backed by `winit` + `softbuffer`
 /// (with a zero-copy `IOSurface` + `CALayer` ring on macOS).
 ///
@@ -114,10 +85,17 @@ pub struct HostTick {
 /// allocations) and packs only damaged regions into the platform presentation
 /// surface in [`Surface::end_flush`].
 pub struct SoftbufferSurface {
-    window: Arc<Window>,
-    window_mode_host: Option<super::WindowModeHost>,
-    window_mode_tracker: super::WinitWindowModeTracker,
+    #[cfg(target_os = "macos")]
+    // Detach native menu responder before `window` is released.
+    menu: Option<super::native_menu::Registration>,
+    #[cfg(target_os = "macos")]
+    menu_generation: u64,
+    #[cfg(target_os = "linux")]
+    // Drop Linux clipboard handle before `window` is released.
+    clipboard: super::host_clipboard::linux::Clipboard,
     presenter: PlatformPresenter,
+    window: Arc<Window>,
+    controller: WinitWindowController,
     buf: Vec<u8>,
     phys_w: u16,
     phys_h: u16,
@@ -126,14 +104,16 @@ pub struct SoftbufferSurface {
     input: WinitInputState,
     needs_redraw: bool,
     frame_damage: DamageRects<DAMAGE_RECT_CAPACITY>,
-    cursor_pointer: bool,
 }
 
 impl SoftbufferSurface {
     fn from_window(
         window: Arc<Window>,
+        options: &WindowOptions,
         redraw_strategy: RedrawStrategy,
+        #[cfg(target_os = "macos")] proxy: EventLoopProxy<HostWake>,
     ) -> Result<Self, SoftbufferError> {
+        apply_post_create_chrome(window.as_ref(), options.chrome);
         let presenter = PlatformPresenter::new(&window)?;
 
         let inner = window.inner_size();
@@ -144,11 +124,38 @@ impl SoftbufferSurface {
 
         let mut input = WinitInputState::new();
         input.attach_window(window.as_ref());
+
+        #[cfg(target_os = "macos")]
+        let (menu, menu_generation) = {
+            let generation = 1u64;
+            let reg = super::winit_host::attach_macos_menu(window.as_ref(), proxy, generation);
+            (reg, generation)
+        };
+
+        #[cfg(target_os = "linux")]
+        let clipboard = {
+            let mut clipboard = super::host_clipboard::linux::Clipboard::default();
+            // SAFETY: `clipboard` is declared before `window` so it drops and detaches
+            // before the native window handle is destroyed.
+            unsafe {
+                clipboard.attach(window.as_ref());
+            }
+            clipboard
+        };
+
+        let mut controller = WinitWindowController::new(options.chrome);
+        controller.sync_state(window.as_ref());
+
         let mut this = Self {
-            window,
-            window_mode_host: None,
-            window_mode_tracker: super::WinitWindowModeTracker::default(),
+            #[cfg(target_os = "macos")]
+            menu,
+            #[cfg(target_os = "macos")]
+            menu_generation,
+            #[cfg(target_os = "linux")]
+            clipboard,
             presenter,
+            window,
+            controller,
             buf,
             phys_w,
             phys_h,
@@ -157,7 +164,6 @@ impl SoftbufferSurface {
             input,
             needs_redraw: true,
             frame_damage: DamageRects::new(),
-            cursor_pointer: false,
         };
         this.resize_backing(inner.width, inner.height, this.window.scale_factor());
         Ok(this)
@@ -166,18 +172,6 @@ impl SoftbufferSurface {
     /// Update the native window title.
     pub fn set_title(&self, title: &str) {
         self.window.set_title(title);
-    }
-
-    /// Switch the native mouse cursor between pointing hand and default arrow.
-    pub fn set_cursor_pointer(&mut self, pointer: bool) {
-        if self.cursor_pointer != pointer {
-            self.cursor_pointer = pointer;
-            self.window.set_cursor(if pointer {
-                CursorIcon::Pointer
-            } else {
-                CursorIcon::Default
-            });
-        }
     }
 
     /// Current logical window dimensions `(width, height)`.
@@ -198,12 +192,7 @@ impl SoftbufferSurface {
 
     /// Query the live monitor's native frame period (e.g. 8.33 ms on 120 Hz ProMotion).
     pub(crate) fn monitor_frame_period(&self) -> Duration {
-        let mhz = self
-            .window
-            .current_monitor()
-            .or_else(|| self.window.primary_monitor())
-            .and_then(|monitor| monitor.refresh_rate_millihertz());
-        refresh_period_from_millihertz(mhz)
+        monitor_frame_period(&self.window)
     }
 
     fn resize_backing(&mut self, width: u32, height: u32, scale_factor: f64) {
@@ -222,15 +211,14 @@ impl SoftbufferSurface {
     }
 
     fn handle_window_event(&mut self, event: WindowEvent) -> bool {
+        self.controller.on_window_event(&self.window, &event);
         match event {
             WindowEvent::Resized(new_size) => {
-                if let Some(host) = &self.window_mode_host {
-                    self.window_mode_tracker
-                        .observe(host, super::winit_window_mode(&self.window));
-                }
                 if new_size.width > 0 && new_size.height > 0 {
                     let scale = self.window.scale_factor();
                     self.resize_backing(new_size.width, new_size.height, scale);
+                    let logical = self.logical_size();
+                    self.controller.observe_size_feedback(&self.window, logical);
                     self.window.request_redraw();
                 }
                 false
@@ -239,6 +227,8 @@ impl SoftbufferSurface {
                 let inner = self.window.inner_size();
                 if inner.width > 0 && inner.height > 0 {
                     self.resize_backing(inner.width, inner.height, scale_factor);
+                    let logical = self.logical_size();
+                    self.controller.observe_size_feedback(&self.window, logical);
                     self.window.request_redraw();
                 }
                 false
@@ -254,22 +244,49 @@ impl SoftbufferSurface {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn handle_menu_action(&mut self, generation: u64, action: super::native_menu::Action) {
+        if self.menu.is_some() && generation == self.menu_generation {
+            self.input
+                .push_event(InputEvent::ClipboardInput(action.input()));
+        }
+    }
+
     fn finish_input_batch(&mut self) {
         self.input.finish_input_batch();
     }
 
     fn has_pending_work(&self) -> bool {
-        self.needs_redraw || self.input.has_pending()
+        self.needs_redraw || self.input.has_pending() || self.controller.has_pending()
     }
 
-    fn current_window_mode(&self) -> WindowMode {
-        super::winit_window_mode(&self.window)
-    }
-
-    fn service_window_mode_request(&mut self) {
-        if let Some(host) = self.window_mode_host.as_mut() {
-            super::service_winit_window_mode(&self.window, host, &mut self.window_mode_tracker);
+    fn service_controls(&mut self) {
+        let window = self.window.clone();
+        if self.controller.service_window_control(&window) {
+            self.input.push_event(InputEvent::Quit);
         }
+        self.controller.service_window_mode(Some(&window));
+        let buf = &mut self.buf;
+        let phys_w = &mut self.phys_w;
+        let phys_h = &mut self.phys_h;
+        let scale_slot = &mut self.scale;
+        let needs_redraw = &mut self.needs_redraw;
+        self.controller
+            .service_size_request(&window, u32::from(u16::MAX), |actual| {
+                let new_scale = scale_from_f64(window.scale_factor());
+                let new_w = saturating_u16_from_u32(actual.width.max(1));
+                let new_h = saturating_u16_from_u32(actual.height.max(1));
+                if *phys_w != new_w || *phys_h != new_h {
+                    let byte_len = usize::from(new_w) * usize::from(new_h) * 4;
+                    buf.clear();
+                    buf.resize(byte_len, 0);
+                    *phys_w = new_w;
+                    *phys_h = new_h;
+                }
+                *scale_slot = new_scale;
+                *needs_redraw = true;
+                logical_from_physical(*phys_w, *phys_h, *scale_slot)
+            });
     }
 }
 
@@ -282,13 +299,33 @@ impl crate::render::factory::DefaultRenderer for SoftbufferSurface {
 }
 
 impl Surface for SoftbufferSurface {
-    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
-        let mode = self.current_window_mode();
-        Some(
-            self.window_mode_host
-                .get_or_insert_with(|| super::WindowModeHost::new(mode))
-                .control(),
-        )
+    fn size_control(&mut self) -> Option<SurfaceSizeControl> {
+        let logical = self.logical_size();
+        self.controller.size_control(&self.window, logical)
+    }
+
+    fn window_mode_control(&mut self) -> Option<WindowModeControl> {
+        Some(self.controller.window_mode_control(&self.window))
+    }
+
+    fn window_control(&mut self) -> Option<WindowControl> {
+        Some(self.controller.window_control(&self.window))
+    }
+
+    fn window_chrome_insets(&self) -> WindowChromeInsets {
+        self.controller.chrome_insets(&self.window)
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.controller.screen_radius(&self.window)
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
+    }
+
+    fn service_user_gesture(&mut self) {
+        self.service_controls();
     }
 
     fn display_info(&self) -> DisplayInfo {
@@ -330,17 +367,62 @@ impl Surface for SoftbufferSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        self.service_window_mode_request();
+        self.service_controls();
+        if self.controller.take_close_requested() {
+            return Some(InputEvent::Quit);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(response) = self.clipboard.poll() {
+            return Some(InputEvent::Clipboard(response));
+        }
         self.input.poll_event()
     }
 
     fn frame_end(&mut self) -> Result<(), RenderError> {
-        self.service_window_mode_request();
+        self.service_controls();
         Ok(())
     }
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
         self.input.set_text_input(state, Some(&self.window));
+    }
+
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        self.controller.set_cursor(&self.window, cursor);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn write_clipboard(
+        &mut self,
+        request: crate::ui::clipboard::ClipboardWrite,
+    ) -> crate::ui::clipboard::ClipboardDispatch {
+        #[cfg(target_os = "macos")]
+        {
+            super::host_clipboard::write(request)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            super::host_clipboard::write(self.window.as_ref(), request)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.clipboard.write(self.window.as_ref(), request)
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn read_clipboard(
+        &mut self,
+        request: crate::ui::clipboard::ClipboardRead,
+    ) -> crate::ui::clipboard::ClipboardDispatch {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            super::host_clipboard::read(request)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.clipboard.read(self.window.as_ref(), request)
+        }
     }
 
     fn redraw_strategy(&self) -> RedrawStrategy {
@@ -364,23 +446,12 @@ impl FramebufferAccess for SoftbufferSurface {
     }
 }
 
-#[inline]
-fn scale_from_f64(scale: f64) -> Fixed {
-    if scale.is_finite() && scale > 0.0 {
-        Fixed::from_f32(scale as f32).max(Fixed::from_ratio(1, 4))
-    } else {
-        Fixed::ONE
-    }
-}
-
 /// Callback-driven desktop window host powered by `winit 0.30` + `softbuffer`.
 ///
-/// Mirrors [`crate::app::mobile_host::MobileHost`] for desktop platforms without
-/// leaking any `winit` types in its public API. Implements [`WindowSurfaceBuilder`]
-/// for shared window options and exposes [`SoftbufferHost::redraw_strategy`] for
-/// dirty-region batching. Active animations automatically pace to the live monitor
-/// refresh rate; configure [`crate::app::AppBuilder::max_fps`] or
-/// [`crate::app::App::set_max_fps`] to impose an explicit frame-rate cap.
+/// Mirrors [`crate::surface::wgpu_surface::WgpuHost`] for CPU-rasterized
+/// desktop platforms without leaking any `winit` types in its public API.
+/// Implements [`WindowSurfaceBuilder`] for shared window options and exposes
+/// [`SoftbufferHost::redraw_strategy`] for dirty-region batching.
 #[derive(Clone, Debug)]
 #[must_use]
 pub struct SoftbufferHost {
@@ -431,11 +502,6 @@ impl SoftbufferHost {
     }
 
     /// Run a mirui [`App`] with a [`HostWaker`] and per-tick callback.
-    ///
-    /// `on_tick` runs on every frame before `app.try_step()`. Return `true`
-    /// while continuous pacing is needed (for example, a running Guest clock);
-    /// return `false` to let the event loop sleep once native animations settle
-    /// until the next OS event or [`HostWaker::wake`] call.
     pub fn run_with_hooks<F, Build, OnTick>(
         self,
         build: Build,
@@ -452,12 +518,13 @@ impl SoftbufferHost {
         let event_loop = EventLoop::<HostWake>::with_user_event()
             .build()
             .map_err(|err| SoftbufferError::EventLoop(err.to_string()))?;
-        let waker = HostWaker {
-            proxy: event_loop.create_proxy(),
-        };
+        let proxy = event_loop.create_proxy();
+        let waker = HostWaker::new(proxy.clone());
         let mut runner = SoftbufferRunner {
             window: self.window,
             redraw_strategy: self.redraw_strategy,
+            #[cfg(target_os = "macos")]
+            proxy,
             waker,
             build: Some(build),
             on_tick,
@@ -478,27 +545,14 @@ impl SoftbufferHost {
     }
 }
 
-/// Compute the next phase-locked frame deadline without accumulating render or timer jitter.
-#[inline]
-fn next_phase_deadline(
-    prev_deadline: Option<Instant>,
-    frame_start: Instant,
-    period: Duration,
-) -> Instant {
-    let anchor = prev_deadline.unwrap_or(frame_start);
-    if frame_start.saturating_duration_since(anchor) >= period {
-        frame_start + period
-    } else {
-        anchor + period
-    }
-}
-
 struct SoftbufferRunner<F, Build, OnTick>
 where
     F: RendererFactory<SoftbufferSurface>,
 {
     window: WindowOptions,
     redraw_strategy: RedrawStrategy,
+    #[cfg(target_os = "macos")]
+    proxy: EventLoopProxy<HostWake>,
     waker: HostWaker,
     build: Option<Build>,
     on_tick: OnTick,
@@ -577,22 +631,7 @@ where
         if self.app.is_some() {
             return;
         }
-        let mut attrs = Window::default_attributes()
-            .with_title(self.window.title.clone())
-            .with_inner_size(LogicalSize::new(
-                f64::from(self.window.width),
-                f64::from(self.window.height),
-            ))
-            .with_resizable(self.window.resizable);
-        if let Some((min_w, min_h)) = self.window.min_size {
-            attrs = attrs.with_min_inner_size(LogicalSize::new(f64::from(min_w), f64::from(min_h)));
-        }
-        if let Some((max_w, max_h)) = self.window.max_size {
-            attrs = attrs.with_max_inner_size(LogicalSize::new(f64::from(max_w), f64::from(max_h)));
-        }
-        if self.window.mode == WindowMode::FullscreenDesktop {
-            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-        }
+        let attrs = build_window_attributes(&self.window);
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(err) => {
@@ -601,7 +640,13 @@ where
                 return;
             }
         };
-        let surface = match SoftbufferSurface::from_window(window, self.redraw_strategy) {
+        let surface = match SoftbufferSurface::from_window(
+            window,
+            &self.window,
+            self.redraw_strategy,
+            #[cfg(target_os = "macos")]
+            self.proxy.clone(),
+        ) {
             Ok(surface) => surface,
             Err(err) => {
                 self.error = Some(err);
@@ -624,8 +669,19 @@ where
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: HostWake) {
-        self.woken = true;
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: HostWake) {
+        match event {
+            HostWake::Wake => {
+                self.woken = true;
+            }
+            #[cfg(target_os = "macos")]
+            HostWake::Menu { generation, action } => {
+                if let Some(app) = self.app.as_mut() {
+                    app.backend.handle_menu_action(generation, action);
+                }
+                self.woken = true;
+            }
+        }
     }
 
     fn window_event(

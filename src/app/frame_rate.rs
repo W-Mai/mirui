@@ -81,11 +81,7 @@ impl FramePacing {
         }
     }
 
-    #[cfg(any(
-        test,
-        feature = "softbuffer",
-        all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
-    ))]
+    #[cfg(any(test, feature = "softbuffer", feature = "wgpu"))]
     fn remaining_for(&self, now_ns: u64, period_ns: u64) -> u64 {
         self.anchor_ns.map_or(0, |anchor| {
             anchor.saturating_add(period_ns).saturating_sub(now_ns)
@@ -145,11 +141,7 @@ pub(crate) fn install(world: &mut crate::ecs::World, limit: FpsLimit, sleep_ns: 
     }
 }
 
-#[cfg(any(
-    test,
-    feature = "softbuffer",
-    all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
-))]
+#[cfg(any(test, feature = "softbuffer", feature = "wgpu"))]
 pub(crate) fn remaining(world: &crate::ecs::World) -> Option<u64> {
     let now = world.resource::<MonoClock>()?.now_ns();
     let period_ns = current_period_ns(world)?;

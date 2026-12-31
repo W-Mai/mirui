@@ -9,6 +9,7 @@ fn host_builder_and_monitor_refresh_periods() {
         .min_size(160, 120)
         .max_size(1920, 1080)
         .window_mode(WindowMode::FullscreenDesktop)
+        .window_chrome(crate::surface::WindowChrome::integrated_height(40))
         .redraw_strategy(RedrawStrategy::BoundingBox);
     assert_eq!(host.window.title, "Preview");
     assert_eq!((host.window.width, host.window.height), (640, 480));
@@ -16,6 +17,10 @@ fn host_builder_and_monitor_refresh_periods() {
     assert_eq!(host.window.min_size, Some((160, 120)));
     assert_eq!(host.window.max_size, Some((1920, 1080)));
     assert_eq!(host.window.mode, WindowMode::FullscreenDesktop);
+    assert_eq!(
+        host.window.chrome,
+        crate::surface::WindowChrome::integrated_height(40)
+    );
     assert_eq!(host.redraw_strategy, RedrawStrategy::BoundingBox);
 
     // 120 Hz ProMotion -> 8_333_333 ns; 144 Hz -> 6_944_444 ns; unreported -> 60 Hz.

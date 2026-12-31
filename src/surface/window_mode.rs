@@ -284,7 +284,6 @@ impl WinitWindowModeTracker {
         host.observe_mode(observed);
     }
 
-    #[cfg(all(feature = "wgpu", not(any(target_os = "android", target_os = "ios"))))]
     pub(crate) fn fail_in_flight(&mut self, host: &WindowModeHost, error: WindowModeError) {
         if let Some((request, _)) = self.in_flight.take() {
             host.complete(request, Err(error));

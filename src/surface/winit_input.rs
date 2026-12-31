@@ -428,6 +428,11 @@ impl WinitInputState {
         self.event_queue.pop_front()
     }
 
+    pub(crate) fn push_event(&mut self, event: InputEvent) {
+        self.flush_pointer_move();
+        self.event_queue.push_back(event);
+    }
+
     pub(crate) fn has_pending(&self) -> bool {
         self.pending_move.is_some() || !self.event_queue.is_empty()
     }

@@ -129,7 +129,7 @@ pub(crate) fn layout_traffic_lights(ns_window: &NSWindow, chrome: WindowChrome) 
 
     let step = {
         let measured = mini.frame().origin.x - close.frame().origin.x;
-        if measured.is_finite() && measured >= 14.0 && measured <= 32.0 {
+        if (14.0..=32.0).contains(&measured) {
             measured
         } else {
             TRAFFIC_LIGHT_STEP
@@ -194,7 +194,7 @@ pub(crate) fn window_corner_radius(ns_window: &NSWindow, chrome: WindowChrome) -
         let layer: *mut objc2::runtime::AnyObject = unsafe { msg_send![&*theme_frame, layer] };
         if !layer.is_null() {
             let radius: f64 = unsafe { msg_send![layer, cornerRadius] };
-            if radius.is_finite() && radius > 0.5 && radius <= 64.0 {
+            if (0.5..=64.0).contains(&radius) {
                 return Fixed::from_f32(radius as f32);
             }
         }

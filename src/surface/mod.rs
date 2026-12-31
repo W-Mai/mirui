@@ -109,6 +109,16 @@ mod windows_clipboard_html;
 #[cfg(all(test, not(target_os = "windows")))]
 #[path = "host_clipboard/windows/unicode.rs"]
 mod windows_clipboard_unicode;
+#[cfg(any(
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) mod winit_host;
+#[cfg(any(
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub use winit_host::{HostTick, HostWaker};
 #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
 pub(crate) mod winit_input;
 #[cfg(all(target_os = "macos", any(feature = "wgpu", feature = "softbuffer")))]
