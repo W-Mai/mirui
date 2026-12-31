@@ -935,7 +935,7 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
             self.base.glyph_advance(glyph, ppem)
         }
         fn raster(&self, glyph: GlyphId, layout: u16, output: u16) -> Option<RasterGlyph<'_>> {
-            self.base.raster_for_output(glyph, layout, output)
+            self.base.provider().raster(glyph, layout, output)
         }
         fn metrics(&self, ppem: u16) -> FontMetrics {
             let mut metrics = self.base.metrics(ppem);

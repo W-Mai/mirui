@@ -63,18 +63,15 @@ impl<'a> PosedGlyphs<'a> {
         let requested_size = font.size.max(1);
         let mut bounds: Option<Rect> = None;
         for (glyph, frame) in self.iter() {
-            let Some(raster) =
-                font.raster_for_output(glyph.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
-            let Some(quad) = raster.posed_quad(pos, *frame, requested_size, transform) else {
-                continue;
-            };
-            let glyph_bounds = quad.transform.apply_rect_bbox(quad.rect);
-            bounds = Some(match bounds {
-                Some(bounds) => bounds.union(&glyph_bounds),
-                None => glyph_bounds,
+            font.with_raster_for_output(glyph.glyph_id(), requested_size, output_ppem, |raster| {
+                let Some(quad) = raster.posed_quad(pos, *frame, requested_size, transform) else {
+                    return;
+                };
+                let glyph_bounds = quad.transform.apply_rect_bbox(quad.rect);
+                bounds = Some(match bounds {
+                    Some(bounds) => bounds.union(&glyph_bounds),
+                    None => glyph_bounds,
+                });
             });
         }
         bounds

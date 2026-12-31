@@ -5,6 +5,7 @@
 //! Cached SDL textures are private. Both pools drop before their shared device owner, which retains the renderer and texture creator.
 
 use alloc::{rc::Rc, vec::Vec};
+use core::cell::Cell;
 
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::render::Texture as SdlTexture;
@@ -13,7 +14,7 @@ use sdl2_sys::{SDL_Color, SDL_FPoint, SDL_ScaleMode, SDL_Vertex};
 use super::device::Device;
 use super::sdl_pixel_rect;
 
-use crate::core::cache::{HasSize, LruCache, MaxSize, WithFactory};
+use crate::core::cache::{Handle, HasSize, LruCache, MaxSize, WithFactory};
 use crate::render::SwRenderer;
 use crate::render::canvas::Canvas as _;
 use crate::render::font::scalar::ScalarSurfaceKey;
@@ -33,6 +34,7 @@ use coverage::CoverageRun;
 struct SizedSdlTexture {
     tex: SdlTexture<'static>,
     byte_len: usize,
+    content_revision: Cell<u64>,
 }
 
 impl HasSize for SizedSdlTexture {
@@ -252,37 +254,57 @@ impl LabelCache {
             b: color.b,
             a: glyph_opacity(color.a, opa),
         };
+        let mut stale = false;
         for batch in &run.batches {
-            let raster = font
-                .raster_for_output(batch.glyph, font.size.max(1), output)
-                .ok_or(RenderError::InvalidTexture)?;
-            if batch.key != ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface) {
-                return Err(RenderError::InvalidTexture);
+            let matches = font
+                .with_raster_for_output(batch.glyph, font.size.max(1), output, |raster| {
+                    batch.key
+                        == ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface)
+                })
+                .unwrap_or(false);
+            if !matches {
+                stale = true;
+                break;
             }
-            self.glyph_vertices.clear();
-            self.glyph_vertices
-                .extend(
-                    run.vertices[batch.vertices.clone()]
-                        .iter()
-                        .map(|vertex| SDL_Vertex {
-                            position: SDL_FPoint {
-                                x: origin.x.to_f32()
-                                    + vertex.position.x * xx
-                                    + vertex.position.y * xy,
-                                y: origin.y.to_f32()
-                                    + vertex.position.x * yx
-                                    + vertex.position.y * yy,
-                            },
-                            color: tint,
-                            tex_coord: vertex.tex_coord,
-                        }),
-                );
-            self.draw_scalar_batch(
-                batch.key,
-                raster.surface,
-                &run.indices[batch.indices.clone()],
-                clip,
-            )?;
+        }
+        if stale {
+            drop(handle);
+            self.cache.drop(&key);
+            return Ok(false);
+        }
+        for batch in &run.batches {
+            let mut result = Ok(());
+            let found =
+                font.with_raster_for_output(batch.glyph, font.size.max(1), output, |raster| {
+                    self.glyph_vertices.clear();
+                    self.glyph_vertices
+                        .extend(run.vertices[batch.vertices.clone()].iter().map(|vertex| {
+                            SDL_Vertex {
+                                position: SDL_FPoint {
+                                    x: origin.x.to_f32()
+                                        + vertex.position.x * xx
+                                        + vertex.position.y * xy,
+                                    y: origin.y.to_f32()
+                                        + vertex.position.x * yx
+                                        + vertex.position.y * yy,
+                                },
+                                color: tint,
+                                tex_coord: vertex.tex_coord,
+                            }
+                        }));
+                    result = self.draw_scalar_batch(
+                        batch.key,
+                        raster.surface,
+                        &run.indices[batch.indices.clone()],
+                        clip,
+                    );
+                });
+            if found.is_none() {
+                drop(handle);
+                self.cache.drop(&key);
+                return Ok(false);
+            }
+            result?;
         }
         self.glyph_vertices.clear();
         Ok(true)
@@ -304,71 +326,95 @@ impl LabelCache {
         let requested_size = font.size.max(1);
         let raster_scale = viewport.scale() * transform.raster_scale();
         let output_ppem = crate::render::font::output_ppem(requested_size, raster_scale);
-        let mut active: Option<(ScalarSurfaceKey, GlyphSurface<'_>)> = None;
+        let mut active: Option<(ScalarSurfaceKey, Handle<SizedSdlTexture>)> = None;
         self.glyph_vertices.clear();
         self.glyph_indices.clear();
 
         for (positioned, frame) in glyphs.iter().zip(frames) {
-            let Some(raster) =
-                font.raster_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
-            let Some(region) = raster
-                .region
-                .filter(|region| region.width() > 0 && region.height() > 0)
-            else {
-                continue;
-            };
-            if !scalar_admitted(raster, self.device.max_texture_size) {
-                if let Some((key, surface)) = active.take() {
-                    self.flush_scalar_batch(key, surface, clip)?;
-                }
-                let tangent = Point {
-                    x: crate::types::fixed::from_textflow(frame.unit_tangent.x),
-                    y: crate::types::fixed::from_textflow(frame.unit_tangent.y),
-                };
-                let pose = Transform {
-                    m00: tangent.x,
-                    m01: Fixed::ZERO - tangent.y,
-                    tx: pos.x + crate::types::fixed::from_textflow(frame.local_origin.x),
-                    m10: tangent.y,
-                    m11: tangent.x,
-                    ty: pos.y + crate::types::fixed::from_textflow(frame.local_origin.y),
-                };
-                let glyph = [textflow::shaping::PositionedGlyph::new(
-                    positioned.glyph_id(),
-                    textflow::shaping::FlowPoint { x: 0, y: 0 },
-                )];
-                self.draw_raster_run(
-                    &font.line_origin_for_baseline(Point::ZERO),
-                    &glyph,
-                    font,
-                    &transform.compose(&pose),
-                    &clip,
-                    &color,
-                    opa,
-                    viewport,
-                )?;
-                continue;
-            }
+            let mut result = Ok(());
+            font.with_raster_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |raster| {
+                    let Some(region) = raster
+                        .region
+                        .filter(|region| region.width() > 0 && region.height() > 0)
+                    else {
+                        return;
+                    };
+                    if !scalar_admitted(raster, self.device.max_texture_size) {
+                        if let Some((_, tex)) = active.take()
+                            && let Err(error) = self.flush_scalar_handle(&tex, clip)
+                        {
+                            result = Err(error);
+                            return;
+                        }
+                        let tangent = Point {
+                            x: crate::types::fixed::from_textflow(frame.unit_tangent.x),
+                            y: crate::types::fixed::from_textflow(frame.unit_tangent.y),
+                        };
+                        let pose = Transform {
+                            m00: tangent.x,
+                            m01: Fixed::ZERO - tangent.y,
+                            tx: pos.x + crate::types::fixed::from_textflow(frame.local_origin.x),
+                            m10: tangent.y,
+                            m11: tangent.x,
+                            ty: pos.y + crate::types::fixed::from_textflow(frame.local_origin.y),
+                        };
+                        let glyph = [textflow::shaping::PositionedGlyph::new(
+                            positioned.glyph_id(),
+                            textflow::shaping::FlowPoint { x: 0, y: 0 },
+                        )];
+                        result = self.draw_raster_run(
+                            &font.line_origin_for_baseline(Point::ZERO),
+                            &glyph,
+                            font,
+                            &transform.compose(&pose),
+                            &clip,
+                            &color,
+                            opa,
+                            viewport,
+                        );
+                        return;
+                    }
 
-            let key = ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
-            if active.map(|(active, _)| active) != Some(key)
-                || self.glyph_indices.len() + 54 > MAX_BATCH_INDICES
-            {
-                if let Some((key, surface)) = active.take() {
-                    self.flush_scalar_batch(key, surface, clip)?;
-                }
-                active = Some((key, raster.surface));
-            }
-            let Some(quad) = raster.posed_quad(pos, *frame, requested_size, transform) else {
-                continue;
-            };
-            self.push_scalar_glyph(quad, region, raster.surface, color, opa, viewport);
+                    let key =
+                        ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
+                    if active.as_ref().map(|(k, _)| *k) != Some(key)
+                        || self.glyph_indices.len() + 54 > MAX_BATCH_INDICES
+                    {
+                        if let Some((_, tex)) = active.take()
+                            && let Err(error) = self.flush_scalar_handle(&tex, clip)
+                        {
+                            result = Err(error);
+                            return;
+                        }
+                        match self.ensure_scalar_surface(key, raster.surface) {
+                            Ok(tex) => active = Some((key, tex)),
+                            Err(error) => {
+                                result = Err(error);
+                                return;
+                            }
+                        }
+                    } else if let Some((_, tex)) = active.as_ref()
+                        && tex.content_revision.get() != raster.surface.content_revision()
+                        && let Err(error) = self.refresh_scalar_handle(tex, raster.surface)
+                    {
+                        result = Err(error);
+                        return;
+                    }
+                    let Some(quad) = raster.posed_quad(pos, *frame, requested_size, transform)
+                    else {
+                        return;
+                    };
+                    self.push_scalar_glyph(quad, region, raster.surface, color, opa, viewport);
+                },
+            );
+            result?;
         }
-        if let Some((key, surface)) = active {
-            self.flush_scalar_batch(key, surface, clip)
+        if let Some((_, tex)) = active {
+            self.flush_scalar_handle(&tex, clip)
         } else {
             Ok(())
         }
@@ -466,33 +512,11 @@ impl LabelCache {
         Some((vertices, indices))
     }
 
-    fn flush_scalar_batch(
+    fn ensure_scalar_surface(
         &mut self,
         key: ScalarSurfaceKey,
         surface: GlyphSurface<'_>,
-        clip: Rect,
-    ) -> Result<(), RenderError> {
-        let mut indices = core::mem::take(&mut self.glyph_indices);
-        let result = self.draw_scalar_batch(key, surface, &indices, clip);
-        indices.clear();
-        self.glyph_indices = indices;
-        self.glyph_vertices.clear();
-        result
-    }
-
-    fn draw_scalar_batch(
-        &mut self,
-        key: ScalarSurfaceKey,
-        surface: GlyphSurface<'_>,
-        indices: &[i32],
-        clip: Rect,
-    ) -> Result<(), RenderError> {
-        if indices.is_empty() {
-            return Ok(());
-        }
-        let Some(clip) = sdl_pixel_rect(&clip, &clip) else {
-            return Ok(());
-        };
+    ) -> Result<Handle<SizedSdlTexture>, RenderError> {
         let device = &self.device;
         let raster_buf = &mut self.scalar_buf;
         let handle = self
@@ -509,7 +533,64 @@ impl LabelCache {
                 )
             })
             .map_err(cache_error)?;
-        let mut canvas = device.canvas()?;
+        if handle.content_revision.get() != surface.content_revision() {
+            self.refresh_scalar_handle(&handle, surface)?;
+        }
+        Ok(handle)
+    }
+
+    fn refresh_scalar_handle(
+        &mut self,
+        handle: &SizedSdlTexture,
+        surface: GlyphSurface<'_>,
+    ) -> Result<(), RenderError> {
+        let stride = unpack_scalar_rgba32(surface, &mut self.scalar_buf)?;
+        let pitch = i32::try_from(stride).map_err(|_| RenderError::InvalidTexture)?;
+        let _lease = self.device.canvas()?;
+        // SAFETY: `handle.tex.raw()` is a live streaming RGBA32 `SDL_Texture` owned
+        // by `self.scalar_cache` (bound to the active canvas lease), and `self.scalar_buf`
+        // holds `width * height * 4` bytes matching `pitch`.
+        let status = unsafe {
+            sdl2_sys::SDL_UpdateTexture(
+                handle.tex.raw(),
+                core::ptr::null(),
+                self.scalar_buf.as_ptr().cast(),
+                pitch,
+            )
+        };
+        if status != 0 {
+            return Err(RenderError::BackendFailure);
+        }
+        handle.content_revision.set(surface.content_revision());
+        Ok(())
+    }
+
+    fn flush_scalar_handle(
+        &mut self,
+        handle: &SizedSdlTexture,
+        clip: Rect,
+    ) -> Result<(), RenderError> {
+        let mut indices = core::mem::take(&mut self.glyph_indices);
+        let result = self.draw_scalar_handle(handle, &indices, clip);
+        indices.clear();
+        self.glyph_indices = indices;
+        self.glyph_vertices.clear();
+        result
+    }
+
+    fn draw_scalar_handle(
+        &self,
+        handle: &SizedSdlTexture,
+        indices: &[i32],
+        clip: Rect,
+    ) -> Result<(), RenderError> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let Some(clip) = sdl_pixel_rect(&clip, &clip) else {
+            return Ok(());
+        };
+        let mut canvas = self.device.canvas()?;
         canvas.set_clip_rect(clip);
         let rendered = unsafe {
             sdl2_sys::SDL_RenderGeometry(
@@ -521,8 +602,22 @@ impl LabelCache {
                 indices.len() as _,
             ) == 0
         };
-        device.finish_draw(&mut canvas);
+        self.device.finish_draw(&mut canvas);
         rendered.then_some(()).ok_or(RenderError::BackendFailure)
+    }
+
+    fn draw_scalar_batch(
+        &mut self,
+        key: ScalarSurfaceKey,
+        surface: GlyphSurface<'_>,
+        indices: &[i32],
+        clip: Rect,
+    ) -> Result<(), RenderError> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let handle = self.ensure_scalar_surface(key, surface)?;
+        self.draw_scalar_handle(&handle, indices, clip)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -646,6 +741,32 @@ fn cache_error(error: crate::core::cache::CacheError<RenderError>) -> RenderErro
     }
 }
 
+fn unpack_scalar_rgba32(
+    surface: GlyphSurface<'_>,
+    raster_buf: &mut Vec<u8>,
+) -> Result<usize, RenderError> {
+    crate::render::font::scalar::unpack_surface(surface, raster_buf)
+        .ok_or(RenderError::InvalidTexture)?;
+    let pixels = usize::try_from(surface.width())
+        .ok()
+        .and_then(|width| {
+            usize::try_from(surface.height())
+                .ok()
+                .and_then(|height| width.checked_mul(height))
+        })
+        .ok_or(RenderError::InvalidTexture)?;
+    raster_buf.resize(pixels.checked_mul(4).ok_or(RenderError::InvalidTexture)?, 0);
+    for index in (0..pixels).rev() {
+        let alpha = raster_buf[index];
+        let offset = index * 4;
+        raster_buf[offset..offset + 4].copy_from_slice(&[255, 255, 255, alpha]);
+    }
+    usize::try_from(surface.width())
+        .map_err(|_| RenderError::InvalidTexture)?
+        .checked_mul(4)
+        .ok_or(RenderError::InvalidTexture)
+}
+
 fn rasterize_scalar_surface(
     _key: &ScalarSurfaceKey,
     ctx: ScalarRasterCtx<'_>,
@@ -655,29 +776,10 @@ fn rasterize_scalar_surface(
             crate::render::RenderResource::Texture,
         ));
     }
-    crate::render::font::scalar::unpack_surface(ctx.surface, ctx.raster_buf)
-        .ok_or(RenderError::InvalidTexture)?;
-    let pixels = usize::try_from(ctx.surface.width())
-        .ok()
-        .and_then(|width| {
-            usize::try_from(ctx.surface.height())
-                .ok()
-                .and_then(|height| width.checked_mul(height))
-        })
-        .ok_or(RenderError::InvalidTexture)?;
-    ctx.raster_buf
-        .resize(pixels.checked_mul(4).ok_or(RenderError::InvalidTexture)?, 0);
-    for index in (0..pixels).rev() {
-        let alpha = ctx.raster_buf[index];
-        let offset = index * 4;
-        ctx.raster_buf[offset..offset + 4].copy_from_slice(&[255, 255, 255, alpha]);
-    }
+    let stride = unpack_scalar_rgba32(ctx.surface, ctx.raster_buf)?;
     let width = ctx.surface.width();
     let height = ctx.surface.height();
-    let stride = usize::try_from(width)
-        .map_err(|_| RenderError::InvalidTexture)?
-        .checked_mul(4)
-        .ok_or(RenderError::InvalidTexture)?;
+    let byte_len = ctx.raster_buf.len();
     let _lease = ctx.device.canvas()?;
     let mut texture = ctx
         .device
@@ -697,7 +799,8 @@ fn rasterize_scalar_surface(
     let texture: SdlTexture<'static> = unsafe { core::mem::transmute(texture) };
     Ok(SizedSdlTexture {
         tex: texture,
-        byte_len: pixels * 4,
+        byte_len,
+        content_revision: Cell::new(ctx.surface.content_revision()),
     })
 }
 
@@ -749,6 +852,7 @@ fn rasterize_label(
     Ok(SizedSdlTexture {
         tex: new_tex_static,
         byte_len,
+        content_revision: Cell::new(0),
     })
 }
 

@@ -54,7 +54,8 @@ fn positioned_raster_preserves_baseline_offsets_and_representation_scale() {
 
     let font = Font::default();
     let mut raster = font
-        .raster_for_output(font.map_char('A').unwrap(), 8, 8)
+        .provider()
+        .raster(font.map_char('A').unwrap(), 8, 8)
         .unwrap();
     raster.offset_x = Fixed::from_int(-2);
     raster.offset_y = Fixed::from_int(5);
@@ -120,7 +121,8 @@ fn raster_geometry_rejects_missing_ink_and_position_overflow() {
 
     let font = Font::default();
     let mut raster = font
-        .raster_for_output(font.map_char('A').unwrap(), 8, 8)
+        .provider()
+        .raster(font.map_char('A').unwrap(), 8, 8)
         .unwrap();
     let quad = |raster: RasterGlyph<'_>, first, glyph: PositionedGlyph| {
         raster.positioned_quad(
@@ -468,18 +470,17 @@ fn default_font_borrows_shared_mirx_surface() {
 #[test]
 fn default_font_exposes_the_shared_coverage_surface_to_gpu_backends() {
     let font = Font::default();
-    let raster = font
-        .raster_for_output(font.map_char('A').unwrap(), 8, 16)
-        .unwrap();
-
-    assert_eq!(
-        raster.surface.sample_layout(),
-        ::mirx::image::SampleLayout::A1
-    );
-    assert_eq!(raster.surface.width(), 8);
-    assert_eq!(raster.surface.height(), 8 * 95);
-    assert_eq!(raster.region.unwrap().y(), u32::from(b'A' - b' ') * 8);
-    assert_eq!(raster.representation.design_ppem(), 8);
+    font.with_raster_for_output(font.map_char('A').unwrap(), 8, 16, |raster| {
+        assert_eq!(
+            raster.surface.sample_layout(),
+            ::mirx::image::SampleLayout::A1
+        );
+        assert_eq!(raster.surface.width(), 8);
+        assert_eq!(raster.surface.height(), 8 * 95);
+        assert_eq!(raster.region.unwrap().y(), u32::from(b'A' - b' ') * 8);
+        assert_eq!(raster.representation.design_ppem(), 8);
+    })
+    .unwrap();
 }
 
 #[test]

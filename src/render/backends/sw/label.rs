@@ -275,53 +275,62 @@ impl SwRenderer<'_> {
                 Some(done) => skip = done,
             }
         }
-        for PositionedRaster {
-            surface_id,
-            samples,
-            stride,
-            region,
-            kind,
-            origin,
-            texel,
-        } in font
-            .positioned_rasters(pos, glyphs, self.viewport.scale(), font.size)
-            .skip(skip)
-        {
-            match kind {
-                Coverage { bits } if texel == Fixed::ONE => {
-                    self.blit_coverage_region(
-                        samples,
-                        stride,
-                        region,
-                        bits,
-                        origin.x.to_int(),
-                        origin.y.to_int(),
-                        region.width().min(u32::from(u16::MAX)) as u16,
-                        region.height().min(u32::from(u16::MAX)) as u16,
-                        bounds,
-                        color,
-                        opa,
-                    );
+        let mut seen = 0usize;
+        font.visit_positioned_rasters(
+            pos,
+            glyphs,
+            self.viewport.scale(),
+            font.size,
+            |PositionedRaster {
+                 surface_id,
+                 samples,
+                 stride,
+                 region,
+                 kind,
+                 origin,
+                 texel,
+             }| {
+                if seen < skip {
+                    seen += 1;
+                    return true;
                 }
-                Coverage { bits } => {
-                    if let Some(field) = ScalarField::new(samples, stride, region, bits) {
-                        self.blit_scaled_coverage(field, origin, texel, bounds, color, opa);
+                match kind {
+                    Coverage { bits } if texel == Fixed::ONE => {
+                        self.blit_coverage_region(
+                            samples,
+                            stride,
+                            region,
+                            bits,
+                            origin.x.to_int(),
+                            origin.y.to_int(),
+                            region.width().min(u32::from(u16::MAX)) as u16,
+                            region.height().min(u32::from(u16::MAX)) as u16,
+                            bounds,
+                            color,
+                            opa,
+                        );
                     }
+                    Coverage { bits } => {
+                        if let Some(field) = ScalarField::new(samples, stride, region, bits) {
+                            self.blit_scaled_coverage(field, origin, texel, bounds, color, opa);
+                        }
+                    }
+                    SignedDistance { bits, spread } => {
+                        let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                            self.failure
+                                .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
+                            return false;
+                        };
+                        (sdf_ops.blit_scaled_sdf)(
+                            self, surface_id, samples, stride, region, bits, spread, origin, texel,
+                            bounds, color, opa,
+                        );
+                    }
+                    _ => {}
                 }
-                SignedDistance { bits, spread } => {
-                    let Some(sdf_ops) = self.rasterizer.sdf_font else {
-                        self.failure
-                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
-                        return;
-                    };
-                    (sdf_ops.blit_scaled_sdf)(
-                        self, surface_id, samples, stride, region, bits, spread, origin, texel,
-                        bounds, color, opa,
-                    );
-                }
-                _ => {}
-            }
-        }
+                true
+            },
+        );
     }
 
     pub(super) fn draw_glyph_run_transformed_inner(&mut self, run: TransformedRun<'_>) {
@@ -337,12 +346,6 @@ impl SwRenderer<'_> {
             crate::render::font::output_ppem(requested_size, run.transform.raster_scale());
         let metrics = run.font.metrics(requested_size);
         for positioned in run.glyphs {
-            let Some(glyph) =
-                run.font
-                    .glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
             let Some(dx) = positioned
                 .origin
                 .x
@@ -361,31 +364,61 @@ impl SwRenderer<'_> {
             };
             let x = run.pos.x + crate::types::fixed::from_textflow(dx);
             let baseline = run.pos.y + metrics.ascender + crate::types::fixed::from_textflow(dy);
-            match glyph.kind {
-                GlyphKind::Raster {
-                    samples,
-                    stride,
-                    region,
-                    representation,
-                    bearing_x,
-                    bearing_y,
-                } => {
-                    if region.width() == 0 || region.height() == 0 {
-                        continue;
-                    }
-                    let scale = Fixed::from_int(i32::from(requested_size))
-                        / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
-                    let rect = Rect {
-                        x: x + bearing_x,
-                        y: baseline - bearing_y,
-                        w: Fixed::from_int(region.width() as i32) * scale,
-                        h: Fixed::from_int(region.height() as i32) * scale,
-                    };
-                    match representation.kind() {
-                        mirx::font::FontRepresentationKind::Coverage { bits } => {
-                            if let Some(field) = ScalarField::new(samples, stride, region, bits) {
-                                self.blit_transformed_coverage(
-                                    field,
+            let mut abort = false;
+            run.font.with_glyph_by_id_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |glyph| match glyph.kind {
+                    GlyphKind::Raster {
+                        samples,
+                        stride,
+                        region,
+                        representation,
+                        bearing_x,
+                        bearing_y,
+                    } => {
+                        if region.width() == 0 || region.height() == 0 {
+                            return;
+                        }
+                        let scale = Fixed::from_int(i32::from(requested_size))
+                            / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
+                        let rect = Rect {
+                            x: x + bearing_x,
+                            y: baseline - bearing_y,
+                            w: Fixed::from_int(region.width() as i32) * scale,
+                            h: Fixed::from_int(region.height() as i32) * scale,
+                        };
+                        match representation.kind() {
+                            mirx::font::FontRepresentationKind::Coverage { bits } => {
+                                if let Some(field) = ScalarField::new(samples, stride, region, bits)
+                                {
+                                    self.blit_transformed_coverage(
+                                        field,
+                                        rect,
+                                        run.transform,
+                                        &inverse,
+                                        run.clip,
+                                        run.color,
+                                        run.opacity,
+                                    );
+                                }
+                            }
+                            mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
+                                let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                                    self.failure.get_or_insert(RenderError::Unsupported(
+                                        RenderFeature::SdfFont,
+                                    ));
+                                    abort = true;
+                                    return;
+                                };
+                                (sdf_ops.blit_transformed_sdf)(
+                                    self,
+                                    samples,
+                                    stride,
+                                    region,
+                                    bits,
+                                    spread,
                                     rect,
                                     run.transform,
                                     &inverse,
@@ -394,32 +427,13 @@ impl SwRenderer<'_> {
                                     run.opacity,
                                 );
                             }
+                            _ => {}
                         }
-                        mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                            let Some(sdf_ops) = self.rasterizer.sdf_font else {
-                                self.failure.get_or_insert(RenderError::Unsupported(
-                                    RenderFeature::SdfFont,
-                                ));
-                                return;
-                            };
-                            (sdf_ops.blit_transformed_sdf)(
-                                self,
-                                samples,
-                                stride,
-                                region,
-                                bits,
-                                spread,
-                                rect,
-                                run.transform,
-                                &inverse,
-                                run.clip,
-                                run.color,
-                                run.opacity,
-                            );
-                        }
-                        _ => {}
                     }
-                }
+                },
+            );
+            if abort {
+                return;
             }
         }
     }
@@ -432,100 +446,108 @@ impl SwRenderer<'_> {
         let output_ppem =
             crate::render::font::output_ppem(requested_size, run.transform.raster_scale());
         for (positioned, frame) in run.glyphs.iter().zip(run.frames) {
-            let Some(raster) =
-                run.font
-                    .raster_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
-            let Some(quad) = raster.posed_quad(*run.pos, *frame, requested_size, *run.transform)
-            else {
-                continue;
-            };
-            if quad
-                .transform
-                .apply_rect_bbox(quad.rect)
-                .intersect(&run.clip)
-                .and_then(|area| area.intersect(&self.global_target_rect()))
-                .is_none()
-            {
-                continue;
-            }
-            let Some(region) = raster.region else {
-                continue;
-            };
-            if run.transform.is_identity()
-                && raster.representation.design_ppem() == requested_size
-                && let mirx::font::FontRepresentationKind::Coverage { bits } =
-                    raster.representation.kind()
-                && let Some(field) = ScalarField::new(
-                    raster.surface.samples(),
-                    raster.surface.stride(),
-                    region,
-                    bits,
-                )
-            {
-                self.blit_posed_coverage_glyph(
-                    field,
-                    quad.rect,
-                    Point {
-                        x: quad.transform.tx,
-                        y: quad.transform.ty,
-                    },
-                    Point {
-                        x: quad.transform.m00,
-                        y: quad.transform.m10,
-                    },
-                    run.clip,
-                    run.color,
-                    run.opacity,
-                );
-                continue;
-            }
-            let Some(inverse) = RasterInverse::new(&quad.transform) else {
-                continue;
-            };
-            match raster.representation.kind() {
-                mirx::font::FontRepresentationKind::Coverage { bits } => {
-                    if let Some(field) = ScalarField::new(
-                        raster.surface.samples(),
-                        raster.surface.stride(),
-                        region,
-                        bits,
-                    ) {
-                        self.blit_transformed_coverage(
+            let mut abort = false;
+            run.font.with_raster_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |raster| {
+                    let Some(quad) =
+                        raster.posed_quad(*run.pos, *frame, requested_size, *run.transform)
+                    else {
+                        return;
+                    };
+                    if quad
+                        .transform
+                        .apply_rect_bbox(quad.rect)
+                        .intersect(&run.clip)
+                        .and_then(|area| area.intersect(&self.global_target_rect()))
+                        .is_none()
+                    {
+                        return;
+                    }
+                    let Some(region) = raster.region else {
+                        return;
+                    };
+                    if run.transform.is_identity()
+                        && raster.representation.design_ppem() == requested_size
+                        && let mirx::font::FontRepresentationKind::Coverage { bits } =
+                            raster.representation.kind()
+                        && let Some(field) = ScalarField::new(
+                            raster.surface.samples(),
+                            raster.surface.stride(),
+                            region,
+                            bits,
+                        )
+                    {
+                        self.blit_posed_coverage_glyph(
                             field,
                             quad.rect,
-                            &quad.transform,
-                            &inverse,
+                            Point {
+                                x: quad.transform.tx,
+                                y: quad.transform.ty,
+                            },
+                            Point {
+                                x: quad.transform.m00,
+                                y: quad.transform.m10,
+                            },
                             run.clip,
                             run.color,
                             run.opacity,
                         );
+                        return;
                     }
-                }
-                mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                    let Some(sdf_ops) = self.rasterizer.sdf_font else {
-                        self.failure
-                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
+                    let Some(inverse) = RasterInverse::new(&quad.transform) else {
                         return;
                     };
-                    (sdf_ops.blit_transformed_sdf)(
-                        self,
-                        raster.surface.samples(),
-                        raster.surface.stride(),
-                        region,
-                        bits,
-                        spread,
-                        quad.rect,
-                        &quad.transform,
-                        &inverse,
-                        run.clip,
-                        run.color,
-                        run.opacity,
-                    );
-                }
-                _ => {}
+                    match raster.representation.kind() {
+                        mirx::font::FontRepresentationKind::Coverage { bits } => {
+                            if let Some(field) = ScalarField::new(
+                                raster.surface.samples(),
+                                raster.surface.stride(),
+                                region,
+                                bits,
+                            ) {
+                                self.blit_transformed_coverage(
+                                    field,
+                                    quad.rect,
+                                    &quad.transform,
+                                    &inverse,
+                                    run.clip,
+                                    run.color,
+                                    run.opacity,
+                                );
+                            }
+                        }
+                        mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
+                            let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                                self.failure.get_or_insert(RenderError::Unsupported(
+                                    RenderFeature::SdfFont,
+                                ));
+                                abort = true;
+                                return;
+                            };
+                            (sdf_ops.blit_transformed_sdf)(
+                                self,
+                                raster.surface.samples(),
+                                raster.surface.stride(),
+                                region,
+                                bits,
+                                spread,
+                                quad.rect,
+                                &quad.transform,
+                                &inverse,
+                                run.clip,
+                                run.color,
+                                run.opacity,
+                            );
+                        }
+                        _ => {}
+                    }
+                },
+            );
+            if abort {
+                return;
             }
         }
     }
@@ -604,12 +626,6 @@ impl SwRenderer<'_> {
         );
         let metrics = run.font.metrics(requested_size);
         for positioned in run.glyphs {
-            let Some(glyph) =
-                run.font
-                    .glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
             let Some(dx) = positioned
                 .origin
                 .x
@@ -628,33 +644,118 @@ impl SwRenderer<'_> {
             };
             let x = run.pos.x + crate::types::fixed::from_textflow(dx);
             let baseline = run.pos.y + metrics.ascender + crate::types::fixed::from_textflow(dy);
-            match glyph.kind {
-                GlyphKind::Raster {
-                    samples,
-                    stride,
-                    region,
-                    representation,
-                    bearing_x,
-                    bearing_y,
-                } => {
-                    if region.width() == 0 || region.height() == 0 {
-                        continue;
+            let mut abort = false;
+            run.font.with_glyph_by_id_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |glyph| match glyph.kind {
+                    GlyphKind::Raster {
+                        samples,
+                        stride,
+                        region,
+                        representation,
+                        bearing_x,
+                        bearing_y,
+                    } => {
+                        if region.width() == 0 || region.height() == 0 {
+                            return;
+                        }
+                        let scale = Fixed::from_int(i32::from(requested_size))
+                            / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
+                        let rect = Rect {
+                            x: x + bearing_x,
+                            y: baseline - bearing_y,
+                            w: Fixed::from_int(region.width() as i32) * scale,
+                            h: Fixed::from_int(region.height() as i32) * scale,
+                        };
+                        match representation.kind() {
+                            mirx::font::FontRepresentationKind::Coverage { bits } => {
+                                if let Some(field) = ScalarField::new(samples, stride, region, bits)
+                                {
+                                    self.blit_projective_coverage(
+                                        field,
+                                        rect,
+                                        run.transform,
+                                        &inverse,
+                                        run.clip,
+                                        run.color,
+                                        run.opacity,
+                                    );
+                                }
+                            }
+                            mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
+                                if self.rasterizer.sdf_font.is_none() {
+                                    self.failure.get_or_insert(RenderError::Unsupported(
+                                        RenderFeature::SdfFont,
+                                    ));
+                                    abort = true;
+                                    return;
+                                }
+                                if let Some(field) =
+                                    SignedDistanceField::new(samples, stride, region, bits, spread)
+                                {
+                                    self.blit_projective_sdf(
+                                        field,
+                                        rect,
+                                        run.transform,
+                                        &inverse,
+                                        run.clip,
+                                        run.color,
+                                        run.opacity,
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
                     }
-                    let scale = Fixed::from_int(i32::from(requested_size))
-                        / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
-                    let rect = Rect {
-                        x: x + bearing_x,
-                        y: baseline - bearing_y,
-                        w: Fixed::from_int(region.width() as i32) * scale,
-                        h: Fixed::from_int(region.height() as i32) * scale,
+                },
+            );
+            if abort {
+                return;
+            }
+        }
+    }
+
+    pub(super) fn draw_posed_glyph_run_projective_inner(&mut self, run: ProjectivePosedRun<'_>) {
+        let requested_size = run.font.size.max(1);
+        for (positioned, frame) in run.glyphs.iter().zip(run.frames) {
+            let output_ppem = crate::render::font::output_ppem(
+                requested_size,
+                run.projective_transform.raster_scale_at(*run.pos),
+            );
+            let mut abort = false;
+            run.font.with_raster_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |raster| {
+                    let Some(quad) =
+                        raster.posed_quad(*run.pos, *frame, requested_size, *run.command_transform)
+                    else {
+                        return;
                     };
-                    match representation.kind() {
+                    let combined = run
+                        .projective_transform
+                        .compose(&Transform3D::from_affine(quad.transform));
+                    let Some(inverse) = combined.inverse() else {
+                        return;
+                    };
+                    let Some(region) = raster.region else {
+                        return;
+                    };
+                    match raster.representation.kind() {
                         mirx::font::FontRepresentationKind::Coverage { bits } => {
-                            if let Some(field) = ScalarField::new(samples, stride, region, bits) {
+                            if let Some(field) = ScalarField::new(
+                                raster.surface.samples(),
+                                raster.surface.stride(),
+                                region,
+                                bits,
+                            ) {
                                 self.blit_projective_coverage(
                                     field,
-                                    rect,
-                                    run.transform,
+                                    quad.rect,
+                                    &combined,
                                     &inverse,
                                     run.clip,
                                     run.color,
@@ -667,15 +768,20 @@ impl SwRenderer<'_> {
                                 self.failure.get_or_insert(RenderError::Unsupported(
                                     RenderFeature::SdfFont,
                                 ));
+                                abort = true;
                                 return;
                             }
-                            if let Some(field) =
-                                SignedDistanceField::new(samples, stride, region, bits, spread)
-                            {
+                            if let Some(field) = SignedDistanceField::new(
+                                raster.surface.samples(),
+                                raster.surface.stride(),
+                                region,
+                                bits,
+                                spread,
+                            ) {
                                 self.blit_projective_sdf(
                                     field,
-                                    rect,
-                                    run.transform,
+                                    quad.rect,
+                                    &combined,
                                     &inverse,
                                     run.clip,
                                     run.color,
@@ -685,82 +791,10 @@ impl SwRenderer<'_> {
                         }
                         _ => {}
                     }
-                }
-            }
-        }
-    }
-
-    pub(super) fn draw_posed_glyph_run_projective_inner(&mut self, run: ProjectivePosedRun<'_>) {
-        let requested_size = run.font.size.max(1);
-        for (positioned, frame) in run.glyphs.iter().zip(run.frames) {
-            let output_ppem = crate::render::font::output_ppem(
-                requested_size,
-                run.projective_transform.raster_scale_at(*run.pos),
+                },
             );
-            let Some(raster) =
-                run.font
-                    .raster_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
-            let Some(quad) =
-                raster.posed_quad(*run.pos, *frame, requested_size, *run.command_transform)
-            else {
-                continue;
-            };
-            let combined = run
-                .projective_transform
-                .compose(&Transform3D::from_affine(quad.transform));
-            let Some(inverse) = combined.inverse() else {
-                continue;
-            };
-            let Some(region) = raster.region else {
-                continue;
-            };
-            match raster.representation.kind() {
-                mirx::font::FontRepresentationKind::Coverage { bits } => {
-                    if let Some(field) = ScalarField::new(
-                        raster.surface.samples(),
-                        raster.surface.stride(),
-                        region,
-                        bits,
-                    ) {
-                        self.blit_projective_coverage(
-                            field,
-                            quad.rect,
-                            &combined,
-                            &inverse,
-                            run.clip,
-                            run.color,
-                            run.opacity,
-                        );
-                    }
-                }
-                mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                    if self.rasterizer.sdf_font.is_none() {
-                        self.failure
-                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
-                        return;
-                    }
-                    if let Some(field) = SignedDistanceField::new(
-                        raster.surface.samples(),
-                        raster.surface.stride(),
-                        region,
-                        bits,
-                        spread,
-                    ) {
-                        self.blit_projective_sdf(
-                            field,
-                            quad.rect,
-                            &combined,
-                            &inverse,
-                            run.clip,
-                            run.color,
-                            run.opacity,
-                        );
-                    }
-                }
-                _ => {}
+            if abort {
+                return;
             }
         }
     }

@@ -2553,16 +2553,18 @@ impl SwRenderer<'_> {
         let requested_size = font.size.max(1);
         let output_ppem = crate::render::font::output_ppem(requested_size, scale);
         for glyph in glyphs {
-            if let Some(raster) =
-                font.raster_for_output(glyph.glyph_id(), requested_size, output_ppem)
-                && raster
-                    .region
-                    .is_some_and(|region| region.width() != 0 && region.height() != 0)
-                && matches!(
-                    raster.representation.kind(),
-                    ::mirx::font::FontRepresentationKind::SignedDistance { .. }
-                )
-            {
+            let is_sdf = font
+                .with_raster_for_output(glyph.glyph_id(), requested_size, output_ppem, |raster| {
+                    raster
+                        .region
+                        .is_some_and(|region| region.width() != 0 && region.height() != 0)
+                        && matches!(
+                            raster.representation.kind(),
+                            ::mirx::font::FontRepresentationKind::SignedDistance { .. }
+                        )
+                })
+                .unwrap_or(false);
+            if is_sdf {
                 return Err(RenderError::Unsupported(RenderFeature::SdfFont));
             }
         }

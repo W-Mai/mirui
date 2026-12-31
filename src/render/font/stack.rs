@@ -121,45 +121,53 @@ impl ResolvedFontStack {
         let (_, font) = self.find(face)?;
         let pos = font.line_origin_at(baseline, self.ppem);
         let pos = Point::new(pos.x * scale, pos.y * scale);
-        let pixel_rect = font
-            .positioned_rasters(pos, glyphs, scale, self.ppem)
-            .filter_map(|raster| raster.pixel_bounds())
-            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
-            .or_else(|| {
-                let first = glyphs.first()?.origin;
-                glyphs
-                    .iter()
-                    .filter_map(|glyph| {
-                        let local = font
-                            .glyph_ink_bounds(glyph.glyph_id(), self.ppem)
-                            .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)?;
-                        let dx = glyph
-                            .origin
-                            .x
-                            .checked_sub(first.x)?
-                            .checked_add(glyph.offset.x)?;
-                        let dy = glyph
-                            .origin
-                            .y
-                            .checked_sub(first.y)?
-                            .checked_add(glyph.offset.y)?;
-                        let x0 = pos.x
-                            + crate::types::fixed::from_textflow(dx) * scale
-                            + local.x * scale;
-                        let y0 = pos.y
-                            + crate::types::fixed::from_textflow(dy) * scale
-                            + local.y * scale;
-                        let x1 = x0 + local.w * scale;
-                        let y1 = y0 + local.h * scale;
-                        Some((
-                            x0.floor().to_int(),
-                            y0.floor().to_int(),
-                            x1.ceil().to_int(),
-                            y1.ceil().to_int(),
-                        ))
-                    })
-                    .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
-            })?;
+        let mut pixel_rect: Option<(i32, i32, i32, i32)> = None;
+        font.for_each_positioned_raster(pos, glyphs, scale, self.ppem, |raster| {
+            if let Some(bounds) = raster.pixel_bounds() {
+                pixel_rect = Some(match pixel_rect {
+                    Some(a) => (
+                        a.0.min(bounds.0),
+                        a.1.min(bounds.1),
+                        a.2.max(bounds.2),
+                        a.3.max(bounds.3),
+                    ),
+                    None => bounds,
+                });
+            }
+        });
+        let pixel_rect = pixel_rect.or_else(|| {
+            let first = glyphs.first()?.origin;
+            glyphs
+                .iter()
+                .filter_map(|glyph| {
+                    let local = font
+                        .glyph_ink_bounds(glyph.glyph_id(), self.ppem)
+                        .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)?;
+                    let dx = glyph
+                        .origin
+                        .x
+                        .checked_sub(first.x)?
+                        .checked_add(glyph.offset.x)?;
+                    let dy = glyph
+                        .origin
+                        .y
+                        .checked_sub(first.y)?
+                        .checked_add(glyph.offset.y)?;
+                    let x0 =
+                        pos.x + crate::types::fixed::from_textflow(dx) * scale + local.x * scale;
+                    let y0 =
+                        pos.y + crate::types::fixed::from_textflow(dy) * scale + local.y * scale;
+                    let x1 = x0 + local.w * scale;
+                    let y1 = y0 + local.h * scale;
+                    Some((
+                        x0.floor().to_int(),
+                        y0.floor().to_int(),
+                        x1.ceil().to_int(),
+                        y1.ceil().to_int(),
+                    ))
+                })
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        })?;
         let (x, y, right, bottom) = pixel_rect;
         let span = |start: i32, end: i32| {
             let left = start.checked_mul(256)?;

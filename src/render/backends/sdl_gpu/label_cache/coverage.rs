@@ -52,29 +52,33 @@ impl CoverageRun {
         };
         let requested = font.size.max(1);
         let output = crate::render::font::output_ppem(requested, scale);
-        let rasters = || {
-            glyphs.iter().filter_map(|glyph| {
-                let raster = font.raster_for_output(glyph.glyph_id(), requested, output)?;
-                let region = raster.region.filter(|r| r.width() > 0 && r.height() > 0)?;
-                Some((glyph, raster, region))
-            })
-        };
         let mut count = 0usize;
         let mut batch_count = 0usize;
         let mut in_batch = 0usize;
         let mut active = None;
-        for (_, raster, _) in rasters() {
-            if !scalar_admitted(raster, device_limit) {
+        let mut admitted = true;
+        for glyph in glyphs {
+            font.with_raster_for_output(glyph.glyph_id(), requested, output, |raster| {
+                let Some(_region) = raster.region.filter(|r| r.width() > 0 && r.height() > 0)
+                else {
+                    return;
+                };
+                if !scalar_admitted(raster, device_limit) {
+                    admitted = false;
+                    return;
+                }
+                let key = ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
+                if active != Some(key) || (in_batch + 1) * 54 > MAX_BATCH_INDICES {
+                    active = Some(key);
+                    in_batch = 0;
+                    batch_count += 1;
+                }
+                in_batch += 1;
+                count += 1;
+            });
+            if !admitted {
                 return Ok(None);
             }
-            let key = ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
-            if active != Some(key) || (in_batch + 1) * 54 > MAX_BATCH_INDICES {
-                active = Some(key);
-                in_batch = 0;
-                batch_count += 1;
-            }
-            in_batch += 1;
-            count += 1;
         }
         let Some(bytes) = count
             .checked_mul(16 * size_of::<SDL_Vertex>() + 54 * size_of::<i32>())
@@ -115,60 +119,65 @@ impl CoverageRun {
         }
         run.signature.extend_from_slice(glyphs);
         let ascender = font.metrics(requested).ascender;
-        for (glyph, raster, region) in rasters() {
-            let Some(origin) = raster_glyph_origin(
-                Point {
-                    x: -bounds.offset.x * scale,
-                    y: -bounds.offset.y * scale,
-                },
-                first.origin,
-                glyph,
-                ascender,
-                scale,
-            ) else {
-                continue;
-            };
-            let (x, y, width, height) = raster_glyph_rect(
-                origin,
-                Point {
-                    x: raster.offset_x,
-                    y: raster.offset_y,
-                },
-                region,
-                requested,
-                raster.representation.design_ppem(),
-                scale,
-            );
-            let key = ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
-            if run.batches.last().is_none_or(|batch| {
-                batch.key != key || batch.indices.len() + 54 > MAX_BATCH_INDICES
-            }) {
-                run.batches.push(Batch {
-                    key,
-                    glyph: glyph.glyph_id(),
-                    vertices: run.vertices.len()..run.vertices.len(),
-                    indices: run.indices.len()..run.indices.len(),
-                });
-            }
-            let batch = run.batches.last_mut().expect("prepared glyph batch");
-            let quad = RasterQuad {
-                rect: Rect::new(x, y, width, height),
-                transform: Transform::IDENTITY,
-            };
-            if let Some((vertices, indices)) = LabelCache::scalar_glyph_geometry(
-                (run.vertices.len() - batch.vertices.start) as i32,
-                quad,
-                region,
-                raster.surface,
-                Color::rgb(255, 255, 255),
-                255,
-                Viewport::new(1, 1, Fixed::ONE),
-            ) {
-                run.vertices.extend_from_slice(&vertices);
-                run.indices.extend_from_slice(&indices);
-                batch.vertices.end = run.vertices.len();
-                batch.indices.end = run.indices.len();
-            }
+        for glyph in glyphs {
+            font.with_raster_for_output(glyph.glyph_id(), requested, output, |raster| {
+                let Some(region) = raster.region.filter(|r| r.width() > 0 && r.height() > 0) else {
+                    return;
+                };
+                let Some(origin) = raster_glyph_origin(
+                    Point {
+                        x: -bounds.offset.x * scale,
+                        y: -bounds.offset.y * scale,
+                    },
+                    first.origin,
+                    glyph,
+                    ascender,
+                    scale,
+                ) else {
+                    return;
+                };
+                let (x, y, width, height) = raster_glyph_rect(
+                    origin,
+                    Point {
+                        x: raster.offset_x,
+                        y: raster.offset_y,
+                    },
+                    region,
+                    requested,
+                    raster.representation.design_ppem(),
+                    scale,
+                );
+                let key = ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface);
+                if run.batches.last().is_none_or(|batch| {
+                    batch.key != key || batch.indices.len() + 54 > MAX_BATCH_INDICES
+                }) {
+                    run.batches.push(Batch {
+                        key,
+                        glyph: glyph.glyph_id(),
+                        vertices: run.vertices.len()..run.vertices.len(),
+                        indices: run.indices.len()..run.indices.len(),
+                    });
+                }
+                let batch = run.batches.last_mut().expect("prepared glyph batch");
+                let quad = RasterQuad {
+                    rect: Rect::new(x, y, width, height),
+                    transform: Transform::IDENTITY,
+                };
+                if let Some((vertices, indices)) = LabelCache::scalar_glyph_geometry(
+                    (run.vertices.len() - batch.vertices.start) as i32,
+                    quad,
+                    region,
+                    raster.surface,
+                    Color::rgb(255, 255, 255),
+                    255,
+                    Viewport::new(1, 1, Fixed::ONE),
+                ) {
+                    run.vertices.extend_from_slice(&vertices);
+                    run.indices.extend_from_slice(&indices);
+                    batch.vertices.end = run.vertices.len();
+                    batch.indices.end = run.indices.len();
+                }
+            });
         }
         Ok(Some(run))
     }

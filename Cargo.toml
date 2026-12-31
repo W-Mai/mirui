@@ -107,6 +107,7 @@ preview = []
 preview-registry = ["preview", "std", "dep:linkme"]
 sync = []
 persistence = ["dep:serde", "dep:postcard"]
+runtime-ttf = ["dep:ttf-parser"]
 # Anti-aliasing for 3D-transformed quads. On `std` this uses a Fixed64
 # signed-distance field for smooth coverage; on `no_std` it degrades to
 # a 2×2 supersample (5 coverage steps). Disable to get the old v0.9.x
@@ -153,6 +154,12 @@ optional = true
 
 [dependencies.pollster]
 version = "1"
+optional = true
+
+[dependencies.ttf-parser]
+version = "0.25"
+default-features = false
+features = ["no-std-float"]
 optional = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

@@ -8,6 +8,8 @@
 
 pub mod mirx;
 mod pixel_grid;
+#[cfg(feature = "runtime-ttf")]
+pub mod runtime_ttf;
 pub(crate) mod scalar;
 pub(super) mod sdf;
 mod stack;
@@ -15,6 +17,11 @@ pub mod static_bitmap;
 #[cfg(feature = "tui")]
 pub mod terminal;
 
+#[cfg(feature = "runtime-ttf")]
+pub use runtime_ttf::{
+    DEFAULT_BUDGET_BYTES as RUNTIME_TTF_DEFAULT_BUDGET_BYTES, RuntimeTtfBytes, RuntimeTtfError,
+    RuntimeTtfFontProvider,
+};
 pub use static_bitmap::{
     StaticBitmapFont, StaticBitmapFormat, StaticBitmapGlyph, StaticSparseGlyph,
 };
@@ -62,6 +69,7 @@ pub struct GlyphSurface<'a> {
     sample_layout: ::mirx::image::SampleLayout,
     alignment: ::mirx::types::ByteAlignment,
     id: FontSurfaceId,
+    content_revision: u64,
 }
 
 impl<'a> GlyphSurface<'a> {
@@ -106,7 +114,22 @@ impl<'a> GlyphSurface<'a> {
             sample_layout,
             alignment,
             id,
+            content_revision: 0,
         })
+    }
+
+    /// Tag this surface with a monotonically increasing content revision for
+    /// dynamically populated atlas pages whose pixel storage grows in place
+    /// under a stable [`FontSurfaceId`].
+    #[inline]
+    pub const fn with_content_revision(mut self, revision: u64) -> Self {
+        self.content_revision = revision;
+        self
+    }
+
+    #[inline]
+    pub const fn content_revision(self) -> u64 {
+        self.content_revision
     }
 
     pub const fn samples(self) -> &'a [u8] {
@@ -556,22 +579,18 @@ impl Font {
             });
     }
 
-    pub(super) fn positioned_rasters<'a>(
-        &'a self,
+    pub(super) fn for_each_positioned_raster(
+        &self,
         pos: Point,
-        glyphs: &'a [textflow::shaping::PositionedGlyph],
+        glyphs: &[textflow::shaping::PositionedGlyph],
         scale: Fixed,
         size: u16,
-    ) -> impl Iterator<Item = PositionedRaster<'a>> {
-        let first = glyphs.first().map(|g| g.origin).unwrap_or_default();
-        let size = size.max(1);
-        let output = output_ppem(size, scale);
-        let mut cursor =
-            PositionedRasterCursor::new(first, pos, self.metrics(size).ascender, scale, size);
-        glyphs.iter().filter_map(move |glyph| {
-            let raster = self.raster_for_output(glyph.glyph_id(), size, output)?;
-            cursor.resolve(glyph, raster)
-        })
+        mut visit: impl FnMut(PositionedRaster<'_>),
+    ) {
+        self.visit_positioned_rasters(pos, glyphs, scale, size, |positioned| {
+            visit(positioned);
+            true
+        });
     }
 }
 
@@ -643,6 +662,23 @@ pub trait FontProvider: 'static {
     /// expressed in logical pixels at `layout_ppem`.
     fn raster(&self, glyph: GlyphId, layout_ppem: u16, output_ppem: u16)
     -> Option<RasterGlyph<'_>>;
+    /// Scoped raster access for providers whose raster storage is backed by an
+    /// interior-mutable cache (such as a dynamically paged atlas). Static
+    /// providers inherit the default implementation delegating to [`Self::raster`].
+    fn with_raster(
+        &self,
+        glyph: GlyphId,
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(RasterGlyph<'_>),
+    ) -> bool {
+        if let Some(raster) = self.raster(glyph, layout_ppem, output_ppem) {
+            visit(raster);
+            true
+        } else {
+            false
+        }
+    }
     /// Visit rasters for a positioned glyph slice, allowing strike-backed
     /// providers to bind the active representation and atlas surface once per run.
     /// Returning `false` from `visit` stops iteration early.
@@ -654,9 +690,11 @@ pub trait FontProvider: 'static {
         visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
     ) {
         for (index, glyph) in glyphs.iter().enumerate() {
-            if let Some(raster) = self.raster(glyph.glyph_id(), layout_ppem, output_ppem)
-                && !visit(index, raster)
-            {
+            let mut keep_going = true;
+            self.with_raster(glyph.glyph_id(), layout_ppem, output_ppem, &mut |raster| {
+                keep_going = visit(index, raster);
+            });
+            if !keep_going {
                 break;
             }
         }
@@ -914,13 +952,35 @@ impl Font {
         self.provider().raster(glyph, ppem, ppem)
     }
 
-    pub(crate) fn raster_for_output(
+    /// Scoped raster access that works uniformly across both static and
+    /// dynamically cached [`FontProvider`] implementations.
+    #[native(skip)]
+    pub fn with_raster<R>(
+        &self,
+        glyph: GlyphId,
+        ppem: u16,
+        visit: impl FnOnce(RasterGlyph<'_>) -> R,
+    ) -> Option<R> {
+        self.with_raster_for_output(glyph, ppem, ppem, visit)
+    }
+
+    pub(crate) fn with_raster_for_output<R>(
         &self,
         glyph: GlyphId,
         layout_ppem: u16,
         output_ppem: u16,
-    ) -> Option<RasterGlyph<'_>> {
-        self.provider().raster(glyph, layout_ppem, output_ppem)
+        visit: impl FnOnce(RasterGlyph<'_>) -> R,
+    ) -> Option<R> {
+        let mut visit = Some(visit);
+        let mut out = None;
+        let called = self
+            .provider()
+            .with_raster(glyph, layout_ppem, output_ppem, &mut |raster| {
+                if let Some(f) = visit.take() {
+                    out = Some(f(raster));
+                }
+            });
+        if called { out } else { None }
     }
 
     #[native(skip)]
@@ -934,17 +994,10 @@ impl Font {
 
     #[native(skip)]
     pub fn glyph_by_id(&self, glyph: GlyphId, requested_size: u16) -> Option<Glyph<'_>> {
-        self.glyph_by_id_for_output(glyph, requested_size, requested_size)
-    }
-
-    pub(crate) fn glyph_by_id_for_output(
-        &self,
-        glyph: GlyphId,
-        requested_size: u16,
-        output_ppem: u16,
-    ) -> Option<Glyph<'_>> {
         let advance = self.provider().glyph_advance(glyph, requested_size)?;
-        let raster = self.provider().raster(glyph, requested_size, output_ppem)?;
+        let raster = self
+            .provider()
+            .raster(glyph, requested_size, requested_size)?;
         let region = raster
             .region
             .unwrap_or_else(|| ::mirx::image::Region::new(0, 0, 0, 0).expect("empty glyph region"));
@@ -958,6 +1011,32 @@ impl Font {
                 bearing_x: raster.offset_x,
                 bearing_y: raster.offset_y,
             },
+        })
+    }
+
+    pub(crate) fn with_glyph_by_id_for_output<R>(
+        &self,
+        glyph: GlyphId,
+        requested_size: u16,
+        output_ppem: u16,
+        visit: impl FnOnce(Glyph<'_>) -> R,
+    ) -> Option<R> {
+        let advance = self.provider().glyph_advance(glyph, requested_size)?;
+        self.with_raster_for_output(glyph, requested_size, output_ppem, |raster| {
+            let region = raster.region.unwrap_or_else(|| {
+                ::mirx::image::Region::new(0, 0, 0, 0).expect("empty glyph region")
+            });
+            visit(Glyph {
+                advance,
+                kind: GlyphKind::Raster {
+                    samples: raster.surface.samples,
+                    stride: raster.surface.stride,
+                    region,
+                    representation: raster.representation,
+                    bearing_x: raster.offset_x,
+                    bearing_y: raster.offset_y,
+                },
+            })
         })
     }
 
@@ -996,10 +1075,11 @@ impl Font {
                 .checked_add(positioned.offset.y)?;
             let dx = crate::types::fixed::from_textflow(dx);
             let dy = crate::types::fixed::from_textflow(dy);
-            let rect = if let Some(glyph) =
-                self.glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            {
-                match glyph.kind {
+            let raster_rect = self.with_glyph_by_id_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |glyph| match glyph.kind {
                     GlyphKind::Raster {
                         region,
                         representation,
@@ -1008,18 +1088,24 @@ impl Font {
                         ..
                     } => {
                         if region.width() == 0 || region.height() == 0 {
-                            continue;
+                            return None;
                         }
                         let glyph_scale = Fixed::from_int(i32::from(requested_size))
                             / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
-                        Rect {
+                        Some(Rect {
                             x: dx + bearing_x,
                             y: metrics.ascender + dy - bearing_y,
                             w: Fixed::from_int(i32::try_from(region.width()).ok()?) * glyph_scale,
                             h: Fixed::from_int(i32::try_from(region.height()).ok()?) * glyph_scale,
-                        }
+                        })
                     }
-                }
+                },
+            );
+            let rect = if let Some(maybe_rect) = raster_rect {
+                let Some(rect) = maybe_rect else {
+                    continue;
+                };
+                rect
             } else if let Some(local) = self
                 .provider()
                 .glyph_ink_bounds(positioned.glyph_id(), requested_size)

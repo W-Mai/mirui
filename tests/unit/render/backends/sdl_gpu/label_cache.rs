@@ -4,35 +4,37 @@ use crate::render::font::FontSurfaceId;
 #[test]
 fn scalar_admission_checks_actual_representation_and_surface_budget() {
     let font = Font::default();
-    let mut raster = font
-        .raster_for_output(font.map_char('A').unwrap(), 8, 8)
-        .unwrap();
-    assert!(scalar_admitted(raster, (8, 760)));
-    assert!(!scalar_admitted(raster, (7, 760)));
-    assert!(!scalar_admitted(raster, (8, 759)));
     let bytes = alloc::vec![0; 1024 * 1025];
-    raster.surface = GlyphSurface::new(
-        &bytes,
-        1024,
-        1025,
-        1024,
-        mirx::image::SampleLayout::A8,
-        mirx::types::ByteAlignment::ONE,
-        FontSurfaceId::new(99),
-    )
+    font.with_raster_for_output(font.map_char('A').unwrap(), 8, 8, |raster| {
+        assert!(scalar_admitted(raster, (8, 760)));
+        assert!(!scalar_admitted(raster, (7, 760)));
+        assert!(!scalar_admitted(raster, (8, 759)));
+        let oversized = crate::render::font::RasterGlyph {
+            surface: GlyphSurface::new(
+                &bytes,
+                1024,
+                1025,
+                1024,
+                mirx::image::SampleLayout::A8,
+                mirx::types::ByteAlignment::ONE,
+                FontSurfaceId::new(99),
+            )
+            .unwrap(),
+            ..raster
+        };
+        assert!(!scalar_admitted(oversized, (4096, 4096)));
+    })
     .unwrap();
-    assert!(!scalar_admitted(raster, (4096, 4096)));
     let sdf = Font::from_mirx(
         "Play",
         24,
         include_bytes!("../../../../../src/gallery/demos/assets/play_ui.mirx"),
     )
     .unwrap();
-    assert!(!scalar_admitted(
-        sdf.raster_for_output(sdf.map_char('A').unwrap(), 24, 48)
-            .unwrap(),
-        (4096, 4096)
-    ));
+    sdf.with_raster_for_output(sdf.map_char('A').unwrap(), 24, 48, |raster| {
+        assert!(!scalar_admitted(raster, (4096, 4096)));
+    })
+    .unwrap();
 }
 
 #[test]

@@ -23,6 +23,18 @@ fn snap(step: u16, ppem: u16) -> u16 {
     u16::try_from(steps.max(1) * step).unwrap_or(u16::MAX)
 }
 
+#[inline]
+fn snapped_ppems(step: u16, layout_ppem: u16, output_ppem: u16) -> (u16, u16) {
+    let layout = snap(step, layout_ppem);
+    let output = u32::from(output_ppem)
+        .saturating_mul(u32::from(layout))
+        .div_ceil(u32::from(layout_ppem.max(1)));
+    (
+        layout,
+        snap(step, u16::try_from(output).unwrap_or(u16::MAX)),
+    )
+}
+
 impl FontProvider for PixelGrid {
     fn face_id(&self) -> FontFaceId {
         self.inner.provider().face_id()
@@ -52,10 +64,21 @@ impl FontProvider for PixelGrid {
         layout_ppem: u16,
         output_ppem: u16,
     ) -> Option<RasterGlyph<'_>> {
-        let layout = snap(self.step, layout_ppem);
-        let output = u32::from(output_ppem) * u32::from(layout) / u32::from(layout_ppem.max(1));
-        let output = snap(self.step, u16::try_from(output).unwrap_or(u16::MAX));
+        let (layout, output) = snapped_ppems(self.step, layout_ppem, output_ppem);
         self.inner.provider().raster(glyph, layout, output)
+    }
+
+    fn with_raster(
+        &self,
+        glyph: GlyphId,
+        layout_ppem: u16,
+        output_ppem: u16,
+        visit: &mut dyn FnMut(RasterGlyph<'_>),
+    ) -> bool {
+        let (layout, output) = snapped_ppems(self.step, layout_ppem, output_ppem);
+        self.inner
+            .provider()
+            .with_raster(glyph, layout, output, visit)
     }
 
     fn visit_rasters(
@@ -65,11 +88,7 @@ impl FontProvider for PixelGrid {
         output_ppem: u16,
         visit: &mut dyn FnMut(usize, RasterGlyph<'_>) -> bool,
     ) {
-        let layout = snap(self.step, layout_ppem);
-        let output = u32::from(output_ppem)
-            .saturating_mul(u32::from(layout))
-            .div_ceil(u32::from(layout_ppem.max(1)));
-        let output = snap(self.step, u16::try_from(output).unwrap_or(u16::MAX));
+        let (layout, output) = snapped_ppems(self.step, layout_ppem, output_ppem);
         self.inner
             .provider()
             .visit_rasters(glyphs, layout, output, visit);

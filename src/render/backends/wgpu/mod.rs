@@ -754,10 +754,9 @@ const fn glyph_sampling(shader: ShaderKind, bits: u8) -> GlyphSampling {
     }
 }
 
-#[derive(Clone, Copy)]
-struct GlyphBatch<'a> {
+struct GlyphBatch {
     key: GlyphBatchKey,
-    surface: crate::render::font::GlyphSurface<'a>,
+    handle: crate::core::cache::Handle<CachedScalarSurface>,
 }
 
 struct GlyphRunDraw<'a> {
@@ -2503,65 +2502,174 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
         let requested_size = font.size.max(1);
-        let mut active: Option<GlyphBatch<'_>> = None;
+        let mut active: Option<GlyphBatch> = None;
         self.factory.glyph_instances.clear();
 
         for (index, positioned) in glyphs.iter().enumerate() {
-            let Some(raster) =
-                font.raster_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
-            let Some(region) = raster
-                .region
-                .filter(|region| region.width() > 0 && region.height() > 0)
-            else {
-                continue;
-            };
-            let (shader, spread, bits) = match raster.representation.kind() {
-                mirx::font::FontRepresentationKind::Coverage { bits } => {
-                    (ShaderKind::GlyphCoverage, 0, bits)
-                }
-                mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                    (ShaderKind::GlyphSdf, spread, bits)
-                }
-                _ => continue,
-            };
-            if crate::render::font::scalar::alpha_bits(raster.surface.sample_layout()) != Some(bits)
-            {
-                continue;
-            }
-            let Some((rect, transform)) = geometry(index, positioned, raster, region) else {
-                continue;
-            };
-            let key = GlyphBatchKey {
-                surface: ScalarSurfaceKey::new(font.face_id(), font.revision(), raster.surface),
-                shader,
-                spread,
-                sampling: glyph_sampling(shader, bits),
-            };
-            if active.map(|batch| batch.key) != Some(key)
-                || self.factory.glyph_instances.len() >= GLYPHS_PER_BATCH
-            {
-                if let Some(batch) = active.take() {
-                    self.submit_glyph_batch(batch, scissor, color, opacity, projective);
-                }
-                active = Some(GlyphBatch {
-                    key,
-                    surface: raster.surface,
-                });
-            }
+            font.with_raster_for_output(
+                positioned.glyph_id(),
+                requested_size,
+                output_ppem,
+                |raster| {
+                    let Some(region) = raster
+                        .region
+                        .filter(|region| region.width() > 0 && region.height() > 0)
+                    else {
+                        return;
+                    };
+                    let (shader, spread, bits) = match raster.representation.kind() {
+                        mirx::font::FontRepresentationKind::Coverage { bits } => {
+                            (ShaderKind::GlyphCoverage, 0, bits)
+                        }
+                        mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
+                            (ShaderKind::GlyphSdf, spread, bits)
+                        }
+                        _ => return,
+                    };
+                    if crate::render::font::scalar::alpha_bits(raster.surface.sample_layout())
+                        != Some(bits)
+                    {
+                        return;
+                    }
+                    let Some((rect, transform)) = geometry(index, positioned, raster, region)
+                    else {
+                        return;
+                    };
+                    let key = GlyphBatchKey {
+                        surface: ScalarSurfaceKey::new(
+                            font.face_id(),
+                            font.revision(),
+                            raster.surface,
+                        ),
+                        shader,
+                        spread,
+                        sampling: glyph_sampling(shader, bits),
+                    };
+                    if active.as_ref().map(|batch| batch.key) != Some(key)
+                        || self.factory.glyph_instances.len() >= GLYPHS_PER_BATCH
+                    {
+                        if let Some(batch) = active.take() {
+                            self.submit_glyph_batch(batch, scissor, color, opacity, projective);
+                        }
+                        let Some(handle) = self.ensure_scalar_surface(key.surface, raster.surface)
+                        else {
+                            return;
+                        };
+                        active = Some(GlyphBatch { key, handle });
+                    } else if let Some(batch) = active.as_ref()
+                        && batch.handle.content_revision.get() != raster.surface.content_revision()
+                    {
+                        self.refresh_scalar_surface(&batch.handle, raster.surface);
+                    }
 
-            append_glyph_instance(
-                &mut self.factory.glyph_instances,
-                rect,
-                region,
-                raster.surface,
-                &transform,
+                    append_glyph_instance(
+                        &mut self.factory.glyph_instances,
+                        rect,
+                        region,
+                        raster.surface,
+                        &transform,
+                    );
+                },
             );
         }
         if let Some(batch) = active {
             self.submit_glyph_batch(batch, scissor, color, opacity, projective);
+        }
+    }
+
+    fn refresh_scalar_surface(
+        &mut self,
+        handle: &CachedScalarSurface,
+        surface: crate::render::font::GlyphSurface<'_>,
+    ) {
+        let Some(state) = self.surface.device_context() else {
+            return;
+        };
+        let size = handle.texture.size();
+        if size.width != surface.width() || size.height != surface.height() {
+            return;
+        }
+        if crate::render::font::scalar::unpack_surface(surface, &mut self.factory.scalar_samples)
+            .is_none()
+        {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        }
+        state.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &handle.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.factory.scalar_samples,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(surface.width()),
+                rows_per_image: Some(surface.height()),
+            },
+            wgpu::Extent3d {
+                width: surface.width(),
+                height: surface.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        handle.content_revision.set(surface.content_revision());
+    }
+
+    fn ensure_scalar_surface(
+        &mut self,
+        key: ScalarSurfaceKey,
+        surface: crate::render::font::GlyphSurface<'_>,
+    ) -> Option<crate::core::cache::Handle<CachedScalarSurface>> {
+        let state = self
+            .surface
+            .device_context()
+            .expect("WgpuSurface state missing in glyph batch");
+        let WgpuRendererFactory {
+            scalar_surface_pool,
+            scalar_samples,
+            ..
+        } = &mut *self.factory;
+        match scalar_surface_pool
+            .entry(key)
+            .or_try_insert_with::<_, ()>(|| {
+                crate::render::font::scalar::unpack_surface(surface, scalar_samples).ok_or(())?;
+                let texture = state.device.create_texture_with_data(
+                    &state.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("mirui-glyph-surface"),
+                        size: wgpu::Extent3d {
+                            width: surface.width(),
+                            height: surface.height(),
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    scalar_samples,
+                );
+                Ok(CachedScalarSurface::new(
+                    texture,
+                    surface.content_revision(),
+                ))
+            }) {
+            Ok(handle) => {
+                if handle.content_revision.get() != surface.content_revision() {
+                    self.refresh_scalar_surface(&handle, surface);
+                }
+                Some(handle)
+            }
+            Err(_) => {
+                self.factory.glyph_instances.clear();
+                self.failure.get_or_insert(RenderError::BackendFailure);
+                None
+            }
         }
     }
 
@@ -2615,7 +2723,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
 
     fn submit_glyph_batch(
         &mut self,
-        batch: GlyphBatch<'_>,
+        batch: GlyphBatch,
         scissor: [u32; 4],
         color: &Color,
         opa: u8,
@@ -2676,8 +2784,6 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let WgpuRendererFactory {
             frame,
             cache,
-            scalar_surface_pool,
-            scalar_samples,
             glyph_instances,
             linear_sampler,
             nearest_sampler,
@@ -2687,40 +2793,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let cache = cache
             .as_mut()
             .expect("PipelineCache must be initialised before glyph batch");
-
-        let handle = match scalar_surface_pool
-            .entry(batch.key.surface)
-            .or_try_insert_with::<_, ()>(|| {
-                crate::render::font::scalar::unpack_surface(batch.surface, scalar_samples)
-                    .ok_or(())?;
-                let texture = state.device.create_texture_with_data(
-                    &state.queue,
-                    &wgpu::TextureDescriptor {
-                        label: Some("mirui-glyph-surface"),
-                        size: wgpu::Extent3d {
-                            width: batch.surface.width(),
-                            height: batch.surface.height(),
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::R8Unorm,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    },
-                    wgpu::util::TextureDataOrder::LayerMajor,
-                    scalar_samples,
-                );
-                Ok(CachedScalarSurface::new(texture))
-            }) {
-            Ok(handle) => handle,
-            Err(_) => {
-                glyph_instances.clear();
-                self.failure.get_or_insert(RenderError::BackendFailure);
-                return;
-            }
-        };
+        let handle = batch.handle;
 
         let uniform = glyph_uniform(*color, opa, batch.key.spread, projective);
         let (Some(offset), Some(vertex_range)) = (

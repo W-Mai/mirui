@@ -212,16 +212,18 @@ pub fn new_pool(bytes: usize) -> TexturePool {
 pub struct CachedScalarSurface {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub content_revision: Cell<u64>,
     pub linear_bind_group: OnceCell<wgpu::BindGroup>,
     pub nearest_bind_group: OnceCell<wgpu::BindGroup>,
 }
 
 impl CachedScalarSurface {
-    pub fn new(texture: wgpu::Texture) -> Self {
+    pub fn new(texture: wgpu::Texture, content_revision: u64) -> Self {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             texture,
             view,
+            content_revision: Cell::new(content_revision),
             linear_bind_group: OnceCell::new(),
             nearest_bind_group: OnceCell::new(),
         }
