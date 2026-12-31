@@ -58,6 +58,8 @@ pub(crate) const STAGE_MORPH: Transition = Transition::tween(540, &STAGE_MORPH_E
 pub(crate) const FITTINGS_FADE: Transition = Transition::tween(480, &ease::IN_OUT_CUBIC);
 /// Critically damped 380ms drawer transition for the right-docked Live State sidebar.
 pub(crate) const SIDEBAR_SLIDE: Transition = Transition::spring(380, Fixed::ZERO);
+/// Snappy 220ms chrome transition for 2D <-> 3D bezel dissolve and top 3D bar slide.
+pub(crate) const EXPLODE_CHROME_FADE: Transition = Transition::tween(220, &ease::OUT_CUBIC);
 
 /// Height of the edge-to-edge top preview tab strip and right sidebar header
 /// (matching Web Playground `.mv-preview-strip { height: 36px }`).

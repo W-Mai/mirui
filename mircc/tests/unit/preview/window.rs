@@ -1551,7 +1551,7 @@ fn explode_3d_button_tap_animates_smoothly_2d_to_3d_and_back() {
         .fonts(fonts)
         .config(AppConfig::default())
         .build();
-    let (_hud, _models) = install_preview_host(&mut app, &shared);
+    let (hud, _models) = install_preview_host(&mut app, &shared);
     app.step();
 
     let drain_actions = |shared: &Rc<RefCell<SharedHostState>>| {
@@ -1620,11 +1620,15 @@ fn explode_3d_button_tap_animates_smoothly_2d_to_3d_and_back() {
         );
     }
 
-    // Advance 128ms (8 frames @ 16ms): strictly mid-transition.
+    // Advance 128ms (8 frames @ 16ms): strictly mid-transition, bezel still mounted and fading.
     for _ in 0..8 {
         app.advance_clock_ns(16_000_000);
         app.step();
     }
+    assert!(
+        app.find_by_id("studio_stage_bezel").is_some(),
+        "StageBezelView must stay mounted to cross-fade smoothly into 3D"
+    );
     {
         let st = shared.borrow();
         assert!(st.explode3d.is_animating(), "should still animate at 128ms");
@@ -1654,14 +1658,34 @@ fn explode_3d_button_tap_animates_smoothly_2d_to_3d_and_back() {
         assert!((st.explode3d.rot_x - 18.0).abs() < 0.05);
         assert!((st.explode3d.rot_y - 24.0).abs() < 0.05);
         assert!((st.explode3d.spread - 20.0).abs() < 0.05);
+        let bounds = st
+            .explode3d
+            .last_painted_bounds
+            .expect("tight 3D bounds must be recorded");
+        assert!(
+            bounds.w.to_f32() < f32::from(st.stage_size.0) * 0.92
+                && bounds.h.to_f32() < f32::from(st.stage_size.1) * 0.92,
+            "3D tight bounds ({bounds:?}) must stay strictly smaller than full stage {:?}",
+            st.stage_size
+        );
     }
 
-    // 3. Tap the 3D button again -> smoothly animates 3D -> 2D before unmounting.
+    // 3. Tap the 3D button again -> immediately updates HUD active state, starts top bar slide-out
+    //    and bezel fade-in, and smoothly collapses 3D -> 2D before unmounting.
     tap(&mut app, r3d);
     app.step();
     drain_actions(&shared);
     app.step();
     assert!(shared.borrow().explode_3d && shared.borrow().explode3d.is_exiting());
+    assert!(
+        !hud.read(|h| h.explode_3d_active),
+        "3D dock active highlight and top bar must dismiss immediately on exit start"
+    );
+    assert_eq!(
+        hud.read(|h| h.stage_bezel_alpha),
+        Fixed::ONE,
+        "StageBezelView must immediately begin fading back in during 3D collapse"
+    );
 
     for _ in 0..6 {
         app.advance_clock_ns(16_000_000);

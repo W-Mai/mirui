@@ -1530,3 +1530,175 @@ fn affine_row_stepper_wide_fallback_avoids_wrap_and_mul_overflow() {
     assert_eq!(s_in_bounds.next_coords(16, 16, false), Some((2, 4)));
     assert_eq!(s_in_bounds.next_coords(16, 16, false), None);
 }
+
+#[test]
+fn fill_and_stroke_quad_fast_interiors_are_bit_exact_with_scalar_reference() {
+    let clip = Rect::new(0, 0, 80, 80);
+    let all_opaque_mask = std::vec![255u8; 80 * 80];
+    let color = Color::rgba(72, 168, 245, 220);
+
+    // Perspective trapezoid + rotated diamond covering non-axis edges and corner wedges.
+    let persp_q = [
+        Point::new(Fixed::from_f32(14.3), Fixed::from_f32(10.6)),
+        Point::new(Fixed::from_f32(66.8), Fixed::from_f32(16.2)),
+        Point::new(Fixed::from_f32(72.4), Fixed::from_f32(69.5)),
+        Point::new(Fixed::from_f32(8.7), Fixed::from_f32(62.1)),
+    ];
+    let diamond_q = [
+        Point::new(Fixed::from_f32(40.0), Fixed::from_f32(6.5)),
+        Point::new(Fixed::from_f32(73.5), Fixed::from_f32(40.0)),
+        Point::new(Fixed::from_f32(40.0), Fixed::from_f32(73.5)),
+        Point::new(Fixed::from_f32(6.5), Fixed::from_f32(40.0)),
+    ];
+
+    for fmt in [
+        ColorFormat::RGBA8888,
+        ColorFormat::RGB565,
+        ColorFormat::RGB565Swapped,
+    ] {
+        for (name, q) in [("persp", &persp_q), ("diamond", &diamond_q)] {
+            for radius in [Fixed::ZERO, Fixed::from_int(8), Fixed::from_int(26)] {
+                for opa in [140u8, 255] {
+                    // 1. fill_rect_quad: clip_mask=None (fast span) vs Some(255) (scalar oracle).
+                    let mut fast_fill = std::vec![0x1Cu8; 80 * 80 * fmt.bytes_per_pixel()];
+                    let mut ref_fill = fast_fill.clone();
+                    {
+                        let mut ft = Texture::new(&mut fast_fill, 80, 80, fmt).unwrap();
+                        let mut rt = Texture::new(&mut ref_fill, 80, 80, fmt).unwrap();
+                        fill_rect_quad(
+                            &mut ft.pixels_mut().unwrap(),
+                            q,
+                            clip,
+                            &color,
+                            radius,
+                            Fixed::from_int(52),
+                            Fixed::from_int(52),
+                            opa,
+                            None,
+                        );
+                        fill_rect_quad(
+                            &mut rt.pixels_mut().unwrap(),
+                            q,
+                            clip,
+                            &color,
+                            radius,
+                            Fixed::from_int(52),
+                            Fixed::from_int(52),
+                            opa,
+                            Some(&all_opaque_mask),
+                        );
+                    }
+                    assert_eq!(
+                        fast_fill, ref_fill,
+                        "fill_rect_quad fast interior must be bit-exact ({fmt:?}, {name}, r={radius:?}, opa={opa})"
+                    );
+
+                    // 2. stroke_rect_quad: O(perimeter) skip must match scalar pixel-for-pixel.
+                    let mut fast_stroke = std::vec![0x1Cu8; 80 * 80 * fmt.bytes_per_pixel()];
+                    let mut ref_stroke = fast_stroke.clone();
+                    {
+                        let mut ft = Texture::new(&mut fast_stroke, 80, 80, fmt).unwrap();
+                        let mut rt = Texture::new(&mut ref_stroke, 80, 80, fmt).unwrap();
+                        stroke_rect_quad(
+                            &mut ft.pixels_mut().unwrap(),
+                            q,
+                            clip,
+                            &color,
+                            Fixed::from_f32(2.5),
+                            radius,
+                            opa,
+                            None,
+                        );
+                        stroke_rect_quad(
+                            &mut rt.pixels_mut().unwrap(),
+                            q,
+                            clip,
+                            &color,
+                            Fixed::from_f32(2.5),
+                            radius,
+                            opa,
+                            Some(&all_opaque_mask),
+                        );
+                    }
+                    assert_eq!(
+                        fast_stroke, ref_stroke,
+                        "stroke_rect_quad skip must be bit-exact ({fmt:?}, {name}, r={radius:?}, opa={opa})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn projective_blit_quad_subdivided_interior_matches_scalar_reference() {
+    let mut src_rgba = std::vec![0u8; 48 * 48 * 4];
+    for y in 0..48 {
+        for x in 0..48 {
+            let i = (y * 48 + x) * 4;
+            src_rgba[i] = (x * 5) as u8;
+            src_rgba[i + 1] = (y * 5) as u8;
+            src_rgba[i + 2] = 180;
+            src_rgba[i + 3] = 255;
+        }
+    }
+    let src_tex = Texture::from_ref(&src_rgba, 48, 48, ColorFormat::RGBA8888).unwrap();
+    let src = src_tex.read_pixels().unwrap();
+    let src_rect = Rect::new(0, 0, 48, 48);
+    let local_size = Point::new(Fixed::from_int(48), Fixed::from_int(48));
+    let clip = Rect::new(0, 0, 96, 96);
+    let all_opaque_mask = std::vec![255u8; 96 * 96];
+
+    // Moderate 3D tilt (comparable to studio 3D exploded view).
+    let persp_q = [
+        Point::new(Fixed::from_f32(16.0), Fixed::from_f32(12.0)),
+        Point::new(Fixed::from_f32(82.0), Fixed::from_f32(18.0)),
+        Point::new(Fixed::from_f32(76.0), Fixed::from_f32(84.0)),
+        Point::new(Fixed::from_f32(10.0), Fixed::from_f32(76.0)),
+    ];
+
+    for radius in [Fixed::ZERO, Fixed::from_int(12), Fixed::from_int(24)] {
+        for opa in [235u8, 255] {
+            let mut fast_buf = std::vec![0x14u8; 96 * 96 * 4];
+            let mut ref_buf = fast_buf.clone();
+            {
+                let mut ft = Texture::new(&mut fast_buf, 96, 96, ColorFormat::RGBA8888).unwrap();
+                let mut rt = Texture::new(&mut ref_buf, 96, 96, ColorFormat::RGBA8888).unwrap();
+                blit_quad(
+                    &mut ft.pixels_mut().unwrap(),
+                    &src,
+                    src_rect,
+                    &persp_q,
+                    clip,
+                    local_size,
+                    radius,
+                    opa,
+                    CompositeMode::SourceOver,
+                    None,
+                );
+                blit_quad(
+                    &mut rt.pixels_mut().unwrap(),
+                    &src,
+                    src_rect,
+                    &persp_q,
+                    clip,
+                    local_size,
+                    radius,
+                    opa,
+                    CompositeMode::SourceOver,
+                    Some(&all_opaque_mask),
+                );
+            }
+            // Smooth gradient (5 units/texel): 16px projective subdivision must match
+            // exact per-pixel divide within <= 1 texel (<= 8 RGB levels) at every pixel.
+            let mut max_diff = 0u8;
+            for (&a, &b) in fast_buf.iter().zip(ref_buf.iter()) {
+                max_diff = max_diff.max(a.abs_diff(b));
+            }
+            assert!(
+                max_diff <= 8,
+                "projective blit fast path diverged by {max_diff} (r={radius:?}, opa={opa})"
+            );
+        }
+    }
+}

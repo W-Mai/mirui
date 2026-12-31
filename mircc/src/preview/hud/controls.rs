@@ -16,6 +16,7 @@ use mirui::ui::theme::{ColorToken, Theme, WidgetState};
 use mirui::ui::widgets::{TextEditing, TextSelection};
 use mirui::ui::{ComputedRect, HitTarget, InteractionFeedback, InteractionState, NamedId, Style};
 
+use super::explode3d::{Explode3DView, union_local_rect};
 use super::stage::{GuestViewportView, snap_stage_rect};
 use super::state::{PreviewHudHandle, SharedHostState};
 use super::style::{
@@ -391,12 +392,13 @@ pub(crate) fn studio_host_flush_system(
     display: res!(DisplayInfo),
     clock: res!(mirui::ecs::MonoClock),
     viewports: query!(Entity, GuestViewportView, Style, ComputedRect),
+    explode_views: query!(Entity, Explode3DView, ComputedRect),
     commands: commands!(),
 ) {
     let mut st = tracker.0.borrow_mut();
     st.tick_explode3d_clock(clock.now_ns());
     let display_size = (display.width, display.height);
-    let damage_opt = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0);
+    let pending = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0);
 
     let vp = if !st.preview_matrix_open {
         let found = viewports
@@ -431,7 +433,54 @@ pub(crate) fn studio_host_flush_system(
         None
     };
 
-    if let Some(damage) = damage_opt {
+    if pending.explode_dirty {
+        if let Some((explode_entity, _, rect)) = explode_views.into_iter().next() {
+            let vw = if rect.0.w > Fixed::ZERO {
+                rect.0.w.to_f32()
+            } else {
+                f32::from(st.stage_size.0.max(1))
+            };
+            let vh = if rect.0.h > Fixed::ZERO {
+                rect.0.h.to_f32()
+            } else {
+                f32::from(st.stage_size.1.max(1))
+            };
+            let (lw, lh) = st.session.logical_size();
+            let cur = st
+                .explode3d
+                .compute_local_bounds(st.session.inspect_nodes(), vw, vh, lw, lh);
+            let dirty = match st.explode3d.last_painted_bounds {
+                Some(prev) => union_local_rect(prev, cur),
+                None => cur,
+            };
+            st.explode3d.last_painted_bounds = Some(cur);
+            if dirty.w > Fixed::ZERO && dirty.h > Fixed::ZERO {
+                commands.invalidate_local_rect(explode_entity, dirty);
+            }
+        }
+    } else if pending.guest_frame_in_3d
+        && let Some((explode_entity, _, rect)) = explode_views.into_iter().next()
+    {
+        let vw = if rect.0.w > Fixed::ZERO {
+            rect.0.w.to_f32()
+        } else {
+            f32::from(st.stage_size.0.max(1))
+        };
+        let vh = if rect.0.h > Fixed::ZERO {
+            rect.0.h.to_f32()
+        } else {
+            f32::from(st.stage_size.1.max(1))
+        };
+        let (lw, lh) = st.session.logical_size();
+        if let Some(base_rect) =
+            st.explode3d
+                .compute_base_local_bounds(st.session.inspect_nodes(), vw, vh, lw, lh)
+            && base_rect.w > Fixed::ZERO
+            && base_rect.h > Fixed::ZERO
+        {
+            commands.invalidate_local_rect(explode_entity, base_rect);
+        }
+    } else if let Some(damage) = pending.guest_damage {
         if let Some((vp_entity, _)) = vp
             && let Some(local_rect) = st.guest_damage_to_local_rect(damage)
         {

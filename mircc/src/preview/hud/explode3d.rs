@@ -124,6 +124,7 @@ pub(crate) struct Explode3DState {
     pub(crate) last_y: f32,
     pub(crate) moved_dist: f32,
     pub(crate) view_rect: Rect,
+    pub(crate) last_painted_bounds: Option<Rect>,
     anim: Option<ExplodeAnim>,
     last_clock_ns: Option<u64>,
     // Reused scratch buffer for sorted projected quads (zero alloc during drag).
@@ -150,6 +151,7 @@ impl Default for Explode3DState {
             last_y: 0.0,
             moved_dist: 0.0,
             view_rect: Rect::ZERO,
+            last_painted_bounds: None,
             anim: None,
             last_clock_ns: None,
             projected_scratch: Vec::with_capacity(64),
@@ -348,6 +350,90 @@ impl Explode3DState {
                 ..
             })
         )
+    }
+
+    #[inline]
+    pub(crate) fn is_exiting_to_xray(&self) -> bool {
+        matches!(
+            self.anim,
+            Some(ExplodeAnim {
+                kind: ExplodeAnimKind::Exit { enter_xray: true },
+                ..
+            })
+        )
+    }
+
+    /// Tight local-space dirty bounds of the projected 3D stack (base plane + drop shadow +
+    /// Z rails + all depth layers) clamped to `view_w × view_h`, with zero heap allocations.
+    pub(crate) fn compute_local_bounds(
+        &self,
+        nodes: &[InspectNode],
+        view_w: f32,
+        view_h: f32,
+        logical_w: u16,
+        logical_h: u16,
+    ) -> Rect {
+        let vw = view_w.max(1.0);
+        let vh = view_h.max(1.0);
+        let max_d = max_depth(nodes);
+        let cam = Camera::from_state(self, vw, vh, logical_w, logical_h, max_d);
+        let mut acc = BoundsAcc::empty();
+        let lw_f = f32::from(logical_w);
+        let lh_f = f32::from(logical_h);
+
+        if let Some((base_q, _)) = cam.project_rect(0.0, 0.0, lw_f, lh_f, 0.0) {
+            acc.include_quad(&base_q);
+            let tilt_alpha = ((self.rot_x.abs() + self.rot_y.abs()) / 18.0).clamp(0.0, 1.0);
+            if tilt_alpha > 0.0 {
+                let dy = Fixed::from_f32(8.0 * tilt_alpha);
+                for p in &base_q {
+                    acc.include_point(p.x, p.y + dy);
+                }
+            }
+        }
+        let top_z = f32::from(max_d) * self.spread;
+        if top_z > 1.0 {
+            for (cx, cy) in [(0.0, 0.0), (lw_f, 0.0), (lw_f, lh_f), (0.0, lh_f)] {
+                if let Some((p, _)) = cam.project_point(cx, cy, top_z) {
+                    acc.include_point(p.x, p.y);
+                }
+            }
+        }
+        if self.layer_alpha > 0.01 {
+            for node in nodes {
+                let z = f32::from(node.depth) * self.spread;
+                if let Some((q, _)) = cam.project_rect(
+                    f32::from(node.x),
+                    f32::from(node.y),
+                    f32::from(node.w),
+                    f32::from(node.h),
+                    z,
+                ) {
+                    acc.include_quad(&q);
+                }
+            }
+        }
+        acc.finish_clamped(vw, vh, 6.0)
+    }
+
+    /// Tight local-space bounds of the Z=0 base plane only (used when an animated Guest
+    /// updates pixels while the 3D camera itself is stationary).
+    pub(crate) fn compute_base_local_bounds(
+        &self,
+        nodes: &[InspectNode],
+        view_w: f32,
+        view_h: f32,
+        logical_w: u16,
+        logical_h: u16,
+    ) -> Option<Rect> {
+        let vw = view_w.max(1.0);
+        let vh = view_h.max(1.0);
+        let cam = Camera::from_state(self, vw, vh, logical_w, logical_h, max_depth(nodes));
+        let (base_q, _) =
+            cam.project_rect(0.0, 0.0, f32::from(logical_w), f32::from(logical_h), 0.0)?;
+        let mut acc = BoundsAcc::empty();
+        acc.include_quad(&base_q);
+        Some(acc.finish_clamped(vw, vh, 4.0))
     }
 
     /// Advance any active 2D <-> 3D camera transition using the monotonic frame clock.
@@ -562,6 +648,88 @@ fn quad_bounds(quad: [Point; 4]) -> Rect {
     Rect::bounding_quad(&quad)
 }
 
+pub(crate) fn union_local_rect(a: Rect, b: Rect) -> Rect {
+    if a.w <= Fixed::ZERO || a.h <= Fixed::ZERO {
+        return b;
+    }
+    if b.w <= Fixed::ZERO || b.h <= Fixed::ZERO {
+        return a;
+    }
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = (a.x + a.w).max(b.x + b.w);
+    let y1 = (a.y + a.h).max(b.y + b.h);
+    Rect::new(
+        x0,
+        y0,
+        (x1 - x0).max(Fixed::ZERO),
+        (y1 - y0).max(Fixed::ZERO),
+    )
+}
+
+#[derive(Clone, Copy)]
+struct BoundsAcc {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+    any: bool,
+}
+
+impl BoundsAcc {
+    const fn empty() -> Self {
+        Self {
+            min_x: f32::INFINITY,
+            min_y: f32::INFINITY,
+            max_x: f32::NEG_INFINITY,
+            max_y: f32::NEG_INFINITY,
+            any: false,
+        }
+    }
+
+    #[inline]
+    fn include_point(&mut self, x: Fixed, y: Fixed) {
+        let xf = x.to_f32();
+        let yf = y.to_f32();
+        if xf < self.min_x {
+            self.min_x = xf;
+        }
+        if yf < self.min_y {
+            self.min_y = yf;
+        }
+        if xf > self.max_x {
+            self.max_x = xf;
+        }
+        if yf > self.max_y {
+            self.max_y = yf;
+        }
+        self.any = true;
+    }
+
+    #[inline]
+    fn include_quad(&mut self, q: &[Point; 4]) {
+        for p in q {
+            self.include_point(p.x, p.y);
+        }
+    }
+
+    fn finish_clamped(self, view_w: f32, view_h: f32, pad: f32) -> Rect {
+        if !self.any {
+            return Rect::ZERO;
+        }
+        let x0 = (self.min_x - pad).floor().clamp(0.0, view_w);
+        let y0 = (self.min_y - pad).floor().clamp(0.0, view_h);
+        let x1 = (self.max_x + pad).ceil().clamp(x0, view_w);
+        let y1 = (self.max_y + pad).ceil().clamp(y0, view_h);
+        Rect::new(
+            Fixed::from_f32(x0),
+            Fixed::from_f32(y0),
+            Fixed::from_f32(x1 - x0),
+            Fixed::from_f32(y1 - y0),
+        )
+    }
+}
+
 fn point_in_quad(pt: (f32, f32), q: [Point; 4]) -> bool {
     let mut pos = 0u8;
     let mut neg = 0u8;
@@ -579,20 +747,23 @@ fn point_in_quad(pt: (f32, f32), q: [Point; 4]) -> bool {
     (pos > 0 || neg > 0) && (pos == 0 || neg == 0)
 }
 
-fn draw_quad_outline(paint: &mut PaintCtx<'_>, q: [Point; 4], color: Color, width: Fixed, opa: u8) {
-    let transform = paint.transform();
-    for i in 0..4 {
-        let p1 = q[i];
-        let p2 = q[(i + 1) % 4];
-        paint.draw(&DrawCommand::Line {
-            p1,
-            p2,
-            transform,
-            color,
-            width,
-            opa,
-        });
-    }
+fn draw_quad_outline(
+    paint: &mut PaintCtx<'_>,
+    q: [Point; 4],
+    color: Color,
+    width: Fixed,
+    radius: Fixed,
+    opa: u8,
+) {
+    paint.draw(&DrawCommand::Border {
+        area: quad_bounds(q),
+        transform: paint.transform(),
+        quad: Some(q),
+        color,
+        width,
+        radius,
+        opa,
+    });
 }
 
 /// Interactive 3D Exploded View canvas component mounted over the Studio stage.
@@ -638,6 +809,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
         ((f32::from(base) * factor).round().clamp(0.0, 255.0)) as u8
     };
 
+    let mut painted_local_acc = BoundsAcc::empty();
     // 1. Subtle Z-axis corner guide rails connecting Z=0 to top depth plane.
     let top_z = f32::from(max_d) * st.explode3d.spread;
     let rail_opa = scale_opa(if is_dark { 112 } else { 124 }, layer_alpha * tilt_alpha);
@@ -650,6 +822,8 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 cam.project_point(cx, cy, 0.0),
                 cam.project_point(cx, cy, top_z),
             ) {
+                painted_local_acc.include_point(p0.x, p0.y);
+                painted_local_acc.include_point(p1.x, p1.y);
                 paint.draw(&DrawCommand::Line {
                     p1: Point {
                         x: p0.x + ox,
@@ -671,8 +845,23 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     // 2. Project Z=0 base plane and all widget layers, then painter-sort back-to-front
     //    with zero per-frame heap allocation (`sort_unstable_by` on reused scratch).
     let base_proj = cam.project_rect(0.0, 0.0, f32::from(lw), f32::from(lh), 0.0);
+    if let Some((base_local, _)) = base_proj {
+        painted_local_acc.include_quad(&base_local);
+        if tilt_alpha > 0.0 {
+            let dy = Fixed::from_f32(8.0 * tilt_alpha);
+            for p in &base_local {
+                painted_local_acc.include_point(p.x, p.y + dy);
+            }
+        }
+    }
     let base_cam_z = base_proj.map_or(f32::NEG_INFINITY, |(_, z)| z);
     let safe_insets = st.session.effective_safe_insets();
+    let phys_screen_radius = st.session.physical().screen_radius;
+    let phys_radius = Fixed::from_int(i32::from(phys_screen_radius));
+    let base_visual_radius = Fixed::from_f32(
+        (f32::from(phys_screen_radius) * cam.base_scale)
+            .clamp(0.0, f32::from(lw.min(lh)) * cam.base_scale * 0.5),
+    );
     let show_safe_area = st.show_safe_area;
     let is_live_mirror = st.session.is_live_device_mirror();
     let spread = st.explode3d.spread;
@@ -700,6 +889,9 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 f32::from(node.h),
                 z,
             ) {
+                if layer_alpha > 0.01 {
+                    painted_local_acc.include_quad(&local_q);
+                }
                 explode3d.projected_scratch.push(ProjectedLayer {
                     node_idx,
                     quad: offset_quad(local_q, ox, oy),
@@ -715,6 +907,8 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 .then_with(|| a.node_idx.cmp(&b.node_idx))
         });
     }
+    st.explode3d.last_painted_bounds =
+        Some(painted_local_acc.finish_clamped(rect.w.to_f32(), rect.h.to_f32(), 6.0));
 
     let paint_layer = |paint: &mut PaintCtx<'_>, layer: &ProjectedLayer, nodes: &[InspectNode]| {
         if layer_alpha <= 0.01 {
@@ -769,6 +963,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                     offset_quad(inner_local, ox, oy),
                     sky,
                     Fixed::ONE,
+                    Fixed::ZERO,
                     scale_opa(165, layer_alpha),
                 );
             }
@@ -786,7 +981,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
             )
         };
         if edge_opa > 0 {
-            draw_quad_outline(paint, layer.quad, edge_color, edge_w, edge_opa);
+            draw_quad_outline(paint, layer.quad, edge_color, edge_w, Fixed::ZERO, edge_opa);
         }
     };
 
@@ -803,15 +998,18 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     if let Some((base_local, _)) = base_proj {
         let base_q = offset_quad(base_local, ox, oy);
         let base_area = quad_bounds(base_q);
+        let logical_w_f = Fixed::from_int(i32::from(lw));
+        let logical_h_f = Fixed::from_int(i32::from(lh));
         let shadow_opa = scale_opa(if is_dark { 110 } else { 36 }, tilt_alpha);
         if shadow_opa > 0 {
             let shadow_q = offset_quad(base_q, Fixed::ZERO, Fixed::from_f32(8.0 * tilt_alpha));
+            let shadow_area = quad_bounds(shadow_q);
             paint.draw(&DrawCommand::Fill {
-                area: quad_bounds(shadow_q),
+                area: Rect::new(shadow_area.x, shadow_area.y, logical_w_f, logical_h_f),
                 transform,
                 quad: Some(shadow_q),
                 color: Color::rgb(4, 6, 10),
-                radius: Fixed::ZERO,
+                radius: phys_radius,
                 opa: shadow_opa,
             });
         }
@@ -829,24 +1027,24 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                     y: base_area.y,
                 },
                 size: Point {
-                    x: base_area.w,
-                    y: base_area.h,
+                    x: logical_w_f,
+                    y: logical_h_f,
                 },
                 transform,
                 quad: Some(base_q),
                 texture: frame.texture(),
                 src_rect: None,
                 opa: base_opa,
-                radius: Fixed::ZERO,
+                radius: phys_radius,
                 composite: CompositeMode::SourceOver,
             });
         } else {
             paint.draw(&DrawCommand::Fill {
-                area: base_area,
+                area: Rect::new(base_area.x, base_area.y, logical_w_f, logical_h_f),
                 transform,
                 quad: Some(base_q),
                 color: Color::rgb(10, 12, 16),
-                radius: Fixed::ZERO,
+                radius: phys_radius,
                 opa: base_opa,
             });
         }
@@ -857,6 +1055,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 base_q,
                 if is_live_mirror { ok } else { rule },
                 Fixed::from_f32(1.25),
+                base_visual_radius,
                 outline_opa,
             );
         }
@@ -873,7 +1072,14 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                     && let Some((sq, _)) =
                         cam.project_rect(f32::from(st_l), f32::from(st_t), sw, sh, 0.5)
                 {
-                    draw_quad_outline(paint, offset_quad(sq, ox, oy), ok, Fixed::ONE, 180);
+                    draw_quad_outline(
+                        paint,
+                        offset_quad(sq, ox, oy),
+                        ok,
+                        Fixed::ONE,
+                        Fixed::ZERO,
+                        180,
+                    );
                 }
             }
         }

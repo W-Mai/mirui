@@ -22,6 +22,14 @@ use crate::preview::device_sync::InspectNode;
 use crate::preview::session::{PreviewMatrixTile, PreviewSession, ViewMode};
 use crate::preview::watcher::FileWatcher;
 
+/// Pending local-rect invalidation signals produced by [`SharedHostState::flush_guest_and_hud_to_host`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HostFlushPending {
+    pub(crate) guest_damage: Option<PhysicalRect>,
+    pub(crate) explode_dirty: bool,
+    pub(crate) guest_frame_in_3d: bool,
+}
+
 /// Interactive actions dispatched by clicking Studio HUD controls or pressing shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudAction {
@@ -211,11 +219,7 @@ impl StageTargets {
             g.shell_radius = Fixed::from_f32(g.inset_l.to_f32().max(8.0));
         }
         let active = |k: StageFrameKind| {
-            if kind == k && bezel_alpha > Fixed::ZERO {
-                Fixed::ONE
-            } else {
-                Fixed::ZERO
-            }
+            if kind == k { Fixed::ONE } else { Fixed::ZERO }
         };
         Self {
             vis_x,
@@ -280,7 +284,9 @@ pub(crate) struct PreviewHudSnapshot {
     pub show_safe_area: bool,
     pub mask_corners: bool,
     pub xray_2d: bool,
+    pub xray_2d_active: bool,
     pub explode_3d: bool,
+    pub explode_3d_active: bool,
     pub explode_layer_count: usize,
     pub explode_spread: u16,
     pub explode_ortho: bool,
@@ -384,7 +390,11 @@ pub struct PreviewHud {
     #[observe]
     pub xray_2d: bool,
     #[observe]
+    pub xray_2d_active: bool,
+    #[observe]
     pub explode_3d: bool,
+    #[observe]
+    pub explode_3d_active: bool,
     #[observe]
     pub explode_layer_count: usize,
     #[observe]
@@ -566,7 +576,9 @@ impl PreviewHud {
             show_safe_area: snap.show_safe_area,
             mask_corners: snap.mask_corners,
             xray_2d: snap.xray_2d,
+            xray_2d_active: snap.xray_2d_active,
             explode_3d: snap.explode_3d,
+            explode_3d_active: snap.explode_3d_active,
             explode_layer_count: snap.explode_layer_count,
             explode_spread: snap.explode_spread,
             explode_ortho: snap.explode_ortho,
@@ -673,7 +685,9 @@ impl PreviewHud {
         set_if_changed!(show_safe_area);
         set_if_changed!(mask_corners);
         set_if_changed!(xray_2d);
+        set_if_changed!(xray_2d_active);
         set_if_changed!(explode_3d);
+        set_if_changed!(explode_3d_active);
         set_if_changed!(explode_layer_count);
         set_if_changed!(explode_spread);
         set_if_changed!(explode_ortho);
@@ -1100,13 +1114,13 @@ impl SharedHostState {
 
     /// Flush coalesced Guest pixel damage and HUD/eyedropper state into
     /// [`PreviewHud`] before Host paints so interactive inputs present in the
-    /// exact same vsync frame with zero 1-frame latency. Returns any partial
-    /// Guest damage rect that should be submitted via `Commands::invalidate_local_rect`.
+    /// exact same vsync frame with zero 1-frame latency. Returns pending
+    /// local-rect invalidation flags for `studio_host_flush_system`.
     pub(crate) fn flush_guest_and_hud_to_host(
         &mut self,
         display_size: (u16, u16),
         hud: &mut PreviewHudHandle,
-    ) -> Option<PhysicalRect> {
+    ) -> HostFlushPending {
         if self.guest_input_pending {
             self.guest_input_pending = false;
             let damage = self.session.step_after_input();
@@ -1143,27 +1157,35 @@ impl SharedHostState {
             if self.stage_size != next_stage {
                 self.stage_size = next_stage;
             }
-            self.push_hud_with_frame(hud, frame_dirty);
-        } else {
-            if hover_dirty {
-                let (label, key) = self
-                    .hovered_hint
-                    .map(|(l, k)| (l.to_string(), k.to_string()))
-                    .unwrap_or_default();
-                hud.set_hover_hint(label, key);
-            }
-            if eyedropper_dirty {
-                self.push_eyedropper(hud);
-            }
-            if explode_dirty {
-                hud.set_explode_rev(self.explode_rev);
-            }
-            if frame_dirty {
-                hud.bump_frame();
-            }
+            self.push_hud_with_frame(hud, frame_dirty && !self.explode_3d);
+            return HostFlushPending {
+                guest_damage: (!self.explode_3d && !frame_dirty && !damage.is_empty())
+                    .then_some(damage),
+                explode_dirty: self.explode_3d && explode_dirty,
+                guest_frame_in_3d: self.explode_3d && (frame_dirty || !damage.is_empty()),
+            };
         }
 
-        (!frame_dirty && !damage.is_empty()).then_some(damage)
+        if hover_dirty {
+            let (label, key) = self
+                .hovered_hint
+                .map(|(l, k)| (l.to_string(), k.to_string()))
+                .unwrap_or_default();
+            hud.set_hover_hint(label, key);
+        }
+        if eyedropper_dirty {
+            self.push_eyedropper(hud);
+        }
+        if frame_dirty && !self.explode_3d {
+            hud.bump_frame();
+        }
+
+        HostFlushPending {
+            guest_damage: (!self.explode_3d && !frame_dirty && !damage.is_empty())
+                .then_some(damage),
+            explode_dirty: self.explode_3d && explode_dirty,
+            guest_frame_in_3d: self.explode_3d && (frame_dirty || !damage.is_empty()),
+        }
     }
 
     pub(crate) fn window_title(&self) -> String {
@@ -1465,6 +1487,12 @@ impl SharedHostState {
             );
         }
 
+        let bezel_vis = if self.explode_3d && !self.explode3d.is_exiting() {
+            Fixed::ZERO
+        } else {
+            Fixed::ONE
+        };
+
         if !self.session.is_size_locked() {
             if !self.hud_visible {
                 return StageTargets::from_kind(
@@ -1491,7 +1519,7 @@ impl SharedHostState {
                 Fixed::from_f32(vis_w),
                 Fixed::from_f32(vis_h),
                 Fixed::ONE,
-                Fixed::ONE,
+                bezel_vis,
                 StageFrameKind::Free,
                 gw,
                 gh,
@@ -1544,7 +1572,7 @@ impl SharedHostState {
             } else {
                 Fixed::ZERO
             },
-            Fixed::ONE,
+            bezel_vis,
             kind,
             gw,
             gh,
@@ -1665,9 +1693,13 @@ impl SharedHostState {
             None => (false, String::new()),
         };
         let active_inspect_id = if self.explode_3d {
-            self.explode3d
-                .hovered_entity
-                .or(self.explode3d.selected_entity)
+            if self.explode3d.is_exiting() {
+                self.explode3d.selected_entity
+            } else {
+                self.explode3d
+                    .hovered_entity
+                    .or(self.explode3d.selected_entity)
+            }
         } else if self.xray_2d || self.session.is_live_device_mirror() {
             self.xray_hovered_entity.or(self.xray_selected_entity)
         } else {
@@ -1722,6 +1754,11 @@ impl SharedHostState {
         } else {
             Vec::new()
         };
+        let in_asset = self.session.is_asset_mode();
+        let explode_3d = self.explode_3d && !in_asset;
+        let explode_3d_active = explode_3d && !self.explode3d.is_exiting();
+        let xray_2d_active =
+            !in_asset && (self.xray_2d || (self.explode_3d && self.explode3d.is_exiting_to_xray()));
         let active_format = self.session.format();
         PreviewHudSnapshot {
             entry_label,
@@ -1741,7 +1778,7 @@ impl SharedHostState {
             active_format,
             is_rgb565: active_format.is_rgb565(),
             device_trigger_label,
-            device_popover_open: self.device_popover_open && !self.session.is_asset_mode(),
+            device_popover_open: self.device_popover_open && !in_asset,
             has_synced_device,
             synced_device_label,
             is_live_device: self.session.is_live_device_mirror(),
@@ -1753,7 +1790,9 @@ impl SharedHostState {
             show_safe_area: self.show_safe_area,
             mask_corners: self.session.mask_corners(),
             xray_2d: self.xray_2d,
-            explode_3d: self.explode_3d && !self.session.is_asset_mode(),
+            xray_2d_active,
+            explode_3d,
+            explode_3d_active,
             explode_layer_count: self.session.inspect_nodes().len(),
             explode_spread: self.explode3d.target_spread.round().max(0.0) as u16,
             explode_ortho: self.explode3d.ortho,
@@ -2152,6 +2191,7 @@ impl SharedHostState {
                 if self.explode_3d && !self.xray_2d {
                     let rect_2d = self.stage_2d_guest_rect();
                     let (lw, lh) = self.session.logical_size();
+                    self.xray_selected_entity = self.explode3d.selected_entity;
                     self.explode3d.begin_exit_to_2d(
                         f32::from(self.stage_size.0),
                         f32::from(self.stage_size.1),
@@ -2160,8 +2200,8 @@ impl SharedHostState {
                         rect_2d,
                         true,
                     );
-                    self.explode_rev = self.explode_rev.wrapping_add(1);
                     self.explode_dirty = true;
+                    self.hud_dirty = true;
                     return;
                 }
                 self.xray_2d = !self.xray_2d;
@@ -2191,6 +2231,9 @@ impl SharedHostState {
                     self.inspector_open = false;
                     self.help_open = false;
                     self.preview_matrix_open = false;
+                    self.explode3d.selected_entity = self.xray_selected_entity;
+                    self.explode3d.hovered_entity = None;
+                    self.explode3d.last_painted_bounds = None;
                     self.session.refresh_inspect_nodes();
                     self.explode3d.begin_enter_from_2d(
                         f32::from(self.stage_size.0),
@@ -2200,11 +2243,9 @@ impl SharedHostState {
                         rect_2d,
                         from_xray,
                     );
-                    self.explode_rev = self.explode_rev.wrapping_add(1);
                     self.hud_dirty = true;
                 } else if self.explode3d.is_exiting() {
                     self.explode3d.begin_enter_from_current();
-                    self.explode_rev = self.explode_rev.wrapping_add(1);
                     self.explode_dirty = true;
                     self.hud_dirty = true;
                 } else {
@@ -2216,33 +2257,33 @@ impl SharedHostState {
                         rect_2d,
                         false,
                     );
-                    self.explode_rev = self.explode_rev.wrapping_add(1);
                     self.explode_dirty = true;
+                    self.hud_dirty = true;
                 }
             }
             HudAction::Explode3DStepSpread(delta) => {
                 self.explode3d.step_spread(delta);
-                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::Explode3DToggleOrtho => {
                 self.explode3d.ortho = !self.explode3d.ortho;
-                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::Explode3DToggleWireframe => {
                 self.explode3d.wireframe = !self.explode3d.wireframe;
-                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::Explode3DResetCamera => {
                 self.explode3d.animate_reset_camera();
-                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::Explode3DRefresh => {
                 self.session.refresh_inspect_nodes();
-                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::TogglePixelGrid => {
@@ -2502,8 +2543,8 @@ impl SharedHostState {
                             rect_2d,
                             false,
                         );
-                        self.explode_rev = self.explode_rev.wrapping_add(1);
                         self.explode_dirty = true;
+                        self.hud_dirty = true;
                     }
                 } else if self.preview_matrix_open {
                     self.preview_matrix_open = false;
@@ -2536,13 +2577,14 @@ impl SharedHostState {
         match self.explode3d.tick_clock_ns(now_ns) {
             ExplodeTick::Idle => {}
             ExplodeTick::Updated => {
-                self.explode_rev = self.explode_rev.wrapping_add(1);
                 self.explode_dirty = true;
             }
             ExplodeTick::FinishedExit { enter_xray } => {
                 self.explode_3d = false;
+                self.explode3d.last_painted_bounds = None;
                 if enter_xray {
                     self.xray_2d = true;
+                    self.xray_selected_entity = self.explode3d.selected_entity;
                     self.session.refresh_inspect_nodes();
                     self.session.set_live_xray(true);
                 }

@@ -211,6 +211,9 @@ fn explode_3d_pointer_cancel(
 #[mirui::event]
 fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.explode3d.is_exiting() {
+        return false;
+    }
     let lx = ev.local_x.to_f32();
     let ly = ev.local_y.to_f32();
     if let Some(mode) = st.explode3d.drag_mode {
@@ -229,7 +232,6 @@ fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTra
                 st.explode3d.pan_y += dy;
             }
         }
-        st.explode_rev = st.explode_rev.wrapping_add(1);
         st.explode_dirty = true;
         return true;
     }
@@ -239,7 +241,7 @@ fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTra
         .pick_entity_at(st.session.inspect_nodes(), lw, lh, lx, ly);
     if st.explode3d.hovered_entity != picked {
         st.explode3d.hovered_entity = picked;
-        st.explode_rev = st.explode_rev.wrapping_add(1);
+        st.explode_dirty = true;
         st.hud_dirty = true;
     }
     false
@@ -248,6 +250,10 @@ fn explode_3d_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTra
 #[mirui::event]
 fn explode_3d_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.explode3d.is_exiting() {
+        st.explode3d.drag_mode = None;
+        return true;
+    }
     if st.explode3d.drag_mode.take().is_some() && st.explode3d.moved_dist <= 5.0 {
         let (lw, lh) = st.session.logical_size();
         let picked = st.explode3d.pick_entity_at(
@@ -258,7 +264,7 @@ fn explode_3d_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker
             ev.local_y.to_f32(),
         );
         st.explode3d.selected_entity = picked;
-        st.explode_rev = st.explode_rev.wrapping_add(1);
+        st.explode_dirty = true;
         st.hud_dirty = true;
     }
     true
@@ -267,20 +273,24 @@ fn explode_3d_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker
 #[mirui::event]
 fn explode_3d_wheel(ev: event!(Wheel), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.explode3d.is_exiting() {
+        return true;
+    }
     let factor = (ev.dy.to_f32() * 0.015).exp();
     st.explode3d.zoom_by(factor);
-    st.explode_rev = st.explode_rev.wrapping_add(1);
-    st.hud_dirty = true;
+    st.explode_dirty = true;
     true
 }
 
 #[mirui::event]
 fn explode_3d_magnify(ev: event!(Magnify), tracker: res!(StudioHoverTracker)) -> bool {
     let mut st = tracker.0.borrow_mut();
+    if st.explode3d.is_exiting() {
+        return true;
+    }
     let factor = (1.0 + ev.delta.to_f32()).clamp(0.5, 2.0);
     st.explode3d.zoom_by(factor);
-    st.explode_rev = st.explode_rev.wrapping_add(1);
-    st.hud_dirty = true;
+    st.explode_dirty = true;
     true
 }
 
@@ -1332,11 +1342,12 @@ fn compose_explode_3d_hud(hud: model!(PreviewHud), state: HostRef) -> Entity {
             id: "studio_explode_3d_bar",
             position: Position::Absolute,
             left: 0,
-            top: 10,
+            top: ${ if hud.explode_3d_active() { 10 } else { -48 } },
             width: Dimension::FULL,
             height: 32,
             justify: JustifyContent::Center,
-            align: AlignItems::Center
+            align: AlignItems::Center,
+            animate: (top = EXPLODE_CHROME_FADE)
         ) [
             IgnoreHitTest,
         ] {
@@ -1926,26 +1937,26 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
                         StudioButton (
                             id: "studio_dock_xray_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
-                            tone: ${ if hud.xray_2d() { StudioButtonTone::InfoActive } else { StudioButtonTone::DockItem } },
+                            tone: ${ if hud.xray_2d_active() { StudioButtonTone::InfoActive } else { StudioButtonTone::DockItem } },
                             hint_label: "2D Layout X-Ray",
                             hint_key: "X"
                         ) {
                             Icon (
                                 path: ICON_XRAY_2D,
-                                color: ${ if hud.xray_2d() { INFO } else { MUTED } },
+                                color: ${ if hud.xray_2d_active() { INFO } else { MUTED } },
                                 size: Dimension::px(12)
                             )
                         } on Tap { push_action(&act_xray, HudAction::ToggleXray2D); }
                         StudioButton (
                             id: "studio_dock_explode_3d_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
-                            tone: ${ if hud.explode_3d() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::DockItem } },
+                            tone: ${ if hud.explode_3d_active() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::DockItem } },
                             hint_label: "3D Exploded View",
                             hint_key: "3"
                         ) {
                             Icon (
                                 path: ICON_EXPLODE_3D,
-                                color: ${ if hud.explode_3d() { PRIMARY_SOFT } else { MUTED } },
+                                color: ${ if hud.explode_3d_active() { PRIMARY_SOFT } else { MUTED } },
                                 size: Dimension::px(12)
                             )
                         } on Tap { push_action(&act_3d, HudAction::ToggleExplode3D); }
@@ -2405,7 +2416,7 @@ pub(crate) fn preview_host_ui(
                         clip_children: true,
                         align: AlignItems::Stretch
                     ) {
-                        if ${ !hud.preview_matrix_open() && !hud.explode_3d() } {
+                        if ${ !hud.preview_matrix_open() } {
                             StageBezelView (
                                 id: "studio_stage_bezel",
                                 state: Some(Rc::clone(&state)),
@@ -2441,7 +2452,7 @@ pub(crate) fn preview_host_ui(
                                     top = STAGE_MORPH,
                                     width = STAGE_MORPH,
                                     height = STAGE_MORPH,
-                                    bezel_alpha = STAGE_MORPH,
+                                    bezel_alpha = EXPLODE_CHROME_FADE,
                                     pad_l = STAGE_MORPH,
                                     pad_t = STAGE_MORPH,
                                     pad_r = STAGE_MORPH,
@@ -2464,6 +2475,8 @@ pub(crate) fn preview_host_ui(
                                     bar_alpha = FITTINGS_FADE,
                                 )
                             )
+                        }
+                        if ${ !hud.preview_matrix_open() && !hud.explode_3d() } {
                             GuestViewportView (
                                 id: "studio_guest_viewport",
                                 state: Some(Rc::clone(&state)),
@@ -2511,6 +2524,8 @@ pub(crate) fn preview_host_ui(
                                 on PointerCancel(explode_3d_pointer_cancel::callback())
                                 on Wheel(explode_3d_wheel::callback())
                                 on Magnify(explode_3d_magnify::callback())
+                        }
+                        if ${ !hud.preview_matrix_open() && !hud.viewing_assets() } {
                             compose_explode_3d_hud (hud.clone(), Rc::clone(&state))
                         }
                         if ${ hud.preview_matrix_open() } {

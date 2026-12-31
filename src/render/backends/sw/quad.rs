@@ -116,11 +116,16 @@ pub(super) fn blit_quad_with_origin(
     } else {
         BlitAffine::Degenerate
     };
-    let can_fast_interior = matches!(affine_mode, BlitAffine::UnitW | BlitAffine::HoistedInvW(_))
+    let can_fast_affine = matches!(affine_mode, BlitAffine::UnitW | BlitAffine::HoistedInvW(_))
         && radius == Fixed::ZERO
         && clip_mask.is_none()
         && composite == CompositeMode::SourceOver
         && dst.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+    let can_fast_projective = matches!(affine_mode, BlitAffine::Projective)
+        && clip_mask.is_none()
+        && composite == CompositeMode::SourceOver
+        && dst.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+    let can_fast_interior = can_fast_affine || can_fast_projective;
     let frac_interior_bounds = fractional_axis_rect.map(|rect| {
         (
             rect.x.ceil().to_int(),
@@ -204,27 +209,55 @@ pub(super) fn blit_quad_with_origin(
                     ox,
                     oy,
                 );
-                blit_quad_interior_span(
-                    dst,
-                    src,
-                    sx0,
-                    sy0,
-                    sw,
-                    sh,
-                    py,
-                    int_x0,
-                    int_x1,
-                    &mut big_x,
-                    &mut big_y,
-                    inverse.m00,
-                    inverse.m10,
-                    affine_mode,
-                    fractional_axis_rect.is_some(),
-                    opa,
-                    fast_blend_565,
-                    ox,
-                    oy,
-                );
+                if can_fast_affine {
+                    blit_quad_interior_span(
+                        dst,
+                        src,
+                        sx0,
+                        sy0,
+                        sw,
+                        sh,
+                        py,
+                        int_x0,
+                        int_x1,
+                        &mut big_x,
+                        &mut big_y,
+                        inverse.m00,
+                        inverse.m10,
+                        affine_mode,
+                        fractional_axis_rect.is_some(),
+                        opa,
+                        fast_blend_565,
+                        ox,
+                        oy,
+                    );
+                } else {
+                    blit_quad_projective_interior_span(
+                        dst,
+                        src,
+                        sx0,
+                        sy0,
+                        sw,
+                        sh,
+                        local_size,
+                        local_scale_x,
+                        local_scale_y,
+                        radius,
+                        py,
+                        int_x0,
+                        int_x1,
+                        &mut big_x,
+                        &mut big_y,
+                        &mut w,
+                        inverse.m00,
+                        inverse.m10,
+                        inverse.m20,
+                        opa,
+                        fast_blend_565,
+                        ox,
+                        oy,
+                    );
+                }
                 let inner_len = int_x1 - int_x0;
                 row.advance(&edges, inner_len);
                 cx += Fixed::from_int(inner_len);
@@ -752,6 +785,546 @@ fn blit_quad_interior_span(
     );
 }
 
+#[inline]
+fn project_uv_q32(bx: Fixed64, by: Fixed64, w: Fixed64) -> Option<(i64, i64)> {
+    if !w.is_positive() {
+        return None;
+    }
+    let inv_w = Fixed64::ONE / w;
+    let w_bits = i128::from(inv_w.to_bits());
+    let u = i128::from(bx.to_bits()) * w_bits;
+    let v = i128::from(by.to_bits()) * w_bits;
+    Some((i64::try_from(u).ok()?, i64::try_from(v).ok()?))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_q32_linear_span(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: i32,
+    sh: i32,
+    local_y: usize,
+    local_x0: usize,
+    count: usize,
+    mut u: i64,
+    mut v: i64,
+    du: i64,
+    dv: i64,
+    opa: u8,
+    fast_blend_565: bool,
+) {
+    use crate::render::texture::pixels::{
+        blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_packed, pack_565,
+    };
+    use crate::render::texture::{AlphaMode, ColorFormat};
+
+    let dst_fmt = dst.format();
+    let src_fmt = src.direct_format();
+    match (src_fmt, dst_fmt) {
+        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
+        | (Some(ColorFormat::RGB565), ColorFormat::RGB565)
+            if opa == 255 =>
+        {
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                let sx = (u >> 32) as i32;
+                let sy = (v >> 32) as i32;
+                u = u.wrapping_add(du);
+                v = v.wrapping_add(dv);
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    #[cfg(feature = "perf")]
+                    quad_perf::inc_blit_pixel_drawn();
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
+                    dst_px[0] = src_bytes[so];
+                    dst_px[1] = src_bytes[so + 1];
+                }
+            }
+        }
+        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
+        | (Some(ColorFormat::RGB565), ColorFormat::RGB565) => {
+            let swapped = dst_fmt == ColorFormat::RGB565Swapped;
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                let sx = (u >> 32) as i32;
+                let sy = (v >> 32) as i32;
+                u = u.wrapping_add(du);
+                v = v.wrapping_add(dv);
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    #[cfg(feature = "perf")]
+                    quad_perf::inc_blit_pixel_drawn();
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
+                    let raw = if swapped {
+                        u16::from_be_bytes([src_bytes[so], src_bytes[so + 1]])
+                    } else {
+                        u16::from_le_bytes([src_bytes[so], src_bytes[so + 1]])
+                    };
+                    if fast_blend_565 {
+                        blend_565_pixel_fast_packed(dst_px, raw, opa, swapped);
+                    } else {
+                        let (r, g, b) = crate::render::math::rgb565_unpack(raw);
+                        blend_565_pixel(dst_px, &Color::rgb(r, g, b), opa, swapped);
+                    }
+                }
+            }
+        }
+        (Some(ColorFormat::RGBA8888), ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+            let swapped = dst_fmt == ColorFormat::RGB565Swapped;
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                let sx = (u >> 32) as i32;
+                let sy = (v >> 32) as i32;
+                u = u.wrapping_add(du);
+                v = v.wrapping_add(dv);
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 4;
+                    let a = src_bytes[so + 3];
+                    if a != 0 {
+                        #[cfg(feature = "perf")]
+                        quad_perf::inc_blit_pixel_drawn();
+                        let eff_a = if a == 255 {
+                            opa
+                        } else if opa == 255 {
+                            a
+                        } else {
+                            ((u16::from(a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a == 255 {
+                            let packed = pack_565(
+                                &Color::rgb(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2]),
+                                swapped,
+                            );
+                            dst_px[0] = packed[0];
+                            dst_px[1] = packed[1];
+                        } else if eff_a > 0 {
+                            let c = Color::rgb(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2]);
+                            if fast_blend_565 {
+                                blend_565_pixel_fast(dst_px, &c, eff_a, swapped);
+                            } else {
+                                blend_565_pixel(dst_px, &c, eff_a, swapped);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (Some(ColorFormat::RGBA8888), ColorFormat::RGBA8888) => {
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = local_y * dst.stride() + local_x0 * 4;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 4];
+            for dst_px in dst_row.chunks_exact_mut(4) {
+                let sx = (u >> 32) as i32;
+                let sy = (v >> 32) as i32;
+                u = u.wrapping_add(du);
+                v = v.wrapping_add(dv);
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 4;
+                    let a = src_bytes[so + 3];
+                    if a != 0 {
+                        #[cfg(feature = "perf")]
+                        quad_perf::inc_blit_pixel_drawn();
+                        let eff_a = if a == 255 {
+                            opa
+                        } else if opa == 255 {
+                            a
+                        } else {
+                            ((u16::from(a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a == 255 {
+                            dst_px[0] = src_bytes[so];
+                            dst_px[1] = src_bytes[so + 1];
+                            dst_px[2] = src_bytes[so + 2];
+                            dst_px[3] = 255;
+                        } else if eff_a > 0 {
+                            let c =
+                                Color::rgba(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2], a);
+                            ColorFormat::RGBA8888.blend_pixel(
+                                dst_px,
+                                0,
+                                &c,
+                                eff_a,
+                                AlphaMode::Opaque,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            let ly = local_y as i32;
+            for i in 0..count {
+                let sx = (u >> 32) as i32;
+                let sy = (v >> 32) as i32;
+                u = u.wrapping_add(du);
+                v = v.wrapping_add(dv);
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    let c = src.get_pixel(sx0 + sx, sy0 + sy);
+                    if c.a != 0 {
+                        #[cfg(feature = "perf")]
+                        quad_perf::inc_blit_pixel_drawn();
+                        let eff_a = if c.a == 255 {
+                            opa
+                        } else if opa == 255 {
+                            c.a
+                        } else {
+                            ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a > 0 {
+                            dst.composite_pixel_int(
+                                local_x0 as i32 + i as i32,
+                                ly,
+                                &c,
+                                eff_a,
+                                CompositeMode::SourceOver,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn point_strictly_inside_rounded_rect(lx: Fixed, ly: Fixed, w: Fixed, h: Fixed, r: Fixed) -> bool {
+    let margin = Fixed::from_int(2);
+    if lx < margin || ly < margin || lx > w - margin || ly > h - margin {
+        return false;
+    }
+    let (cx, cy) = if lx < r && ly < r {
+        (r, r)
+    } else if lx > w - r && ly < r {
+        (w - r, r)
+    } else if lx < r && ly > h - r {
+        (r, h - r)
+    } else if lx > w - r && ly > h - r {
+        (w - r, h - r)
+    } else {
+        return true;
+    };
+    let r_safe = r - margin;
+    if r_safe <= Fixed::ZERO {
+        return false;
+    }
+    let dx = i64::from((lx - cx).to_bits());
+    let dy = i64::from((ly - cy).to_bits());
+    let rs = i64::from(r_safe.to_bits());
+    dx * dx + dy * dy <= rs * rs
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_projective_scalar_subspan(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: i32,
+    sh: i32,
+    local_size: Point,
+    local_scale_x: Fixed64,
+    local_scale_y: Fixed64,
+    radius: Fixed,
+    local_y: usize,
+    local_x0: usize,
+    count: usize,
+    big_x: &mut Fixed64,
+    big_y: &mut Fixed64,
+    w: &mut Fixed64,
+    step_x: Fixed64,
+    step_y: Fixed64,
+    step_w: Fixed64,
+    opa: u8,
+) {
+    let ly = local_y as i32;
+    for i in 0..count {
+        if w.is_positive() {
+            let inv_w = Fixed64::ONE / *w;
+            let source_x = *big_x * inv_w;
+            let source_y = *big_y * inv_w;
+            let sx = source_x.to_fixed().to_int();
+            let sy = source_y.to_fixed().to_int();
+            if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                let corner_cov = if radius > Fixed::ZERO {
+                    super::rect_fill::rounded_rect_coverage(
+                        (source_x * local_scale_x).to_fixed() - Fixed::HALF,
+                        (source_y * local_scale_y).to_fixed() - Fixed::HALF,
+                        local_size.x,
+                        local_size.y,
+                        radius,
+                    )
+                } else {
+                    Fixed::ONE
+                };
+                if corner_cov != Fixed::ZERO {
+                    let c = src.get_pixel(sx0 + sx, sy0 + sy);
+                    if c.a != 0 {
+                        #[cfg(feature = "perf")]
+                        quad_perf::inc_blit_pixel_drawn();
+                        let alpha = if opa == 255 {
+                            c.a
+                        } else {
+                            ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        let eff_a = if corner_cov == Fixed::ONE {
+                            alpha
+                        } else {
+                            (Fixed::from_int(i32::from(alpha)) * corner_cov).to_int() as u8
+                        };
+                        if eff_a > 0 {
+                            dst.composite_pixel_int(
+                                local_x0 as i32 + i as i32,
+                                ly,
+                                &c,
+                                eff_a,
+                                CompositeMode::SourceOver,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        *big_x += step_x;
+        *big_y += step_y;
+        *w += step_w;
+    }
+}
+
+/// 16-pixel-subdivided perspective-correct interior span for `BlitAffine::Projective`.
+/// Performs one `Fixed64::ONE / w` division per 16 pixels (sharing boundary endpoints
+/// across adjacent chunks), stepping `(u, v)` linearly in Q32.32 integer arithmetic inside
+/// each subspan. Falls back to exact per-pixel division when `w <= 0` or foreshortening
+/// exceeds 12.5% across a 16-pixel chunk.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_quad_projective_interior_span(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: i32,
+    sh: i32,
+    local_size: Point,
+    local_scale_x: Fixed64,
+    local_scale_y: Fixed64,
+    radius: Fixed,
+    py: i32,
+    int_x0: i32,
+    int_x1: i32,
+    big_x: &mut Fixed64,
+    big_y: &mut Fixed64,
+    w: &mut Fixed64,
+    step_x: Fixed64,
+    step_y: Fixed64,
+    step_w: Fixed64,
+    opa: u8,
+    fast_blend_565: bool,
+    ox: i32,
+    oy: i32,
+) {
+    let count = int_x1 - int_x0;
+    let local_y = (py - oy) as usize;
+    let base_local_x = (int_x0 - ox) as usize;
+    let mut cur_bx = *big_x;
+    let mut cur_by = *big_y;
+    let mut cur_w = *w;
+    let mut cached_uv: Option<(i64, i64)> = None;
+    let mut k = 0i32;
+
+    while k < count {
+        let rem = count - k;
+        let seg = rem.min(16);
+        let seg_x0 = base_local_x + k as usize;
+        let uv0 = cached_uv
+            .take()
+            .or_else(|| project_uv_q32(cur_bx, cur_by, cur_w));
+
+        let fast_step = if let Some((u0, v0)) = uv0 {
+            if seg == 1 {
+                Some((u0, v0, 0i64, 0i64, None, 1i64))
+            } else if seg == 16 && k + 16 < count {
+                let next_bx = Fixed64::from_bits(
+                    cur_bx
+                        .to_bits()
+                        .saturating_add(step_x.to_bits().saturating_mul(16)),
+                );
+                let next_by = Fixed64::from_bits(
+                    cur_by
+                        .to_bits()
+                        .saturating_add(step_y.to_bits().saturating_mul(16)),
+                );
+                let next_w = Fixed64::from_bits(
+                    cur_w
+                        .to_bits()
+                        .saturating_add(step_w.to_bits().saturating_mul(16)),
+                );
+                let w_tol = (cur_w.to_bits() >> 3).max(1);
+                if next_w.is_positive() && (next_w.to_bits() - cur_w.to_bits()).abs() <= w_tol {
+                    project_uv_q32(next_bx, next_by, next_w).map(|(u1, v1)| {
+                        let du = ((i128::from(u1) - i128::from(u0)) >> 4) as i64;
+                        let dv = ((i128::from(v1) - i128::from(v0)) >> 4) as i64;
+                        (u0, v0, du, dv, Some((u1, v1)), 16i64)
+                    })
+                } else {
+                    None
+                }
+            } else {
+                let last_n = i64::from(seg - 1);
+                let last_bx = Fixed64::from_bits(
+                    cur_bx
+                        .to_bits()
+                        .saturating_add(step_x.to_bits().saturating_mul(last_n)),
+                );
+                let last_by = Fixed64::from_bits(
+                    cur_by
+                        .to_bits()
+                        .saturating_add(step_y.to_bits().saturating_mul(last_n)),
+                );
+                let last_w = Fixed64::from_bits(
+                    cur_w
+                        .to_bits()
+                        .saturating_add(step_w.to_bits().saturating_mul(last_n)),
+                );
+                let w_tol = (cur_w.to_bits() >> 3).max(1);
+                if last_w.is_positive() && (last_w.to_bits() - cur_w.to_bits()).abs() <= w_tol {
+                    project_uv_q32(last_bx, last_by, last_w).map(|(u1, v1)| {
+                        let du = ((i128::from(u1) - i128::from(u0)) / i128::from(seg - 1)) as i64;
+                        let dv = ((i128::from(v1) - i128::from(v0)) / i128::from(seg - 1)) as i64;
+                        (u0, v0, du, dv, None, i64::from(seg))
+                    })
+                } else {
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        if let Some((u0, v0, du, dv, next_cached, advance_n)) = fast_step {
+            let skip_corner_aa = if radius == Fixed::ZERO {
+                true
+            } else {
+                let last = i64::from(seg - 1);
+                let u_end = u0.wrapping_add(du.wrapping_mul(last));
+                let v_end = v0.wrapping_add(dv.wrapping_mul(last));
+                let lx0 = (Fixed64::from_bits(u0 >> 16) * local_scale_x).to_fixed() - Fixed::HALF;
+                let ly0 = (Fixed64::from_bits(v0 >> 16) * local_scale_y).to_fixed() - Fixed::HALF;
+                let lx1 =
+                    (Fixed64::from_bits(u_end >> 16) * local_scale_x).to_fixed() - Fixed::HALF;
+                let ly1 =
+                    (Fixed64::from_bits(v_end >> 16) * local_scale_y).to_fixed() - Fixed::HALF;
+                point_strictly_inside_rounded_rect(lx0, ly0, local_size.x, local_size.y, radius)
+                    && point_strictly_inside_rounded_rect(
+                        lx1,
+                        ly1,
+                        local_size.x,
+                        local_size.y,
+                        radius,
+                    )
+            };
+
+            if skip_corner_aa {
+                blit_q32_linear_span(
+                    dst,
+                    src,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    local_y,
+                    seg_x0,
+                    seg as usize,
+                    u0,
+                    v0,
+                    du,
+                    dv,
+                    opa,
+                    fast_blend_565,
+                );
+                cur_bx = Fixed64::from_bits(
+                    cur_bx
+                        .to_bits()
+                        .saturating_add(step_x.to_bits().saturating_mul(advance_n)),
+                );
+                cur_by = Fixed64::from_bits(
+                    cur_by
+                        .to_bits()
+                        .saturating_add(step_y.to_bits().saturating_mul(advance_n)),
+                );
+                cur_w = Fixed64::from_bits(
+                    cur_w
+                        .to_bits()
+                        .saturating_add(step_w.to_bits().saturating_mul(advance_n)),
+                );
+                cached_uv = next_cached;
+            } else {
+                blit_projective_scalar_subspan(
+                    dst,
+                    src,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    local_size,
+                    local_scale_x,
+                    local_scale_y,
+                    radius,
+                    local_y,
+                    seg_x0,
+                    seg as usize,
+                    &mut cur_bx,
+                    &mut cur_by,
+                    &mut cur_w,
+                    step_x,
+                    step_y,
+                    step_w,
+                    opa,
+                );
+            }
+        } else {
+            blit_projective_scalar_subspan(
+                dst,
+                src,
+                sx0,
+                sy0,
+                sw,
+                sh,
+                local_size,
+                local_scale_x,
+                local_scale_y,
+                radius,
+                local_y,
+                seg_x0,
+                seg as usize,
+                &mut cur_bx,
+                &mut cur_by,
+                &mut cur_w,
+                step_x,
+                step_y,
+                step_w,
+                opa,
+            );
+        }
+        k += seg;
+    }
+
+    *big_x = cur_bx;
+    *big_y = cur_by;
+    *w = cur_w;
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn fill_rect_quad(
@@ -836,6 +1409,7 @@ pub(super) fn fill_rect_quad_with_origin(
     let edges = prepare_quad_edges(q, cw);
     let corners = prepare_corners(q, radius, local_w, local_h);
     let one = Fixed::ONE;
+    let can_fast_interior = clip_mask.is_none();
     for py in px_y0..px_y1 {
         let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
@@ -853,36 +1427,67 @@ pub(super) fn fill_rect_quad_with_origin(
         }
         let mut cx = Fixed::from_int(x_l_px) + Fixed::HALF;
         let mut row = EdgeRowState::new(&edges, cx, py_f);
-        for px in x_l_px..x_r_px {
-            let cov = quad_pixel_coverage_row(&edges, Some(&corners), cx, py_f, &row);
-            row.step(&edges);
-            cx += one;
-            if cov == Fixed::ZERO {
-                continue;
-            }
-            let base_opa = if cov == Fixed::ONE {
-                effective_opa
-            } else {
-                let c = (cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
-                if c == 0 {
+        let fast_span = if can_fast_interior {
+            let (sx0, sx1) = row.interior_span(&edges, x_l_px, x_r_px);
+            let (sx0, sx1) = shrink_skip_span_for_corners(sx0, sx1, py_f, &corners);
+            (sx1 > sx0).then_some((sx0, sx1))
+        } else {
+            None
+        };
+        let draw_rounded_range = |dst: &mut TexturePixelsMut<'_>,
+                                  range: core::ops::Range<i32>,
+                                  row: &mut EdgeRowState,
+                                  cx: &mut Fixed| {
+            for px in range {
+                let cov = quad_pixel_coverage_row(&edges, Some(&corners), *cx, py_f, row);
+                row.step(&edges);
+                *cx += one;
+                if cov == Fixed::ZERO {
                     continue;
                 }
-                c
-            };
-            let lx = px - ox;
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
-            if final_opa == 0 {
-                continue;
+                let base_opa = if cov == Fixed::ONE {
+                    effective_opa
+                } else {
+                    let c = (cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
+                    if c == 0 {
+                        continue;
+                    }
+                    c
+                };
+                let lx = px - ox;
+                let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
+                if final_opa == 0 {
+                    continue;
+                }
+                #[cfg(feature = "perf")]
+                unsafe {
+                    quad_perf::FILL_PIXELS_DRAWN += 1;
+                }
+                if final_opa == 255 {
+                    dst.set_pixel(lx, ly, color);
+                } else {
+                    dst.blend_pixel_int(lx, ly, color, final_opa);
+                }
             }
+        };
+        if let Some((int_x0, int_x1)) = fast_span {
+            draw_rounded_range(dst, x_l_px..int_x0, &mut row, &mut cx);
+            let inner_len = int_x1 - int_x0;
             #[cfg(feature = "perf")]
             unsafe {
-                quad_perf::FILL_PIXELS_DRAWN += 1;
+                quad_perf::FILL_PIXELS_DRAWN += inner_len as u64;
             }
-            if final_opa == 255 {
-                dst.set_pixel(lx, ly, color);
-            } else {
-                dst.blend_pixel_int(lx, ly, color, final_opa);
-            }
+            let fmt = dst.format();
+            let mode = dst.alpha_mode();
+            let bpp = fmt.bytes_per_pixel();
+            let dst_off = ly as usize * dst.stride() + (int_x0 - ox) as usize * bpp;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + inner_len as usize * bpp];
+            fmt.blend_solid_span(dst_row, color, effective_opa, mode);
+            row.advance(&edges, inner_len);
+            cx += Fixed::from_int(inner_len);
+            draw_rounded_range(dst, int_x1..x_r_px, &mut row, &mut cx);
+        } else {
+            draw_rounded_range(dst, x_l_px..x_r_px, &mut row, &mut cx);
         }
     }
 }
@@ -940,9 +1545,7 @@ pub(super) fn stroke_rect_quad_with_origin(
     };
     let (px_x0, px_y0, px_x1, px_y1) = area.pixel_bounds();
 
-    use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
-    };
+    use super::quad_aa::{EdgeRowState, prepare_quad_edges, shoelace_signed_area2};
     let area2 = shoelace_signed_area2(q);
     if area2 == 0 {
         return;
@@ -983,6 +1586,11 @@ pub(super) fn stroke_rect_quad_with_origin(
         Some(prepare_quad_edges(&inner, cw_outer))
     };
 
+    let has_outer_corners = radius > Fixed::ZERO;
+    let has_inner_corners = inner_radius > Fixed::ZERO;
+    let outer_corners_ref = has_outer_corners.then_some(&outer_corners);
+    let inner_corners_ref = has_inner_corners.then_some(&inner_corners);
+
     for py in px_y0..px_y1 {
         let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
@@ -995,61 +1603,245 @@ pub(super) fn stroke_rect_quad_with_origin(
             continue;
         }
         let mut cx = Fixed::from_int(xlo_px) + Fixed::HALF;
-        let one = Fixed::ONE;
         let mut outer_row = EdgeRowState::new(&outer_edges, cx, py_f);
         let mut inner_row = inner_edges
             .as_ref()
             .map(|ie| EdgeRowState::new(ie, cx, py_f));
-        for px in xlo_px..xro_px {
-            let edge_cx = cx;
-            cx += one;
-            let outer_cov = quad_pixel_coverage_row(
+
+        // Every pixel strictly inside `inner_edges` (and outside all rounded inner-corner
+        // wedges) has `inner_cov == Fixed::ONE`, hence `stroke_cov == 0` and can be skipped
+        // in O(1) — reducing quad borders from O(area) to O(perimeter) bit-for-bit.
+        let skip_span = if let (Some(ie), Some(ir)) = (inner_edges.as_ref(), inner_row.as_ref()) {
+            let (mut sx0, mut sx1) = ir.interior_span(ie, xlo_px, xro_px);
+            if has_inner_corners && sx1 > sx0 {
+                (sx0, sx1) = shrink_skip_span_for_corners(sx0, sx1, py_f, &inner_corners);
+            }
+            (sx1 > sx0).then_some((sx0, sx1))
+        } else {
+            None
+        };
+
+        if let Some((skip_x0, skip_x1)) = skip_span {
+            stroke_quad_edge_pixels(
+                dst,
                 &outer_edges,
-                Some(&outer_corners),
-                edge_cx,
+                outer_corners_ref,
+                inner_edges.as_ref(),
+                inner_corners_ref,
+                &mut outer_row,
+                inner_row.as_mut(),
+                &mut cx,
                 py_f,
-                &outer_row,
+                ly,
+                ox,
+                xlo_px..skip_x0,
+                color,
+                effective_opa,
+                clip_mask,
             );
-            outer_row.step(&outer_edges);
-            if outer_cov == Fixed::ZERO {
-                if let (Some(ie), Some(ir)) = (inner_edges.as_ref(), inner_row.as_mut()) {
-                    ir.step(ie);
-                }
-                continue;
+            let skip_len = skip_x1 - skip_x0;
+            outer_row.advance(&outer_edges, skip_len);
+            if let (Some(ie), Some(ir)) = (inner_edges.as_ref(), inner_row.as_mut()) {
+                ir.advance(ie, skip_len);
             }
-            let inner_cov = if let (Some(ie), Some(ir)) = (inner_edges.as_ref(), inner_row.as_mut())
-            {
-                let cov = quad_pixel_coverage_row(ie, Some(&inner_corners), edge_cx, py_f, ir);
+            cx += Fixed::from_int(skip_len);
+            stroke_quad_edge_pixels(
+                dst,
+                &outer_edges,
+                outer_corners_ref,
+                inner_edges.as_ref(),
+                inner_corners_ref,
+                &mut outer_row,
+                inner_row.as_mut(),
+                &mut cx,
+                py_f,
+                ly,
+                ox,
+                skip_x1..xro_px,
+                color,
+                effective_opa,
+                clip_mask,
+            );
+        } else {
+            stroke_quad_edge_pixels(
+                dst,
+                &outer_edges,
+                outer_corners_ref,
+                inner_edges.as_ref(),
+                inner_corners_ref,
+                &mut outer_row,
+                inner_row.as_mut(),
+                &mut cx,
+                py_f,
+                ly,
+                ox,
+                xlo_px..xro_px,
+                color,
+                effective_opa,
+                clip_mask,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn stroke_quad_edge_pixels(
+    dst: &mut TexturePixelsMut<'_>,
+    outer_edges: &[super::quad_aa::PreparedEdge; 4],
+    outer_corners: Option<&[super::quad_aa::PreparedCorner; 4]>,
+    inner_edges: Option<&[super::quad_aa::PreparedEdge; 4]>,
+    inner_corners: Option<&[super::quad_aa::PreparedCorner; 4]>,
+    outer_row: &mut super::quad_aa::EdgeRowState,
+    mut inner_row: Option<&mut super::quad_aa::EdgeRowState>,
+    cx: &mut Fixed,
+    py_f: Fixed,
+    ly: i32,
+    ox: i32,
+    px_range: core::ops::Range<i32>,
+    color: &Color,
+    effective_opa: u8,
+    clip_mask: Option<&[u8]>,
+) {
+    let one = Fixed::ONE;
+    for px in px_range {
+        let edge_cx = *cx;
+        *cx += one;
+        let outer_cov = super::quad_aa::quad_pixel_coverage_row(
+            outer_edges,
+            outer_corners,
+            edge_cx,
+            py_f,
+            outer_row,
+        );
+        outer_row.step(outer_edges);
+        if outer_cov == Fixed::ZERO {
+            if let (Some(ie), Some(ir)) = (inner_edges, inner_row.as_deref_mut()) {
                 ir.step(ie);
-                cov
-            } else {
-                Fixed::ZERO
-            };
-            let stroke_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
-            if stroke_cov == Fixed::ZERO {
+            }
+            continue;
+        }
+        let inner_cov = if let (Some(ie), Some(ir)) = (inner_edges, inner_row.as_deref_mut()) {
+            let cov = super::quad_aa::quad_pixel_coverage_row(ie, inner_corners, edge_cx, py_f, ir);
+            ir.step(ie);
+            cov
+        } else {
+            Fixed::ZERO
+        };
+        let stroke_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
+        if stroke_cov == Fixed::ZERO {
+            continue;
+        }
+        let base_opa = if stroke_cov == Fixed::ONE {
+            effective_opa
+        } else {
+            let c = (stroke_cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
+            if c == 0 {
                 continue;
             }
-            let base_opa = if stroke_cov == Fixed::ONE {
-                effective_opa
+            c
+        };
+        let lx = px - ox;
+        let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
+        if final_opa == 0 {
+            continue;
+        }
+        if final_opa == 255 {
+            dst.set_pixel(lx, ly, color);
+        } else {
+            dst.blend_pixel_int(lx, ly, color, final_opa);
+        }
+    }
+}
+
+/// Conservatively trims `[sx0, sx1)` so no skipped pixel can fall outside any rounded
+/// inner corner's safe `radius - 1` disk while inside that corner's outward wedge.
+fn shrink_skip_span_for_corners(
+    mut sx0: i32,
+    mut sx1: i32,
+    py_f: Fixed,
+    corners: &[super::quad_aa::PreparedCorner; 4],
+) -> (i32, i32) {
+    // Intersect `dx * u.x + dy * u.y < 0` on row `py_f` into `[lo, hi)` pixel bounds.
+    let clip_halfspace = |lo: i32, hi: i32, cx: Fixed, dy: Fixed, u: Point| -> (i32, i32) {
+        if hi <= lo {
+            return (lo, lo);
+        }
+        let ux = i128::from(u.x.to_bits());
+        let rhs = -i128::from(dy.to_bits()) * i128::from(u.y.to_bits());
+        if ux == 0 {
+            return if rhs > 0 { (lo, hi) } else { (lo, lo) };
+        }
+        // Threshold x_cut in Q24.8 where `dx * ux == rhs`:
+        // `x_cut_bits = cx.to_bits() + rhs / ux`.
+        let dx_cut_bits = rhs / ux;
+        let x_cut_bits = i128::from(cx.to_bits()) + dx_cut_bits;
+        // Pixel center is `px + 0.5`; add ±1 px conservative margin so rounding never under-includes wedge.
+        let cut_floor =
+            (x_cut_bits >> 8).clamp(i128::from(i32::MIN + 2), i128::from(i32::MAX - 2)) as i32;
+        if ux > 0 {
+            // `x < x_cut`
+            (lo, hi.min(cut_floor + 2))
+        } else {
+            // `x > x_cut`
+            (lo.max(cut_floor - 1), hi)
+        }
+    };
+
+    let exclude_interval = |sx0: &mut i32, sx1: &mut i32, ex0: i32, ex1: i32| {
+        if ex1 <= *sx0 || ex0 >= *sx1 || ex1 <= ex0 {
+            return;
+        }
+        if ex0 <= *sx0 {
+            *sx0 = ex1.min(*sx1);
+        } else if ex1 >= *sx1 {
+            *sx1 = ex0.max(*sx0);
+        } else {
+            // Exclusion splits the row; keep the wider safe half.
+            if ex0 - *sx0 >= *sx1 - ex1 {
+                *sx1 = ex0;
             } else {
-                let c = (stroke_cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
-                if c == 0 {
-                    continue;
-                }
-                c
-            };
-            let lx = px - ox;
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
-            if final_opa == 0 {
-                continue;
+                *sx0 = ex1;
             }
-            if final_opa == 255 {
-                dst.set_pixel(lx, ly, color);
+        }
+    };
+
+    for c in corners {
+        if c.radius <= Fixed::ZERO || sx1 <= sx0 {
+            continue;
+        }
+        let dy = py_f - c.center.y;
+        let (w0, w1) = clip_halfspace(sx0, sx1, c.center.x, dy, c.ua);
+        let (w0, w1) = clip_halfspace(w0, w1, c.center.x, dy, c.ub);
+        if w1 <= w0 {
+            continue;
+        }
+        let r_safe = c.radius - Fixed::ONE;
+        let dy_abs = dy.abs();
+        if r_safe <= Fixed::ZERO || dy_abs >= r_safe {
+            exclude_interval(&mut sx0, &mut sx1, w0, w1);
+        } else {
+            let r_b = i128::from(r_safe.to_bits());
+            let dy_b = i128::from(dy_abs.to_bits());
+            let chord_b = (r_b * r_b - dy_b * dy_b).max(0).unsigned_abs().isqrt() as i128;
+            // Conservative integer pixel chord strictly inside the disk.
+            let safe_l = ((i128::from(c.center.x.to_bits()) - chord_b + 255) >> 8)
+                .clamp(i128::from(i32::MIN + 2), i128::from(i32::MAX - 2))
+                as i32
+                + 1;
+            let safe_r = ((i128::from(c.center.x.to_bits()) + chord_b) >> 8)
+                .clamp(i128::from(i32::MIN + 2), i128::from(i32::MAX - 2))
+                as i32
+                - 1;
+            if safe_r <= safe_l {
+                exclude_interval(&mut sx0, &mut sx1, w0, w1);
             } else {
-                dst.blend_pixel_int(lx, ly, color, final_opa);
+                exclude_interval(&mut sx0, &mut sx1, w0, w1.min(safe_l));
+                exclude_interval(&mut sx0, &mut sx1, w0.max(safe_r), w1);
             }
         }
     }
+    (sx0, sx1)
 }
 
 fn inner_quad_is_degenerate(inner: &[Point; 4]) -> bool {
@@ -1189,16 +1981,14 @@ fn fill_rect_quad_no_corner(
     ox: i32,
     oy: i32,
 ) {
-    use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
-    };
+    use super::quad_aa::{EdgeRowState, prepare_quad_edges, shoelace_signed_area2};
     let area2 = shoelace_signed_area2(q);
     if area2 == 0 {
         return;
     }
     let cw = area2 > 0;
     let edges = prepare_quad_edges(q, cw);
-    let one = Fixed::ONE;
+    let can_fast_interior = clip_mask.is_none();
     for py in px_y0..px_y1 {
         let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
@@ -1216,34 +2006,106 @@ fn fill_rect_quad_no_corner(
         }
         let mut cx = Fixed::from_int(xlo_px) + Fixed::HALF;
         let mut row = EdgeRowState::new(&edges, cx, py_f);
-        for px in xlo_px..xhi_px {
-            let edge_cx = cx;
-            cx += one;
-            let cov = quad_pixel_coverage_row(&edges, None, edge_cx, py_f, &row);
-            row.step(&edges);
-            if cov == Fixed::ZERO {
+        if can_fast_interior {
+            let (int_x0, int_x1) = row.interior_span(&edges, xlo_px, xhi_px);
+            if int_x1 > int_x0 {
+                fill_quad_edge_pixels(
+                    dst,
+                    &edges,
+                    &mut row,
+                    &mut cx,
+                    py_f,
+                    ly,
+                    ox,
+                    xlo_px..int_x0,
+                    color,
+                    opa,
+                    clip_mask,
+                );
+                let inner_len = int_x1 - int_x0;
+                let fmt = dst.format();
+                let mode = dst.alpha_mode();
+                let bpp = fmt.bytes_per_pixel();
+                let dst_off = ly as usize * dst.stride() + (int_x0 - ox) as usize * bpp;
+                let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + inner_len as usize * bpp];
+                fmt.blend_solid_span(dst_row, color, opa, mode);
+                row.advance(&edges, inner_len);
+                cx += Fixed::from_int(inner_len);
+                fill_quad_edge_pixels(
+                    dst,
+                    &edges,
+                    &mut row,
+                    &mut cx,
+                    py_f,
+                    ly,
+                    ox,
+                    int_x1..xhi_px,
+                    color,
+                    opa,
+                    clip_mask,
+                );
                 continue;
             }
-            let base_opa = if cov == Fixed::ONE {
-                opa
-            } else {
-                // cov is in [0, 1] Q24.8; map to 0..=255 and combine with opa.
-                let c = (cov * Fixed::from_int(opa as i32)).to_int() as u8;
-                if c == 0 {
-                    continue;
-                }
-                c
-            };
-            let lx = px - ox;
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
-            if final_opa == 0 {
+        }
+        fill_quad_edge_pixels(
+            dst,
+            &edges,
+            &mut row,
+            &mut cx,
+            py_f,
+            ly,
+            ox,
+            xlo_px..xhi_px,
+            color,
+            opa,
+            clip_mask,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn fill_quad_edge_pixels(
+    dst: &mut TexturePixelsMut<'_>,
+    edges: &[super::quad_aa::PreparedEdge; 4],
+    row: &mut super::quad_aa::EdgeRowState,
+    cx: &mut Fixed,
+    py_f: Fixed,
+    ly: i32,
+    ox: i32,
+    px_range: core::ops::Range<i32>,
+    color: &Color,
+    opa: u8,
+    clip_mask: Option<&[u8]>,
+) {
+    let one = Fixed::ONE;
+    for px in px_range {
+        let edge_cx = *cx;
+        *cx += one;
+        let cov = super::quad_aa::quad_pixel_coverage_row(edges, None, edge_cx, py_f, row);
+        row.step(edges);
+        if cov == Fixed::ZERO {
+            continue;
+        }
+        let base_opa = if cov == Fixed::ONE {
+            opa
+        } else {
+            // cov is in [0, 1] Q24.8; map to 0..=255 and combine with opa.
+            let c = (cov * Fixed::from_int(opa as i32)).to_int() as u8;
+            if c == 0 {
                 continue;
             }
-            if final_opa == 255 {
-                dst.set_pixel(lx, ly, color);
-            } else {
-                dst.blend_pixel_int(lx, ly, color, final_opa);
-            }
+            c
+        };
+        let lx = px - ox;
+        let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
+        if final_opa == 0 {
+            continue;
+        }
+        if final_opa == 255 {
+            dst.set_pixel(lx, ly, color);
+        } else {
+            dst.blend_pixel_int(lx, ly, color, final_opa);
         }
     }
 }

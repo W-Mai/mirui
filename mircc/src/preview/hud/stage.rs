@@ -1365,10 +1365,11 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
     ));
     let clip = paint.clip();
 
-    let (has_frame, target_w, target_h, resize_hold) = {
+    let (has_frame, in_explode_3d, target_w, target_h, resize_hold) = {
         let st = shared.borrow();
         (
             st.frame.is_some(),
+            st.explode_3d,
             st.stage_target_rect
                 .w
                 .round()
@@ -1382,10 +1383,11 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
             st.resize_art_hold_ns > 0,
         )
     };
-    if has_frame && rect_inside_rounded_rect(clip, dst, comp.screen_radius) {
+    let occlude_screen = has_frame && !in_explode_3d;
+    if occlude_screen && rect_inside_rounded_rect(clip, dst, comp.screen_radius) {
         return;
     }
-    let inner_occ = if has_frame {
+    let inner_occ = if occlude_screen {
         opaque_inner_rect(dst, comp.screen_radius)
     } else {
         None
