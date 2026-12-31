@@ -18,9 +18,44 @@ Click `Switch theme` to cycle `Light`, `Dark`, and `Warm` palettes via `commands
 
 Built-in palettes cover desktop, mobile, embedded, and terminal displays—all are ordinary editable `Theme` values:
 
-- **`Theme::dark()`** *(default)* and **`Theme::light()`** — bundled full-color palettes (pre-registered in `ThemeCatalog` as `"dark"` and `"light"`).
+- **`Theme::dark()`** and **`Theme::light()`** — bundled full-color palettes (pre-registered in `ThemeCatalog` as `"dark"` and `"light"`). By default, `App::new` and `App::builder` start with **`ThemeSource::system()`**, which selects `"light"` or `"dark"` from the host OS and falls back to `"dark"` on embedded or headless surfaces without a system scheme.
 - **`Theme::ansi16()`** (id `"ansi16"`) — canonical 16-color VGA/ANSI palette designed to round-trip through TUI ANSI-16 quantization with zero drift, and suitable for basic terminals and 4-bit displays.
 - **`Theme::monochrome()`** (id `"monochrome"`) — high-contrast black-and-white palette for 1-bit OLEDs, e-ink panels, and `NO_COLOR` terminals.
+
+## System color scheme and OS window chrome {#system-color-scheme}
+
+`ColorScheme` (`Dark` | `Light`) is the single bridge between host OS appearance and `Theme`:
+
+- **Follow OS automatically *(default)***: `App::new(surface)` and `App::builder(surface)` default to `ThemeSource::system()` (mapping `Dark` → `"dark"` and `Light` → `"light"`). Whenever the host reports `InputEvent::ColorSchemeChanged(scheme)`, `App` switches the active theme in place and leaves native window chrome inheriting the OS appearance (`Surface::set_window_theme(None)`).
+- **Custom dark/light pairs**: call `.theme(ThemeSource::system_pair("studio-dark", "studio-light"))` (or `app.set_theme(ThemeSource::system_pair(...))`). Registering custom themes either before `set_theme` or right after `AppBuilder::build()` activates the matching scheme immediately.
+- **Lock a fixed theme**: pass `.theme(Theme::dark())`, `.theme("light")`, or call `app.set_theme("ocean")` / `commands.set_theme("light")`. Locking exits System mode and synchronizes native window chrome via `Surface::set_window_theme(Some(theme.color_scheme()))` so the titlebar never clashes with the canvas.
+- **Inspect runtime appearance**: read `app.system_color_scheme() -> Option<ColorScheme>` and `theme.color_scheme() -> ColorScheme` (derived from `ColorToken::Surface` luminance for custom palettes).
+
+```rust,ignore
+use mirui::prelude::*;
+
+// 1. Default: automatically tracks macOS / Windows / Linux / Web / Terminal appearance.
+let mut app = App::new(surface);
+
+// 2. Or track a custom dark/light pair:
+let mut app = App::builder(surface)
+    .theme(ThemeSource::system_pair("ocean-dark", "ocean-light"))
+    .build();
+app.register_theme(ocean_dark).register_theme(ocean_light);
+
+// 3. Or lock a fixed theme and sync native window chrome:
+app.set_theme("ocean-dark").unwrap();
+// Re-enter OS tracking at any time:
+app.set_theme(ThemeSource::system()).unwrap();
+```
+
+| Backend | Startup Detection | Live OS Tracking | Window Chrome Sync |
+| --- | --- | --- | --- |
+| **Softbuffer / WGPU / WgpuHost / MobileWgpu** (`winit`) | `window.theme()` | `WindowEvent::ThemeChanged` | `Window::set_theme(...)` |
+| **SDL / SDL-GPU** (macOS) | `NSAppearance` | Window activation + throttled poll | `NSWindow.appearance` |
+| **Web Canvas** | `prefers-color-scheme` | `MediaQueryList` `"change"` listener | Canvas color scheme |
+| **Terminal (`CrosstermSurface`)** | Bounded OSC 11 + `$COLORFGBG` | Initial probe | Terminal-owned |
+| **MCU / Headless** | `None` (defaults to `"dark"`) | Optional `InputEvent::ColorSchemeChanged` | No-op |
 
 Widgets accept `ThemedColor` (either a semantic `ColorToken` role—`Primary`/`OnPrimary`, `Secondary`/`OnSecondary`, `Tertiary`/`OnTertiary`, `Surface`/`OnSurface`, `SurfaceVariant`/`OnSurfaceVariant`, `Success`, `Error`, `Outline`, `Shadow`, **`Focus`** for keyboard focus rings and active highlights, or `ColorToken::custom(...)`—or a literal `Color::rgb(...)`) and resolve against the active `Theme` during painting:
 

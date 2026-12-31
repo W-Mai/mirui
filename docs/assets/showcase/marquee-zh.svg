@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 376" role="img" aria-labelledby="marquee-title-zh marquee-desc-zh">
-  <title id="marquee-title-zh">基于 mirui 构建 — 13 个开源项目</title>
-  <desc id="marquee-desc-zh">HachimoDock（哈基米机）, Howff（R36S 联机首页）, Cardputer Zero Pixel Flight（像素飞行）, ATK-DNESP32S3（正点原子）, AIGO-RS（水冷屏控制台）, ESP32-S3 Five-UI（五框架帧率对比）, ESP32-S3 1.85C（Doro 桌钟固件）, mirui-live（真机热重载）, P0NIC（公司修罗场生存）, Reflow（排练）, The Other Knock（替我回家）, PALINODE（食言）, ICU（图像转换器）</desc>
+  <title id="marquee-title-zh">基于 mirui 构建 — 14 个开源项目</title>
+  <desc id="marquee-desc-zh">HachimoDock（哈基米机）, Howff（R36S 联机首页）, Cardputer Zero Pixel Flight（像素飞行）, ATK-DNESP32S3（正点原子）, AIGO-RS（水冷屏控制台）, ESP32-S3 Five-UI（五框架帧率对比）, ESP32-S3 1.85C（Doro 桌钟固件）, mirui-live（真机热重载）, P0NIC（公司修罗场生存）, Reflow（排练）, The Other Knock（替我回家）, PALINODE（食言）, Su（溯）, ICU（图像转换器）</desc>
   <defs>
     <linearGradient id="edge-fade-grad-zh" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
@@ -237,6 +237,25 @@
       <rect x="1" y="1" width="438" height="170" rx="16"/>
     </clipPath>
     <clipPath id="logo-clip-m-palinode-zh">
+      <rect x="20" y="18" width="40" height="40" rx="10"/>
+    </clipPath>
+    <linearGradient id="bg-m-su-zh" x1="0" y1="0" x2="1" y2="1">
+      <stop class="bg-a" offset="0"/>
+      <stop class="bg-b" offset="1"/>
+    </linearGradient>
+    <radialGradient id="corner-stroke-m-su-zh" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1f5f8b" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="#1f5f8b" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#1f5f8b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner-wash-m-su-zh" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1f5f8b" stop-opacity="1"/>
+      <stop offset="1" stop-color="#1f5f8b" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip-m-su-zh">
+      <rect x="1" y="1" width="438" height="170" rx="16"/>
+    </clipPath>
+    <clipPath id="logo-clip-m-su-zh">
       <rect x="20" y="18" width="40" height="40" rx="10"/>
     </clipPath>
     <linearGradient id="bg-m-icu-zh" x1="0" y1="0" x2="1" y2="1">
@@ -666,6 +685,40 @@
       <text class="chip-t" x="18.5" y="14.5">WASM · Audio</text>
     </g>
     </g>
+    <g id="card-su-zh">
+    <rect class="frame" fill="url(#bg-m-su-zh)" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
+    <g clip-path="url(#clip-m-su-zh)">
+      <circle class="wash" cx="24" cy="24" r="96" fill="url(#corner-wash-m-su-zh)"/>
+    </g>
+    <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#corner-stroke-m-su-zh)" stroke-width="1.6" stroke-linecap="round"/>
+    <image href="data:image/png;base64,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" x="20" y="18" width="40" height="40" clip-path="url(#logo-clip-m-su-zh)" preserveAspectRatio="xMidYMid slice"/>
+    <text class="title" x="72" y="36">Su<tspan class="sub" font-size="12.5" font-weight="500"> · 溯</tspan></text>
+    <text class="sub" x="72" y="53">FrostMiKu/su</text>
+    <g transform="translate(344 20)">
+      <rect class="star-bg" width="54" height="22" rx="11" stroke-width="1"/>
+      <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
+      <text class="star-t" x="23" y="14.7">1</text>
+    </g>
+    <text class="ext" x="419" y="36" text-anchor="end">↗</text>
+    <text class="copy" x="20" y="84">本地优先的轻量桌面双链笔记应用，基于纯 Rust 与 mirui。</text>
+    <text class="copy" x="20" y="105">支持实时 Markdown 编辑、反向链接、力导向关系图谱与全文搜索。</text>
+    <line class="line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
+    <g transform="translate(20 134)">
+      <rect class="chip" width="118" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#1f5f8b"/>
+      <text class="chip-t" x="18.5" y="14.5">mirui · Desktop</text>
+    </g>
+    <g transform="translate(146 134)">
+      <rect class="chip" width="118" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#1a7666"/>
+      <text class="chip-t" x="18.5" y="14.5">Bi-link · Graph</text>
+    </g>
+    <g transform="translate(272 134)">
+      <rect class="chip" width="124" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#b05c12"/>
+      <text class="chip-t" x="18.5" y="14.5">Markdown · Local</text>
+    </g>
+    </g>
     <g id="card-icu-zh">
     <rect class="frame" fill="url(#bg-m-icu-zh)" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
     <g clip-path="url(#clip-m-icu-zh)">
@@ -734,8 +787,8 @@
     }
     @keyframes marquee-row-0 { from { transform: translateX(0px); } to { transform: translateX(-3192px); } }
     .track-0 { animation: marquee-row-0 67s linear infinite; will-change: transform; }
-    @keyframes marquee-row-1 { from { transform: translateX(-2736px); } to { transform: translateX(0px); } }
-    .track-1 { animation: marquee-row-1 63s linear infinite; will-change: transform; }
+    @keyframes marquee-row-1 { from { transform: translateX(-3192px); } to { transform: translateX(0px); } }
+    .track-1 { animation: marquee-row-1 73s linear infinite; will-change: transform; }
     @media (prefers-reduced-motion: reduce) {
       .track-0, .track-1 { animation: none; }
     }
@@ -749,14 +802,14 @@
         <use href="#card-esp32-ws-driver-mirui-zh" x="1368" y="0"/>
         <use href="#card-p0nic-zh" x="1824" y="0"/>
         <use href="#card-the-other-knock-zh" x="2280" y="0"/>
-        <use href="#card-icu-zh" x="2736" y="0"/>
+        <use href="#card-su-zh" x="2736" y="0"/>
         <use href="#card-hachimodock-zh" x="3192" y="0"/>
         <use href="#card-cardputer-zero-pixel-flight-zh" x="3648" y="0"/>
         <use href="#card-aigo-rs-zh" x="4104" y="0"/>
         <use href="#card-esp32-ws-driver-mirui-zh" x="4560" y="0"/>
         <use href="#card-p0nic-zh" x="5016" y="0"/>
         <use href="#card-the-other-knock-zh" x="5472" y="0"/>
-        <use href="#card-icu-zh" x="5928" y="0"/>
+        <use href="#card-su-zh" x="5928" y="0"/>
       </g>
     </g>
     <g transform="translate(0 196)">
@@ -767,12 +820,14 @@
         <use href="#card-mirui-live-zh" x="1368" y="0"/>
         <use href="#card-reflow-zh" x="1824" y="0"/>
         <use href="#card-palinode-zh" x="2280" y="0"/>
-        <use href="#card-howff-zh" x="2736" y="0"/>
-        <use href="#card-mirui-atk-dnesp32s3-zh" x="3192" y="0"/>
-        <use href="#card-esp32s3-five-ui-comparison-zh" x="3648" y="0"/>
-        <use href="#card-mirui-live-zh" x="4104" y="0"/>
-        <use href="#card-reflow-zh" x="4560" y="0"/>
-        <use href="#card-palinode-zh" x="5016" y="0"/>
+        <use href="#card-icu-zh" x="2736" y="0"/>
+        <use href="#card-howff-zh" x="3192" y="0"/>
+        <use href="#card-mirui-atk-dnesp32s3-zh" x="3648" y="0"/>
+        <use href="#card-esp32s3-five-ui-comparison-zh" x="4104" y="0"/>
+        <use href="#card-mirui-live-zh" x="4560" y="0"/>
+        <use href="#card-reflow-zh" x="5016" y="0"/>
+        <use href="#card-palinode-zh" x="5472" y="0"/>
+        <use href="#card-icu-zh" x="5928" y="0"/>
       </g>
     </g>
   </g>

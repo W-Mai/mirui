@@ -318,8 +318,43 @@ fn checkbox_input() {}
 | **`Table`** | `SortChanged { column, descending }`（`table::SortChanged`） | 用户点击可排序列表头时触发 |
 | **`SplitPane`** | `SplitRatioChanged { new, old }`（`split_pane::RatioChanged`） | 用户拖拽分割条、双击复位或方向键步进调整比例时触发 |
 | **`Popover`** | `PopoverDismissed { reason }`（`popover::Dismissed`） | 外部点击或 `Escape` 依据 `DismissPolicy` 请求关闭浮层时触发 |
+| **`Disclosure`** | `DisclosureToggled { open }` | 用户展开或收起可折叠分组时触发 |
+| **`NumberInput`** | `NumberChanged { new, old }` | 用户拖拽微调、步进或回车提交数值时触发 |
+| **`Select`** | `SelectChanged { index }` | 用户在下拉浮层中选定选项时触发 |
+| **`ColorPicker`** | `ColorChanged { color, hsva }` | 用户拖动色相/明度/透明度滑块或提交十六进制颜色时触发 |
+| **`Dialog` / `FloatingPanel`** | `DialogDismissed { reason }` / `FloatingPanelClosed` | 用户关闭模态对话框或浮动工具窗时触发 |
+| **`ContextMenu`** | `ContextMenuSelected { id }` / `ContextMenuOpened { anchor }` | 用户选择菜单项或右键打开上下文菜单时触发 |
 | **`TreeNavigation`** | `TreeExpandRequested { index }`、`TreeCollapseRequested { index }` | 在带 `ListSelection` 的 `LazyList` / `Table` 活动行上按下左右方向键时触发 |
 | **`KeymapPlugin`**（App 级） | `KeymapTriggered { action, scope }`（`AppNotification`） | 作用域内 1–3 键和弦匹配完成时触发（通过 `App::on_event(KeymapTriggered::EVENT, ...)` 监听） |
+
+## 自定义固有尺寸测量（`View::with_intrinsic_size`） {#custom-intrinsic-sizing}
+
+外部 crate 与自定义叶子控件无需访问底层 `ecs::World` 或内部布局快照类型，只需在 `View` 描述符上链式调用 `.with_intrinsic_size(...)` 即可声明按内容驱动的固有尺寸：
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::{IntrinsicSize, IntrinsicSizeCtx};
+
+pub fn badge_view() -> View {
+    raw_badge_view::view().with_intrinsic_size(|ctx: &IntrinsicSizeCtx<'_>| {
+        let badge = ctx.component::<StatusBadge>()?;
+        let pad_x = ctx.line_height();
+        let width = Fixed::from_int(badge.label.len() as i32 * 8) + pad_x;
+        let height = (ctx.line_height() + Fixed::from_int(8)).max(Fixed::from_int(22));
+        Some(IntrinsicSize::new(width, height))
+    })
+}
+```
+
+`IntrinsicSizeCtx` 提供只读访问方法：`entity()`、`component::<T>()`、`style()`、`available_width()`、`available_height()` 与 `line_height()`；返回 `None` 时保留控件显式声明或默认的布局尺寸。
+
+## 桌面窗口栏、光标与文件拖拽 {#desktop-window-chrome}
+
+桌面后端（`Softbuffer`、`Wgpu`、`WgpuHost`、`SdlSurface`、`SdlGpuSurface` 以及支持光标的 `WebCanvasSurface`）统一提供以下高层组件与事件：
+
+- **`WindowChrome` 与 `WindowControl`**：通过 `WindowChrome::borderless()` 或 `WindowChrome::unified_titlebar(height)` 定制标题栏，并在任意节点挂载 `[WindowDragRegion]` 或 `[WindowControl::Close | Minimize | Maximize | Fullscreen | TitleBarDoubleClick]`（macOS 上 `TitleBarDoubleClick` 自动遵循系统的 `AppleActionOnDoubleClick` 偏好设置执行最小化或缩放）。
+- **`HoverCursor` 与 `CursorIcon`**：挂载 `[HoverCursor(CursorIcon::Pointer)]`（或在自定义控件中动态回报光标）即可在 `winit`、SDL 与 Web Canvas 上自动切换系统指针图标。
+- **`FileDrop` 文件拖放**：在桌面窗口宿主上订阅 `InputEvent::FileDrop`（`FileDropEvent::{Hovered, Dropped, Cancelled}`）。
 
 `Slider` 会汇报 `DragStarted`、`ValueChanged`，并以 `DragEnded` 或 `DragCancelled` 收尾。取消拖拽会保留最后一次有效数值，且不会再额外汇报正常结束。
 

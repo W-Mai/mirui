@@ -1,0 +1,155 @@
+# mirui
+
+> A `#![no_std]` + `alloc`, ECS-driven declarative Rust UI framework for embedded MCUs, RTOS, embedded Linux, desktop, mobile, WebAssembly, and terminal (TUI) targets.
+> Q24.8 fixed-point geometry (`Fixed`), Flexbox & Grid layout, dirty-region partial redraw, reactive `#[model]` state, spring/tween motion, shaped bidirectional & curved-path typography, desktop window chrome & inspector widgets, and dual-mode dynamic `.mirx` bytecode modules (`mircc` + `mirvm`).
+
+- Website & Live Gallery: https://mirui.rs/
+- Playground Studio (browser `.mirx` IDE + WebSerial/WebHID/BLE Live-Link): https://mirui.rs/playground/
+- English Manual: https://mirui.rs/docs/en/
+- Chinese Manual: https://mirui.rs/docs/zh/
+- Versioned Docs Index (LLM): https://mirui.rs/docs/llms.txt
+- API Reference: https://docs.rs/mirui
+- Repository: https://github.com/W-Mai/mirui
+- Companion Repos:
+  - Hardware & desktop examples / real-silicon benchmarks: https://github.com/W-Mai/mirui-examples
+  - Project templates: https://github.com/W-Mai/mirui-templates
+  - Live hot-reload firmware & studio: https://github.com/W-Mai/mirui-live
+
+## Workspace Crates
+
+- `mirui`: Core `#![no_std]` + `alloc` ECS UI framework, layout, software/GPU/Web/TUI renderers, widgets, audio, and persistence.
+- `mirui-macros`: Proc macros (`ui!`, `style!`, `path!`, `#[model]`, `#[compose]`, `#[view]`, `#[component]`, `#[event]`, `#[system]`, `#[timer]`, `#[animate]`, `#[preview]`, `compose_backend!`).
+- `mirx`: `#![no_std]` checked binary container for `IMAGE`, `FONT`, `FRAMES`, `VECTOR`, `AUDIO`, `META`, and `MODULE` chunks.
+- `mirui-schema`: `#![no_std]` stable numeric IDs, `schema_abi_fingerprint()`, and `.mrapi` `ApiDescription` / `ApiCatalog`.
+- `miril`: Shared `syn` + `xrune` frontend, HIR/THIR lowering for both native AOT (`mirui-macros`) and VM (`mircc`).
+- `mircc`: Safe Rust-subset compiler and CLI (`mircc compile`, `mircc fmt`, `mircc preview`, `mircc live`, `mircc link`, `mircc inspect`).
+- `mirvm`: `#![no_std]` single-pass verified bytecode VM with atomic `.mirx` hot-reload and live model state preservation.
+- `mirui-live`: Transport-agnostic Live-Link v1 COBS/CRC-32C protocol, differential `.mirx` upload, AOT diagnostics (`#[model(inspect)]`), and `mirui-live` CLI.
+- `mirui-asset-viewport`: Opt-in standalone extension crate (`AssetViewport`, `SharedCanvasCamera`, `AssetViewportPlugin`) for interactive zoom/pan/grid/ruler/marquee asset stages.
+- `mirui-sprite-stack`: Opt-in 2.5D layered voxel/sprite-stack renderer (`SolidStack`, `StackViewport`, `Camera`, `SceneLayers`).
+
+## Core Authoring Model (High-Level API)
+
+Ordinary apps and demos MUST use the high-level API (`App`, `#[model]`, `#[compose]`, `ui!`, `#[event]`, `#[system]`, `#[view]`, `commands!()`, `res!`, `query!`) rather than manipulating `ecs::World` directly.
+
+### Quick Example
+
+```rust
+use mirui::prelude::*;
+use mirui::surface::softbuffer::SoftbufferSurface;
+use mirui::ui::widgets::{Button, Text};
+
+#[model]
+struct Counter {
+    #[observe]
+    value: i32,
+}
+
+#[model]
+impl Counter {
+    fn increment(&mut self) { self.value += 1; }
+}
+
+#[compose]
+fn counter_view(counter: model!(Counter)) {
+    ui! {
+        Column (padding: 16, gap: 10, align: AlignItems::Stretch) {
+            Text (${ format_args!("Count: {}", counter.value()) }, capacity: 24, font_size: 20)
+            Button ("Increment") on Tap { counter.increment(); }
+        }
+    };
+}
+
+fn main() {
+    let surface = SoftbufferSurface::new("Counter", 480, 320).unwrap();
+    let mut app = App::new(surface); // defaults to ThemeSource::system()
+    let counter = app.add_model(Counter { value: 0 }).finish();
+    let root = app.spawn_root().id();
+    app.compose(root, counter_view(counter));
+    app.run();
+}
+```
+
+### Macros & Reactivity Rules
+
+- `#[model]` + `#[observe]`: Declares reactive state. Observed fields generate getter methods (`counter.value()`); always call the getter inside `${ ... }` so the reactive scope tracks the dependency. Nest child models via `child: model!(owned Child)`. Persist fields with `#[model(persistence(key = "..."))]` + `#[persist]`.
+- `#[compose]` & `ui! { ... }`: Prepares stack-held UI trees (`Row`, `Column`, `Stack`, `Grid`, `Scroll`, `Spacer`, `View`). Pass reactive inputs via `prop!(T)` and registered models via `model!(T)`. Key dynamic lists with `walk ${ list.entries() } with row by row.0 { ... }`.
+- Layout responsive queries (`@`):
+  - `@width` / `@height`: reads THIS widget's own resolved size.
+  - `@parent.width` / `@parent.height`: reads the direct parent's resolved size (no `container: true` flag exists).
+  - `@id(stage).width` / `@id(stage).height`: reads any named widget's size.
+  - Up to 4 layout dependencies inline; works on `style`, `class`, `frame`, `padding`, `gap`, `direction`, `columns`, `font_size`, etc.
+- Sizing & shorthands:
+  - `DimensionExt` in prelude: `100.pct()`, `24.px()`, `1.em()`, plus `Dimension::FULL`, `Dimension::HALF`, `Dimension::ZERO`, `Dimension::Auto`, `Dimension::Content`.
+  - `frame: 24` or `frame: (Dimension::FULL, 32)`; `padding: 12` or `padding: (16, 8)`; `border: (ColorToken::Outline, 1)`; `outline: (ColorToken::Focus, 2)` (zero-reflow post-children ring).
+  - `Grid (columns: Track::auto_fit(220), gap: 12)` or fixed tracks (`Track::fr(1)`, `Track::px(180)`, `Track::percent(30)`, `Track::auto()`) with `col_span` / `align_self` / `inset` / `right` / `bottom` / sparse `AspectRatio`.
+  - Non-rectangular displays: `DisplayContour`, `FollowContour`, `ConcentricRadius`, `IgnoreSafeArea`, and physical `screen_insets`.
+- Custom widgets (`#[component]` & `#[view]`):
+  - Paint against `paint.rect()` via `DrawCommand::{Fill, Border, Arc, Line, FillPath, StrokePath, Blit, GlyphRun}`.
+  - Provide custom intrinsic sizing cleanly outside `mirui` with `View::with_intrinsic_size(|ctx: &IntrinsicSizeCtx<'_>| ...)` (no `World` needed).
+  - Suppress automatic focus outlines on custom focusable surfaces via `[SuppressFocusRing]`.
+- Events & Systems:
+  - `#[event]` callbacks (`on Tap`, `on Changed`, `on ValueChanged`, `on Toggled`, `on Key`, `on HoverChanged`, `on FocusChanged`, `on FileDrop`, etc.) accept `event!(...)`, `entity!()`, `model!(T)`, `res!(T)`, `query!(...)`, `commands!()`.
+  - `#[system(order = ...)]` runs in deterministic `SystemSlot` order (`SimInput`, `DeltaTime`, `InteractionState`, `Animation`, `Timer`, `ScrollInertia`, `LazyList`, `TabPages`, `Normal`, `PreRender`).
+
+### Built-in Widgets
+
+- **Layout**: `View`, `Column`, `Row`, `Stack`, `Grid`, `Spacer`, `Scroll`, `SplitPane`.
+- **Display**: `Text` (shaped Unicode/bidi/CJK fallback, inline `TextSpan` styling, `TextPath` curved baseline), `Icon`, `Image` (`NineSlice`, `ImageMode::Repeat`, MIRX `Frames`), `ProgressBar`, `Divider`, `Spinner`, `HelpBar`, `Canvas`.
+- **Controls**: `Button`, `Switch`, `Checkbox`, `Slider`, `NumberInput` (drag-scrub, keyboard step, inline edit), `Select` (anchored dropdown, keyboard nav, reactive `selected`/`open`), `ColorPicker` (inline & popover HSV/alpha/hex), `Disclosure` (collapsible section), `TextInput` (auto-grow, decoupled `focus_border_color`/`selection_color`/`preedit_underline_color`, blur-on-blank-click, built-in `Primary+Z`/`Primary+Shift+Z`/`Primary+Y` Undo/Redo when `TextEditing::with_history` is enabled), `CodeEditor` (virtualized 100k-line editor with 8 syntax lexers, soft wrap, LSP undercurls, multi-cursor).
+- **Overlays & Menus**: `Popover`, `Tooltip` (delay wakeup & inherited typography), `Dialog` (modal backdrop, Esc dismiss, reactive `open`), `FloatingPanel` (draggable header, viewport clamping, reactive `open`), `ContextMenu` (secondary-click & programmatic anchor, shortcuts, dividers).
+- **Collections & Navigation**: `LazyList`, `Table`, `TreeProjection` / `TreeGuides` / `TreeNavigation`, `ListSelection`, `Scrollbar`, `TabBar` / `TabContent`, `NavigationStack`, `PageView`.
+- **Desktop Window Chrome & Input**: `WindowChrome`, `WindowControl` (`Close`, `Minimize`, `Maximize`, `Fullscreen`, `TitleBarDoubleClick` honoring macOS `AppleActionOnDoubleClick`), `WindowDragRegion`, `CursorIcon` / `HoverCursor`, `FileDrop` (`Hovered` / `Dropped` / `Cancelled`).
+
+### Theming & System Color Scheme
+
+- `App::new` and `App::builder` default to `ThemeSource::system()`, automatically following the OS light/dark `ColorScheme` at startup and live via `InputEvent::ColorSchemeChanged` across `winit` (`Softbuffer`, `Wgpu`, `WgpuHost`, `MobileWgpu`), macOS `SdlSurface` / `SdlGpuSurface`, `WebCanvasSurface` (`prefers-color-scheme`), and `CrosstermSurface` (OSC 11 / `$COLORFGBG`). Embedded/headless hosts without an OS scheme default to `"dark"`.
+- Lock a fixed theme via `.theme(Theme::dark())` / `app.set_theme("light")` (syncs OS window titlebar/chrome via `Surface::set_window_theme`), or bind custom light/dark pairs via `ThemeSource::system_pair("my-dark", "my-light")`.
+- Inspect `app.system_color_scheme()` and `theme.color_scheme()`.
+
+### Runtime Fonts & Rendering
+
+- Embedded/zero-heap: `StaticBitmapFont` (`A1`/`A4`, 0 B heap), `MirxFontProvider` (`include_mirx!`, multi-strike `A4` & SDF atlas), `TextEngine::SIMPLE` (strips Unicode/bidi tables), `SwQuality::CRISP`, `SwRasterizer::BASIC` (7-op capability DCE).
+- Desktop TTF/OTF (`runtime-ttf` feature): paged-atlas `RuntimeTtfFontProvider`, `RuntimeTtfBytes::from_owner(...)`, and POSIX zero-copy `RuntimeTtfBytes::from_file_mmap(path)` (avoids copying multi-MB CJK font files into dirty heap pages).
+- Hardware 2D blitters & hybrid backends: `PixelBlitter` (`fill_rect` / `copy_rect` / `blend_rect`), `compose_backend!` macro, `BandSurface` SRAM strip rendering, and Age-1/Age-2 double-buffered scroll blitting via `PixelTransport`.
+
+### Embedded & Performance Discipline
+
+- Fixed-point arithmetic is **Q24.8** (`Fixed::from_int(n)`, `Fixed::from_f32(x)`, `Fixed::ZERO`, `Fixed::ONE`). Never introduce `i128` software division (`__divti3`) in hot paths.
+- Zero steady-state allocations per frame: prefer `&'static` / `Cow::Borrowed`, stack arrays, reused scratch resources, `Text(..., capacity: N, ${ format_args!(...) })`, and `PaintOnly` custom properties for high-frequency animations.
+- Always verify bare-metal no-atomic compatibility with:
+  `cargo build --lib --no-default-features --features quad-aa --target riscv32imc-unknown-none-elf`
+- Backends: `FramebufSurface` / `BandSurface` (MCU), `nuttx`, `linux-fb`, `linux-drm`, `sdl`, `sdl-gpu`, `wgpu`, `softbuffer`, `web-canvas`, `tui` / `crossterm`.
+
+## Documentation Map
+
+- [Quickstart & Targets](https://mirui.rs/docs/en/quickstart.html)
+- [Interactive Tutorial (7 Checkpoints)](https://mirui.rs/docs/en/learn/)
+- [Common UI Patterns](https://mirui.rs/docs/en/learn/recipes.html)
+- [Built-in Widgets](https://mirui.rs/docs/en/widgets.html)
+- [Composition, Layout, Grid & Roles](https://mirui.rs/docs/en/composition.html)
+- [Building Custom Widgets & Intrinsic Sizing](https://mirui.rs/docs/en/widget-events.html)
+- [Reactive State & Styles](https://mirui.rs/docs/en/state-management.html)
+- [Model Collections & Virtualized Lists/Tables/Trees](https://mirui.rs/docs/en/model-collections.html)
+- [Events, Focus, Keymaps & Window Chrome](https://mirui.rs/docs/en/events.html)
+- [Text Editing, Undo/Redo, IME & CodeEditor](https://mirui.rs/docs/en/text-editing.html)
+- [Typography, Font Stacks & Runtime TTF](https://mirui.rs/docs/en/typography.html)
+- [Theming, System ColorScheme & I18n](https://mirui.rs/docs/en/theming-i18n.html)
+- [Scrolling, Scrollbars & Contour Layout](https://mirui.rs/docs/en/scrolling.html)
+- [Navigation, Presence & Motion](https://mirui.rs/docs/en/navigation.html)
+- [Effects, Blur & 3D Transforms](https://mirui.rs/docs/en/effects-3d.html)
+- [Vector Drawing & Icons](https://mirui.rs/docs/en/vector-drawing.html)
+- [MIRX Media Assets](https://mirui.rs/docs/en/mirx-media.html)
+- [Dynamic Modules (mirvm, mircc & Live-Link)](https://mirui.rs/docs/en/dynamic-modules.html)
+- [2.5D Sprite Stack](https://mirui.rs/docs/en/sprite-stack.html)
+- [Audio & PCM Mixing](https://mirui.rs/docs/en/audio.html)
+- [Persistence](https://mirui.rs/docs/en/persistence.html)
+- [Clipboard](https://mirui.rs/docs/en/clipboard.html)
+- [Terminal (TUI) Backend](https://mirui.rs/docs/en/tui-backend.html)
+- [Porting Display, Input & PixelTransport DMA](https://mirui.rs/docs/en/porting.html)
+- [Backend Targets](https://mirui.rs/docs/en/backend-targets.html)
+- [Backend Fallback (`compose_backend!`)](https://mirui.rs/docs/en/backend-fallback.html)
+- [Performance Tuning & Silicon Benchmarks (ESP32-S31 / ESP32-S3 / ESP32-C3 / Cortex-M)](https://mirui.rs/docs/en/tuning/)
+- [Timing Diagnostics & Perfetto Traces](https://mirui.rs/docs/en/timing-diagnostics.html)
+- [Headless Testing & Simulation](https://mirui.rs/docs/en/testing.html)
+- [Logging & Feature Flags](https://mirui.rs/docs/en/logging-features.html)

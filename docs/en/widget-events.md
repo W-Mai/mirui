@@ -318,8 +318,43 @@ Toggle the `Switch` (`on Toggled`) or `Checkbox` (`Limiter`) and drag the `Slide
 | **`Table`** | `SortChanged { column, descending }` (`table::SortChanged`) | User taps a sortable column header |
 | **`SplitPane`** | `SplitRatioChanged { new, old }` (`split_pane::RatioChanged`) | User drags the divider handle, double-taps to reset, or steps with arrow keys |
 | **`Popover`** | `PopoverDismissed { reason }` (`popover::Dismissed`) | Outside pointer click or `Escape` requests dismissal under `DismissPolicy` |
+| **`Disclosure`** | `DisclosureToggled { open }` | User toggles a collapsible inspector section |
+| **`NumberInput`** | `NumberChanged { new, old }` | User scrubs, steps, or commits a numeric value |
+| **`Select`** | `SelectChanged { index }` | User selects an option from the dropdown popover |
+| **`ColorPicker`** | `ColorChanged { color, hsva }` | User drags SV/hue/alpha controls or edits the hex field |
+| **`Dialog` / `FloatingPanel`** | `DialogDismissed { reason }` / `FloatingPanelClosed` | User dismisses a modal dialog or closes a floating panel |
+| **`ContextMenu`** | `ContextMenuSelected { id }` / `ContextMenuOpened { anchor }` | User picks an action item or opens a secondary-click menu |
 | **`TreeNavigation`** | `TreeExpandRequested { index }`, `TreeCollapseRequested { index }` | User presses `ArrowRight` or `ArrowLeft` on an active `LazyList` / `Table` row with `ListSelection` |
 | **`KeymapPlugin`** *(App)* | `KeymapTriggered { action, scope }` (`AppNotification`) | Scoped 1–3 key chord completes (listen via `App::on_event(KeymapTriggered::EVENT, ...)`) |
+
+## Custom intrinsic sizing (`View::with_intrinsic_size`) {#custom-intrinsic-sizing}
+
+External crates and custom leaf widgets can report content-driven intrinsic dimensions cleanly without accessing `ecs::World` or internal snapshot types by attaching `.with_intrinsic_size(...)` to their `View` descriptor:
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::{IntrinsicSize, IntrinsicSizeCtx};
+
+pub fn badge_view() -> View {
+    raw_badge_view::view().with_intrinsic_size(|ctx: &IntrinsicSizeCtx<'_>| {
+        let badge = ctx.component::<StatusBadge>()?;
+        let pad_x = ctx.line_height();
+        let width = Fixed::from_int(badge.label.len() as i32 * 8) + pad_x;
+        let height = (ctx.line_height() + Fixed::from_int(8)).max(Fixed::from_int(22));
+        Some(IntrinsicSize::new(width, height))
+    })
+}
+```
+
+`IntrinsicSizeCtx` provides read-only access to `entity()`, `component::<T>()`, `style()`, `available_width()`, `available_height()`, and `line_height()`. Returning `None` leaves the widget's explicit or default layout size untouched.
+
+## Desktop window chrome, cursors, and file drops {#desktop-window-chrome}
+
+Desktop surfaces (`Softbuffer`, `Wgpu`, `WgpuHost`, `SdlSurface`, `SdlGpuSurface`, and `WebCanvasSurface` for cursors) share unified high-level components:
+
+- **`WindowChrome` & `WindowControl`**: configure custom titlebars (`WindowChrome::borderless()` / `WindowChrome::unified_titlebar(height)`) and attach `[WindowDragRegion]` or `[WindowControl::Close | Minimize | Maximize | Fullscreen | TitleBarDoubleClick]` (macOS `TitleBarDoubleClick` honors the user's `AppleActionOnDoubleClick` system preference for Minimize vs Zoom).
+- **`HoverCursor` & `CursorIcon`**: attach `[HoverCursor(CursorIcon::Pointer)]` (or return a dynamic cursor from custom widgets) to update the OS pointer cursor automatically across `winit`, SDL, and Web Canvas.
+- **`FileDrop` events**: subscribe to `InputEvent::FileDrop` (`FileDropEvent::{Hovered, Dropped, Cancelled}`) on desktop windowed hosts.
 
 Slider reports `DragStarted`, `ValueChanged`, and either `DragEnded` or `DragCancelled`. Cancellation preserves the last value and does not also report a normal end.
 

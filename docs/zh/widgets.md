@@ -63,6 +63,7 @@ cx.children(Row::build(), |cx| {
 | **`Column`** | `FlexDirection::Column` | 纵向列表、表单与页面主体，支持 `gap`、`padding`、`justify`、`align`。 |
 | **`Row`** | `FlexDirection::Row` | 工具栏、水平操作条与状态栏。 |
 | **`Stack`** | `FlexDirection::Stack`，子节点按声明顺序层叠 | 角标、叠层卡片、`DropShadow` + 前景面板与悬浮 HUD 覆盖层。 |
+| **`Grid`** | 按需链接的多列网格（`columns: Track::...`、`row_gap`、`column_gap`、`col_span`） | 自适应卡片网格（`Track::auto_fit(240)`）、固定等分列（`Track::count(3)`）与 `Track::px` / `percent` / `fr` / `auto` 混合轨道，16 列以内栈上求解零稳态分配。 |
 | **`Spacer`** | `grow: 1`、`min_width: 0`、`min_height: 0` | 在 `Row` 或 `Column` 中撑开相邻控件间距。没有命中目标时点击自然穿透。可显式添加 `HitTarget`。 |
 | **`Scroll`** | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、`ScrollOffset` + `ScrollConfig { elastic: false }` | 带惯性的可滚视口（详见 [滚动容器与惯性控制](scrolling.md)）。 |
 
@@ -113,7 +114,11 @@ fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)
 | **`Switch`** | `on Toggled`（`event.now`） | 带滑动动画的二态拨动开关，接受 `on: bool`。 |
 | **`Checkbox`** | `on Toggled`（`event.now`） | 方形复选框，接受 `checked: bool`。 |
 | **`Slider`** | `on ValueChanged`（`event.new`） | 连续 `Fixed` 区间（`min`、`max`、`value`），同时响应指针拖拽、旋钮与方向键步进。 |
-| **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行或自动增高多行输入框（`lines`、`max_rows` / `.with_auto_grow`、`TabKey`、`TabSize`、`TextInputCaret`，详见 [文本编辑与输入法](text-editing.md)）。 |
+| **`NumberInput`** | `on NumberChanged`（`event.new`、`event.old`） | 支持水平拖曳微调（`HoverCursor` 东西向光标）、方向键步进与点击直接输入的数值框，支持响应式 `value` / `min` / `max` / `step` / `precision` / `unit`。 |
+| **`Select`** | `on SelectChanged`（`event.index`） | 锚定下拉选择器（静态 `SelectOption` 切片、键盘导航、滚动视窗、视口边缘自动翻转、`FontToken::FALLBACK` 中文回退、响应式 `selected` / `open` / `placeholder`）。 |
+| **`ColorPicker`** | `on ColorChanged`（`event.color`、`event.hsva`） | 支持 `Inline` 内联与 `Popover` 色块弹层两种模式的 HSVA 取色器，内置明度/饱和度面板、色相/透明度滑条与 `#RRGGBB`/`#RRGGBBAA` 十六进制输入，支持响应式 `color` / `hsva` / `mode` / `open`。 |
+| **`Disclosure`** | `on DisclosureToggled`（`event.open`） | 面向检查器分组的可折叠标题与内容区，支持响应式 `title` / `open` 绑定。 |
+| **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行或自动增高多行输入框（`lines`、`max_rows` / `.with_auto_grow`、解耦的 `focus_border_color` / `selection_color` / `preedit_underline_color`、`TabKey`、`TabSize`、`TextInputCaret`，开启历史后内置 Primary 撤销/重做，详见 [文本编辑与输入法](text-editing.md)）。 |
 | **`CodeEditor`** | `CodeEditor::Changed`、`CodeEditor::CursorMoved`、`on Key`、剪贴板请求 | 跨后端虚拟化代码编辑器，内置 `IndexedTextBuffer`、软换行（`CodeWrap`）、8 种内置 `SyntaxLanguage` 词法器与 `SyntaxHighlighter`、`CodeDiagnostic` 波浪线、`GutterConfig`/`GutterMark`、多光标 `SelectionSet`、`SearchQuery` 与 `CodeEditorCommand`（详见 [内置代码编辑器](text-editing.md#code-editor)）。 |
 
 ```rust,ignore
@@ -169,6 +174,12 @@ ui! {
 | **`Scrollbar`** | 可动态挂载的纵/横向滚动条（`ScrollbarPlacement::{Reserve, Overlay}`、`ScrollbarVisibility::{Auto, Always, Hidden}`），支持拖拽滑块、轨道跳转及基于 `Scrollbar::geometry()` 的 `PaintPhase::AfterChildren` 自定义绘制（详见 [滚动条](scrolling.md#scrollbars)）。 |
 | **`SplitPane`** | 水平或垂直双栏可调分栏容器（`ratio`、`min_first`、`min_second`、`handle_size`），支持拖拽调节、双击复位、键盘步进，以及一侧 `Hidden` 时自动折叠。 |
 | **`Popover`** | 跨层锚定浮层（`AnchorTarget::{Entity, Caret, Point}`、12 方位 `Placement`、视口边缘自动翻转裁剪、滚动/裁剪联动追踪、`DismissPolicy` 与 `PopoverDismissed`）。 |
+| **`Tooltip`** | 可挂载悬停提示（`Tooltip::const_new("...")` / `Tooltip::new(...)`、响应式 `text` / `placement` / `delay_ms` / `offset`），接入桌面空闲循环悬停倒计时唤醒（`App::tick_wait_ns`）并自动继承目标字体与 `FontToken::FALLBACK`。 |
+| **`Dialog`** | 模态对话框浮层（`AppLayer::Top`、半透明遮罩、`Escape`/外部点击 `DismissPolicy`、`DialogDismissed`，`open` 通过 `BindingRole::Maintenance` 绑定，关闭状态下也能响应式重新打开）。 |
+| **`FloatingPanel`** | 可拖拽标题栏的非模态浮动工具窗（`title`、`closable`、`FloatingPanelClosed`、视口边界钳制、响应式 `open` / `pos_x` / `pos_y`）。 |
+| **`ContextMenu`** | 右键与程序化锚定上下文菜单（`ContextMenuItem::{action, action_with_shortcut, divider}`、禁用项、键盘导航、`ContextMenuSelected`、`ContextMenuOpened`、响应式 `open` / `anchor_point`）。 |
+| **`SuppressFocusRing`** | 零字节标记组件，为自定义可聚焦画布或无边框编辑器隐藏框架自动焦点框，同时保留完整键盘焦点路由。 |
+| **`mirui-asset-viewport`**（独立扩展 Crate） | 按需引入的独立扩展（`AssetViewport`、`SharedCanvasCamera`、`AssetViewportPlugin`），提供缩放/平移、棋盘格与网格背景、像素标尺及框选交互，未使用的应用零体积开销。 |
 | **`KeymapPlugin`** | 安装在 App 兜底键盘通道的作用域多键和弦识别插件（`KeyStroke`、`KeyChord`、`KeyBinding`、`KeymapTriggered`，支持前缀遮蔽精确绑定的超时与失配回退；详见 [键盘焦点与作用域快捷键](events.md#keyboard-focus-and-keymaps)）。 |
 | **`PickerFilter` 与 `ToastQueue`** | 稳态零堆抖动的 `no_std + alloc` 模糊子序列筛选器（`PickerFilter`、`fuzzy_score`，适配 `LazyList` 命令面板）及由 `MonoClock` 驱动的有界提示队列（`ToastQueue`、`ToastEntry`、`ToastTone::{Info, Success, Warning, Error}`）。 |
 

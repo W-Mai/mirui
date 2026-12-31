@@ -19,13 +19,13 @@ function buildLlmsTxt(base, context) {
 - **\`#[model]\` / \`#[observe]\` / \`#[persist]\`**:
   Declare reactive application state on structs and \`impl\` blocks. Observed fields generate getter methods (\`task.done()\`). Always call the getter inside \`\${...}\` so the reactive scope records the dependency. Model methods return owned values.
 - **\`#[compose]\` & \`ui! { ... }\`**:
-  Prepare stack-held UI compositions using \`Row\`, \`Column\`, \`Stack\`, \`Spacer\`, \`Scroll\`, and \`View\`. Use \`frame: 24\` / \`frame: (w, h)\`, \`Dimension::FULL\`, \`Padding::hv(h, v)\`, integer \`grow: 1\` / \`shrink: 0\`, and zero-allocation preset tuples \`style: (StylePreset::EXPAND, CARD)\`. Pass reactive inputs with \`prop!(T)\` and models with \`model!(T)\`. Key dynamic lists with \`walk \${ list.entries() } with row by row.0 { ... }\`.
+  Prepare stack-held UI compositions using \`Row\`, \`Column\`, \`Stack\`, \`Grid\`, \`Spacer\`, \`Scroll\`, and \`View\`. Use \`frame: 24\` / \`frame: (w, h)\`, \`Dimension::FULL\`, \`100.pct()\` / \`24.px()\` / \`1.em()\`, \`Padding::hv(h, v)\`, integer \`grow: 1\` / \`shrink: 0\`, responsive \`@width\` (self) / \`@parent.width\` / \`@id(name).width\`, \`Track\` columns, \`DisplayContour\` / \`FollowContour\`, and zero-allocation preset tuples \`style: (StylePreset::EXPAND, CARD)\`. Pass reactive inputs with \`prop!(T)\` and models with \`model!(T)\`. Key dynamic lists with \`walk \${ list.entries() } with row by row.0 { ... }\`.
 - **\`#[event]\`**:
   Define typed event callbacks (\`on Tap(my_event::callback(arg, model))\`). Parameters can request \`event!(Tap)\`, \`entity!()\`, \`model!(T)\`, \`res!(T)\`, \`query!(...)\`, and \`commands!()\`.
 - **\`#[animate(component = ...)]\` & \`FollowBounds\`**:
   Drive smooth transitions from ECS systems or attach \`FollowBounds::new(id("target")).with_transition(INTERACTIVE.into())\` to let a view chase another widget's layout bounds.
 - **\`#[component]\` & \`#[view(component = ...)]\`**:
-  Extend \`ui!\` with custom widgets that emit \`DrawCommand::Fill\`, \`DrawCommand::FillPath\`, or \`DrawCommand::StrokePath\` against \`paint.rect()\`.
+  Extend \`ui!\` with custom widgets that emit \`DrawCommand::Fill\`, \`DrawCommand::FillPath\`, or \`DrawCommand::StrokePath\` against \`paint.rect()\`, and supply custom intrinsic measurement via \`View::with_intrinsic_size(|ctx: &IntrinsicSizeCtx<'_>| ...)\`.
 
 ## Tutorial (7 Runnable Checkpoints)
 
@@ -43,14 +43,14 @@ function buildLlmsTxt(base, context) {
 
 - [Common Patterns (EN)](${origin}en/learn/recipes.html) / [常用界面写法 (ZH)](${origin}zh/learn/recipes.html): Live examples for reactive thresholds, flex sizing, spring FollowBounds, custom vector views, curve text, and scrolling.
 - [Quickstart & Targets](${origin}en/quickstart.html) / [环境搭建与多端工程](${origin}zh/quickstart.html): Toolchain setup for desktop SDL, ESP32-C3, Android, iOS, and multi-target workspaces.
-- [Built-in Widgets](${origin}en/widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`CodeEditor\`, \`TabBar\`, \`LazyList\`, \`Table\`, \`SplitPane\`, \`Popover\`, \`Scrollbar\`, \`Divider\`, \`Spinner\`, \`HelpBar\`, \`TreeGuides\`, \`ListSelection\`, and \`Canvas\`.
+- [Built-in Widgets](${origin}en/widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers (\`Grid\`, \`Track\`, \`SplitPane\`), \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`NumberInput\`, \`Select\`, \`ColorPicker\`, \`Disclosure\`, \`Tooltip\`, \`Dialog\`, \`FloatingPanel\`, \`ContextMenu\`, \`TextInput\`, \`CodeEditor\`, \`TabBar\`, \`LazyList\`, \`Table\`, \`Popover\`, \`Scrollbar\`, \`Divider\`, \`Spinner\`, \`HelpBar\`, \`TreeGuides\`, \`ListSelection\`, \`Canvas\`, and standalone \`mirui-asset-viewport\`.
 - [Reactive State & Styles](${origin}en/state-management.html) / [响应式状态与样式](${origin}zh/state-management.html): Models, \`Signal<T>\`, \`Computed<T>\`, \`StyleSheetPlugin\`, and flush boundaries.
-- [Composition, Roles & Views](${origin}en/composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
+- [Composition, Roles & Views](${origin}en/composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`Grid\` / \`Track\`, \`@width\` / \`@parent\`, \`DimensionExt\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
 - [Model Collections](${origin}en/model-collections.html) / [有界列表与键值复用](${origin}zh/model-collections.html): Bounded \`ModelList\`, \`ModelMap\`, \`ModelSet\`, and stable \`ModelItemId\` keys.
-- [Events & Callbacks](${origin}en/events.html) / [手势识别与事件回调](${origin}zh/events.html): Gesture recognition, bubbling, and \`#[event]\` handlers.
+- [Events & Callbacks](${origin}en/events.html) / [手势识别与事件回调](${origin}zh/events.html): Gesture recognition, bubbling, \`FileDrop\`, \`WindowChrome\` / \`WindowControl\` / \`CursorIcon\`, and \`#[event]\` handlers.
 - [Navigation & Motion](${origin}en/navigation.html) / [页面导航与物理动效](${origin}zh/navigation.html): \`FollowBounds\`, \`NavigationStack\`, \`PageView\`, springs, and tweens.
-- [Scrolling](${origin}en/scrolling.html) / [滚动容器与惯性控制](${origin}zh/scrolling.html): \`ScrollOffset\`, \`ScrollConfig\`, momentum, and nested scrollers.
-- [Theming & I18n](${origin}en/theming-i18n.html) / [主题色板与国际化](${origin}zh/theming-i18n.html): \`Theme\`, \`ColorToken\`, automatic \`WidgetState\` overlays, and static \`I18n\` / \`Locale\` switching.
+- [Scrolling](${origin}en/scrolling.html) / [滚动容器与惯性控制](${origin}zh/scrolling.html): \`ScrollOffset\`, \`ScrollConfig\`, \`DisplayContour\` / \`FollowContour\`, momentum, physical-pixel quantization, and nested scrollers.
+- [Theming & I18n](${origin}en/theming-i18n.html) / [主题色板与国际化](${origin}zh/theming-i18n.html): Default \`ThemeSource::system()\`, \`ColorScheme\`, OS window chrome sync, \`Theme\`, \`ColorToken\`, automatic \`WidgetState\` overlays, and static \`I18n\` / \`Locale\` switching.
 
 ## Views, Typography, Assets & Backends
 
@@ -73,7 +73,7 @@ function buildLlmsTxt(base, context) {
 - [Backend Fallback](${origin}en/backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
 - [Terminal (TUI) Backend](${origin}en/tui-backend.html) / [终端 (TUI) 后端](${origin}zh/tui-backend.html): \`CrosstermSurface\`, \`MemoryTuiSurface\`, \`TuiRendererFactory\`, \`HalfBlock\`/\`Braille\`/\`Kitty\`/\`Sixel\` graphics, \`CellMetrics::Native\`, inline viewports, and CJK/Emoji width safety.
 - [Timing Diagnostics](${origin}en/timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
-- [Performance Tuning](${origin}en/tuning/) / [性能调优](${origin}zh/tuning/): Bottleneck diagnosis, domain guides ([UI, Layout & Rendering](${origin}en/tuning/ui-and-rendering.html), [Build, Memory & Bus](${origin}en/tuning/build-and-memory.html)), and chip/device recipes ([ESP32](${origin}en/tuning/esp32/) — [ESP32-S3](${origin}en/tuning/esp32/esp32-s3.html), [ESP32-C3](${origin}en/tuning/esp32/esp32-c3.html), [ARM Cortex-M](${origin}en/tuning/cortex-m.html), [Linux & RTOS](${origin}en/tuning/linux-rtos.html)).
+- [Performance Tuning](${origin}en/tuning/) / [性能调优](${origin}zh/tuning/): Bottleneck diagnosis, domain guides ([UI, Layout & Rendering](${origin}en/tuning/ui-and-rendering.html), [Build, Memory & Bus](${origin}en/tuning/build-and-memory.html)), and chip/device recipes ([ESP32](${origin}en/tuning/esp32/) — [ESP32-S31](${origin}en/tuning/esp32/esp32-s31.html), [ESP32-S3](${origin}en/tuning/esp32/esp32-s3.html), [ESP32-C3](${origin}en/tuning/esp32/esp32-c3.html), [ARM Cortex-M](${origin}en/tuning/cortex-m.html), [Linux & RTOS](${origin}en/tuning/linux-rtos.html)).
 - [Headless Testing & Simulation](${origin}en/testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.
 - [Automated Test Architecture](${origin}en/test-architecture.html) / [自动化测试架构与规范](${origin}zh/test-architecture.html): Four-layer test pyramid, zero-test \`src/\` rule, domain-grouped integration binaries, shared \`mirui-test-support\`, and \`cargo xtask ci test-layout\`.
 - [Logging & Feature Flags](${origin}en/logging-features.html) / [日志系统与 Feature 裁剪](${origin}zh/logging-features.html): \`no_std\` logging sinks, compile-time \`log-max-level-*\` DCE, and Cargo feature footprint matrix.

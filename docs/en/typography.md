@@ -52,6 +52,13 @@ static HUD_FONT: StaticBitmapFont = StaticBitmapFont::new(
 let font = Font::from_static_bitmap(&HUD_FONT); // const, zero heap allocation
 ```
 
+### Runtime TrueType / OpenType fonts (`runtime-ttf`) {#runtime-ttf}
+
+Enable the `runtime-ttf` feature on desktop, mobile, or WebAssembly targets to rasterize TrueType/OpenType/TTC font files directly on demand through `RuntimeTtfFontProvider` (backed by a bounded paged glyph atlas and scoped `FontProvider::with_raster` borrowing):
+
+- **Zero-copy font file mapping**: pass `RuntimeTtfBytes::from_static(&'static [u8])`, `RuntimeTtfBytes::from_owner(bytes)`, or—on Unix/macOS/Linux—`RuntimeTtfBytes::from_file_mmap(path)` (and `from_file_mmap_at_index(path, face_index)` for `.ttc` collections) so multi-megabyte CJK system fonts stay backed by clean read-only `mmap` pages instead of copying into private heap RAM.
+- **Automatic `FontToken::FALLBACK` & vertical centering**: built-in inline controls and floating overlays (`Tooltip`, `Select`, `ContextMenu`, `Dialog`, `Disclosure`, `NumberInput`, `ColorPicker`) inherit the target's `font_stack` / `font_size` and automatically append `FontToken::FALLBACK`, while single-line `TextVerticalAlign::Center` distributes line half-leading symmetrically so text and `Icon` widgets align visually on the same baseline.
+
 ### Selecting `TextEngine::FULL` vs `TextEngine::SIMPLE` {#text-engine}
 
 Apps select their paragraph layout engine through `AppConfig::text_engine` or `AppBuilder::text_engine` (`AppBuilder::text_engine` takes precedence regardless of call order; omitting both defaults to `TextEngine::FULL`):

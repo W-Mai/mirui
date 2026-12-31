@@ -60,6 +60,7 @@ jobs:
           }
           JS
           test "$(cat gallery/web/dist/CNAME)" = "mirui.rs"
+          test -s gallery/web/dist/llm.txt
           test -s gallery/web/dist/robots.txt
           test -s gallery/web/dist/sitemap.xml
           test -s gallery/web/dist/site.webmanifest

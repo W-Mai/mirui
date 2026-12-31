@@ -25,6 +25,7 @@
 | `Row` | `FlexDirection::Row` | 工具栏、标签条、水平控件组（主轴自动包住子内容，并按轴向上透传子项弹性） |
 | `Column` | `FlexDirection::Column` | 页面骨架、卡片、纵向表单（主轴自动包住子内容，并按轴向上透传子项弹性） |
 | `Stack` | `FlexDirection::Stack` | 多层矢量图标、Tab 页面叠层、画布之上的 HUD 浮层——非绝对定位子项自动在内边距内容区内按绘制顺序叠加，无需重复写 `Position::Absolute` 与 `100%` 宽高 |
+| `Grid` | 按需链接的多列网格（`columns: Track::...`、`row_gap`、`column_gap`） | 自适应卡片网格（`Track::auto_fit(240)`）、固定等分列（`Track::count(3)`）或 `Track::px`/`percent`/`fr`/`auto` 混合轨道，支持 `col_span` 且 16 列以内栈上零分配求解 |
 | `Spacer` | `grow: 1`、`min_width: 0`、`min_height: 0` | `Row` 或 `Column` 中推开相邻控件的空白弹性占位。没有命中目标时点击自然穿透。可显式添加 `HitTarget`。 |
 | `Scroll` | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、附带 `ScrollOffset` + `ScrollConfig` | `Auto` 尺寸下自动吃满剩余空间的滚动视口 |
 | `View` | `FlexDirection::Row` | 通用容器或自定义绘制盒 |
@@ -36,8 +37,9 @@
   - `padding: 12` 设置四边等距像素内边距；`padding: (16, 8)` 设置水平/垂直对称内边距（等价于 `Padding::hv(16, 8)`）。`Padding` 同时提供编译期常量构造 `Padding::ZERO`、`Padding::px(v)`、`Padding::hv_px(h, v)`、`Padding::from_dim(d)`、`Padding::hv_dim(h, v)`，以及 `Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
   - `border: (color, width)` 同时设置边框颜色与宽度（`ui!` 与 `style!` 均支持）；单独写 `border_color` 与 `border_width` 时书写顺序无关，不会互相覆盖。`mirui` 遵循 CSS `border-box` 盒模型：`border_width` 是向内扣减的结构性布局内缩（触发 `Layout` 失效），`padding` 从边框内侧起算，`clip_children` 与 `Position::Absolute` 均以 `padding-box` 为基准。
   - `outline: (color, width)` / `outline_color` / `outline_width` 挂载稀疏的 `Outline` 组件（`Outline::new(color, width)` / `Outline::NONE`），在子元素之后沿 CSS border-box 向内叠加绘制描边（仅触发 `VisualDirty`、零布局重排、不影响裁剪与命中测试，且在 TUI 下不与相邻边框拼合）。响应式选中框、悬停高亮和强调框请优先使用 `outline`；键盘获得焦点时会临时接管同一 outline 通道，失焦后自动恢复。
-  - 单向 `Column`、`Scroll`、`Row` 直接使用 `gap: 8` 即可设置主轴间距（仅在 `FlexWrap::Wrap` 需要行列不同间距时分别写 `row_gap` 与 `column_gap`）。
-  - 声明 `left` 或 `top` 且未显式指定 `position` 时，自动设为 `Position::Absolute`（若需关闭可显式写 `position: Position::Flex`）。
+  - 单向 `Column`、`Scroll`、`Row` 直接使用 `gap: 8` 即可设置主轴间距（仅在 `FlexWrap::Wrap` 或 `Grid` 需要行列不同间距时分别写 `row_gap` 与 `column_gap`）。
+  - 声明 `left`、`top`、`right`、`bottom` 或 `inset` 且未显式指定 `position` 时，自动设为 `Position::Absolute`（若需关闭可显式写 `position: Position::Flex`）；单项交叉轴对齐使用 `align_self`，固定宽高比使用稀疏组件 `AspectRatio`。
+  - **响应式布局查询（`@`）与异形屏适配**：`@width` / `@height` 读取控件自身布局尺寸，`@parent.width` / `@parent.height` 读取直接父容器尺寸，`@id(name).width` 读取任意具名节点尺寸（无需 `container: true`）。在圆角或圆形屏幕上，通过 `DisplayContour`、`FollowContour`、`ConcentricRadius`、`IgnoreSafeArea` 与物理 `screen_insets` 自动贴合屏幕轮廓。
 - **`Dimension` 单位、常量与 `Fixed` 整数比较**：`Dimension` 支持像素（`Dimension::Px` / `Dimension::px(n)` / `16.px()`）、百分比（`Dimension::Percent` / `Dimension::percent(n)` / `50.pct()`）、相对字体排版的 **`Dimension::Em`**（`Dimension::em(n)` / `Dimension::em_f32(f)` / 通过 `DimensionExt` 书写 `1.em()`，经 `resolve_em` 按节点继承的 `line_height` 解析，使跨后端布局在 GUI 字号、HiDPI 与 1×1 TUI `Native` 格间自然缩放），以及 `Auto`、`Content` 和常量 `Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）。`Fixed` 支持直接与 `i32` 比较（例如在 `@id(...)` 响应式表达式中直接写 `node.width < 400`）。
 - **整数弹性系数与交叉轴拉伸**：`grow: 1` 与 `shrink: 0` 同时支持整数与浮点字面量。在 `Column`、`Row` 或 `Stack` 上显式声明 `align: AlignItems::Stretch` 时，`Auto` 尺寸的子项（包括 `Text` 与 `Button`）会受 `min_*`/`max_*` 约束地拉伸至容器交叉轴宽度，从而把子项重复写的 `width: Dimension::FULL` 统一收口到父级 `Column`。
 - **文本尺寸与段落简写**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内推开或吃剩余空间时使用 `Spacer ()` 或 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。`ParagraphStyle` 提供编译期常量预设（`ParagraphStyle::label()`、`label_start()`、`label_end()`）与链式构造（`with_align`、`with_wrap`、`with_overflow`、`with_max_lines`、`with_direction`）；`ui!` 与 `style!` 也支持零运行时开销的 `text_align`、`text_wrap`、`overflow`、`max_lines`、`line_height` 简写（编译期直接折叠进 `ParagraphStyle`）。

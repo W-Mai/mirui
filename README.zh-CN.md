@@ -24,6 +24,7 @@
     <a href="https://mirui.rs/">在线画廊</a>
     · <a href="https://mirui.rs/playground/">Playground Studio</a>
     · <a href="https://mirui.rs/docs/zh/">中文手册</a>
+    · <a href="https://mirui.rs/llm.txt">llm.txt</a>
     · <a href="#快速开始">快速开始</a>
     · <a href="#架构与目标平台">架构与后端</a>
     · <a href="#动态模块与实时预览mircc--mirvm">动态模块</a>
@@ -149,6 +150,7 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 | **Iris** | 单棵组件树跨 4 种分辨率自适应 | `cargo run -p gallery --example iris_demo --release --features wgpu` |
 | **Orbit Console** | 多面板遥测控制台 | `cargo run -p gallery --example orbit_console_demo --release --features wgpu` |
 | **Workbench** | 多栏 `SplitPane`、`Table`、`TreeGuides`、`Popover`、`Scrollbar` 与 `HelpBar` | `cargo run -p gallery --example workbench_demo --release --features wgpu` |
+| **Material Studio** | 系统深浅色跟随、`Disclosure`、`NumberInput`、`Select`、`ColorPicker`、`ContextMenu`、`FloatingPanel`、`Dialog`、`Tooltip`、内置撤销重做与 `View::with_intrinsic_size` | `cargo run -p gallery --example material_studio_demo --release --features softbuffer` |
 | **Code Editor** | 多行 `CodeEditor`（语法高亮 `spans`、LSP 波浪线与输入法） | `cargo run -p gallery --example code_editor_demo --release --features wgpu` |
 | **TUI Showcase** | 三标签页终端工作台（`HalfBlock` / `Braille` / `Kitty` / 行内视口） | `cargo run -p gallery --no-default-features --features crossterm --example tui_showcase` |
 | **Glass Light Toggle** | 交互式毛玻璃着色器、拖拽与键盘控制 | `cargo run -p gallery --example glass_light_toggle_demo --release --no-default-features --features sdl-gpu` |
@@ -168,10 +170,10 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 
 <!-- showcase:start -->
 <p align="center">
-  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-zh.svg" width="100%" alt="基于 mirui 构建 — HachimoDock（哈基米机）, Howff（R36S 联机首页）, Cardputer Zero Pixel Flight（像素飞行）, ATK-DNESP32S3（正点原子）, AIGO-RS（水冷屏控制台）, ESP32-S3 Five-UI（五框架帧率对比）, ESP32-S3 1.85C（Doro 桌钟固件）, mirui-live（真机热重载）, P0NIC（公司修罗场生存）, Reflow（排练）, The Other Knock（替我回家）, PALINODE（食言）, ICU（图像转换器）" /></a>
+  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-zh.svg" width="100%" alt="基于 mirui 构建 — HachimoDock（哈基米机）, Howff（R36S 联机首页）, Cardputer Zero Pixel Flight（像素飞行）, ATK-DNESP32S3（正点原子）, AIGO-RS（水冷屏控制台）, ESP32-S3 Five-UI（五框架帧率对比）, ESP32-S3 1.85C（Doro 桌钟固件）, mirui-live（真机热重载）, P0NIC（公司修罗场生存）, Reflow（排练）, The Other Knock（替我回家）, PALINODE（食言）, Su（溯）, ICU（图像转换器）" /></a>
 </p>
 <p align="center">
-  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock（哈基米机）</a> · <a href="https://github.com/W-Mai/howff">Howff（R36S 联机首页）</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight（像素飞行）</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3（正点原子）</a> · <a href="https://github.com/PushTracer/aigo-rs">AIGO-RS（水冷屏控制台）</a> · <a href="https://github.com/izumkineno/esp32s3-five-ui-comparison">ESP32-S3 Five-UI（五框架帧率对比）</a> · <a href="https://github.com/izumkineno/esp32-ws-driver-mirui">ESP32-S3 1.85C（Doro 桌钟固件）</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live（真机热重载）</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC（公司修罗场生存）</a> · <a href="https://github.com/W-Mai/reflow">Reflow（排练）</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock（替我回家）</a> · <a href="https://github.com/W-Mai/palinode">PALINODE（食言）</a> · <a href="https://github.com/W-Mai/icu">ICU（图像转换器）</a></sub>
+  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock（哈基米机）</a> · <a href="https://github.com/W-Mai/howff">Howff（R36S 联机首页）</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight（像素飞行）</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3（正点原子）</a> · <a href="https://github.com/PushTracer/aigo-rs">AIGO-RS（水冷屏控制台）</a> · <a href="https://github.com/izumkineno/esp32s3-five-ui-comparison">ESP32-S3 Five-UI（五框架帧率对比）</a> · <a href="https://github.com/izumkineno/esp32-ws-driver-mirui">ESP32-S3 1.85C（Doro 桌钟固件）</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live（真机热重载）</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC（公司修罗场生存）</a> · <a href="https://github.com/W-Mai/reflow">Reflow（排练）</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock（替我回家）</a> · <a href="https://github.com/W-Mai/palinode">PALINODE（食言）</a> · <a href="https://github.com/FrostMiKu/su">Su（溯）</a> · <a href="https://github.com/W-Mai/icu">ICU（图像转换器）</a></sub>
 </p>
 <!-- showcase:end -->
 
@@ -541,6 +543,7 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 | `linux-fb` / `linux-drm` | 无桌面 Linux 帧缓冲 / KMS-DRM 与 `evdev` 输入 |
 | `nuttx` | NuttX RTOS 帧缓冲与 syslog 后端 |
 | `tui` / `crossterm` | 无头字符网格 TUI 核心（`MemoryTuiSurface`）/ 实时终端后端（`CrosstermSurface`） |
+| `runtime-ttf` | 分页图集运行期 TrueType/OpenType 光栅器（`RuntimeTtfFontProvider`、`RuntimeTtfBytes::from_file_mmap`） |
 | `audio` / `cpal-audio` / `sdl-audio` / `web-audio` | 全整数 PCM 混音器、静态乐谱与 `cpal`（`CpalAudioSink`）/ SDL / Web Audio 输出 |
 | `gamepad` / `sdl-gamepad` / `web-gamepad` | 手柄输入抽象（`GamepadPlugin`）及 SDL2 / 浏览器 Gamepad API 后端 |
 | `persistence` | 基于 `serde` + `postcard` 的状态持久化 |

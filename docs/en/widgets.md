@@ -63,6 +63,7 @@ Toggle `Switch` and `Checkbox`, drag `Slider`, and click `Button` to observe how
 | **`Column`** | `FlexDirection::Column` | Vertical lists, forms, and page stacks. Supports `gap`, `padding`, `justify`, `align`. |
 | **`Row`** | `FlexDirection::Row` | Toolbars, inline action rows, and status bars. |
 | **`Stack`** | `FlexDirection::Stack`, children overlap in declaration order | Badges, layered cards, `DropShadow` + foreground panels, and floating HUD overlays. |
+| **`Grid`** | Demand-linked multi-column grid (`columns: Track::...`, `row_gap`, `column_gap`, `col_span`) | Adaptive card grids (`Track::auto_fit(240)`), fixed column counts (`Track::count(3)`), and mixed `Track::px` / `percent` / `fr` / `auto` dashboards with stack-allocated column solving (0 steady-state allocs up to 16 columns). |
 | **`Spacer`** | `grow: 1`, `min_width: 0`, `min_height: 0` | Pushes sibling items apart inside a `Row` or `Column`. Pointer input passes through empty space. Add `HitTarget` to opt in. |
 | **`Scroll`** | `FlexDirection::Column`, `grow: 1`, `min_width: 0`, `min_height: 0`, `clip_children: true`, `ScrollOffset` + `ScrollConfig { elastic: false }` | Scrollable viewport with inertia (see [Scrolling](scrolling.md)). |
 
@@ -113,7 +114,11 @@ fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)
 | **`Switch`** | `on Toggled` (`event.now`) | Binary toggle pill with animated thumb; accepts `on: bool`. |
 | **`Checkbox`** | `on Toggled` (`event.now`) | Square checkmark toggle; accepts `checked: bool`. |
 | **`Slider`** | `on ValueChanged` (`event.new`) | Continuous `Fixed` range (`min`, `max`, `value`) supporting pointer drag and rotary/keyboard steps. |
-| **`TextInput`** | `TextEditing`, `on Key`, clipboard requests | Single-line or auto-growing multi-line editable text (`lines`, `max_rows` / `.with_auto_grow`), `TabKey`, `TabSize`, `TextInputCaret`, backed by `TextDocument` and `Placeholder` (see [Text editing](text-editing.md)). |
+| **`NumberInput`** | `on NumberChanged` (`event.new`, `event.old`) | Scrubbable numeric field with horizontal drag-scrub (`HoverCursor` ew-resize), keyboard arrow stepping, inline text edit, and reactive `value` / `min` / `max` / `step` / `precision` / `unit` bindings. |
+| **`Select`** | `on SelectChanged` (`event.index`) | Anchored dropdown selector (`SelectOption` slice, keyboard navigation, scroll window, viewport flip, `FontToken::FALLBACK` CJK support, reactive `selected` / `open` / `placeholder`). |
+| **`ColorPicker`** | `on ColorChanged` (`event.color`, `event.hsva`) | `Inline` or `Popover` swatch HSVA color picker with SV pad, hue/alpha sliders, `#RRGGBB`/`#RRGGBBAA` hex edit, and reactive `color` / `hsva` / `mode` / `open` bindings. |
+| **`Disclosure`** | `on DisclosureToggled` (`event.open`) | Collapsible header + body section for inspector groups with animated chevron and reactive `title` / `open` binding. |
+| **`TextInput`** | `TextEditing`, `on Key`, clipboard requests | Single-line or auto-growing multi-line editable text (`lines`, `max_rows` / `.with_auto_grow`), decoupled `focus_border_color` / `selection_color` / `preedit_underline_color`, `TabKey`, `TabSize`, `TextInputCaret`, built-in Primary Undo/Redo when history is enabled, backed by `TextDocument` and `Placeholder` (see [Text editing](text-editing.md)). |
 | **`CodeEditor`** | `CodeEditor::Changed`, `CodeEditor::CursorMoved`, `on Key`, clipboard requests | Virtualized cross-backend code editor with `IndexedTextBuffer`, soft wrap (`CodeWrap`), 8 built-in `SyntaxLanguage` lexers + `SyntaxHighlighter`, `CodeDiagnostic` undercurls, `GutterConfig`/`GutterMark`, multi-cursor `SelectionSet`, `SearchQuery`, and `CodeEditorCommand` (see [Built-in CodeEditor](text-editing.md#code-editor)). |
 
 ```rust,ignore
@@ -169,6 +174,12 @@ See [Built-in CodeEditor](text-editing.md#code-editor) for full configuration, s
 | **`Scrollbar`** | Attachable vertical/horizontal scrollbar (`ScrollbarPlacement::{Reserve, Overlay}`, `ScrollbarVisibility::{Auto, Always, Hidden}`) supporting thumb drag, track jump, and custom `PaintPhase::AfterChildren` rendering via `Scrollbar::geometry()` (see [Scrollbars](scrolling.md#scrollbars)). |
 | **`SplitPane`** | Horizontal or vertical two-pane resizable container (`ratio`, `min_first`, `min_second`, `handle_size`) supporting pointer drag, double-tap reset, keyboard stepping, and automatic collapse when one pane is `Hidden`. |
 | **`Popover`** | Cross-layer anchored floating overlay (`AnchorTarget::{Entity, Caret, Point}`, 12 `Placement`s, viewport flip/clamp, scroll/clip tracking, `DismissPolicy`, and `PopoverDismissed`). |
+| **`Tooltip`** | Attachable hover hint (`Tooltip::const_new("...")` / `Tooltip::new(...)`, reactive `text` / `placement` / `delay_ms` / `offset`) with idle-loop hover delay wakeup (`App::tick_wait_ns`) and inherited target typography + `FontToken::FALLBACK`. |
+| **`Dialog`** | Modal dialog overlay (`AppLayer::Top`, dimmed backdrop, `Escape` / outside-click `DismissPolicy`, `DialogDismissed`, reactive `open` via `BindingRole::Maintenance` so closed dialogs reopen reactively). |
+| **`FloatingPanel`** | Draggable non-modal inspector/palette window (`title`, `closable`, `FloatingPanelClosed`, viewport clamping, reactive `open` / `pos_x` / `pos_y`). |
+| **`ContextMenu`** | Secondary-click and programmatic contextual menu (`ContextMenuItem::{action, action_with_shortcut, divider}`, disabled rows, keyboard navigation, `ContextMenuSelected`, `ContextMenuOpened`, reactive `open` / `anchor_point`). |
+| **`SuppressFocusRing`** | Zero-sized marker component suppressing the automatic focus outline on custom focusable editors or canvases while preserving full keyboard focus routing. |
+| **`mirui-asset-viewport`** *(extension crate)* | Opt-in standalone crate (`AssetViewport`, `SharedCanvasCamera`, `AssetViewportPlugin`) providing interactive zoom/pan, checkerboard/grid backdrops, pixel rulers, and marquee selection for asset/image/CAD tools with zero cost to apps that do not depend on it. |
 | **`KeymapPlugin`** | Scoped multi-key chord recognizer (`KeyStroke`, `KeyChord`, `KeyBinding`, `KeymapTriggered`, prefix-shadowed timeout/mismatch handling) on the App fallback `Key` channel (see [Keyboard focus and scoped keymaps](events.md#keyboard-focus-and-keymaps)). |
 | **`PickerFilter` & `ToastQueue`** | Zero-churn `no_std + alloc` fuzzy subsequence filter (`PickerFilter`, `fuzzy_score`, designed for command palettes over `LazyList`) and `MonoClock`-driven bounded toast queue (`ToastQueue`, `ToastEntry`, `ToastTone::{Info, Success, Warning, Error}`). |
 

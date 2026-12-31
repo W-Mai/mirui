@@ -18,9 +18,43 @@
 
 内置色板覆盖桌面、移动、嵌入式与终端显示设备，且全部是普通的可编辑 `Theme` 值：
 
-- **`Theme::dark()`**（默认）与 **`Theme::light()`**：内置全彩色板（默认以 `"dark"` 与 `"light"` 注册在 `ThemeCatalog` 中）。
+- **`Theme::dark()`** 与 **`Theme::light()`**：内置全彩色板（默认以 `"dark"` 与 `"light"` 注册在 `ThemeCatalog` 中）。`App::new` 与 `App::builder` 默认启用 **`ThemeSource::system()`**，启动时自动跟随宿主系统深浅色，在无系统主题概念的嵌入式或无头表面上回退为 `"dark"`。
 - **`Theme::ansi16()`**（ID `"ansi16"`）：标准 16 色 VGA/ANSI 色板，与 TUI ANSI-16 色彩量化表完全对齐，零量化漂移，适用于基础终端与 4-bit 屏幕。
 - **`Theme::monochrome()`**（ID `"monochrome"`）：高对比度黑白单色色板，面向 1-bit OLED、电子墨水屏与遵循 `NO_COLOR` 的终端。
+
+## 系统深浅色自动跟随与窗口标题栏同步 {#system-color-scheme}
+
+`ColorScheme`（`Dark` | `Light`）是连接宿主操作系统外观与 `Theme` 的唯一概念：
+
+- **默认跟随系统**：`App::new(surface)` 与 `App::builder(surface)` 默认使用 `ThemeSource::system()`（将 `Dark` 映射到 `"dark"`、`Light` 映射到 `"light"`）。运行期收到 `InputEvent::ColorSchemeChanged(scheme)` 时，`App` 原地切换色板并重绘，同时保持原生窗口标题栏继承系统外观（`Surface::set_window_theme(None)`）。
+- **自定义深浅色配对**：通过 `.theme(ThemeSource::system_pair("studio-dark", "studio-light"))`（或 `app.set_theme(ThemeSource::system_pair(...))`）绑定自定义主题对；在 `AppBuilder::build()` 之后调用 `app.register_theme(...)` 注册对应主题也会立即生效。
+- **锁定固定主题**：传入 `.theme(Theme::dark())`、`.theme("light")` 或调用 `app.set_theme("ocean")` / `commands.set_theme("light")` 会退出系统跟随模式，并通过 `Surface::set_window_theme(Some(theme.color_scheme()))` 同步系统窗口标题栏明暗，避免浅色标题栏配深色画布的割裂感。
+- **查询运行期状态**：使用 `app.system_color_scheme() -> Option<ColorScheme>` 读取宿主最近上报的系统外观，使用 `theme.color_scheme() -> ColorScheme` 按 `ColorToken::Surface` 亮度判断任意主题的深浅归属。
+
+```rust,ignore
+use mirui::prelude::*;
+
+// 1. 默认行为：自动识别并实时跟随 macOS / Windows / Linux / Web / 终端深浅色
+let mut app = App::new(surface);
+
+// 2. 绑定自定义深浅色主题对：
+let mut app = App::builder(surface)
+    .theme(ThemeSource::system_pair("ocean-dark", "ocean-light"))
+    .build();
+app.register_theme(ocean_dark).register_theme(ocean_light);
+
+// 3. 锁定固定主题并同步原生窗口栏，随时可切回系统跟随：
+app.set_theme("ocean-dark").unwrap();
+app.set_theme(ThemeSource::system()).unwrap();
+```
+
+| 后端 | 启动识别 | 运行期实时监听 | 窗口标题栏同步 |
+| --- | --- | --- | --- |
+| **Softbuffer / WGPU / WgpuHost / MobileWgpu**（`winit`） | `window.theme()` | `WindowEvent::ThemeChanged` | `Window::set_theme(...)` |
+| **SDL / SDL-GPU**（macOS） | `NSAppearance` | 窗口激活刷新 + 节流轮询 | `NSWindow.appearance` |
+| **Web Canvas** | `prefers-color-scheme` | `MediaQueryList` `"change"` 监听 | 画布外观同步 |
+| **终端（`CrosstermSurface`）** | 有界 OSC 11 探测 + `$COLORFGBG` | 启动探测 | 由终端托管 |
+| **MCU / 无头测试** | `None`（默认 `"dark"`） | 支持手动注入 `ColorSchemeChanged` | 无操作 |
 
 控件字段接受 `ThemedColor`（既可传 `ColorToken` 语义角色——`Primary`/`OnPrimary`、`Secondary`/`OnSecondary`、`Tertiary`/`OnTertiary`、`Surface`/`OnSurface`、`SurfaceVariant`/`OnSurfaceVariant`、`Success`、`Error`、`Outline`、`Shadow`、用于键盘焦点环与活跃指示的 **`Focus`**，或 `ColorToken::custom(...)`——也可直接传字面量 `Color::rgb(...)`），在绘制时按当前生效的 `Theme` 解析：
 

@@ -52,6 +52,13 @@ static HUD_FONT: StaticBitmapFont = StaticBitmapFont::new(
 let font = Font::from_static_bitmap(&HUD_FONT); // const，零堆分配
 ```
 
+### 运行期 TrueType / OpenType 字体 (`runtime-ttf`) {#runtime-ttf}
+
+在桌面、移动端或 WebAssembly 目标上启用 `runtime-ttf` feature，即可通过 `RuntimeTtfFontProvider`（基于有界分页字形图集与作用域借用 `FontProvider::with_raster`）直接按需光栅化 TrueType / OpenType / TTC 字体文件：
+
+- **零拷贝字体文件映射**：支持 `RuntimeTtfBytes::from_static(&'static [u8])`、`RuntimeTtfBytes::from_owner(bytes)`，以及 Unix / macOS / Linux 下的 `RuntimeTtfBytes::from_file_mmap(path)`（TTC 集合可用 `from_file_mmap_at_index`），让数十 MB 的系统 CJK 字体保持在只读共享 `mmap` 页上，避免复制进私有堆内存。
+- **内置控件 `FontToken::FALLBACK` 与对称行距居中**：`Tooltip`、`Select`、`ContextMenu`、`Dialog`、`Disclosure`、`NumberInput`、`ColorPicker` 等内置控件与浮层均自动继承目标的 `font_stack` / `font_size` 并追加 `FontToken::FALLBACK`；单行 `TextVerticalAlign::Center` 对称分配上下半行距（half-leading），使文字与 `Icon` 在同一水平中线上对齐。
+
 ### 选择 `TextEngine::FULL` 与 `TextEngine::SIMPLE` {#text-engine}
 
 应用可通过 `AppConfig::text_engine` 或 `AppBuilder::text_engine` 选择段落排版引擎（无论调用先后，`AppBuilder::text_engine` 优先级更高；两者均省略时默认 `TextEngine::FULL`）：

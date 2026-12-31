@@ -24,6 +24,7 @@
     <a href="https://mirui.rs/">Live Gallery</a>
     · <a href="https://mirui.rs/playground/">Playground Studio</a>
     · <a href="https://mirui.rs/docs/">Manual</a>
+    · <a href="https://mirui.rs/llm.txt">llm.txt</a>
     · <a href="#quick-start">Quick Start</a>
     · <a href="#architecture--targets">Architecture</a>
     · <a href="#dynamic-modules--live-previews-mircc--mirvm">Dynamic Modules</a>
@@ -149,6 +150,7 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 | **Iris** | Adaptive single-tree UI across 4 screen sizes | `cargo run -p gallery --example iris_demo --release --features wgpu` |
 | **Orbit Console** | Multi-panel telemetry dashboard | `cargo run -p gallery --example orbit_console_demo --release --features wgpu` |
 | **Workbench** | Multi-pane `SplitPane`, `Table`, `TreeGuides`, `Popover`, `Scrollbar` & `HelpBar` | `cargo run -p gallery --example workbench_demo --release --features wgpu` |
+| **Material Studio** | System dark/light theme, `Disclosure`, `NumberInput`, `Select`, `ColorPicker`, `ContextMenu`, `FloatingPanel`, `Dialog`, `Tooltip`, Undo/Redo & `View::with_intrinsic_size` | `cargo run -p gallery --example material_studio_demo --release --features softbuffer` |
 | **Code Editor** | Multi-line `CodeEditor` with syntax `spans`, LSP undercurl & IME | `cargo run -p gallery --example code_editor_demo --release --features wgpu` |
 | **TUI Showcase** | 3-tab terminal workbench (`HalfBlock` / `Braille` / `Kitty` / inline viewport) | `cargo run -p gallery --no-default-features --features crossterm --example tui_showcase` |
 | **Glass Light Toggle** | Interactive glass shader, drag & keyboard controls | `cargo run -p gallery --example glass_light_toggle_demo --release --no-default-features --features sdl-gpu` |
@@ -168,10 +170,10 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 
 <!-- showcase:start -->
 <p align="center">
-  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-en.svg" width="100%" alt="Built with mirui — HachimoDock, Howff, Cardputer Zero Pixel Flight, ATK-DNESP32S3, AIGO-RS, ESP32-S3 Five-UI, ESP32-S3 1.85C, mirui-live, P0NIC, Reflow, The Other Knock, PALINODE, ICU" /></a>
+  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-en.svg" width="100%" alt="Built with mirui — HachimoDock, Howff, Cardputer Zero Pixel Flight, ATK-DNESP32S3, AIGO-RS, ESP32-S3 Five-UI, ESP32-S3 1.85C, mirui-live, P0NIC, Reflow, The Other Knock, PALINODE, Su, ICU" /></a>
 </p>
 <p align="center">
-  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock</a> · <a href="https://github.com/W-Mai/howff">Howff</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3</a> · <a href="https://github.com/PushTracer/aigo-rs">AIGO-RS</a> · <a href="https://github.com/izumkineno/esp32s3-five-ui-comparison">ESP32-S3 Five-UI</a> · <a href="https://github.com/izumkineno/esp32-ws-driver-mirui">ESP32-S3 1.85C</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC</a> · <a href="https://github.com/W-Mai/reflow">Reflow</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock</a> · <a href="https://github.com/W-Mai/palinode">PALINODE</a> · <a href="https://github.com/W-Mai/icu">ICU</a></sub>
+  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock</a> · <a href="https://github.com/W-Mai/howff">Howff</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3</a> · <a href="https://github.com/PushTracer/aigo-rs">AIGO-RS</a> · <a href="https://github.com/izumkineno/esp32s3-five-ui-comparison">ESP32-S3 Five-UI</a> · <a href="https://github.com/izumkineno/esp32-ws-driver-mirui">ESP32-S3 1.85C</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC</a> · <a href="https://github.com/W-Mai/reflow">Reflow</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock</a> · <a href="https://github.com/W-Mai/palinode">PALINODE</a> · <a href="https://github.com/FrostMiKu/su">Su</a> · <a href="https://github.com/W-Mai/icu">ICU</a></sub>
 </p>
 <!-- showcase:end -->
 
@@ -541,6 +543,7 @@ Default features are `["quad-aa", "log-stderr", "complex-scripts"]`. Bare-metal 
 | `linux-fb` / `linux-drm` | Headless Linux framebuffer / KMS-DRM with `evdev` input |
 | `nuttx` | NuttX RTOS framebuffer and syslog backend |
 | `tui` / `crossterm` | Headless cell-grid TUI core (`MemoryTuiSurface`) / live terminal backend (`CrosstermSurface`) |
+| `runtime-ttf` | Paged-atlas runtime TrueType/OpenType rasterizer (`RuntimeTtfFontProvider`, `RuntimeTtfBytes::from_file_mmap`) |
 | `audio` / `cpal-audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and `cpal` (`CpalAudioSink`) / SDL / Web Audio sinks |
 | `gamepad` / `sdl-gamepad` / `web-gamepad` | Gamepad input layer (`GamepadPlugin`) and SDL2 / browser Gamepad API backends |
 | `persistence` | `serde` + `postcard` state persistence |
