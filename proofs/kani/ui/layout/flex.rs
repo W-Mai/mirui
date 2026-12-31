@@ -890,3 +890,46 @@ fn proof_snapshot_node_border_inset_and_content_rect_bounds() {
         assert_eq!(content.h, Fixed::ZERO);
     }
 }
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn proof_solve_tracks_bounds_and_total_width() {
+    use super::super::track::{TrackKind, TrackSpec, solve_tracks};
+
+    let any_spec = || {
+        let kind_tag: u8 = kani::any();
+        kani::assume(kind_tag < 3);
+        let kind = match kind_tag {
+            0 => TrackKind::Fixed(any_fixed_px(-8, 64)),
+            1 => TrackKind::Percent(any_fixed_px(-10, 110)),
+            _ => TrackKind::Flex(any_u8_px(0, 4)),
+        };
+        let min = any_fixed_px(-4, 48);
+        let has_max: bool = kani::any();
+        let max = if has_max {
+            any_u8_px(1, 64)
+        } else {
+            Fixed::ZERO
+        };
+        TrackSpec { kind, min, max }
+    };
+
+    let specs = [any_spec(), any_spec(), any_spec()];
+    let avail = any_fixed_px(-16, 200);
+    let gap = any_fixed_px(-4, 16);
+    let mut out = [Fixed::ZERO; 3];
+    let total = solve_tracks(&specs, avail, gap, &mut out);
+
+    let eff_gap = gap.max(Fixed::ZERO);
+    let mut expected_total = eff_gap * Fixed::from_int(2);
+    for i in 0..3 {
+        let lo = specs[i].min.max(Fixed::ZERO);
+        assert!(out[i] >= lo);
+        if specs[i].max > Fixed::ZERO {
+            let hi = specs[i].max.max(lo);
+            assert!(out[i] <= hi);
+        }
+        expected_total += out[i];
+    }
+    assert_eq!(total, expected_total);
+}

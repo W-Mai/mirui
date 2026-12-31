@@ -113,7 +113,13 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     bg_color: ColorToken::SurfaceVariant
                 ) {
                     Column (
-                        padding: @(id(widgets).width, id(widgets).height) { if widgets.width < 190 || widgets.height < 200 { Padding::all(4) } else { Padding::all(12) } },
+                        padding: @(id(widgets).width, id(widgets).height) {
+                            if widgets.width < 190 || widgets.height < 200 {
+                                Padding::all(4)
+                            } else {
+                                Padding::all(12)
+                            }
+                        },
                         row_gap: @id(widgets).height { if widgets.height < 200 { 3 } else { 10 } },
                         font_size: @id(widgets).width { if widgets.width < 190 { 9_u16 } else { 12_u16 } }
                     ) [

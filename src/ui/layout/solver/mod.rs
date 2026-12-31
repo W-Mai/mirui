@@ -223,7 +223,7 @@ fn compute_snapshot_subtree_children(
 }
 
 #[inline]
-pub(super) fn resolve_snapshot_rect(
+pub(crate) fn resolve_snapshot_rect(
     node: &mut SnapshotNode,
     styles: &impl StyleLookup,
     x: Fixed,
@@ -345,7 +345,7 @@ fn resolve_snapshot_rect_with_style_and_ratio(
     node.rect = Rect { x, y, w, h };
 }
 
-fn layout_snapshot_children(
+pub(crate) fn layout_snapshot_children(
     nodes: &mut [SnapshotNode],
     idx: usize,
     styles: &impl StyleLookup,

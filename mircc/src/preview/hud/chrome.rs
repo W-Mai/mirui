@@ -693,13 +693,7 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     ) {
                         Text (
                             ${ hud.format_label().clone() },
-                            text_color: ${
-                                if hud.active_format() != PreviewColorFormat::Rgba8888 {
-                                    INFO_SOFT
-                                } else {
-                                    MUTED
-                                }
-                            },
+                            text_color: ${ if hud.active_format() != PreviewColorFormat::Rgba8888 { INFO_SOFT } else { MUTED } },
                             font_size: 10,
                             paragraph: label()
                         )
@@ -1069,7 +1063,6 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     Text ("Sync", text_color: OK, font_size: 9, paragraph: label())
                 } on Tap { push_action(&act_sync, HudAction::ReapplySyncedDevice); }
             }
-
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,
@@ -1087,20 +1080,59 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
 
             // Row 1: Standard rectangular form factors.
             Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                compose_preset_card (hud.clone(), StageFrameKind::Free, "Responsive", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::Compact, "128×128", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::Handheld, "320×240", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::Bar, "480×160", Rc::clone(&state))
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Free,
+                    "Responsive",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Compact,
+                    "128×128",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Handheld,
+                    "320×240",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Bar,
+                    "480×160",
+                    Rc::clone(&state)
+                )
             }
 
             // Row 2: Curved & shaped OLED form factors.
             Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                compose_preset_card (hud.clone(), StageFrameKind::Watch, "240×240 R120", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::Squircle, "240×240 R28", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::VRunway, "200×360 R100", Rc::clone(&state))
-                compose_preset_card (hud.clone(), StageFrameKind::HRunway, "360×180 R90", Rc::clone(&state))
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Watch,
+                    "240×240 R120",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::Squircle,
+                    "240×240 R28",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::VRunway,
+                    "200×360 R100",
+                    Rc::clone(&state)
+                )
+                compose_preset_card (
+                    hud.clone(),
+                    StageFrameKind::HRunway,
+                    "360×180 R90",
+                    Rc::clone(&state)
+                )
             }
-
             View (width: Dimension::FULL, height: 1, bg_color: RULE, shrink: Fixed::ZERO)
 
             // DPR & Physical Glass Radius controls.
@@ -1118,45 +1150,88 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             style: COMPACT_BUTTON_STYLE,
                             height: 20,
                             padding: Padding::hv_px(7, 0),
-                            tone: ${ if hud.dpr_q8() == 256 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.dpr_q8() == 256 {
+                                    StudioButtonTone::DockActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "1.0x Scale",
                             hint_key: ""
                         ) {
-                            Text ("1x", text_color: ${ if hud.dpr_q8() == 256 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                            Text (
+                                "1x",
+                                text_color: ${ if hud.dpr_q8() == 256 { INK } else { MUTED } },
+                                font_size: 9,
+                                paragraph: label()
+                            )
                         } on Tap { push_action(&act_dpr1, HudAction::SetDprQ8(256)); }
                         StudioButton (
                             style: COMPACT_BUTTON_STYLE,
                             height: 20,
                             padding: Padding::hv_px(7, 0),
-                            tone: ${ if hud.dpr_q8() == 384 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.dpr_q8() == 384 {
+                                    StudioButtonTone::DockActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "1.5x Scale",
                             hint_key: ""
                         ) {
-                            Text ("1.5x", text_color: ${ if hud.dpr_q8() == 384 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                            Text (
+                                "1.5x",
+                                text_color: ${ if hud.dpr_q8() == 384 { INK } else { MUTED } },
+                                font_size: 9,
+                                paragraph: label()
+                            )
                         } on Tap { push_action(&act_dpr15, HudAction::SetDprQ8(384)); }
                         StudioButton (
                             style: COMPACT_BUTTON_STYLE,
                             height: 20,
                             padding: Padding::hv_px(7, 0),
-                            tone: ${ if hud.dpr_q8() == 512 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.dpr_q8() == 512 {
+                                    StudioButtonTone::DockActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "2.0x Scale",
                             hint_key: ""
                         ) {
-                            Text ("2x", text_color: ${ if hud.dpr_q8() == 512 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                            Text (
+                                "2x",
+                                text_color: ${ if hud.dpr_q8() == 512 { INK } else { MUTED } },
+                                font_size: 9,
+                                paragraph: label()
+                            )
                         } on Tap { push_action(&act_dpr2, HudAction::SetDprQ8(512)); }
                         StudioButton (
                             style: COMPACT_BUTTON_STYLE,
                             height: 20,
                             padding: Padding::hv_px(7, 0),
-                            tone: ${ if hud.dpr_q8() == 768 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.dpr_q8() == 768 {
+                                    StudioButtonTone::DockActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "3.0x Scale",
                             hint_key: ""
                         ) {
-                            Text ("3x", text_color: ${ if hud.dpr_q8() == 768 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                            Text (
+                                "3x",
+                                text_color: ${ if hud.dpr_q8() == 768 { INK } else { MUTED } },
+                                font_size: 9,
+                                paragraph: label()
+                            )
                         } on Tap { push_action(&act_dpr3, HudAction::SetDprQ8(768)); }
                     }
                 }
-
                 Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
                     Text ("RADIUS", text_color: FAINT, font_size: 9, paragraph: label())
                     Row (style: SEG_GROUP_STYLE) {
@@ -1212,55 +1287,109 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         style: COMPACT_BUTTON_STYLE,
                         height: 20,
                         padding: Padding::hv_px(6, 0),
-                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgba8888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        tone: ${
+                            if hud.active_format() == PreviewColorFormat::Rgba8888 {
+                                StudioButtonTone::DockActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
                         hint_label: "32-bit RGBA8888",
                         hint_key: ""
                     ) {
-                        Text ("RGBA", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgba8888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        Text (
+                            "RGBA",
+                            text_color: ${ if hud.active_format() == PreviewColorFormat::Rgba8888 { INK } else { MUTED } },
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     } on Tap { push_action(&act_f_rgba, HudAction::SetFormat(PreviewColorFormat::Rgba8888)); }
                     StudioButton (
                         style: COMPACT_BUTTON_STYLE,
                         height: 20,
                         padding: Padding::hv_px(6, 0),
-                        tone: ${ if hud.active_format() == PreviewColorFormat::Bgra8888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        tone: ${
+                            if hud.active_format() == PreviewColorFormat::Bgra8888 {
+                                StudioButtonTone::DockActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
                         hint_label: "32-bit BGRA8888",
                         hint_key: ""
                     ) {
-                        Text ("BGRA", text_color: ${ if hud.active_format() == PreviewColorFormat::Bgra8888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        Text (
+                            "BGRA",
+                            text_color: ${ if hud.active_format() == PreviewColorFormat::Bgra8888 { INK } else { MUTED } },
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     } on Tap { push_action(&act_f_bgra, HudAction::SetFormat(PreviewColorFormat::Bgra8888)); }
                     StudioButton (
                         style: COMPACT_BUTTON_STYLE,
                         height: 20,
                         padding: Padding::hv_px(6, 0),
-                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb888 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        tone: ${
+                            if hud.active_format() == PreviewColorFormat::Rgb888 {
+                                StudioButtonTone::DockActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
                         hint_label: "24-bit RGB888",
                         hint_key: ""
                     ) {
-                        Text ("RGB888", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb888 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        Text (
+                            "RGB888",
+                            text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb888 { INK } else { MUTED } },
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     } on Tap { push_action(&act_f_888, HudAction::SetFormat(PreviewColorFormat::Rgb888)); }
                     StudioButton (
                         style: COMPACT_BUTTON_STYLE,
                         height: 20,
                         padding: Padding::hv_px(6, 0),
-                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb565 { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        tone: ${
+                            if hud.active_format() == PreviewColorFormat::Rgb565 {
+                                StudioButtonTone::DockActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
                         hint_label: "16-bit RGB565",
                         hint_key: ""
                     ) {
-                        Text ("565", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565 { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        Text (
+                            "565",
+                            text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565 { INK } else { MUTED } },
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     } on Tap { push_action(&act_f_565, HudAction::SetFormat(PreviewColorFormat::Rgb565)); }
                     StudioButton (
                         style: COMPACT_BUTTON_STYLE,
                         height: 20,
                         padding: Padding::hv_px(6, 0),
-                        tone: ${ if hud.active_format() == PreviewColorFormat::Rgb565Swapped { StudioButtonTone::DockActive } else { StudioButtonTone::DockItem } },
+                        tone: ${
+                            if hud.active_format() == PreviewColorFormat::Rgb565Swapped {
+                                StudioButtonTone::DockActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
                         hint_label: "16-bit Big-Endian RGB565",
                         hint_key: ""
                     ) {
-                        Text ("565-BE", text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565Swapped { INK } else { MUTED } }, font_size: 9, paragraph: label())
+                        Text (
+                            "565-BE",
+                            text_color: ${ if hud.active_format() == PreviewColorFormat::Rgb565Swapped { INK } else { MUTED } },
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     } on Tap { push_action(&act_f_565be, HudAction::SetFormat(PreviewColorFormat::Rgb565Swapped)); }
                 }
             }
-
             View (width: Dimension::FULL, height: 1, bg_color: RULE, shrink: Fixed::ZERO)
 
             // Quick display toggles.
@@ -1276,7 +1405,13 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     height: 22,
                     padding: Padding::hv_px(8, 0),
                     gap: 5,
-                    tone: ${ if hud.show_safe_area() { StudioButtonTone::InfoActive } else { StudioButtonTone::Control } },
+                    tone: ${
+                        if hud.show_safe_area() {
+                            StudioButtonTone::InfoActive
+                        } else {
+                            StudioButtonTone::Control
+                        }
+                    },
                     hint_label: "Safe Area Guide",
                     hint_key: "U"
                 ) {
@@ -1292,7 +1427,6 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         paragraph: label()
                     )
                 } on Tap { push_action(&act_safe, HudAction::ToggleSafeAreaGuide); }
-
                 StudioButton (
                     style: COMPACT_BUTTON_STYLE,
                     height: 22,
@@ -1305,13 +1439,18 @@ fn compose_device_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     Icon (path: ICON_ROTATE, color: MUTED, size: Dimension::px(11))
                     Text ("Rotate", text_color: INK_SOFT, font_size: 9, paragraph: label())
                 } on Tap { push_action(&act_rot, HudAction::RotateOrientation); }
-
                 StudioButton (
                     style: COMPACT_BUTTON_STYLE,
                     height: 22,
                     padding: Padding::hv_px(8, 0),
                     gap: 5,
-                    tone: ${ if hud.mask_corners() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Control } },
+                    tone: ${
+                        if hud.mask_corners() {
+                            StudioButtonTone::PrimaryActive
+                        } else {
+                            StudioButtonTone::Control
+                        }
+                    },
                     hint_label: "Clip PNG Snapshot to Physical Glass (Default: Off)",
                     hint_key: ""
                 ) {
@@ -1430,7 +1569,13 @@ fn compose_explode_3d_hud(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     style: COMPACT_BUTTON_STYLE,
                     height: 22,
                     padding: Padding::hv_px(7, 0),
-                    tone: ${ if hud.explode_ortho() { StudioButtonTone::InfoActive } else { StudioButtonTone::Control } },
+                    tone: ${
+                        if hud.explode_ortho() {
+                            StudioButtonTone::InfoActive
+                        } else {
+                            StudioButtonTone::Control
+                        }
+                    },
                     hint_label: "Toggle Perspective / Orthographic",
                     hint_key: ""
                 ) {
@@ -1445,7 +1590,13 @@ fn compose_explode_3d_hud(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     style: DOCK_ICON_BUTTON_STYLE,
                     width: 24,
                     height: 22,
-                    tone: ${ if hud.explode_wireframe() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Control } },
+                    tone: ${
+                        if hud.explode_wireframe() {
+                            StudioButtonTone::PrimaryActive
+                        } else {
+                            StudioButtonTone::Control
+                        }
+                    },
                     hint_label: "Wireframe",
                     hint_key: ""
                 ) {
@@ -1937,7 +2088,13 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
                         StudioButton (
                             id: "studio_dock_xray_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
-                            tone: ${ if hud.xray_2d_active() { StudioButtonTone::InfoActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.xray_2d_active() {
+                                    StudioButtonTone::InfoActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "2D Layout X-Ray",
                             hint_key: "X"
                         ) {
@@ -1950,7 +2107,13 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
                         StudioButton (
                             id: "studio_dock_explode_3d_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
-                            tone: ${ if hud.explode_3d_active() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::DockItem } },
+                            tone: ${
+                                if hud.explode_3d_active() {
+                                    StudioButtonTone::PrimaryActive
+                                } else {
+                                    StudioButtonTone::DockItem
+                                }
+                            },
                             hint_label: "3D Exploded View",
                             hint_key: "3"
                         ) {
@@ -2556,10 +2719,8 @@ pub(crate) fn preview_host_ui(
                                     compose_inspector_popover (hud.clone(), Rc::clone(&state))
                                 }
                                 if ${
-                                    !hud.inspect_node_label().is_empty()
-                                        && !hud.device_popover_open()
-                                        && !hud.inspector_open()
-                                        && !hud.help_open()
+                                    !hud.inspect_node_label().is_empty() && !hud.device_popover_open()
+                                        && !hud.inspector_open() && !hud.help_open()
                                 } {
                                     compose_inspect_node_pill (hud.clone())
                                 }

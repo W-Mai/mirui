@@ -16,7 +16,7 @@ use super::style::{
     hash_layout_style_with_extras, mix_hash,
 };
 
-#[cfg(any(test, kani))]
+#[cfg(test)]
 use super::style::hash_layout_style;
 
 /// Per-node layout insets (`border_width` and reserved scrollbar gutters) read directly from
@@ -412,7 +412,7 @@ impl SnapshotTree {
         self.nodes.is_empty()
     }
 
-    #[cfg(any(test, kani))]
+    #[cfg(test)]
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
@@ -1023,8 +1023,8 @@ impl LayoutTree {
         self.entries[id.index()].parent.map(LayoutId)
     }
 
-    /// Run `solve_fixed_box_snapshot_leaf` for unit tests and Kani proofs.
-    #[cfg(any(test, kani))]
+    /// Run `solve_fixed_box_snapshot_leaf` for unit tests.
+    #[cfg(test)]
     pub(crate) fn solve_fixed_box_leaf(
         &mut self,
         parent: LayoutId,

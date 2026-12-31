@@ -51,7 +51,13 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                     visible: @parent.height { parent.height >= 178 },
                     gap: 6,
                     align: AlignItems::Center,
-                    direction: @parent.width { if parent.width >= 208 && parent.width < 300 { FlexDirection::Column } else { FlexDirection::Row } }
+                    direction: @parent.width {
+                        if parent.width >= 208 && parent.width < 300 {
+                            FlexDirection::Column
+                        } else {
+                            FlexDirection::Row
+                        }
+                    }
                 ) {
                     Image (id: "pulse", src: "pulse_frames", frame: 32)
                     Text (

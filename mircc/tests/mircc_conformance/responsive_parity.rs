@@ -135,7 +135,13 @@ crate::dual_module!(module {
                     gap: @parent.width { if parent.width >= 200 { (10, 10) } else { (2, 6) } },
                     padding: @parent.width { if parent.width >= 200 { (8, 4) } else { (3, 3) } },
                     wrap: @parent.width { if parent.width >= 200 { FlexWrap::NoWrap } else { FlexWrap::Wrap } },
-                    justify: @parent.width { if parent.width >= 200 { JustifyContent::SpaceBetween } else { JustifyContent::Center } },
+                    justify: @parent.width {
+                        if parent.width >= 200 {
+                            JustifyContent::SpaceBetween
+                        } else {
+                            JustifyContent::Center
+                        }
+                    },
                     align: @parent.width { if parent.width >= 200 { AlignItems::Center } else { AlignItems::Stretch } },
                     grow: @parent.width { if parent.width >= 200 { 1 } else { 0 } },
                     shrink: @parent.width { if parent.width >= 200 { 1 } else { 0 } },
@@ -404,7 +410,13 @@ crate::dual_module!(primitives {
                     frame: (100.px(), 60.px())
                 ) {
                     View (id: "inset_fill", style: PINNED_PRESET)
-                    View (id: "corner_badge", right: 6.px(), bottom: 4.px(), width: 24.px(), aspect_ratio: 2)
+                    View (
+                        id: "corner_badge",
+                        right: 6.px(),
+                        bottom: 4.px(),
+                        width: 24.px(),
+                        aspect_ratio: 2
+                    )
                     View (
                         id: "dyn_inset",
                         inset: ${ if state.alt() { (4.px(), 2.px()) } else { (10.px(), 10.px()) } }
@@ -566,7 +578,13 @@ crate::dual_module!(grid_parity_mod {
     #[compose(export)]
     pub fn panel(state: model!(GridState)) -> Entity {
         ui! {
-            Column (id: "root_col", frame: 100.pct(), padding: 10, gap: 8, bg_color: Color::rgb(12, 16, 22)) {
+            Column (
+                id: "root_col",
+                frame: 100.pct(),
+                padding: 10,
+                gap: 8,
+                bg_color: Color::rgb(12, 16, 22)
+            ) {
                 // 1. Heterogeneous tracks + col_span + explicit row_height + bare Text & Button
                 Grid (
                     id: "hetero_grid",
@@ -576,9 +594,18 @@ crate::dual_module!(grid_parity_mod {
                     row_height: 24
                 ) {
                     View (id: "g_fix", bg_color: Color::rgb(220, 80, 80))
-                    Text (id: "g_auto", "Tag", font_size: 12, text_color: Color::rgb(240, 240, 240))
+                    Text (
+                        id: "g_auto",
+                        "Tag",
+                        font_size: 12,
+                        text_color: Color::rgb(240, 240, 240)
+                    )
                     Button (id: "g_btn", "OK") on Tap { state.toggle(); }
-                    View (id: "g_span", col_span: ${ if state.compact() { 3u16 } else { 2u16 } }, bg_color: Color::rgb(60, 140, 240))
+                    View (
+                        id: "g_span",
+                        col_span: ${ if state.compact() { 3u16 } else { 2u16 } },
+                        bg_color: Color::rgb(60, 140, 240)
+                    )
                     View (id: "g_tail", bg_color: Color::rgb(80, 200, 120))
                 }
                 // 2. Adaptive grid responding seamlessly to viewport width without @(...)
@@ -596,13 +623,7 @@ crate::dual_module!(grid_parity_mod {
                 Grid (
                     id: "resp_grid",
                     frame: (100.pct(), Dimension::Content),
-                    columns: @parent.width {
-                        if parent.width < 180 {
-                            GridColumns::count(1)
-                        } else {
-                            GridColumns::count(2)
-                        }
-                    },
+                    columns: @parent.width { if parent.width < 180 { GridColumns::count(1) } else { GridColumns::count(2) } },
                     gap: 4,
                     row_height: 16
                 ) {

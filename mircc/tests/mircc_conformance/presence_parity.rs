@@ -72,10 +72,18 @@ fixture! {
                     id: "responsive",
                     frame: (64, 28),
                     direction: @parent.width {
-                        if parent.width < Fixed::from_int(100) { FlexDirection::Stack } else { FlexDirection::Row }
+                        if parent.width < Fixed::from_int(100) {
+                            FlexDirection::Stack
+                        } else {
+                            FlexDirection::Row
+                        }
                     },
                     padding: @parent.height {
-                        if parent.height < Fixed::from_int(100) { Padding::px(1) } else { Padding::hv_px(3, 2) }
+                        if parent.height < Fixed::from_int(100) {
+                            Padding::px(1)
+                        } else {
+                            Padding::hv_px(3, 2)
+                        }
                     },
                     border_radius: @parent.width { if parent.width < Fixed::from_int(100) { 2 } else { 4 } },
                     bg_color: Color::rgb(30, 40, 80)
@@ -88,7 +96,13 @@ fixture! {
                         id: "stack",
                         frame: (32, 16),
                         direction: @parent.width { FlexDirection::Stack },
-                        padding: @parent.height { if parent.height < Fixed::from_int(50) { Padding::px(1) } else { Padding::hv_px(3, 2) } },
+                        padding: @parent.height {
+                            if parent.height < Fixed::from_int(50) {
+                                Padding::px(1)
+                            } else {
+                                Padding::hv_px(3, 2)
+                            }
+                        },
                         bg_color: Color::rgb(30, 40, 80)
                     ) {
                         View (frame: (5, 5), bg_color: Color::rgb(100, 90, 30))
@@ -102,7 +116,10 @@ fixture! {
                     enter: ENTER,
                     exit: INTERACTIVE.fade(),
                     opacity: ${ if state.value() > 1 { 160 } else { 210 } }
-                ) [OffscreenRender::with_scale(Fixed::HALF), NodeOpacity::new(51)]
+                ) [
+                    OffscreenRender::with_scale(Fixed::HALF),
+                    NodeOpacity::new(51),
+                ]
                 Row (id: "branches") {
                     if ${ state.value() > 0 } {
                         branch_card ()
@@ -110,12 +127,25 @@ fixture! {
                 }
                 Row (id: "switch") {
                     if ${ state.value() > 0 } {
-                        View (frame: (24, 16), bg_color: Color::rgb(220, 80, 35), enter: ENTER, exit: EXIT)
+                        View (
+                            frame: (24, 16),
+                            bg_color: Color::rgb(220, 80, 35),
+                            enter: ENTER,
+                            exit: EXIT
+                        )
                     } else {
-                        View (frame: (24, 16), bg_color: Color::rgb(70, 90, 230), enter: ENTER, exit: EXIT)
+                        View (
+                            frame: (24, 16),
+                            bg_color: Color::rgb(70, 90, 230),
+                            enter: ENTER,
+                            exit: EXIT
+                        )
                     }
                 }
-                Row (id: "rows", direction: ${ if state.value() < 2 { FlexDirection::Row } else { FlexDirection::Column } }) {
+                Row (
+                    id: "rows",
+                    direction: ${ if state.value() < 2 { FlexDirection::Row } else { FlexDirection::Column } }
+                ) {
                     walk ${ 0..state.value() } with index {
                         View (
                             width: ${ index + 12 },
@@ -123,7 +153,9 @@ fixture! {
                             bg_color: Color::rgb(90, 220, 120),
                             enter: ENTER,
                             exit: EXIT
-                        ) [OffscreenRender::new()]
+                        ) [
+                            OffscreenRender::new(),
+                        ]
                     }
                     View (frame: (14, 14), bg_color: Color::rgb(70, 90, 230))
                 }
@@ -132,8 +164,8 @@ fixture! {
                     page: ${ state.page() },
                     frame: (72, 32),
                     transition: PageTransition::custom(SNAPPY.slide_px(0, 20).fade(), INTERACTIVE.fade())
-                ) on CreatePage(|_ev: event!(CreatePage<u32>)| {
-                    ui!(View (frame: (72, 32), bg_color: Color::rgb(10, 160, 140)))
+                ) on CreatePage(|_ev: event!(CreatePage < u32 >)| {
+                    ui!(View(frame : (72, 32), bg_color : Color::rgb(10, 160, 140)))
                 })
             }
         }

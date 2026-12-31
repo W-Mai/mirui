@@ -141,7 +141,10 @@ fn aot_card() -> Entity {
             border_radius: 6,
             clip_children: true,
             "Hello AOT"
-        ) [IgnoreSafeArea::all(), FollowContour::new()]
+        ) [
+            IgnoreSafeArea::all(),
+            FollowContour::new(),
+        ]
     }
 }
 

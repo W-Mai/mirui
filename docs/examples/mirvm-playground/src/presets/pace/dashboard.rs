@@ -274,7 +274,13 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                         gap: 5
                     ) {
                         Row (
-                            visible: @(id(dial).width, id(dial).height) { if dial.height < METRICS_EDGE { dial.width >= 160 } else { dial.width >= METRICS_EDGE } },
+                            visible: @(id(dial).width, id(dial).height) {
+                                if dial.height < METRICS_EDGE {
+                                    dial.width >= 160
+                                } else {
+                                    dial.width >= METRICS_EDGE
+                                }
+                            },
                             height: @(id(dial).width, id(dial).height) { (dial.width.min(dial.height) / 8).min(40.into()) },
                             gap: 5,
                             align: AlignItems::Center,

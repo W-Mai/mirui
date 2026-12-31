@@ -119,7 +119,11 @@ pub fn panel() -> Entity {
                         text_color: ColorToken::OnSurface,
                         t!("ecs.title")
                     )
-                    Row (visible: @id("beacon-card").width as width { width >= 204 }, gap: 6, align: AlignItems::Center) [
+                    Row (
+                        visible: @id("beacon-card").width as width { width >= 204 },
+                        gap: 6,
+                        align: AlignItems::Center
+                    ) [
                         IgnoreHitTest,
                     ] {
                         Stack (frame: (32, 6)) {

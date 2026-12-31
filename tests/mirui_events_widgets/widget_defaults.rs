@@ -23,7 +23,7 @@ fn changing(active: Signal<bool>) -> Entity {
 }
 #[test]
 fn construction_and_late_classes_preserve_field_ownership() {
-    assert_eq!(core::mem::size_of::<Widget>(), 11);
+    assert_eq!(core::mem::size_of::<Widget>(), 13);
     for k in 0..15 {
         let mut app = App::headless(120, 100);
         app.add_plugin(

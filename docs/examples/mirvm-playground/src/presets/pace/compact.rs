@@ -35,9 +35,7 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
                 Text (
                     "{} min",
                     id: "minutes",
-                    font_size: @(id(pace_goal).width, id(pace_goal).height) {
-                        (pace_goal.width.min(pace_goal.height).to_int() / 6).clamp(11, 38) as u16
-                    },
+                    font_size: @(id(pace_goal).width, id(pace_goal).height) { (pace_goal.width.min(pace_goal.height).to_int() / 6).clamp(11, 38) as u16 },
                     ${ p.goal() }
                 )
             }

@@ -25,6 +25,14 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("FpsReadout", "Gallery performance readout."),
     ("Gradient", "Gallery gradient demo widget."),
     (
+        "GridConfig",
+        "Sparse Grid container configuration managed by Grid properties.",
+    ),
+    (
+        "GridItem",
+        "Sparse Grid child placement managed by col_span.",
+    ),
+    (
         "InteractionState",
         "Derived input state managed by the framework.",
     ),
@@ -115,6 +123,10 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
 ];
 
 pub(super) const NON_VM_PROPS: &[(&str, &str)] = &[
+    (
+        "DimensionPair",
+        "Host value for paired dimension properties (frame, gap, inset).",
+    ),
     ("Scale", "Authoring shorthand for ScaleX and ScaleY."),
     (
         "TransformPair",
@@ -185,10 +197,6 @@ pub(super) const NON_SCHEMA_STYLE_FIELDS: &[(&str, &str, &str)] = &[
 
 pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
     (
-        "AlignItems",
-        "A layout style field applied by apply_align_items.",
-    ),
-    (
         "ButtonPressedColor",
         "A Button style field applied by apply_button_pressed_color.",
     ),
@@ -199,10 +207,6 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
     (
         "Interactive",
         "A widget input setting applied by apply_interactive.",
-    ),
-    (
-        "JustifyContent",
-        "A layout style field applied by apply_justify_content.",
     ),
     (
         "MirrorFade",

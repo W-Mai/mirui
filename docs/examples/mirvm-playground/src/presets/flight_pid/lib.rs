@@ -65,9 +65,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 min_height: 128,
                 id: "flight_deck",
                 frame: Dimension::FULL,
-                padding: @(width, height) {
-                    Padding::all((width.min(height) / 32).clamp(4.into(), 10.into()))
-                },
+                padding: @(width, height) { Padding::all((width.min(height) / 32).clamp(4.into(), 10.into())) },
                 row_gap: @height { (height / 44).clamp(3.into(), 7.into()) },
                 bg_color: ColorToken::Surface,
                 border: (ColorToken::Outline, 1),
@@ -223,9 +221,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                 chase_viewport (state)
                                 // Digital Avionics Telemetry Strip
                                 Row (
-                                    visible: @(id(flight_deck).width, id(flight_deck).height) {
-                                        flight_deck.width >= 206 && flight_deck.height >= 180
-                                    },
+                                    visible: @(id(flight_deck).width, id(flight_deck).height) { flight_deck.width >= 206 && flight_deck.height >= 180 },
                                     style: SURFACE_WELL,
                                     width: Dimension::FULL,
                                     padding: (8, 4),
@@ -335,7 +331,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                     style: SURFACE_WELL,
                     width: Dimension::FULL,
                     padding: @(parent.width, parent.height) {
-                        if parent.width < 186 || parent.height < 176 { Padding::all(4) } else { Padding::hv(9, 6) }
+                        if parent.width < 186 || parent.height < 176 {
+                            Padding::all(4)
+                        } else {
+                            Padding::hv(9, 6)
+                        }
                     },
                     gap: 10,
                     align: AlignItems::Center
@@ -344,7 +344,10 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                             Row (font_size: 9, text_color: ColorToken::OnSurfaceVariant) {
                                 Text ("P")
-                                Text (visible: @id(flight_deck).width { flight_deck.width >= 186 }, " · PROP")
+                                Text (
+                                    visible: @id(flight_deck).width { flight_deck.width >= 186 },
+                                    " · PROP"
+                                )
                             }
                             Text (
                                 capacity: 10,
@@ -389,7 +392,10 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                             Row (font_size: 9, text_color: ColorToken::OnSurfaceVariant) {
                                 Text ("D")
-                                Text (visible: @id(flight_deck).width { flight_deck.width >= 186 }, " · DAMP")
+                                Text (
+                                    visible: @id(flight_deck).width { flight_deck.width >= 186 },
+                                    " · DAMP"
+                                )
                             }
                             Text (
                                 capacity: 10,

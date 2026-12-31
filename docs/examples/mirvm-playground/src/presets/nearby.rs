@@ -300,13 +300,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                 min_height: 128,
                 id: "nearby_root",
                 style: HANDHELD_SHELL,
-                padding: @(width, height) {
-                    if width < 180 || height < 190 {
-                        Padding::all(3)
-                    } else {
-                        Padding::all(8)
-                    }
-                },
+                padding: @(width, height) { if width < 180 || height < 190 { Padding::all(3) } else { Padding::all(8) } },
                 gap: 4,
                 width: Dimension::FULL,
                 grow: 1

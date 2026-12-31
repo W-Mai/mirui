@@ -53,13 +53,13 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn panel() -> Entity {
         ui! {
-            Column {
+            Column () {
                 View (transform: Transform::translate(Fixed::from_int(3), Fixed::from_int(4))) {
-                    Row
+                    Row ()
                 }
                 Scroll (transform: Transform::scale(Fixed::ONE, Fixed::from_int(2))) {
-                    Stack
-                    Spacer
+                    Stack ()
+                    Spacer ()
                 }
             }
         }
@@ -69,7 +69,9 @@ crate::dual_module!(module {
     pub fn shifted(dx: i32, wide: bool) -> Entity {
         ui! {
             Row (transform: Transform::translate(Fixed::from_int(dx), Fixed::ZERO)) {
-                View (transform: Transform::scale(Fixed::from_int(if wide { 2 } else { 1 }), Fixed::ONE))
+                View (
+                    transform: Transform::scale(Fixed::from_int(if wide { 2 } else { 1 }), Fixed::ONE)
+                )
             }
         }
     }
@@ -78,9 +80,14 @@ crate::dual_module!(module {
     pub fn tracking(m: model!(Meter), dx: i32) -> Entity {
         ui! {
             Column (transform: Transform::translate(Fixed::from_int(dx), Fixed::ZERO)) {
-                View (transform: $ Transform::translate(Fixed::from_int(m.n() + dx), Fixed::ZERO))
-                Row (transform: $ { let k = m.n(); Transform::scale(Fixed::from_int(k), Fixed::ONE) }) {
-                    Stack (width: $ m.n() * 4)
+                View (transform: $Transform::translate(Fixed::from_int(m.n() + dx), Fixed::ZERO))
+                Row (
+                    transform: ${
+                        let k = m.n();
+                        Transform::scale(Fixed::from_int(k), Fixed::ONE)
+                    }
+                ) {
+                    Stack (width: $m.n() * 4)
                 }
             }
         }
@@ -89,23 +96,23 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn choosing(m: model!(Meter), wide: bool) -> Entity {
         ui! {
-            Column {
+            Column () {
                 if wide {
                     Row (transform: Transform::translate(Fixed::from_int(7), Fixed::ZERO))
-                    Stack
+                    Stack ()
                 } else {
-                    View
+                    View ()
                 }
-                if $ m.n() > 4 {
-                    View (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                if $m.n() > 4 {
+                    View (transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
                 } else {
-                    Row {
-                        Spacer
+                    Row () {
+                        Spacer ()
                     }
-                    Stack
+                    Stack ()
                 }
-                if $ m.n() > 6 {
-                    Spacer
+                if $m.n() > 6 {
+                    Spacer ()
                 }
             }
         }
@@ -114,31 +121,34 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn matching(m: model!(Meter), k: i32, wide: bool) -> Entity {
         ui! {
-            Column {
+            Column () {
                 match (wide, k) {
                     (true, 0) => {
                         Row (transform: Transform::translate(Fixed::from_int(3), Fixed::ZERO))
                     }
                     (false, 1 | 2) => {
-                        Stack
-                        View
+                        Stack ()
+                        View ()
                     }
-                    (_, 3..=9) => {}
+                    (_, 3..=9) => {
+                    }
                     _ => {
-                        Spacer
+                        Spacer ()
                     }
                 }
-                match $ m.n() % 4 {
+                match $m.n() % 4 {
                     1 => {
-                        View (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                        View (
+                            transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO)
+                        )
                     }
                     2 | 3 => {
-                        Row {
-                            Spacer
+                        Row () {
+                            Spacer ()
                         }
                     }
                     _ => {
-                        Stack
+                        Stack ()
                     }
                 }
             }
@@ -148,16 +158,16 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn binding(k: i32, wide: bool) -> Entity {
         ui! {
-            Column {
+            Column () {
                 match (wide, k) {
                     (true, n @ 0..=3) => {
                         Row (transform: Transform::translate(Fixed::from_int(n), Fixed::ZERO))
                     }
                     (w, 4) => {
                         if w {
-                            Stack
+                            Stack ()
                         } else {
-                            View
+                            View ()
                         }
                     }
                     (_, n) => {
@@ -175,14 +185,15 @@ crate::dual_module!(module {
         ui! {
             match (by, by > 1) {
                 (0, _) => {
-                    Row
+                    Row ()
                 }
                 (n @ 1..=9, true) => {
-                    Column (transform: $ Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO))
-                        on Pressed(hit::callback(m.clone(), n * 2))
+                    Column (
+                        transform: $Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO)
+                    ) on Pressed(hit::callback(m.clone(), n * 2))
                 }
                 (n, _) => {
-                    Column on Pressed(hit::callback(m.clone(), n))
+                    Column () on Pressed(hit::callback(m.clone(), n))
                 }
             }
         }
@@ -191,24 +202,28 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn propped(m: model!(Meter), size: prop!(i32), on: prop!(bool)) -> Entity {
         ui! {
-            Column {
-                View (transform: $ Transform::translate(Fixed::from_int(size.get() + m.n()), Fixed::ZERO))
-                Row (visible: $ on)
+            Column () {
+                View (
+                    transform: $Transform::translate(Fixed::from_int(size.get() + m.n()), Fixed::ZERO)
+                )
+                Row (visible: $on)
                 Stack (visible: ${ on })
-                if $ on {
-                    Spacer
+                if $on {
+                    Spacer ()
                 } else {
-                    View
+                    View ()
                 }
                 if ${ on } {
-                    Row
+                    Row ()
                 }
-                match $ size {
+                match $size {
                     0 => {
-                        Row
+                        Row ()
                     }
                     _ => {
-                        Stack (transform: $ Transform::translate(Fixed::from_int(size.get()), Fixed::ZERO))
+                        Stack (
+                            transform: $Transform::translate(Fixed::from_int(size.get()), Fixed::ZERO)
+                        )
                     }
                 }
             }
@@ -220,14 +235,17 @@ crate::dual_module!(module {
         ui! {
             match (by, by > 1) {
                 (0, _) => {
-                    Row
+                    Row ()
                 }
                 (n, true) => {
-                    Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
-                        on Pressed(|e| if e.x >= Fixed::ZERO { m.add(n * 3) })
+                    Column (transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO)) on Pressed(|e| {
+                        if e.x >= Fixed::ZERO {
+                            m.add(n * 3)
+                        }
+                    })
                 }
                 (n, _) => {
-                    Column on Pressed { m.add(n); }
+                    Column () on Pressed { m.add(n); }
                 }
             }
         }
@@ -237,10 +255,13 @@ crate::dual_module!(module {
     pub fn pressing_rebound(m: model!(Meter), by: i32) -> Entity {
         ui! {
             Column (width: 80, height: 40) {
-                match $ m.n() {
+                match $m.n() {
                     n @ 0..=4 => {
-                        View (width: 80, height: 40, transform: $ Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO))
-                            on Tap(|_e| m.record(n * by))
+                        View (
+                            width: 80,
+                            height: 40,
+                            transform: $Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO)
+                        ) on Tap(|_e| m.record(n * by))
                     }
                     _ => {
                         View (width: 80, height: 40) on Tap(|_e| m.record(1))
@@ -256,10 +277,9 @@ crate::dual_module!(module {
     pub fn tapping_many(m: model!(Meter), a: i32, b: i32, c: i32, d: i32, e: i32) -> Entity {
         ui! {
             Column (width: 80, height: 40) {
-                match $ m.n() {
+                match $m.n() {
                     n => {
-                        View (width: 80, height: 40)
-                            on Tap(|_e| m.record(a + b * 10 + c * 100 + d * 1000 + e * 10000 + n * 100000))
+                        View (width: 80, height: 40) on Tap(|_e| m.record(a + b * 10 + c * 100 + d * 1000 + e * 10000 + n * 100000))
                     }
                 }
             }
@@ -332,8 +352,8 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn pinging(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column {
-                Spacer
+            Column () {
+                Spacer ()
                     on Tap(fire::callback())
                     on Ping::EVENT(got::callback(m.clone()))
                     on Ping::EVENT(|p| m.add(p.count * 100 + by))
@@ -345,9 +365,12 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn tapping_inline(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column {
-                Spacer
-                    on Tap(|_| { m.add(by); by > 2 })
+            Column () {
+                Spacer ()
+                    on Tap(|_| {
+                        m.add(by);
+                        by > 2
+                    })
                     on Tap(2, |_| m.add(1000))
                     on LongPress { m.add(10000); }
                     on DragStart(|_| m.add(100000))
@@ -359,8 +382,8 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn tapping(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column {
-                Spacer
+            Column () {
+                Spacer ()
                     on Tap(inner::callback(m.clone(), by))
                     on Tap(2, twice::callback(m.clone()))
                     on LongPress(held::callback(m.clone()))
@@ -375,13 +398,13 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn switching(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column {
-                match $ m.n() % 3 {
+            Column () {
+                match $m.n() % 3 {
                     1 => {
-                        Spacer on Tap(hit::callback(m.clone(), by))
+                        Spacer () on Tap(hit::callback(m.clone(), by))
                     }
                     n => {
-                        Spacer on Tap(hit::callback(m.clone(), n * 10))
+                        Spacer () on Tap(hit::callback(m.clone(), n * 10))
                     }
                 }
             }
@@ -391,17 +414,39 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn styled(w: i32) -> Entity {
         ui! {
-            Column (width: 100, height: w, bg_color: Color::rgb(10, 20, 30), border_radius: 4, gap: 3) {
-                View (frame: (20, 30), border: (ColorToken::Outline, 2), left: 5, top: 6, padding: 3)
-                View (frame: w, border_color: Color::rgb(4, 5, 6), grow: 2, shrink: 0, padding: (2, w))
+            Column (
+                width: 100,
+                height: w,
+                bg_color: Color::rgb(10, 20, 30),
+                border_radius: 4,
+                gap: 3
+            ) {
+                View (
+                    frame: (20, 30),
+                    border: (ColorToken::Outline, 2),
+                    left: 5,
+                    top: 6,
+                    padding: 3
+                )
+                View (
+                    frame: w,
+                    border_color: Color::rgb(4, 5, 6),
+                    grow: 2,
+                    shrink: 0,
+                    padding: (2, w)
+                )
                 Row (padding: Padding::hv_px(4, 1))
                 Scroll (direction: FlexDirection::Row, clip_children: false, min_width: 8) {
                     Row (bg_color: ColorToken::Primary)
                 }
-                Stack (text_color: Color::rgb(7, 8, 9), justify: JustifyContent::Center, align: AlignItems::FlexEnd)
+                Stack (
+                    text_color: Color::rgb(7, 8, 9),
+                    justify: JustifyContent::Center,
+                    align: AlignItems::FlexEnd
+                )
                 Spacer (min_height: 4)
                 Scroll (height: 12) {
-                    Spacer
+                    Spacer ()
                 }
             }
         }
@@ -410,24 +455,28 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn pressing_inline(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
-                on Pressed(|e| if e.x >= Fixed::ZERO { m.add(by * 3) })
+            Column (transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO)) on Pressed(|e| {
+                if e.x >= Fixed::ZERO {
+                    m.add(by * 3)
+                }
+            })
         }
     }
 
     #[compose(export)]
     pub fn pressing_block(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
-                on Pressed { m.bump(); m.add(by) }
+            Column (transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO)) on Pressed {
+                m.bump();
+                m.add(by)
+            }
         }
     }
 
     #[compose(export)]
     pub fn pressing(m: model!(Meter), by: i32) -> Entity {
         ui! {
-            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
-                on Pressed(hit::callback(m.clone(), by + 1))
+            Column (transform: $Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO)) on Pressed(hit::callback(m.clone(), by + 1))
         }
     }
 });

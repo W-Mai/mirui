@@ -133,7 +133,7 @@ ecs_comp_table! {
         "width": Fixed: true,
     ],
     AspectRatio => [
-        "ratio": Fixed: true,
+        "0": Fixed: true,
     ],
     OffscreenRender => [
         "scale": Fixed: true,

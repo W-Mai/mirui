@@ -681,9 +681,9 @@ fn outline_presets_tuples_stylesheet_and_origin_do_not_latch() {
     {
         let mut cx = ::mirui::ui::UiScope::new(&mut world, root);
         crate::ui! {
-            Column {
-                View(style: (BASE, ACTIVE))
-                View(class: ${ bound_class.get() })
+            Column () {
+                View (style: (BASE, ACTIVE))
+                View (class: ${ bound_class.get() })
             }
         };
     }

@@ -320,7 +320,13 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                 Row (
                     width: Dimension::FULL,
                     gap: 3,
-                    padding: @id(panel_card).width { if panel_card.width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } },
+                    padding: @id(panel_card).width {
+                        if panel_card.width < Fixed::from_int(310) {
+                            Padding::px(0)
+                        } else {
+                            Padding::hv_px(2, 0)
+                        }
+                    },
                     align: AlignItems::Center
                 ) {
                     walk 0..14 with idx {

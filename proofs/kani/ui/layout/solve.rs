@@ -154,25 +154,26 @@ fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
     if has_ih {
         n1.set_intrinsic_height_opt(Some(ih));
     }
-    let mut tree = ManuallyDrop::new(SnapshotTree::default());
-    tree.nodes.reserve_exact(2);
-    tree.nodes.push(n0);
-    tree.nodes.push(n1);
+    let mut nodes = [n0, n1];
     let lookup = ThreeNodeStyles {
         styles: [parent_style, style, LayoutStyle::default()],
         insets: [LayoutInsets::ZERO; 3],
     };
-    solver::compute_snapshot_layout(
-        &mut tree,
+    solver::measure::measure_snapshot_node(&mut nodes, 1, &lookup, None, true);
+    solver::measure::measure_snapshot_node(&mut nodes, 0, &lookup, None, true);
+    solver::resolve_snapshot_rect(
+        &mut nodes[0],
         &lookup,
-        LayoutEnv::NONE,
         origin_x,
         origin_y,
         parent_w,
         parent_h,
+        true,
     );
-
-    assert_eq!(fast.rect, tree.node(1).rect);
+    let wrap_changed =
+        solver::layout_snapshot_children(&mut nodes, 0, &lookup, LayoutEnv::NONE, true);
+    assert!(!wrap_changed);
+    assert_eq!(fast.rect, nodes[1].rect);
     assert!(fast.rect.w >= Fixed::ZERO && fast.rect.h >= Fixed::ZERO);
 }
 
@@ -378,20 +379,22 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_full_solver_bit_exact() {
         return;
     };
 
-    let mut full_tree = ManuallyDrop::new(SnapshotTree::default());
-    full_tree.nodes.reserve_exact(2);
-    full_tree.nodes.push(n0);
-    full_tree.nodes.push(n1);
-    solver::compute_snapshot_layout(
-        &mut full_tree,
+    let mut nodes = [n0, n1];
+    solver::measure::measure_snapshot_node(&mut nodes, 1, &lookup, None, true);
+    solver::measure::measure_snapshot_node(&mut nodes, 0, &lookup, None, true);
+    solver::resolve_snapshot_rect(
+        &mut nodes[0],
         &lookup,
-        LayoutEnv::NONE,
         parent_rect.x,
         parent_rect.y,
         parent_rect.w,
         parent_rect.h,
+        true,
     );
-    assert_eq!(fast, full_tree.node(1).rect);
+    let wrap_changed =
+        solver::layout_snapshot_children(&mut nodes, 0, &lookup, LayoutEnv::NONE, true);
+    assert!(!wrap_changed);
+    assert_eq!(fast, nodes[1].rect);
 }
 
 #[kani::proof]
@@ -577,8 +580,8 @@ fn proof_absolute_auto_container_measure_and_box_bounds() {
         insets: [abs_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
     };
 
-    solver::measure::measure_snapshot_node(&mut nodes, 1, &lookup, true);
-    solver::measure::measure_snapshot_node(&mut nodes, 0, &lookup, true);
+    solver::measure::measure_snapshot_node(&mut nodes, 1, &lookup, None, true);
+    solver::measure::measure_snapshot_node(&mut nodes, 0, &lookup, None, true);
 
     let expected_w = child_w + (abs_pad + abs_border) * 2;
     let expected_h = child_h + (abs_pad + abs_border) * 2;

@@ -1704,10 +1704,15 @@ fn grid_bare_text_button_walk_scroll_and_follow_contour() {
                     frame: (100.pct(), Dimension::Content),
                     columns: 2,
                     gap: 8
-                ) [FollowContour::new()] {
-                    Text (id: "wrap_txt", "A very long label that must wrap inside its grid column")
+                ) [
+                    FollowContour::new(),
+                ] {
+                    Text (
+                        id: "wrap_txt",
+                        "A very long label that must wrap inside its grid column"
+                    )
                     Button (id: "bare_btn", "Go")
-                    walk $ 0..count.get() with _i {
+                    walk $0..count.get() with _i {
                         View (height: 60)
                     }
                 }

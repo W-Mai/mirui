@@ -174,7 +174,11 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         )
                         Text (font_size: 11, text_color: ColorToken::OnSurfaceVariant, "RPM")
                     }
-                    Column (visible: @id(hud).width { hud.width >= 212 }, gap: 3, align: AlignItems::FlexEnd) {
+                    Column (
+                        visible: @id(hud).width { hud.width >= 212 },
+                        gap: 3,
+                        align: AlignItems::FlexEnd
+                    ) {
                         Text (
                             capacity: 24,
                             font_size: 11,

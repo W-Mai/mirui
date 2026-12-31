@@ -150,7 +150,12 @@ fn lap(p: model!(Pace), index: i32, split: bool) -> Entity {
                     ${ km(index) % 100 }
                 )
             }
-            Text ("{}m", visible: @id(pace_history).width as width { width >= 100 }, text_color: ink, ${ minutes(index) })
+            Text (
+                "{}m",
+                visible: @id(pace_history).width as width { width >= 100 },
+                text_color: ink,
+                ${ minutes(index) }
+            )
         } on Tap { p.show(Page::Session(index)); }
     }
 }
@@ -167,7 +172,10 @@ fn back(p: model!(Pace), title: &'static str, parent: Page) -> Entity {
             gap: 2
         ) {
             Icon (ICON_CHEVRON_LEFT, frame: 12, color: ColorToken::Primary)
-            Text (title, font_size: @parent.width { (parent.width.to_int() / 10).clamp(8, 17) as u16 })
+            Text (
+                title,
+                font_size: @parent.width { (parent.width.to_int() / 10).clamp(8, 17) as u16 }
+            )
         } on Tap { p.show(parent); }
     }
 }

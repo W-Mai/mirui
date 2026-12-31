@@ -494,9 +494,25 @@ fn const_style_padding_border_and_implicit_absolute_work() {
             Stack (padding: (8, 6), id: "root") {
                 View (style: CARD, id: "card")
                 View (style: BADGE, frame: (30, 18), id: "badge")
-                View (padding: 6, border: (Color::rgb(200, 20, 20), 3), left: 24, top: 40, frame: (40, 20), id: "shorthand")
-                View (border_width: 4, border_color: Color::rgb(20, 20, 200), frame: (20, 20), id: "ordered_border")
-                View (border_color: Color::rgb(20, 200, 20), frame: (20, 20), id: "default_width_border")
+                View (
+                    padding: 6,
+                    border: (Color::rgb(200, 20, 20), 3),
+                    left: 24,
+                    top: 40,
+                    frame: (40, 20),
+                    id: "shorthand"
+                )
+                View (
+                    border_width: 4,
+                    border_color: Color::rgb(20, 20, 200),
+                    frame: (20, 20),
+                    id: "ordered_border"
+                )
+                View (
+                    border_color: Color::rgb(20, 200, 20),
+                    frame: (20, 20),
+                    id: "default_width_border"
+                )
                 View (position: Position::Flex, left: 99, frame: (20, 20), id: "explicit_flex")
             }
         };
@@ -640,11 +656,18 @@ fn spacer_uses_normal_hit_target_rules() {
     let root = app.spawn_root().id();
     let parent = app.compose(root, |cx| {
         ui! {
-            Column(width:120,height:120) [HitTarget] {
-                Spacer(id:"pass")
-                Spacer(id:"target") [HitTarget]
-                Spacer(id:"ignored") [HitTarget,IgnoreHitTest]
-                Spacer(id:"tap") on Tap {}
+            Column (width: 120, height: 120) [
+                HitTarget,
+            ] {
+                Spacer (id: "pass")
+                Spacer (id: "target") [
+                    HitTarget,
+                ]
+                Spacer (id: "ignored") [
+                    HitTarget,
+                    IgnoreHitTest,
+                ]
+                Spacer (id: "tap") on Tap { }
             }
         }
     });
@@ -686,12 +709,12 @@ fn responsive_layout_bindings_capture_outer_locals_and_models() {
                 View (
                     id: "clamped",
                     width: @parent.width { (parent.width - Fixed::from_int(cfg.margin() * 2)).min(cap) },
-                    height: 20,
+                    height: 20
                 )
                 View (
                     id: "sibling_reads_same_model",
                     width: ${ cfg.margin() * 4 },
-                    height: 10,
+                    height: 10
                 )
             }
         };

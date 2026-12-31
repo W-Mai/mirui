@@ -14,9 +14,7 @@ pub fn build_widgets() {
     ui! {
         View (
             id: "compact_widgets_shell",
-            style: @(width, height) {
-                super::compact_layout::shell_style(width, height, 4, 6)
-            },
+            style: @(width, height) { super::compact_layout::shell_style(width, height, 4, 6) },
             row_gap: 4,
             column_gap: 4,
             bg_color: ColorToken::Surface

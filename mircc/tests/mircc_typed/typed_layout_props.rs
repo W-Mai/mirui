@@ -35,23 +35,23 @@ crate::dual_module!(module {
     pub fn panel(size: model!(Size)) -> Entity {
         ui! {
             Column (id: "panel", frame: (240, 200)) {
-                Row (id: "box_a", width: ${ size.wide() }, height: 30) {}
-                Column (id: "box_b", width: 60, height: ${ size.wide() / 4 }) {}
+                Row (id: "box_a", width: ${ size.wide() }, height: 30)
+                Column (id: "box_b", width: 60, height: ${ size.wide() / 4 })
                 View (
                     id: "half",
                     height: 8,
-                    width: @(id(panel).width) { panel.width / 2 },
+                    width: @(id(panel).width) { panel.width / 2 }
                 )
                 View (
                     id: "both",
                     width: @(id(box_a).width, id(box_b).height) { box_a.width + box_b.height },
-                    height: @(id(box_b).height as tall) { tall - Fixed::from_int(GAP) },
+                    height: @(id(box_b).height as tall) { tall - Fixed::from_int(GAP) }
                 )
                 Column (id: "inner", width: 100, height: 60) {
                     View (
                         id: "from_parent",
                         width: @parent.width { parent.width - Fixed::from_int(GAP * 2) },
-                        height: @width { width / 2 },
+                        height: @width { width / 2 }
                     )
                 }
             }
