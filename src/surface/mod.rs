@@ -100,6 +100,8 @@ mod windows_clipboard_html;
 mod windows_clipboard_unicode;
 #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
 pub(crate) mod winit_input;
+#[cfg(all(target_os = "macos", any(feature = "wgpu", feature = "softbuffer")))]
+pub(crate) mod winit_macos_ime;
 #[cfg(all(
     test,
     any(

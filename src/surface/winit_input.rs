@@ -96,10 +96,38 @@ pub(crate) struct NativeTextInput {
     source: Option<TextInputSession>,
     composing: bool,
     pending_clear: Option<TextInputSession>,
+    #[cfg(target_os = "macos")]
+    macos_ime: Option<super::winit_macos_ime::ViewHook>,
 }
 
 impl NativeTextInput {
+    pub(crate) fn attach_window(&mut self, window: &Window) {
+        #[cfg(target_os = "macos")]
+        {
+            self.macos_ime = super::winit_macos_ime::ViewHook::attach(window);
+            if let Some(hook) = self.macos_ime.as_ref() {
+                hook.set_active(self.requested.is_some());
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
+    }
+
+    #[cfg(feature = "wgpu")]
+    pub(crate) fn detach_window(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.macos_ime = None;
+        }
+    }
+
     pub(crate) fn set(&mut self, next: Option<TextInputState>, window: Option<&Window>) {
+        #[cfg(target_os = "macos")]
+        if self.macos_ime.is_none()
+            && let Some(window) = window
+        {
+            self.macos_ime = super::winit_macos_ime::ViewHook::attach(window);
+        }
         let next = next.filter(|state| state.ime_enabled);
         if self.requested == next {
             return;
@@ -108,6 +136,10 @@ impl NativeTextInput {
         if changed {
             self.pending_clear = None;
             self.composing = false;
+            #[cfg(target_os = "macos")]
+            if let Some(hook) = self.macos_ime.as_ref() {
+                hook.clear();
+            }
             if let Some(window) = window {
                 if self.requested.is_some() {
                     window.set_ime_allowed(false);
@@ -118,6 +150,10 @@ impl NativeTextInput {
             }
         }
         self.requested = next;
+        #[cfg(target_os = "macos")]
+        if let Some(hook) = self.macos_ime.as_ref() {
+            hook.set_active(self.requested.is_some());
+        }
         if let Some(window) = window {
             self.update_caret(window);
         }
@@ -149,6 +185,12 @@ impl NativeTextInput {
     }
 
     pub(crate) fn ime(&mut self, event: Ime) -> Option<InputEvent> {
+        #[cfg(target_os = "macos")]
+        if !matches!(event, Ime::Enabled)
+            && let Some(hook) = self.macos_ime.as_ref()
+        {
+            hook.clear();
+        }
         match event {
             Ime::Enabled => {
                 self.source = self.requested.map(|state| state.session);
@@ -176,10 +218,29 @@ impl NativeTextInput {
         }
     }
 
-    pub(crate) fn finish_batch(&mut self) -> Option<InputEvent> {
-        let source = self.pending_clear.take()?;
-        self.composing = false;
-        Some(source.cancel())
+    pub(crate) fn take_captured_insert_text(&mut self) -> Option<alloc::string::String> {
+        #[cfg(target_os = "macos")]
+        {
+            self.macos_ime
+                .as_ref()
+                .and_then(super::winit_macos_ime::ViewHook::take_captured)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
+    pub(crate) fn finish_batch(&mut self, event_queue: &mut VecDeque<InputEvent>) {
+        if let Some(captured) = self.take_captured_insert_text()
+            && let Some(event) = self.keyboard_text(&captured)
+        {
+            event_queue.push_back(event);
+        }
+        if let Some(source) = self.pending_clear.take() {
+            self.composing = false;
+            event_queue.push_back(source.cancel());
+        }
     }
 }
 
@@ -213,6 +274,34 @@ pub(crate) fn translate_keyboard_input(
     key: &Key,
     state: ElementState,
     text: Option<&str>,
+    repeat: bool,
+    physical: Option<PhysicalKey>,
+) -> bool {
+    let captured = (!text_input.composing())
+        .then(|| text_input.take_captured_insert_text())
+        .flatten();
+    translate_keyboard_input_with_captured(
+        text_input,
+        modifiers,
+        event_queue,
+        key,
+        state,
+        text,
+        captured.as_deref(),
+        repeat,
+        physical,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn translate_keyboard_input_with_captured(
+    text_input: &mut NativeTextInput,
+    modifiers: Option<KeyModifiers>,
+    event_queue: &mut VecDeque<InputEvent>,
+    key: &Key,
+    state: ElementState,
+    text: Option<&str>,
+    captured_insert_text: Option<&str>,
     repeat: bool,
     physical: Option<PhysicalKey>,
 ) -> bool {
@@ -251,6 +340,20 @@ pub(crate) fn translate_keyboard_input(
         }
         _ => shortcut,
     };
+
+    // Standalone `insertText:` payloads (e.g. a split closing bracket `]` right
+    // before a synthetic Left Arrow, or text arriving before a KeyUp/shortcut)
+    // must commit BEFORE the subsequent key event so caret movement lands inside.
+    let flush_captured_before_key =
+        captured_insert_text.is_some() && (!pressed || shortcut.is_some() || code.is_some());
+    if flush_captured_before_key
+        && let Some(inserted) = captured_insert_text
+        && !inserted.chars().all(char::is_control)
+        && let Some(event) = text_input.keyboard_text(inserted)
+    {
+        event_queue.push_back(event);
+    }
+
     if code.is_some() || physical.is_some() {
         event_queue.push_back(InputEvent::Key {
             physical,
@@ -260,9 +363,14 @@ pub(crate) fn translate_keyboard_input(
             repeat: Some(repeat),
         });
     }
+    let effective_text = if flush_captured_before_key {
+        None
+    } else {
+        captured_insert_text.or(text)
+    };
     if pressed
         && shortcut.is_none()
-        && let Some(text) = text
+        && let Some(text) = effective_text
         && !text.chars().all(char::is_control)
         && let Some(event) = text_input.keyboard_text(text)
     {
@@ -330,11 +438,13 @@ impl WinitInputState {
         self.text_input.set(state, window);
     }
 
+    pub(crate) fn attach_window(&mut self, window: &Window) {
+        self.text_input.attach_window(window);
+    }
+
     pub(crate) fn finish_input_batch(&mut self) {
         self.flush_pointer_move();
-        if let Some(event) = self.text_input.finish_batch() {
-            self.event_queue.push_back(event);
-        }
+        self.text_input.finish_batch(&mut self.event_queue);
     }
 
     pub(crate) fn handle_window_event(

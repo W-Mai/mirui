@@ -340,9 +340,7 @@ impl WgpuRuntime {
 
     pub(crate) fn finish_input_batch(&mut self) {
         self.flush_pointer_move();
-        if let Some(event) = self.text_input.finish_batch() {
-            self.event_queue.push_back(event);
-        }
+        self.text_input.finish_batch(&mut self.event_queue);
     }
 
     fn keyboard_input(
@@ -422,6 +420,7 @@ impl WgpuRuntime {
         unsafe {
             self.clipboard.attach(state.window.as_ref());
         }
+        self.text_input.attach_window(state.window.as_ref());
         self.state = Some(state);
         self.needs_redraw = true;
         Ok(())
@@ -430,6 +429,9 @@ impl WgpuRuntime {
     pub(crate) fn suspend(&mut self, retain_window: bool) {
         self.frame_texture = None;
         self.set_text_input(None);
+        if !retain_window {
+            self.text_input.detach_window();
+        }
         self.modifiers = None;
         #[cfg(any(target_os = "linux", target_os = "android"))]
         self.clipboard.detach();

@@ -142,6 +142,8 @@ impl SoftbufferSurface {
         let scale = scale_from_f64(window.scale_factor());
         let buf = alloc::vec![0u8; usize::from(phys_w) * usize::from(phys_h) * 4];
 
+        let mut input = WinitInputState::new();
+        input.attach_window(window.as_ref());
         let mut this = Self {
             window,
             window_mode_host: None,
@@ -152,7 +154,7 @@ impl SoftbufferSurface {
             phys_h,
             scale,
             redraw_strategy,
-            input: WinitInputState::new(),
+            input,
             needs_redraw: true,
             frame_damage: DamageRects::new(),
             cursor_pointer: false,
