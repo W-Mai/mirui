@@ -209,6 +209,11 @@ pub fn outline_width(world: &mut World, entity: Entity, width: impl Into<Fixed>)
 }
 
 #[mirui::native(path = "__macro_support::widget")]
+pub fn aspect_ratio(world: &mut World, entity: Entity, ratio: impl Into<Fixed>) {
+    WidgetBuilder::from_entity(world, entity).aspect_ratio(ratio);
+}
+
+#[mirui::native(path = "__macro_support::widget")]
 pub fn clip_children(world: &mut World, entity: Entity, clip: bool) {
     WidgetBuilder::from_entity(world, entity).clip_children(clip);
 }

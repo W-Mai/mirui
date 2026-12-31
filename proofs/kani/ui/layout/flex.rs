@@ -365,6 +365,7 @@ fn proof_flex_shrink_water_filling_bounds_and_tightness() {
         main_gap: Fixed::ZERO,
         should_wrap: false,
         scrolls_x: false,
+        align: AlignItems::FlexStart,
     };
 
     let overflow = (b0 + b1 - main_size).max(Fixed::ZERO);
@@ -448,6 +449,7 @@ fn proof_layout_line_non_overlap_and_non_negative() {
             main_gap: gap,
             should_wrap: false,
             scrolls_x: false,
+            align,
         },
         line_cross: cross_size,
         line_offset: Fixed::ZERO,
@@ -621,6 +623,7 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
             main_gap: gap,
             should_wrap: false,
             scrolls_x: false,
+            align,
         },
         line_cross: cross_size,
         line_offset: Fixed::ZERO,
@@ -747,6 +750,7 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
             main_gap: Fixed::ZERO,
             should_wrap: false,
             scrolls_x: false,
+            align,
         },
         line_cross: cross_size,
         line_offset: Fixed::ZERO,
@@ -797,6 +801,7 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
         main_gap,
         should_wrap,
         scrolls_x: false,
+        align: AlignItems::FlexStart,
     };
 
     let mut cursor = 0usize;

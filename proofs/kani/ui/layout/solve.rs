@@ -108,7 +108,9 @@ fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
     let mut style = LayoutStyle::default();
     style.position = Position::Absolute;
     style.left = any_abs_dim_no_percent();
+    style.right = any_abs_dim_no_percent();
     style.top = any_abs_dim_no_percent();
+    style.bottom = any_abs_dim_no_percent();
     style.width = any_abs_dim_no_percent();
     style.height = any_abs_dim_no_percent();
     style.min_width = any_abs_dim_no_percent();
@@ -138,7 +140,7 @@ fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
         fast.set_intrinsic_height_opt(Some(ih));
     }
     solver::layout_absolute_snapshot_leaf(
-        &mut fast, &style, origin_x, origin_y, parent_w, parent_h,
+        &mut fast, &style, None, origin_x, origin_y, parent_w, parent_h,
     );
 
     let mut n0 = SnapshotNode::new(root_e, &parent_style);
@@ -233,7 +235,7 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
 
     let pad = fast_tree.node(0).padding_rect(parent_insets);
     let mut direct = SnapshotNode::new(target, &next_abs);
-    solver::layout_absolute_snapshot_leaf(&mut direct, &next_abs, pad.x, pad.y, pad.w, pad.h);
+    solver::layout_absolute_snapshot_leaf(&mut direct, &next_abs, None, pad.x, pad.y, pad.w, pad.h);
 
     assert_eq!(fast_tree.node(0).rect, parent_rect);
     assert_eq!(fast_tree.node(1).rect, direct.rect);
@@ -314,6 +316,16 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_full_solver_bit_exact() {
     parent_style.height = Dimension::Px(Fixed::from_int(48));
 
     let mut child_style = LayoutStyle::default();
+    child_style.align_self = if kani::any() {
+        Some(match kani::any::<u8>() % 4 {
+            0 => AlignItems::FlexStart,
+            1 => AlignItems::FlexEnd,
+            2 => AlignItems::Center,
+            _ => AlignItems::Stretch,
+        })
+    } else {
+        None
+    };
     child_style.width = any_abs_dim_no_percent();
     child_style.height = any_abs_dim_no_percent();
     child_style.min_width = any_abs_dim_no_percent();
@@ -575,6 +587,7 @@ fn proof_absolute_auto_container_measure_and_box_bounds() {
 
     let abs_box = solver::absolute::resolve_absolute_box(
         &abs_style,
+        None,
         nodes[0].flags,
         nodes[0].min_content_width,
         nodes[0].measured_width(),

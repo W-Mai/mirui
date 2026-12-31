@@ -4834,8 +4834,8 @@ pub(crate) fn apply_val_to_prop(
             }
         };
     }
-    numeric_bindings!(as_fixed; BorderWidth, BorderRadius, OutlineWidth, TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg);
-    numeric_bindings!(as_dimension; Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight, Left, Top, RowGap, ColumnGap);
+    numeric_bindings!(as_fixed; BorderWidth, BorderRadius, OutlineWidth, AspectRatio, TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg);
+    numeric_bindings!(as_dimension; Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight, Left, Right, Top, Bottom, RowGap, ColumnGap);
     match prop_id {
         PropId::BackgroundColor => binding!(
             BackgroundColor,

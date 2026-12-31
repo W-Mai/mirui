@@ -22,6 +22,13 @@ pub enum StyleEntryIr {
         width: Expr,
         height: Expr,
     },
+    InsetSingle {
+        value: Expr,
+    },
+    InsetPair {
+        horizontal: Expr,
+        vertical: Expr,
+    },
     Border {
         color: Expr,
         width: Expr,
@@ -73,6 +80,7 @@ pub struct StyleIr {
     pub transitions: Vec<crate::anim::TransitionIr>,
     pub transforms: Vec<TransformStyleEntry>,
     pub outlines: Vec<OutlineStyleEntry>,
+    pub aspect_ratio: Option<Expr>,
     pub button: Vec<(&'static StyleFieldSpec, String, Expr)>,
     pub paragraph: ParagraphOverridesIr,
     pub implies_absolute_position: bool,
@@ -86,6 +94,7 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
     let mut transitions = Vec::new();
     let mut transforms = Vec::new();
     let mut outlines = Vec::new();
+    let mut aspect_ratio = None;
     let mut button = Vec::new();
     let mut paragraph = ParagraphOverridesIr::default();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -163,6 +172,41 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
                     common.push(StyleEntryIr::FrameSingle { value: other });
                 }
             }
+            continue;
+        }
+        if key == "inset" {
+            if !seen.insert("left".to_string())
+                || !seen.insert("right".to_string())
+                || !seen.insert("top".to_string())
+                || !seen.insert("bottom".to_string())
+            {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            match value {
+                Expr::Tuple(tuple) => {
+                    if tuple.elems.len() != 2 {
+                        return Err(syn::Error::new(
+                            tuple.span(),
+                            "`inset` tuple must have exactly two elements: (horizontal, vertical)",
+                        ));
+                    }
+                    let mut elems = tuple.elems.into_iter();
+                    common.push(StyleEntryIr::InsetPair {
+                        horizontal: elems.next().unwrap(),
+                        vertical: elems.next().unwrap(),
+                    });
+                }
+                other => {
+                    common.push(StyleEntryIr::InsetSingle { value: other });
+                }
+            }
+            continue;
+        }
+        if key == "aspect_ratio" {
+            if !seen.insert(key) {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            aspect_ratio = Some(value);
             continue;
         }
         if key == "border" {
@@ -286,6 +330,7 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
         transitions,
         transforms,
         outlines,
+        aspect_ratio,
         button,
         paragraph,
         implies_absolute_position,

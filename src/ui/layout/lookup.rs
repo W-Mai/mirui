@@ -11,7 +11,7 @@ use crate::ui::{ConcentricRadius, IgnoreSafeArea, SafeAreaPadding, Style};
 
 use super::contour::ChildCorner;
 use super::safe_area::{EdgeSafePolicy, SafeAreaTable, safe_area_padding};
-use super::style::{DEFAULT_LAYOUT_STYLE, LayoutStyle};
+use super::style::{AspectRatio, DEFAULT_LAYOUT_STYLE, LayoutStyle, hash_layout_style_with_extras};
 use super::tree::LayoutInsets;
 
 /// Borrowed-or-overridden effective [`LayoutStyle`] avoiding copies on the common path.
@@ -49,6 +49,18 @@ pub(crate) trait StyleLookup {
     #[inline]
     fn child_corner(&self, _entity: Entity) -> ChildCorner {
         ChildCorner::Sharp
+    }
+
+    /// Optional positive aspect ratio (`width / height`) from sparse [`AspectRatio`] storage.
+    #[inline]
+    fn aspect_ratio(&self, _entity: Entity) -> Option<Fixed> {
+        None
+    }
+
+    /// Deterministic hash covering `style`, `insets(entity)`, and sparse `aspect_ratio(entity)`.
+    #[inline]
+    fn style_hash(&self, entity: Entity, style: &LayoutStyle) -> u64 {
+        hash_layout_style_with_extras(style, self.insets(entity), self.aspect_ratio(entity))
     }
 }
 
@@ -88,6 +100,7 @@ pub(crate) struct LayoutStyleReader<'w> {
     world: &'w World,
     styles: Option<&'w SparseSet<Style>>,
     concentric: Option<&'w SparseSet<ConcentricRadius>>,
+    aspect_ratios: Option<&'w SparseSet<AspectRatio>>,
     raw_safe: Option<RawSafeFallback<'w>>,
     safe_table: Option<&'w SafeAreaTable>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
@@ -116,6 +129,7 @@ impl<'w> LayoutStyleReader<'w> {
     fn build(world: &'w World, safe_table: Option<&'w SafeAreaTable>) -> Self {
         let styles = world.storage::<Style>();
         let concentric = world.storage::<ConcentricRadius>();
+        let aspect_ratios = world.storage::<AspectRatio>().filter(|s| !s.is_empty());
         let raw_safe = if safe_table.is_some() {
             None
         } else {
@@ -142,6 +156,7 @@ impl<'w> LayoutStyleReader<'w> {
             world,
             styles,
             concentric,
+            aspect_ratios,
             raw_safe,
             safe_table,
             view_overrides,
@@ -178,6 +193,19 @@ impl<'w> LayoutStyleReader<'w> {
             return ResolvedStyle::Ref(authored);
         }
         self.style_with_overrides(entity, authored)
+    }
+
+    #[inline]
+    pub(crate) fn aspect_ratio(&self, entity: Entity) -> Option<Fixed> {
+        self.aspect_ratios
+            .and_then(|s| s.get(entity))
+            .filter(|r| r.is_active())
+            .map(|r| r.0)
+    }
+
+    #[inline]
+    pub(crate) fn style_hash(&self, entity: Entity, style: &LayoutStyle) -> u64 {
+        hash_layout_style_with_extras(style, self.insets(entity), self.aspect_ratio(entity))
     }
 
     #[inline]
@@ -279,5 +307,10 @@ impl StyleLookup for LayoutStyleReader<'_> {
                 ChildCorner::Sharp
             }
         }
+    }
+
+    #[inline]
+    fn aspect_ratio(&self, entity: Entity) -> Option<Fixed> {
+        LayoutStyleReader::aspect_ratio(self, entity)
     }
 }

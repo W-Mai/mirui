@@ -341,3 +341,206 @@ fn responsive_style_class_frame_gap_and_layout_props_match_native_and_vm() {
         Padding::px(12)
     );
 }
+
+crate::dual_module!(primitives {
+    #[model(export)]
+    pub struct PrimState {
+        #[observe]
+        pub alt: bool,
+    }
+
+    #[model]
+    impl PrimState {
+        pub fn new() -> Self {
+            Self { alt: false }
+        }
+
+        pub fn flip(&mut self) {
+            self.alt = !self.alt;
+        }
+    }
+
+    const EMPTY_PRESET: StylePreset = style! {};
+
+    const SQUARE_PRESET: StylePreset = style! {
+        align_self: AlignItems::FlexEnd,
+        aspect_ratio: AspectRatio::SQUARE,
+    };
+
+    const PINNED_PRESET: StylePreset = style! {
+        inset: (12.px(), 8.px()),
+    };
+
+    #[compose(export)]
+    pub fn primitives_panel(state: model!(PrimState)) -> Entity {
+        ui! {
+            Column (
+                id: "stage",
+                frame: 100.pct(),
+                align: AlignItems::FlexStart
+            ) {
+                View (
+                    id: "self_centered",
+                    frame: (60.px(), 20.px()),
+                    align_self: AlignItems::Center
+                )
+                View (
+                    id: "self_reactive",
+                    frame: (40.px(), 20.px()),
+                    align_self: ${ if state.alt() { Some(AlignItems::FlexEnd) } else { Some(AlignItems::Center) } }
+                )
+                View (
+                    id: "ratio_box",
+                    width: 80.px(),
+                    aspect_ratio: ${ if state.alt() { Fixed::from_ratio(4, 1) } else { Fixed::from_ratio(2, 1) } }
+                )
+                View (
+                    id: "preset_ratio",
+                    width: 30.px(),
+                    style: @parent.width { if parent.width >= 180 { SQUARE_PRESET } else { EMPTY_PRESET } }
+                )
+                View (
+                    id: "abs_overlay",
+                    frame: (100.px(), 60.px())
+                ) {
+                    View (id: "inset_fill", style: PINNED_PRESET)
+                    View (id: "corner_badge", right: 6.px(), bottom: 4.px(), width: 24.px(), aspect_ratio: 2)
+                    View (
+                        id: "dyn_inset",
+                        inset: ${ if state.alt() { (4.px(), 2.px()) } else { (10.px(), 10.px()) } }
+                    )
+                }
+                Button (id: "flip", "FLIP", frame: (40.px(), 20.px())) on Tap { state.flip(); }
+            }
+        }
+    }
+});
+
+#[test]
+fn align_self_inset_right_bottom_and_aspect_ratio_match_native_and_vm() {
+    use mirui::types::Rect;
+
+    let mut dual = Dual::new(
+        primitives::SOURCE,
+        "primitives_panel",
+        (200, 200),
+        |app, root| {
+            let state = app.add_model(primitives::PrimState::new()).finish();
+            app.compose(root, primitives::primitives_panel(state));
+        },
+    );
+    dual.step();
+
+    let rect_of = |world: &World, id: &str| {
+        world
+            .get::<ComputedRect>(world.find_by_id(id).unwrap())
+            .unwrap()
+            .0
+    };
+
+    for id in [
+        "self_centered",
+        "self_reactive",
+        "ratio_box",
+        "preset_ratio",
+        "inset_fill",
+        "corner_badge",
+        "dyn_inset",
+    ] {
+        assert_eq!(
+            rect_of(&dual.native.world, id),
+            rect_of(&dual.vm.world, id),
+            "initial rect mismatch for {id}"
+        );
+    }
+    dual.same("wp5 initial");
+
+    // Verify exact geometry
+    assert_eq!(
+        rect_of(&dual.native.world, "self_centered"),
+        Rect::new(70, 0, 60, 20)
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "self_reactive"),
+        Rect::new(80, 20, 40, 20)
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "ratio_box"),
+        Rect::new(0, 40, 80, 40)
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "preset_ratio"),
+        Rect::new(170, 80, 30, 30)
+    );
+
+    let overlay = rect_of(&dual.native.world, "abs_overlay");
+    assert_eq!(
+        rect_of(&dual.native.world, "inset_fill"),
+        Rect::new(overlay.x.to_int() + 12, overlay.y.to_int() + 8, 76, 44)
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "corner_badge"),
+        Rect::new(
+            overlay.x.to_int() + 100 - 6 - 24,
+            overlay.y.to_int() + 60 - 4 - 12,
+            24,
+            12
+        )
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "dyn_inset"),
+        Rect::new(overlay.x.to_int() + 10, overlay.y.to_int() + 10, 80, 40)
+    );
+
+    // Flip reactive state: align_self -> FlexEnd, ratio_box -> 4:1 (80x20), dyn_inset -> (4, 2) (92x56)
+    dual.tap("flip");
+    for id in [
+        "self_centered",
+        "self_reactive",
+        "ratio_box",
+        "preset_ratio",
+        "inset_fill",
+        "corner_badge",
+        "dyn_inset",
+    ] {
+        assert_eq!(
+            rect_of(&dual.native.world, id),
+            rect_of(&dual.vm.world, id),
+            "flipped rect mismatch for {id}"
+        );
+    }
+    dual.same("wp5 flipped");
+    assert_eq!(
+        rect_of(&dual.native.world, "self_reactive"),
+        Rect::new(160, 20, 40, 20)
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "ratio_box"),
+        Rect::new(0, 40, 80, 20)
+    );
+    let overlay2 = rect_of(&dual.native.world, "abs_overlay");
+    assert_eq!(
+        rect_of(&dual.native.world, "dyn_inset"),
+        Rect::new(overlay2.x.to_int() + 4, overlay2.y.to_int() + 2, 92, 56)
+    );
+
+    // Resize below 180px: SQUARE_PRESET withdraws both align_self and sparse AspectRatio component!
+    resize_both(&mut dual, 160, 200);
+    assert!(
+        dual.native
+            .world
+            .get::<mirui::ui::AspectRatio>(dual.native.world.find_by_id("preset_ratio").unwrap())
+            .is_none()
+    );
+    assert!(
+        dual.vm
+            .world
+            .get::<mirui::ui::AspectRatio>(dual.vm.world.find_by_id("preset_ratio").unwrap())
+            .is_none()
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "preset_ratio"),
+        rect_of(&dual.vm.world, "preset_ratio")
+    );
+    dual.same("wp5 withdrawn preset");
+}

@@ -84,3 +84,35 @@ fn folds_dimension_ext_literals_for_const_style() {
         "const style expansion must not emit trait calls: {expanded}"
     );
 }
+
+#[test]
+fn parses_inset_shorthand_align_self_and_aspect_ratio_in_style() {
+    let ir = parse_style(quote!(
+        inset: (12.px(), 8.px()),
+        align_self: AlignItems::Center,
+        aspect_ratio: 1.5,
+    ))
+    .unwrap();
+    assert!(ir.implies_absolute_position);
+    assert!(ir.aspect_ratio.is_some());
+
+    let expanded = crate::style_expand::expand(quote!(
+        inset: 10.px(),
+        align_self: AlignItems::FlexEnd,
+        aspect_ratio: AspectRatio::SQUARE,
+    ))
+    .unwrap()
+    .to_string();
+    assert!(expanded.contains("left : Some"), "{expanded}");
+    assert!(expanded.contains("right : Some"), "{expanded}");
+    assert!(expanded.contains("top : Some"), "{expanded}");
+    assert!(expanded.contains("bottom : Some"), "{expanded}");
+    assert!(
+        expanded.contains("align_self : Some (Some (AlignItems :: FlexEnd))"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("aspect_ratio : Some ((AspectRatio :: SQUARE) . value ())"),
+        "{expanded}"
+    );
+}

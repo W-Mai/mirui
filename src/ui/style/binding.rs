@@ -185,6 +185,7 @@ fn reconcile_style_with_change<W: 'static, S: StyleInput<W>>(
     changed |= fields
         .outline
         .reconcile(world, entity, explicit, removed, initial);
+    changed |= fields.reconcile_aspect_ratio(world, entity, explicit, removed);
     let mut defaults = Style::default();
     let owner = world
         .get::<crate::ui::Widget>(entity)

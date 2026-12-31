@@ -110,6 +110,11 @@ enchant_table! {
         true,
         &[arg("color", OptionalThemedColor), arg("width", Fixed)]
     ),
+    AspectRatio => (
+        false,
+        true,
+        &[arg("ratio", Fixed)]
+    ),
     OffscreenRender => (
         false,
         true,

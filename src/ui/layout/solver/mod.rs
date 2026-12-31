@@ -232,13 +232,51 @@ pub(super) fn resolve_snapshot_rect(
     resolve_self: bool,
 ) {
     let style = styles.style(node.entity);
-    resolve_snapshot_rect_with_style(node, &style, x, y, avail_w, avail_h, resolve_self);
+    let ratio = if resolve_self {
+        styles.aspect_ratio(node.entity)
+    } else {
+        None
+    };
+    resolve_snapshot_rect_with_style_and_ratio(
+        node,
+        &style,
+        ratio,
+        x,
+        y,
+        avail_w,
+        avail_h,
+        resolve_self,
+    );
 }
 
 #[inline]
 pub(super) fn resolve_snapshot_rect_with_style(
     node: &mut SnapshotNode,
     style: &LayoutStyle,
+    x: Fixed,
+    y: Fixed,
+    avail_w: Fixed,
+    avail_h: Fixed,
+    resolve_self: bool,
+) {
+    resolve_snapshot_rect_with_style_and_ratio(
+        node,
+        style,
+        None,
+        x,
+        y,
+        avail_w,
+        avail_h,
+        resolve_self,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn resolve_snapshot_rect_with_style_and_ratio(
+    node: &mut SnapshotNode,
+    style: &LayoutStyle,
+    aspect_ratio: Option<Fixed>,
     x: Fixed,
     y: Fixed,
     avail_w: Fixed,
@@ -273,20 +311,36 @@ pub(super) fn resolve_snapshot_rect_with_style(
     } else {
         (avail_h, node.intrinsic_height())
     };
-    let w = constrain_size(
+    let raw_w = constrain_size(
         natural_w,
         style.min_width,
         style.max_width,
         avail_w,
         min_max_w_hint,
     );
-    let h = constrain_size(
+    let raw_h = constrain_size(
         natural_h,
         style.min_height,
         style.max_height,
         avail_h,
         min_max_h_hint,
     );
+    let (w, h) = if resolve_self && aspect_ratio.is_some() {
+        apply_aspect_ratio(
+            aspect_ratio,
+            style,
+            raw_w,
+            raw_h,
+            style.width != Dimension::Auto,
+            style.height != Dimension::Auto,
+            avail_w,
+            avail_h,
+            min_max_w_hint,
+            min_max_h_hint,
+        )
+    } else {
+        (raw_w, raw_h)
+    };
     node.rect = Rect { x, y, w, h };
 }
 
@@ -323,6 +377,7 @@ fn layout_snapshot_children(
         if child_style.position == Position::Absolute {
             let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box(
                 &child_style,
+                styles.aspect_ratio(child.entity),
                 child.flags,
                 child.min_content_width,
                 child.measured_width(),
@@ -456,6 +511,7 @@ fn layout_snapshot_children(
         main_gap,
         should_wrap,
         scrolls_x: node.flags.contains(LayoutFlags::SCROLLS_X),
+        align: node_style.align,
     };
     let mut line_cursor = 0usize;
     let mut line_count = 0usize;
@@ -510,6 +566,53 @@ fn layout_snapshot_children(
 // ---------------------------------------------------------------------------
 // Shared pure sizing, alignment, and constraint kernels
 // ---------------------------------------------------------------------------
+
+/// Derive one `Dimension::Auto` axis from the other definite axis using pure Q24.8
+/// fixed-point arithmetic (`height = width / ratio` or `width = height * ratio`).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn apply_aspect_ratio(
+    ratio: Option<Fixed>,
+    style: &LayoutStyle,
+    w: Fixed,
+    h: Fixed,
+    w_definite: bool,
+    h_definite: bool,
+    avail_w: Fixed,
+    avail_h: Fixed,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+) -> (Fixed, Fixed) {
+    let Some(r) = ratio else {
+        return (w, h);
+    };
+    if r.to_bits() <= 0 {
+        return (w, h);
+    }
+    if w_definite && !h_definite && style.height == Dimension::Auto {
+        let derived_h = (w / r).max(Fixed::ZERO);
+        let final_h = constrain_size(
+            derived_h,
+            style.min_height,
+            style.max_height,
+            avail_h,
+            measured_h,
+        );
+        (w, final_h)
+    } else if h_definite && !w_definite && style.width == Dimension::Auto {
+        let derived_w = (h * r).max(Fixed::ZERO);
+        let final_w = constrain_size(
+            derived_w,
+            style.min_width,
+            style.max_width,
+            avail_w,
+            measured_w,
+        );
+        (final_w, h)
+    } else {
+        (w, h)
+    }
+}
 
 #[inline]
 pub(crate) fn static_outer_extent(

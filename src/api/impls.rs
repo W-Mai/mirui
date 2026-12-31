@@ -653,8 +653,8 @@ macro_rules! described_wire_enum {
 described_wire_enum!(AnimSlotDesc = mirui_schema::anim::AnimSlot as "AnimSlot" at "anim" {
     BgColor, BorderColor, BorderWidth, BorderRadius, TextColor, ButtonNormalColor,
     TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg, Width, Height, MinWidth,
-    MaxWidth, MinHeight, MaxHeight, Left, Top, RowGap, ColumnGap, FontSize, Opacity,
-    OutlineColor, OutlineWidth,
+    MaxWidth, MinHeight, MaxHeight, Left, Right, Top, Bottom, RowGap, ColumnGap, FontSize,
+    Opacity, OutlineColor, OutlineWidth,
 });
 
 described_wire_enum!(PresencePhaseDesc = mirui_schema::anim::PresencePhase as "PresencePhase" at "anim" {

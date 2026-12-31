@@ -22,6 +22,7 @@ pub(crate) struct FlexAxis {
     pub(crate) main_gap: Fixed,
     pub(crate) should_wrap: bool,
     pub(crate) scrolls_x: bool,
+    pub(crate) align: AlignItems,
 }
 
 #[derive(Clone, Copy)]
@@ -175,7 +176,8 @@ pub(crate) fn next_line(
         if child_style.position == Position::Absolute {
             continue;
         }
-        let basis = wrap_basis_main(child, &child_style, axis.is_row, axis.main_size);
+        let ratio = styles.aspect_ratio(child.entity);
+        let basis = wrap_basis_main_with_ratio(child, &child_style, ratio, axis);
         let candidate = if item_count == 0 {
             basis
         } else {
@@ -188,7 +190,8 @@ pub(crate) fn next_line(
             start = Some(index);
         }
         used_main = candidate;
-        natural_cross = natural_cross.max(natural_cross_size(child, &child_style, axis));
+        natural_cross =
+            natural_cross.max(natural_cross_size(child, &child_style, ratio, axis, basis));
         item_count += 1;
         end = index + 1;
     }
@@ -218,7 +221,12 @@ pub(crate) fn layout_line(
         if grow > Fixed::ZERO {
             grow_total += grow;
         } else {
-            fixed_total += wrap_basis_main(child, &child_style, axis.is_row, axis.main_size);
+            fixed_total += wrap_basis_main_with_ratio(
+                child,
+                &child_style,
+                styles.aspect_ratio(child.entity),
+                axis,
+            );
         }
     }
 
@@ -241,8 +249,13 @@ pub(crate) fn layout_line(
     for child in children.iter() {
         let child_style = styles.style(child.entity);
         if child_style.position != Position::Absolute {
-            total_main +=
-                base_main_size(child, &child_style, axis.is_row, axis.main_size, flex_unit);
+            total_main += base_main_size_with_ratio(
+                child,
+                &child_style,
+                styles.aspect_ratio(child.entity),
+                axis,
+                flex_unit,
+            );
         }
     }
     let shrink_plan = resolve_shrink_plan(
@@ -258,7 +271,15 @@ pub(crate) fn layout_line(
     for child in children.iter() {
         let child_style = styles.style(child.entity);
         if child_style.position != Position::Absolute {
-            total_main += child_size(child, &child_style, layout, flex_unit, &mut shrink).0;
+            total_main += child_size(
+                child,
+                &child_style,
+                styles.aspect_ratio(child.entity),
+                layout,
+                flex_unit,
+                &mut shrink,
+            )
+            .0;
         }
     }
 
@@ -271,8 +292,10 @@ pub(crate) fn layout_line(
         if child_style.position == Position::Absolute {
             continue;
         }
-        let (main, cross) = child_size(child, &child_style, layout, flex_unit, &mut shrink);
-        let item_cross_offset = align_offset(layout.align, layout.line_cross, cross);
+        let ratio = styles.aspect_ratio(child.entity);
+        let (main, cross) = child_size(child, &child_style, ratio, layout, flex_unit, &mut shrink);
+        let item_align = child_style.align_self.unwrap_or(layout.align);
+        let item_cross_offset = align_offset(item_align, layout.line_cross, cross);
         let (x, y, w, h) = if axis.is_row {
             (
                 layout.inner_x + offset,
@@ -296,12 +319,13 @@ pub(crate) fn layout_line(
 fn child_size(
     child: &SnapshotNode,
     style: &LayoutStyle,
+    ratio: Option<Fixed>,
     layout: LineLayout,
     flex_unit: Fixed,
     shrink: &mut ShrinkCursor,
 ) -> (Fixed, Fixed) {
     let axis = layout.axis;
-    let base_main = base_main_size(child, style, axis.is_row, axis.main_size, flex_unit);
+    let base_main = base_main_size_with_ratio(child, style, ratio, axis, flex_unit);
     let main = shrink.apply(
         style,
         child.flags,
@@ -329,6 +353,7 @@ fn child_size(
             child.flags.contains(LayoutFlags::FLEX_WIDTH),
         )
     };
+    let item_align = style.align_self.unwrap_or(layout.align);
     // Because mirui defaults `AlignItems` to `FlexStart` (keeping leaf widgets like
     // `Text` and `Button` content-hugging), non-leaf containers automatically fill
     // the cross axis in single-line `FlexStart` containers (and `Row`s inside `Column`s
@@ -336,14 +361,24 @@ fn child_size(
     // repeating `width: Dimension::FULL` on every wrapper row.
     let is_container = !child.is_leaf();
     let container_fills_cross = is_container
-        && ((layout.align == AlignItems::FlexStart && layout.single_line)
+        && ((item_align == AlignItems::FlexStart && layout.single_line)
             || (!axis.is_row
                 && style.direction == FlexDirection::Row
                 && style.justify != JustifyContent::FlexStart));
     let stretch_cross = cross_dimension == Dimension::Auto
-        && (layout.align == AlignItems::Stretch || cross_flex || container_fills_cross);
+        && (item_align == AlignItems::Stretch || cross_flex || container_fills_cross);
     let mut natural_cross = if stretch_cross {
         layout.line_cross
+    } else if cross_dimension == Dimension::Auto
+        && let Some(r) = ratio
+        && r.to_bits() > 0
+        && main > Fixed::ZERO
+    {
+        if axis.is_row {
+            (main / r).max(Fixed::ZERO)
+        } else {
+            (main * r).max(Fixed::ZERO)
+        }
     } else {
         resolve_dimension(cross_dimension, axis.cross_size, cross_measured)
             .unwrap_or(layout.line_cross)
@@ -364,6 +399,100 @@ fn child_size(
         cross_measured,
     );
     (main, cross)
+}
+
+/// Derive a definite main-axis basis from a definite cross-axis extent when
+/// `AspectRatio` is active and the main-axis dimension is `Dimension::Auto`.
+#[inline]
+fn aspect_derived_main(
+    child: &SnapshotNode,
+    style: &LayoutStyle,
+    ratio: Option<Fixed>,
+    axis: FlexAxis,
+) -> Option<Fixed> {
+    let r = ratio?;
+    if r.to_bits() <= 0 {
+        return None;
+    }
+    let main_dim = if axis.is_row {
+        style.width
+    } else {
+        style.height
+    };
+    if main_dim != Dimension::Auto {
+        return None;
+    }
+    let (cross_dim, min_cross, max_cross, cross_measured, cross_flex) = if axis.is_row {
+        (
+            style.height,
+            style.min_height,
+            style.max_height,
+            child.measured_height(),
+            child.flags.contains(LayoutFlags::FLEX_HEIGHT),
+        )
+    } else {
+        (
+            style.width,
+            style.min_width,
+            style.max_width,
+            child.measured_width(),
+            child.flags.contains(LayoutFlags::FLEX_WIDTH),
+        )
+    };
+    let item_align = style.align_self.unwrap_or(axis.align);
+    let stretch_cross =
+        cross_dim == Dimension::Auto && (item_align == AlignItems::Stretch || cross_flex);
+    let cross = if stretch_cross {
+        if axis.cross_size <= Fixed::ZERO {
+            return None;
+        }
+        constrain_size(
+            axis.cross_size,
+            min_cross,
+            max_cross,
+            axis.cross_size,
+            cross_measured,
+        )
+    } else if cross_dim != Dimension::Auto {
+        let resolved = resolve_dimension(cross_dim, axis.cross_size, cross_measured)?;
+        constrain_size(
+            resolved,
+            min_cross,
+            max_cross,
+            axis.cross_size,
+            cross_measured,
+        )
+    } else {
+        return None;
+    };
+    let derived = if axis.is_row {
+        (cross * r).max(Fixed::ZERO)
+    } else {
+        (cross / r).max(Fixed::ZERO)
+    };
+    Some(constrain_main(
+        style,
+        child.measured_width(),
+        child.measured_height(),
+        axis.is_row,
+        derived,
+        axis.main_size,
+    ))
+}
+
+#[inline]
+pub(crate) fn wrap_basis_main_with_ratio(
+    child: &SnapshotNode,
+    style: &LayoutStyle,
+    ratio: Option<Fixed>,
+    axis: FlexAxis,
+) -> Fixed {
+    if effective_grow(style, child.flags, axis.is_row) <= Fixed::ZERO
+        && let Some(derived) = aspect_derived_main(child, style, ratio, axis)
+    {
+        return derived;
+    }
+    wrap_basis_main(child, style, axis.is_row, axis.main_size)
 }
 
 #[inline]
@@ -401,7 +530,13 @@ pub(crate) fn wrap_basis_main(
     }
 }
 
-fn natural_cross_size(child: &SnapshotNode, style: &LayoutStyle, axis: FlexAxis) -> Fixed {
+fn natural_cross_size(
+    child: &SnapshotNode,
+    style: &LayoutStyle,
+    ratio: Option<Fixed>,
+    axis: FlexAxis,
+    main_basis: Fixed,
+) -> Fixed {
     let (dimension, min, max, measured) = if axis.is_row {
         (
             style.height,
@@ -417,10 +552,24 @@ fn natural_cross_size(child: &SnapshotNode, style: &LayoutStyle, axis: FlexAxis)
             child.measured_width(),
         )
     };
-    let mut natural = match dimension {
-        Dimension::Auto | Dimension::Content | Dimension::Em(_) => measured.unwrap_or(Fixed::ZERO),
-        Dimension::Px(_) | Dimension::Percent(_) => {
-            dimension.resolve(axis.cross_size).unwrap_or(Fixed::ZERO)
+    let mut natural = if dimension == Dimension::Auto
+        && let Some(r) = ratio
+        && r.to_bits() > 0
+        && main_basis > Fixed::ZERO
+    {
+        if axis.is_row {
+            (main_basis / r).max(Fixed::ZERO)
+        } else {
+            (main_basis * r).max(Fixed::ZERO)
+        }
+    } else {
+        match dimension {
+            Dimension::Auto | Dimension::Content | Dimension::Em(_) => {
+                measured.unwrap_or(Fixed::ZERO)
+            }
+            Dimension::Px(_) | Dimension::Percent(_) => {
+                dimension.resolve(axis.cross_size).unwrap_or(Fixed::ZERO)
+            }
         }
     };
     if !axis.is_row && !axis.scrolls_x {
@@ -432,6 +581,22 @@ fn natural_cross_size(child: &SnapshotNode, style: &LayoutStyle, axis: FlexAxis)
         );
     }
     constrain_size(natural, min, max, axis.cross_size, measured)
+}
+
+#[inline]
+pub(crate) fn base_main_size_with_ratio(
+    child: &SnapshotNode,
+    style: &LayoutStyle,
+    ratio: Option<Fixed>,
+    axis: FlexAxis,
+    flex_unit: Fixed,
+) -> Fixed {
+    if effective_grow(style, child.flags, axis.is_row) <= Fixed::ZERO
+        && let Some(derived) = aspect_derived_main(child, style, ratio, axis)
+    {
+        return derived;
+    }
+    base_main_size(child, style, axis.is_row, axis.main_size, flex_unit)
 }
 
 #[inline]
@@ -497,7 +662,13 @@ fn partition_shrink(
         if factor <= Fixed::ZERO {
             continue;
         }
-        let base = base_main_size(child, &style, axis.is_row, axis.main_size, flex_unit);
+        let base = base_main_size_with_ratio(
+            child,
+            &style,
+            styles.aspect_ratio(child.entity),
+            axis,
+            flex_unit,
+        );
         if base <= min {
             continue;
         }
@@ -549,7 +720,13 @@ pub(crate) fn resolve_shrink_plan(
         if factor <= Fixed::ZERO {
             continue;
         }
-        let base = base_main_size(child, &style, axis.is_row, axis.main_size, flex_unit);
+        let base = base_main_size_with_ratio(
+            child,
+            &style,
+            styles.aspect_ratio(child.entity),
+            axis,
+            flex_unit,
+        );
         if base <= min {
             continue;
         }

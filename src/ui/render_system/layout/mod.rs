@@ -189,6 +189,8 @@ impl TextInputRevisions {
     }
 }
 
+pub(super) type MaintenanceRevisions = [u64; 11];
+
 /// Consolidated global input fingerprint captured when a [`LayoutSnapshot`] commits.
 ///
 /// Replaces scattered viewport / safe-area / contour / maintenance / scroll / font
@@ -205,7 +207,7 @@ pub(super) struct LayoutInputStamp {
     pub(super) style_revision: u64,
     pub(super) contour_scroll_hash: u64,
     pub(super) scroll_config_revision: [u64; 2],
-    pub(super) maintenance_revisions: [u64; 10],
+    pub(super) maintenance_revisions: MaintenanceRevisions,
     pub(super) font_inputs: FontInputs,
     pub(super) text_inputs: Option<TextInputRevisions>,
 }
@@ -234,9 +236,10 @@ impl LayoutInputStamp {
         world.watch_component_revision::<ui::IgnoreSafeArea>();
         world.watch_component_revision::<ui::ConcentricRadius>();
         world.watch_component_revision::<ui::FollowContour>();
+        world.watch_component_revision::<ui::AspectRatio>();
     }
 
-    pub(super) fn capture_maintenance(world: &World) -> [u64; 10] {
+    pub(super) fn capture_maintenance(world: &World) -> MaintenanceRevisions {
         [
             world.component_revision::<Children>(),
             world.component_revision::<Parent>(),
@@ -248,6 +251,7 @@ impl LayoutInputStamp {
             world.component_revision::<ui::IgnoreSafeArea>(),
             world.component_revision::<ui::ConcentricRadius>(),
             world.component_revision::<ui::FollowContour>(),
+            world.component_revision::<ui::AspectRatio>(),
         ]
     }
 
@@ -839,7 +843,7 @@ pub(super) fn reconcile_layout_snapshot(
     reuse_visual_layout: bool,
 ) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
     let mut update_budget = layout_update_budget(world);
-    let mut prepared_revision: Option<(u64, u64, [u64; 10])> = None;
+    let mut prepared_revision: Option<(u64, u64, MaintenanceRevisions)> = None;
 
     for pass in 0..=MAX_LAYOUT_BINDING_UPDATES {
         let layout_unchanged = if pass == 0 {

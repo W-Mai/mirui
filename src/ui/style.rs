@@ -240,12 +240,16 @@ macro_rules! declare_styles {
             $($button,)*
             translate_x, translate_y, scale_x, scale_y, rotate_deg, origin, opacity,
             outline_color, outline_width,
+            aspect_ratio,
         }
 
         impl StyleField {
             pub(crate) const PLAIN: u64 = 0 $(| Self::$key.bit())+;
             pub(crate) const COMMON: u64 =
-                Self::PLAIN | TransformStyleFields::MASK | OutlineStyleFields::MASK;
+                Self::PLAIN
+                | TransformStyleFields::MASK
+                | OutlineStyleFields::MASK
+                | Self::aspect_ratio.bit();
 
             pub(crate) fn property<P: 'static>() -> u64 {
                 let property = core::any::TypeId::of::<P>();
@@ -254,6 +258,15 @@ macro_rules! declare_styles {
                 }
                 if property == core::any::TypeId::of::<crate::ui::property::prop::Gap>() {
                     return Self::row_gap.bit() | Self::column_gap.bit();
+                }
+                if property == core::any::TypeId::of::<crate::ui::property::prop::Inset>() {
+                    return Self::left.bit()
+                        | Self::right.bit()
+                        | Self::top.bit()
+                        | Self::bottom.bit();
+                }
+                if property == core::any::TypeId::of::<crate::ui::property::prop::AspectRatio>() {
+                    return Self::aspect_ratio.bit();
                 }
                 $(if property == core::any::TypeId::of::<crate::ui::property::prop::$property>() {
                     return Self::$field.bit();
@@ -273,6 +286,7 @@ macro_rules! declare_styles {
             $(pub $key: Option<$ty>,)+
             pub transform: TransformStyleFields,
             pub outline: OutlineStyleFields,
+            pub aspect_ratio: Option<Fixed>,
         }
 
         #[mirui::native]
@@ -281,6 +295,7 @@ macro_rules! declare_styles {
                 $($key: None,)+
                 transform: TransformStyleFields::EMPTY,
                 outline: OutlineStyleFields::EMPTY,
+                aspect_ratio: None,
             };
 
             fn from_style(style: Style) -> Self {
@@ -288,12 +303,16 @@ macro_rules! declare_styles {
                     $($key: Some(style.$($target).+),)+
                     transform: TransformStyleFields::EMPTY,
                     outline: OutlineStyleFields::EMPTY,
+                    aspect_ratio: None,
                 }
             }
 
             fn merge(mut self, other: Self) -> Self {
                 self.transform = self.transform.merge(other.transform);
                 self.outline = self.outline.merge(other.outline);
+                if other.aspect_ratio.is_some() {
+                    self.aspect_ratio = other.aspect_ratio;
+                }
                 $(if other.$key.is_some() {
                     self.$key = other.$key;
                 })+
@@ -312,6 +331,7 @@ macro_rules! declare_styles {
             fn declared(&self) -> u64 {
                 self.transform.declared()
                     | self.outline.declared()
+                    | if self.aspect_ratio.is_some() { StyleField::aspect_ratio.bit() } else { 0 }
                     $(| if self.$key.is_some() { StyleField::$key.bit() } else { 0 })+
             }
 
@@ -320,12 +340,41 @@ macro_rules! declare_styles {
                 *claimed |= rule.transform.declared();
                 self.outline.fill_from(rule.outline);
                 *claimed |= rule.outline.declared();
+                if *claimed & StyleField::aspect_ratio.bit() == 0 && let Some(ratio) = rule.aspect_ratio {
+                    *claimed |= StyleField::aspect_ratio.bit();
+                    self.aspect_ratio = Some(ratio);
+                }
                 $(if *claimed & StyleField::$key.bit() == 0 && let Some(value) = &rule.$key {
                     *claimed |= StyleField::$key.bit();
                     if (active && StyleField::ANIMATABLE & StyleField::$key.bit() != 0) || value != &current.$($target).+ {
                         self.$key = Some(value.clone());
                     }
                 })+
+            }
+
+            pub(crate) fn reconcile_aspect_ratio(
+                &self,
+                world: &mut World,
+                entity: Entity,
+                explicit: u64,
+                removed: u64,
+            ) -> bool {
+                let bit = StyleField::aspect_ratio.bit();
+                if explicit & bit != 0 {
+                    return false;
+                }
+                let next = if removed & bit != 0 {
+                    Some(Fixed::ZERO)
+                } else {
+                    self.aspect_ratio
+                };
+                if let Some(ratio) = next {
+                    let change = prop::AspectRatio::apply(world, entity, ratio);
+                    crate::ui::property::invalidate_for_change(world, entity, change);
+                    change.changed()
+                } else {
+                    false
+                }
             }
 
             fn restore(&mut self, fields: u64, defaults: Style) {
@@ -439,7 +488,9 @@ animatable_style_fields! {
     min_height => MinHeight: Dimension,
     max_height => MaxHeight: Dimension,
     left => Left: Dimension,
+    right => Right: Dimension,
     top => Top: Dimension,
+    bottom => Bottom: Dimension,
     row_gap => RowGap: Dimension,
     column_gap => ColumnGap: Dimension,
 }
@@ -750,6 +801,9 @@ pub trait StyleInput<W> {
     fn outline_fields(&self) -> OutlineStyleFields {
         OutlineStyleFields::EMPTY
     }
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        None
+    }
     fn update_widget(
         &mut self,
         _world: &mut World,
@@ -785,6 +839,10 @@ impl<W> StyleInput<W> for StylePreset {
 
     fn outline_fields(&self) -> OutlineStyleFields {
         self.common.outline
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.common.aspect_ratio
     }
 
     fn declared(&self) -> u64 {
@@ -856,6 +914,10 @@ impl StyleInput<Text> for StylePreset<Text> {
         self.common.outline
     }
 
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.common.aspect_ratio
+    }
+
     fn declared(&self) -> u64 {
         self.common.declared()
             | self
@@ -907,6 +969,10 @@ impl StyleInput<Button> for StylePreset<Button> {
 
     fn outline_fields(&self) -> OutlineStyleFields {
         self.common.outline
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.common.aspect_ratio
     }
 
     fn declared(&self) -> u64 {
@@ -964,6 +1030,12 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>> StyleInput<W> for (A, B) {
 
     fn outline_fields(&self) -> OutlineStyleFields {
         self.0.outline_fields().merge(self.1.outline_fields())
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.1
+            .aspect_ratio_field()
+            .or_else(|| self.0.aspect_ratio_field())
     }
 
     fn fields(self) -> StyleFields {
@@ -1045,6 +1117,13 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>> StyleInput<W> for 
             .outline_fields()
             .merge(self.1.outline_fields())
             .merge(self.2.outline_fields())
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.2
+            .aspect_ratio_field()
+            .or_else(|| self.1.aspect_ratio_field())
+            .or_else(|| self.0.aspect_ratio_field())
     }
 
     fn fields(self) -> StyleFields {
@@ -1145,6 +1224,14 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>, D: StyleInput<W>> 
             .merge(self.1.outline_fields())
             .merge(self.2.outline_fields())
             .merge(self.3.outline_fields())
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.3
+            .aspect_ratio_field()
+            .or_else(|| self.2.aspect_ratio_field())
+            .or_else(|| self.1.aspect_ratio_field())
+            .or_else(|| self.0.aspect_ratio_field())
     }
 
     fn fields(self) -> StyleFields {
@@ -1252,6 +1339,10 @@ impl<W, S: StyleInput<W>, const N: usize> StyleInput<W> for [S; N] {
         self.iter().fold(OutlineStyleFields::EMPTY, |fields, item| {
             fields.merge(item.outline_fields())
         })
+    }
+
+    fn aspect_ratio_field(&self) -> Option<Fixed> {
+        self.iter().rev().find_map(StyleInput::aspect_ratio_field)
     }
 
     fn fields(self) -> StyleFields {
@@ -1473,6 +1564,7 @@ pub fn apply_preset<W: 'static, S: StyleInput<W>>(
     }
     let transform = preset.transform_fields();
     let outline = preset.outline_fields();
+    let aspect_ratio = preset.aspect_ratio_field();
     let mut transitions = TransitionList::default();
     preset.collect_transitions(&mut transitions);
     install_inline_transitions(world, entity, transitions);
@@ -1481,6 +1573,12 @@ pub fn apply_preset<W: 'static, S: StyleInput<W>>(
     install_inline_presence(world, entity, presence);
     transform.reconcile(world, entity, explicit, 0, true);
     outline.reconcile(world, entity, explicit, 0, true);
+    if explicit & StyleField::aspect_ratio.bit() == 0
+        && let Some(ratio) = aspect_ratio
+    {
+        crate::ui::layout::set_aspect_ratio(world, entity, ratio);
+        authored |= StyleField::aspect_ratio.bit();
+    }
     authored |= (transform.declared() | outline.declared()) & !explicit;
     let Some(style) = world.get_mut::<Style>(entity) else {
         return authored;

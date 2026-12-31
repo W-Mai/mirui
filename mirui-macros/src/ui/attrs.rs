@@ -340,6 +340,34 @@ impl MiruiRune {
                     out.layout_fields.push(quote! { height: #local });
                 }
             },
+            Class::Inset { shared, .. } => match value {
+                syn::Expr::Tuple(tuple) if !shared => {
+                    let h_local =
+                        syn::Ident::new("__mirui_inset_h", proc_macro2::Span::mixed_site());
+                    let v_local =
+                        syn::Ident::new("__mirui_inset_v", proc_macro2::Span::mixed_site());
+                    let h = miril::style_expand::dimension_runtime(&tuple.elems[0]);
+                    let v = miril::style_expand::dimension_runtime(&tuple.elems[1]);
+                    out.layout_preludes
+                        .push(quote! { let #h_local = #h; let #v_local = #v; });
+                    out.layout_fields.push(quote! { left: #h_local });
+                    out.layout_fields.push(quote! { right: #h_local });
+                    out.layout_fields.push(quote! { top: #v_local });
+                    out.layout_fields.push(quote! { bottom: #v_local });
+                }
+                other => {
+                    let local = syn::Ident::new("__mirui_inset", proc_macro2::Span::mixed_site());
+                    let dim = miril::style_expand::dimension_runtime(other);
+                    out.layout_preludes.push(quote! { let #local = #dim; });
+                    out.layout_fields.push(quote! { left: #local });
+                    out.layout_fields.push(quote! { right: #local });
+                    out.layout_fields.push(quote! { top: #local });
+                    out.layout_fields.push(quote! { bottom: #local });
+                }
+            },
+            Class::AspectRatio => {
+                out.builder_calls.push(quote! { .aspect_ratio(#value) });
+            }
             Class::Border { .. } => {
                 let syn::Expr::Tuple(tuple) = value else {
                     unreachable!("the rewritten value keeps its shape");

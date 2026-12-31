@@ -73,11 +73,12 @@ pub const fn select(id: Option<WidgetId>, custom: Option<DefaultStyle>) -> Defau
     }
 }
 
-const COUNT: usize = StyleField::outline_width as usize + 1;
+const COUNT: usize = StyleField::aspect_ratio as usize + 1;
 const _: () = assert!(COUNT < 64);
 const BORDER: u64 = 1 << COUNT;
 const BYTES: usize = (COUNT + 1).div_ceil(8);
-const _: () = assert!(BYTES == 5);
+const _: () = assert!(BYTES == 6);
+const _: () = assert!(core::mem::size_of::<Widget>() == 13);
 #[derive(Default, Clone, Copy)]
 pub(super) struct Fields([u8; BYTES]);
 impl Fields {

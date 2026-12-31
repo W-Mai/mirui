@@ -1328,3 +1328,232 @@ fn flex_shrink_exact_rational_partition_avoids_fraction_truncation_overflow() {
     assert_eq!(sat.rect(s0), Rect::new(0, 0, 30, 20));
     assert_eq!(sat.rect(s1), Rect::new(30, 0, 31, 20));
 }
+
+#[test]
+fn align_self_overrides_parent_alignment_in_flex_and_stack() {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        align: AlignItems::FlexStart,
+        width: Dimension::px(200),
+        height: Dimension::px(140),
+        ..Default::default()
+    });
+    let col = tree.root();
+    let start = tree.add_child(
+        col,
+        LayoutStyle {
+            width: Dimension::px(40),
+            height: Dimension::px(20),
+            ..Default::default()
+        },
+    );
+    let centered = tree.add_child(
+        col,
+        LayoutStyle {
+            width: Dimension::px(60),
+            height: Dimension::px(20),
+            align_self: Some(AlignItems::Center),
+            ..Default::default()
+        },
+    );
+    let end = tree.add_child(
+        col,
+        LayoutStyle {
+            width: Dimension::px(50),
+            height: Dimension::px(20),
+            align_self: Some(AlignItems::FlexEnd),
+            ..Default::default()
+        },
+    );
+    let stretched = tree.add_child(
+        col,
+        LayoutStyle {
+            height: Dimension::px(20),
+            align_self: Some(AlignItems::Stretch),
+            ..Default::default()
+        },
+    );
+    let centered_container = tree.add_child(
+        col,
+        LayoutStyle {
+            direction: FlexDirection::Row,
+            align_self: Some(AlignItems::Center),
+            ..Default::default()
+        },
+    );
+    let _inner = tree.add_child(
+        centered_container,
+        LayoutStyle {
+            width: Dimension::px(80),
+            height: Dimension::px(24),
+            ..Default::default()
+        },
+    );
+
+    tree.compute(0.into(), 0.into(), 200.into(), 140.into());
+    assert_eq!(tree.rect(start), Rect::new(0, 0, 40, 20));
+    assert_eq!(tree.rect(centered), Rect::new(70, 20, 60, 20));
+    assert_eq!(tree.rect(end), Rect::new(150, 40, 50, 20));
+    assert_eq!(tree.rect(stretched), Rect::new(0, 60, 200, 20));
+    assert_eq!(tree.rect(centered_container), Rect::new(60, 80, 80, 24));
+
+    let mut stack = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Stack,
+        justify: JustifyContent::Center,
+        align: AlignItems::FlexStart,
+        width: Dimension::px(120),
+        height: Dimension::px(80),
+        ..Default::default()
+    });
+    let sr = stack.root();
+    let bottom = stack.add_child(
+        sr,
+        LayoutStyle {
+            width: Dimension::px(40),
+            height: Dimension::px(20),
+            align_self: Some(AlignItems::FlexEnd),
+            ..Default::default()
+        },
+    );
+    stack.compute(0.into(), 0.into(), 120.into(), 80.into());
+    assert_eq!(stack.rect(bottom), Rect::new(40, 60, 40, 20));
+}
+
+#[test]
+fn absolute_right_bottom_and_inset_stretch_work_with_zero_allocs() {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Stack,
+        width: Dimension::px(200),
+        height: Dimension::px(120),
+        ..Default::default()
+    });
+    let root = tree.root();
+
+    let corner = tree.add_child(
+        root,
+        LayoutStyle {
+            position: Position::Absolute,
+            right: Dimension::px(10),
+            bottom: Dimension::px(12),
+            width: Dimension::px(40),
+            height: Dimension::px(24),
+            ..Default::default()
+        },
+    );
+    let stretched = tree.add_child(
+        root,
+        LayoutStyle {
+            position: Position::Absolute,
+            ..LayoutStyle::default().with_inset_hv(16, 10)
+        },
+    );
+    let pct_anchor = tree.add_child(
+        root,
+        LayoutStyle {
+            position: Position::Absolute,
+            right: Dimension::percent(10),
+            bottom: Dimension::percent(25),
+            width: Dimension::px(20),
+            height: Dimension::px(10),
+            ..Default::default()
+        },
+    );
+
+    tree.prepare();
+    let allocs = crate::test_support::tracked_allocations(|| {
+        tree.compute(0.into(), 0.into(), 200.into(), 120.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(tree.rect(corner), Rect::new(150, 84, 40, 24));
+    assert_eq!(tree.rect(stretched), Rect::new(16, 10, 168, 100));
+    assert_eq!(tree.rect(pct_anchor), Rect::new(160, 80, 20, 10));
+}
+
+#[test]
+fn sparse_aspect_ratio_solves_flex_stack_absolute_and_auto_parent_with_zero_allocs() {
+    use crate::ui::layout::AspectRatio;
+
+    // 1. Column(width: 240, align: Stretch, height: Auto) with 2:1 AspectRatio child + sibling
+    let mut tree = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        align: AlignItems::Stretch,
+        width: Dimension::px(240),
+        height: Dimension::Auto,
+        ..Default::default()
+    });
+    let root = tree.root();
+    let banner = tree.add_child(root, LayoutStyle::default());
+    tree.set_aspect_ratio(banner, AspectRatio::new(2, 1));
+    let footer = tree.add_child(
+        root,
+        LayoutStyle {
+            height: Dimension::px(30),
+            ..Default::default()
+        },
+    );
+    // Corner-anchored absolute child deriving height from width + AspectRatio
+    let badge = tree.add_child(
+        root,
+        LayoutStyle {
+            position: Position::Absolute,
+            right: Dimension::px(8),
+            bottom: Dimension::px(6),
+            width: Dimension::px(40),
+            ..Default::default()
+        },
+    );
+    tree.set_aspect_ratio(badge, AspectRatio::new(2, 1));
+
+    tree.prepare();
+    let allocs = crate::test_support::tracked_allocations(|| {
+        tree.compute(0.into(), 0.into(), 240.into(), 400.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(tree.rect(banner), Rect::new(0, 0, 240, 120));
+    assert_eq!(tree.rect(footer), Rect::new(0, 120, 240, 30));
+    // Root measured height matches banner(120) + footer(30) when constrained by Content
+    let mut auto_tree = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        align: AlignItems::FlexStart,
+        width: Dimension::px(240),
+        height: Dimension::Content,
+        ..Default::default()
+    });
+    let ar = auto_tree.root();
+    let media = auto_tree.add_child(
+        ar,
+        LayoutStyle {
+            width: Dimension::FULL,
+            ..Default::default()
+        },
+    );
+    auto_tree.set_aspect_ratio(media, AspectRatio::new(2, 1));
+    auto_tree.compute(0.into(), 0.into(), 240.into(), 400.into());
+    assert_eq!(auto_tree.rect(ar), Rect::new(0, 0, 240, 120));
+    assert_eq!(auto_tree.rect(media), Rect::new(0, 0, 240, 120));
+
+    // Row child deriving width from stretched height
+    let mut row = LayoutTree::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        align: AlignItems::Stretch,
+        width: Dimension::px(300),
+        height: Dimension::px(60),
+        ..Default::default()
+    });
+    let rr = row.root();
+    let tile = row.add_child(rr, LayoutStyle::default());
+    row.set_aspect_ratio(tile, AspectRatio::new(3, 2));
+    let next = row.add_child(
+        rr,
+        LayoutStyle {
+            width: Dimension::px(50),
+            ..Default::default()
+        },
+    );
+    row.compute(0.into(), 0.into(), 300.into(), 60.into());
+    assert_eq!(row.rect(tile), Rect::new(0, 0, 90, 60));
+    assert_eq!(row.rect(next), Rect::new(90, 0, 50, 60));
+
+    // Badge anchored to bottom-right of root(240x400)
+    assert_eq!(tree.rect(badge), Rect::new(192, 374, 40, 20));
+}

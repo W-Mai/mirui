@@ -18,9 +18,10 @@ pub(crate) use solver::{compute_snapshot_layout, compute_snapshot_subtree};
 #[cfg(any(test, kani))]
 pub(crate) use style::hash_layout_style;
 pub use style::{
-    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
+    AlignItems, AspectRatio, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding,
+    Position,
 };
-pub(crate) use style::{LayoutFlags, hash_layout_style_with_insets};
+pub(crate) use style::{LayoutFlags, hash_layout_style_with_insets, set_aspect_ratio};
 pub use tree::{LayoutId, LayoutTree};
 pub(crate) use tree::{LayoutInsets, ParkedArena, ParkedRoot, SnapshotNode, SnapshotTree};
 

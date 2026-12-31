@@ -22,6 +22,7 @@ pub enum StyleConvert {
     Dimension = 5,
     Fixed = 6,
     FlexFactor = 7,
+    OptionalAlign = 8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -213,6 +214,7 @@ define_style_fields! {
     Wrap: Layout wrap: FlexWrap => Plain, Both("FlexWrap");
     Justify: Layout justify: JustifyContent => Plain, Both("JustifyContent");
     Align: Layout align: AlignItems => Plain, Both("AlignItems");
+    AlignSelf: Layout align_self: Option<AlignItems> => OptionalAlign, Both("AlignSelf");
     Padding: Layout padding: Padding => Plain, Both("Padding");
     RowGap: Layout row_gap("gap"): Dimension => Dimension, Both("RowGap");
     ColumnGap: Layout column_gap("gap"): Dimension => Dimension, Both("ColumnGap");
@@ -226,7 +228,9 @@ define_style_fields! {
     Shrink: Layout shrink: Fixed => FlexFactor, Both("Shrink");
     Position: Layout position: Position => Plain, Both("Position");
     Left: Layout left: Dimension => Dimension, Both("Left");
+    Right: Layout right: Dimension => Dimension, Both("Right");
     Top: Layout top: Dimension => Dimension, Both("Top");
+    Bottom: Layout bottom: Dimension => Dimension, Both("Bottom");
     Paragraph: Text paragraph("line_height", "text_align", "text_wrap", "overflow", "max_lines"): ParagraphStyle => Plain, Both("Paragraph");
     NormalColor: Button normal_color: ThemedColor => Color, Both("ButtonNormalColor");
     PressedColor: Button pressed_color: ThemedColor => Color, Static;
@@ -266,7 +270,7 @@ pub fn common_field_names() -> impl Iterator<Item = &'static str> {
         .iter()
         .filter(|field| matches!(field.target, StyleTarget::Common | StyleTarget::Layout))
         .flat_map(|field| core::iter::once(field.key).chain(field.aliases.iter().copied()))
-        .chain(core::iter::once("frame"))
+        .chain(["frame", "inset", "aspect_ratio"])
 }
 
 pub fn property_for_style_attr(widget: &str, name: &str, responsive: bool) -> Option<&'static str> {

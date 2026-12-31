@@ -12,8 +12,8 @@ use crate::types::{Dimension, Fixed, Rect};
 
 use super::lookup::{LayoutEnv, ResolvedStyle, StyleLookup};
 use super::style::{
-    DEFAULT_LAYOUT_STYLE, LayoutFlags, LayoutStyle, Padding, Position,
-    hash_layout_style_with_insets, mix_hash,
+    AspectRatio, DEFAULT_LAYOUT_STYLE, LayoutFlags, LayoutStyle, Padding, Position,
+    hash_layout_style_with_extras, mix_hash,
 };
 
 #[cfg(any(test, kani))]
@@ -75,11 +75,22 @@ impl SnapshotNode {
         Self::new_with_insets(entity, style, LayoutInsets::ZERO)
     }
 
+    #[cfg(any(test, kani))]
     #[inline]
     pub(crate) fn new_with_insets(
         entity: Entity,
         style: &LayoutStyle,
         insets: LayoutInsets,
+    ) -> Self {
+        Self::new_with_extras(entity, style, insets, None)
+    }
+
+    #[inline]
+    pub(crate) fn new_with_extras(
+        entity: Entity,
+        style: &LayoutStyle,
+        insets: LayoutInsets,
+        aspect_ratio: Option<Fixed>,
     ) -> Self {
         let mut node = Self {
             style_hash: 0,
@@ -95,7 +106,10 @@ impl SnapshotNode {
             child_count: 0,
             flags: LayoutFlags::default(),
         };
-        node.set_style_with_hash(style, hash_layout_style_with_insets(style, insets));
+        node.set_style_with_hash(
+            style,
+            hash_layout_style_with_extras(style, insets, aspect_ratio),
+        );
         node
     }
 
@@ -738,6 +752,7 @@ impl LayoutId {
 struct TreeEntry {
     style: LayoutStyle,
     insets: LayoutInsets,
+    aspect_ratio: Option<Fixed>,
     intrinsic_w: Option<Fixed>,
     intrinsic_h: Option<Fixed>,
     clamp_auto_width: bool,
@@ -765,6 +780,13 @@ impl StyleLookup for TreeStyleLookup<'_> {
             .get(entity.id as usize)
             .map_or(LayoutInsets::ZERO, |e| e.insets)
     }
+
+    #[inline]
+    fn aspect_ratio(&self, entity: Entity) -> Option<Fixed> {
+        self.entries
+            .get(entity.id as usize)
+            .and_then(|e| e.aspect_ratio)
+    }
 }
 
 /// Standalone flat layout tree backed directly by the single [`SnapshotTree`] solver.
@@ -791,6 +813,7 @@ impl LayoutTree {
         tree.entries.push(TreeEntry {
             style: root_style,
             insets: LayoutInsets::ZERO,
+            aspect_ratio: None,
             intrinsic_w: None,
             intrinsic_h: None,
             clamp_auto_width: false,
@@ -813,6 +836,7 @@ impl LayoutTree {
         self.entries.push(TreeEntry {
             style,
             insets: LayoutInsets::ZERO,
+            aspect_ratio: None,
             intrinsic_w: None,
             intrinsic_h: None,
             clamp_auto_width: false,
@@ -873,6 +897,13 @@ impl LayoutTree {
         self.dirty = true;
     }
 
+    /// Configure optional sparse [`AspectRatio`] constraint on `id`.
+    #[inline]
+    pub fn set_aspect_ratio(&mut self, id: LayoutId, ratio: AspectRatio) {
+        self.entries[id.index()].aspect_ratio = ratio.is_active().then_some(ratio.0);
+        self.dirty = true;
+    }
+
     /// Configure border inset on `id`.
     #[inline]
     pub fn set_border_inset(&mut self, id: LayoutId, border: Fixed) {
@@ -916,7 +947,8 @@ impl LayoutTree {
         }
         let make_node = |id: u32, entries: &[TreeEntry]| {
             let e = &entries[id as usize];
-            let mut node = SnapshotNode::new_with_insets(Self::entity(id), &e.style, e.insets);
+            let mut node =
+                SnapshotNode::new_with_extras(Self::entity(id), &e.style, e.insets, e.aspect_ratio);
             node.set_intrinsic_width(e.intrinsic_w);
             node.set_intrinsic_height_opt(e.intrinsic_h);
             node.flags

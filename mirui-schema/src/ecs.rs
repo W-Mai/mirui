@@ -103,7 +103,9 @@ ecs_comp_table! {
         "font_size": U32: true,
         "clip_children": Bool: true,
         "layout.left": Dimension: true,
+        "layout.right": Dimension: true,
         "layout.top": Dimension: true,
+        "layout.bottom": Dimension: true,
         "layout.width": Dimension: true,
         "layout.height": Dimension: true,
         "layout.min_width": Dimension: true,
@@ -129,6 +131,9 @@ ecs_comp_table! {
     Outline => [
         "color": Color: true,
         "width": Fixed: true,
+    ],
+    AspectRatio => [
+        "ratio": Fixed: true,
     ],
     OffscreenRender => [
         "scale": Fixed: true,

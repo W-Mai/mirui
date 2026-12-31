@@ -3272,6 +3272,39 @@ impl FnCx<'_, '_> {
                         layout_fields.push(quote! { width: __mirui_frame });
                         layout_fields.push(quote! { height: __mirui_frame });
                     }
+                    Class::Inset {
+                        shared: false,
+                        horizontal,
+                        vertical,
+                    } => {
+                        let h = crate::style_expand::dimension_runtime(horizontal);
+                        let v = crate::style_expand::dimension_runtime(vertical);
+                        layout_preludes.push(quote! {
+                            let __mirui_inset_h = #h;
+                            let __mirui_inset_v = #v;
+                        });
+                        layout_fields.push(quote! { left: __mirui_inset_h });
+                        layout_fields.push(quote! { right: __mirui_inset_h });
+                        layout_fields.push(quote! { top: __mirui_inset_v });
+                        layout_fields.push(quote! { bottom: __mirui_inset_v });
+                    }
+                    Class::Inset { horizontal, .. } => {
+                        let dim = crate::style_expand::dimension_runtime(horizontal);
+                        layout_preludes.push(quote! {
+                            let __mirui_inset = #dim;
+                        });
+                        layout_fields.push(quote! { left: __mirui_inset });
+                        layout_fields.push(quote! { right: __mirui_inset });
+                        layout_fields.push(quote! { top: __mirui_inset });
+                        layout_fields.push(quote! { bottom: __mirui_inset });
+                    }
+                    Class::AspectRatio => {
+                        steps.push((
+                            "aspect_ratio".to_string(),
+                            vec![StepArg::Into(a.value)],
+                            entry.span,
+                        ));
+                    }
                     Class::Gap => {
                         for spec in mirui_schema::style::fields_by_name(&a.name) {
                             let key = format_ident!("{}", spec.key);
@@ -5352,6 +5385,8 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>, is_local_comp: bool) -> bool {
             Class::Id
             | Class::PrimaryText
             | Class::Frame { .. }
+            | Class::Inset { .. }
+            | Class::AspectRatio
             | Class::Gap
             | Class::Border { .. }
             | Class::OutlineShorthand { .. }

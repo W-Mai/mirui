@@ -20,6 +20,7 @@ impl StyleFieldCodegen for StyleFieldSpec {
             Convert::Dimension if constant => dimension(value),
             Convert::Dimension => dimension_runtime(value),
             Convert::FlexFactor => fixed(value),
+            Convert::OptionalAlign => optional_align(value, constant),
             _ => quote! { #value },
         }
     }
@@ -106,6 +107,29 @@ fn expand_with(input: TokenStream, dynamic: bool) -> syn::Result<TokenStream> {
                 locals.push((local.clone(), dimension(&value)));
                 common.push(quote! { width: Some(#local) });
                 common.push(quote! { height: Some(#local) });
+            }
+            StyleEntryIr::InsetPair {
+                horizontal,
+                vertical,
+            } => {
+                let h_local =
+                    syn::Ident::new("__mirui_style_inset_h", proc_macro2::Span::mixed_site());
+                let v_local =
+                    syn::Ident::new("__mirui_style_inset_v", proc_macro2::Span::mixed_site());
+                locals.push((h_local.clone(), dimension(&horizontal)));
+                locals.push((v_local.clone(), dimension(&vertical)));
+                common.push(quote! { left: Some(#h_local) });
+                common.push(quote! { right: Some(#h_local) });
+                common.push(quote! { top: Some(#v_local) });
+                common.push(quote! { bottom: Some(#v_local) });
+            }
+            StyleEntryIr::InsetSingle { value } => {
+                let local = syn::Ident::new("__mirui_style_inset", proc_macro2::Span::mixed_site());
+                locals.push((local.clone(), dimension(&value)));
+                common.push(quote! { left: Some(#local) });
+                common.push(quote! { right: Some(#local) });
+                common.push(quote! { top: Some(#local) });
+                common.push(quote! { bottom: Some(#local) });
             }
             StyleEntryIr::Border { color, width } => {
                 let color = optional_color(&color);
@@ -210,10 +234,15 @@ fn expand_with(input: TokenStream, dynamic: bool) -> syn::Result<TokenStream> {
         let outline = assign_fields(quote!(::mirui::ui::style::OutlineStyleFields), fields);
         quote! { outline: #outline, }
     });
+    let aspect_ratio = ir.aspect_ratio.as_ref().map(|value| {
+        let ratio = aspect_ratio_fixed(value);
+        quote! { aspect_ratio: Some(#ratio), }
+    });
     let common = quote! {
         ::mirui::ui::style::StyleFields {
             transform: #transform,
             #outline
+            #aspect_ratio
             #(#common,)*
             ..::mirui::ui::style::StyleFields::EMPTY
         }
@@ -357,6 +386,29 @@ fn color(value: &Expr) -> TokenStream {
         Some("Color") => quote! { ::mirui::ui::theme::ThemedColor::Raw(#value) },
         Some("ThemedColor") => quote! { #value },
         _ => quote! { ::core::convert::Into::into(#value) },
+    }
+}
+
+fn optional_align(value: &Expr, constant: bool) -> TokenStream {
+    if matches!(value, Expr::Path(path) if path.path.is_ident("None")) {
+        quote! { None }
+    } else if matches!(
+        value,
+        Expr::Call(call) if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Some"))
+    ) {
+        quote! { #value }
+    } else if constant || matches!(type_prefix(value).as_deref(), Some("AlignItems")) {
+        quote! { Some(#value) }
+    } else {
+        quote! { ::core::convert::Into::into(#value) }
+    }
+}
+
+fn aspect_ratio_fixed(value: &Expr) -> TokenStream {
+    if matches!(type_prefix(value).as_deref(), Some("AspectRatio")) {
+        quote! { (#value).value() }
+    } else {
+        fixed(value)
     }
 }
 

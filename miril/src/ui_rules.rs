@@ -96,6 +96,24 @@ impl<'widget> AttributeRules<'widget> {
             }
             return Ok(());
         }
+        if name == "inset" {
+            self.claim(name, ["left", "right", "top", "bottom"], span)?;
+            if !attr.reactive
+                && !placeholder
+                && let Expr::Tuple(tuple) = &attr.value
+                && tuple.elems.len() != 2
+            {
+                return Err(syn::Error::new_spanned(
+                    tuple,
+                    "`inset` tuple must have exactly two elements: (horizontal, vertical)",
+                ));
+            }
+            return Ok(());
+        }
+        if name == "aspect_ratio" {
+            self.claim(name, ["aspect_ratio"], span)?;
+            return Ok(());
+        }
         if name == "border" {
             if attr.reactive {
                 return error(
@@ -174,6 +192,7 @@ impl<'widget> AttributeRules<'widget> {
             if let Some((at, source)) = self.fields.get(field) {
                 let msg=match name {
                     "frame"=>"duplicate `width` or `height` attribute (conflicts with `frame`)".into(),
+                    "inset"=>"duplicate `left`, `right`, `top`, or `bottom` attribute (conflicts with `inset`)".into(),
                     "border"=>"duplicate `border_color` or `border_width` attribute (conflicts with `border`)".into(),
                     "outline"=>"duplicate `outline_color` or `outline_width` attribute (conflicts with `outline`)".into(),
                     _ if !crate::anim::transform_fields(name).is_empty()=>"duplicate transform attribute".into(),

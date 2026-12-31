@@ -318,7 +318,9 @@ impl Exiting {
         match slot {
             AnimSlot::Opacity => self.channels & PresenceSpec::OPACITY != 0,
             AnimSlot::Left
+            | AnimSlot::Right
             | AnimSlot::Top
+            | AnimSlot::Bottom
             | AnimSlot::Width
             | AnimSlot::Height
             | AnimSlot::MinWidth
@@ -336,7 +338,9 @@ impl Exiting {
 struct PinnedLayout {
     position: Position,
     left: Dimension,
+    right: Dimension,
     top: Dimension,
+    bottom: Dimension,
     width: Dimension,
     height: Dimension,
     min_width: Dimension,
@@ -352,7 +356,9 @@ impl PinnedLayout {
         Self {
             position: layout.position,
             left: layout.left,
+            right: layout.right,
             top: layout.top,
+            bottom: layout.bottom,
             width: layout.width,
             height: layout.height,
             min_width: layout.min_width,
@@ -367,7 +373,9 @@ impl PinnedLayout {
     fn apply(self, layout: &mut LayoutStyle) {
         layout.position = self.position;
         layout.left = self.left;
+        layout.right = self.right;
         layout.top = self.top;
+        layout.bottom = self.bottom;
         layout.width = self.width;
         layout.height = self.height;
         layout.min_width = self.min_width;
@@ -705,7 +713,9 @@ fn pin_layout(world: &mut World, entity: Entity) -> Option<PinnedLayout> {
     // Settle authored dimensions before temporarily taking them out of flow.
     for slot in [
         AnimSlot::Left,
+        AnimSlot::Right,
         AnimSlot::Top,
+        AnimSlot::Bottom,
         AnimSlot::Width,
         AnimSlot::Height,
         AnimSlot::MinWidth,
@@ -724,7 +734,9 @@ fn pin_layout(world: &mut World, entity: Entity) -> Option<PinnedLayout> {
     PinnedLayout {
         position: Position::Absolute,
         left: Dimension::Px(rect.x - parent_rect.x),
+        right: Dimension::Auto,
         top: Dimension::Px(rect.y - parent_rect.y),
+        bottom: Dimension::Auto,
         width: Dimension::Px(rect.w),
         height: Dimension::Px(rect.h),
         min_width: Dimension::Auto,

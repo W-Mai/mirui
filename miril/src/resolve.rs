@@ -89,6 +89,14 @@ pub enum Class<'a> {
         height: &'a Expr,
         shared: bool,
     },
+    /// `inset`: uniform (`shared: true`) or `(horizontal, vertical)`.
+    Inset {
+        horizontal: &'a Expr,
+        vertical: &'a Expr,
+        shared: bool,
+    },
+    /// Static `aspect_ratio`.
+    AspectRatio,
     /// `border: (color, width)`
     Border {
         color: &'a Expr,
@@ -151,6 +159,14 @@ impl Authored<'_> {
             Class::Frame { .. } => (&["width", "height"], false),
             Class::Bound(_) | Class::Responsive(..) if self.name == "frame" => {
                 (&["width", "height"], false)
+            }
+            Class::Inset { .. } => (&["left", "right", "top", "bottom"], false),
+            Class::Bound(_) | Class::Responsive(..) if self.name == "inset" => {
+                (&["left", "right", "top", "bottom"], false)
+            }
+            Class::AspectRatio => (&["aspect_ratio"], false),
+            Class::Bound(_) | Class::Responsive(..) if self.name == "aspect_ratio" => {
+                (&["aspect_ratio"], false)
             }
             Class::Border { .. } => (&["border_color", "border_width"], false),
             Class::OutlineShorthand { .. } => (&["outline_color", "outline_width"], false),
@@ -279,7 +295,20 @@ pub fn style_bits(name: &str) -> u64 {
         };
         mask | 1 << (mirui_schema::style::STYLE_FIELDS.len() + offset)
     });
-    fields_by_name(name).fold(outlines, |mask, field| mask | field.id.raw_bit())
+    let aspect = if name == "aspect_ratio" {
+        outlines
+            | 1 << (mirui_schema::style::STYLE_FIELDS.len()
+                + crate::anim::TRANSFORM_CHANNELS.len()
+                + 2)
+    } else {
+        outlines
+    };
+    let inset = if name == "inset" {
+        aspect | style_bits("left") | style_bits("right") | style_bits("top") | style_bits("bottom")
+    } else {
+        aspect
+    };
+    fields_by_name(name).fold(inset, |mask, field| mask | field.id.raw_bit())
 }
 
 /// Paragraph sub-attributes accepted on text-capable widgets, in application order.
@@ -298,9 +327,9 @@ pub fn paragraph_override_index(name: &str) -> Option<usize> {
         .position(|(attr, _)| *attr == name)
 }
 
-/// Whether `left` / `top` place the target absolutely.
+/// Whether `left` / `right` / `top` / `bottom` / `inset` place the target absolutely.
 pub fn implies_absolute_position(has: impl Fn(&str) -> bool) -> bool {
-    (has("left") || has("top")) && !has("position")
+    (has("left") || has("right") || has("top") || has("bottom")) && !has("position")
 }
 
 /// Resolve the attributes of one widget. `attrs` are in source order with
@@ -337,7 +366,7 @@ pub fn resolve<'a>(widget: &str, widget_span: Span, attrs: &'a [DsAttr]) -> Widg
             .iter()
             .find(|entry| {
                 matches!(&entry.kind, Kind::Authored(authored)
-                    if authored.written_fields().any(|field| matches!(field, "left" | "top")))
+                    if authored.written_fields().any(|field| matches!(field, "left" | "right" | "top" | "bottom")))
             })
             .map_or_else(Span::call_site, |entry| entry.span);
         inferred.push(Entry {
@@ -535,6 +564,14 @@ fn classify<'a>(
                 shared: pair.is_none(),
             });
         }
+        "inset" if binding == Binding::Static => {
+            let (horizontal, vertical) = pair.unwrap_or((value, value));
+            return Ok(Class::Inset {
+                horizontal,
+                vertical,
+                shared: pair.is_none(),
+            });
+        }
         "border" => {
             let (color, width) = pair.expect("the attribute rules require a two-element tuple");
             return Ok(Class::Border { color, width });
@@ -615,6 +652,9 @@ fn classify<'a>(
     }
     if name == "outline_width" {
         return Ok(Class::Outline(OutlineAttr::Width));
+    }
+    if name == "aspect_ratio" {
+        return Ok(Class::AspectRatio);
     }
     if let Some(spec) = fields_by_name(name).next()
         && (matches!(spec.target, StyleTarget::Common | StyleTarget::Layout)

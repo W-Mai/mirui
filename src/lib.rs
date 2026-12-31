@@ -442,7 +442,8 @@ pub mod prelude {
     pub use crate::types::{Color, Dimension, DimensionExt, Fixed, PhysicalRect, Point, Rect};
     pub use crate::ui::icons::*;
     pub use crate::ui::layout::{
-        AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
+        AlignItems, AspectRatio, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding,
+        Position,
     };
     pub use crate::ui::text_input::{
         CompositionEndReason, CompositionEnded, CompositionStarted, CompositionUpdated,

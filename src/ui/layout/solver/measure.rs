@@ -3,12 +3,15 @@
 use crate::types::{Dimension, Fixed};
 
 use super::super::lookup::StyleLookup;
-use super::super::style::{FlexDirection, FlexWrap, LayoutFlags, LayoutStyle, Position};
+use super::super::style::{
+    AlignItems, FlexDirection, FlexWrap, LayoutFlags, LayoutStyle, Position,
+};
 use super::super::tree::SnapshotNode;
 use super::flex::wrap_basis_main;
 use super::{
-    child_measured_cross_for_wrap, compute_compressible_width_leaf, static_child_extent,
-    static_min_bound, static_outer_extent, static_px, static_wrap_main_bound,
+    apply_aspect_ratio, child_measured_cross_for_wrap, compute_compressible_width_leaf,
+    constrain_size, static_child_extent, static_min_bound, static_outer_extent, static_px,
+    static_wrap_main_bound,
 };
 
 /// Synchronize `COMPRESSIBLE_WIDTH` and `min_content_width` on a leaf after an
@@ -66,6 +69,18 @@ pub(crate) fn measure_snapshot_node(
     let mut any_flex_x = false;
     let mut any_flex_y = false;
 
+    let node_insets = styles.insets(node.entity);
+    let ref_w = static_outer_extent(node_style.width, node_style.min_width, node_style.max_width);
+    let ref_h = static_outer_extent(
+        node_style.height,
+        node_style.min_height,
+        node_style.max_height,
+    );
+    let pad_x = SnapshotNode::resolved_inset_x(node_style.padding, node_insets, ref_w);
+    let pad_y = SnapshotNode::resolved_inset_y(node_style.padding, node_insets, ref_h);
+    let inner_ref_w = ref_w.map(|w| (w - pad_x).max(Fixed::ZERO));
+    let inner_ref_h = ref_h.map(|h| (h - pad_y).max(Fixed::ZERO));
+
     for child in children {
         let child_style = styles.style(child.entity);
         if child_style.position == Position::Absolute {
@@ -83,7 +98,7 @@ pub(crate) fn measure_snapshot_node(
         any_flex_x |= child_flex_x;
         any_flex_y |= child_flex_y;
 
-        let child_w = if child_flex_x {
+        let mut child_w = if child_flex_x {
             static_min_bound(child_style.min_width, child.measured_width())
         } else {
             static_child_extent(
@@ -93,14 +108,7 @@ pub(crate) fn measure_snapshot_node(
                 child.measured_width(),
             )
         };
-        let child_min_w =
-            if !scrolls_x && !child_flex_x && child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH)
-            {
-                child.min_content_width.min(child_w)
-            } else {
-                child_w
-            };
-        let child_h = if child_flex_y {
+        let mut child_h = if child_flex_y {
             static_min_bound(child_style.min_height, child.measured_height())
         } else {
             static_child_extent(
@@ -110,6 +118,102 @@ pub(crate) fn measure_snapshot_node(
                 child.measured_height(),
             )
         };
+
+        if let Some(ratio) = styles.aspect_ratio(child.entity) {
+            let item_align = child_style.align_self.unwrap_or(node_style.align);
+            let w_stretch = dir == FlexDirection::Column
+                && child_style.width == Dimension::Auto
+                && item_align == AlignItems::Stretch;
+            let h_stretch = dir == FlexDirection::Row
+                && child_style.height == Dimension::Auto
+                && item_align == AlignItems::Stretch;
+            let (eff_w, w_def) = if let Dimension::Px(_) = child_style.width {
+                (child_w, true)
+            } else if let Dimension::Percent(_) = child_style.width
+                && let Some(rw) = inner_ref_w
+            {
+                let resolved = child_style.width.resolve(rw).unwrap_or(Fixed::ZERO);
+                (
+                    constrain_size(
+                        resolved,
+                        child_style.min_width,
+                        child_style.max_width,
+                        rw,
+                        child.measured_width(),
+                    ),
+                    true,
+                )
+            } else if w_stretch && let Some(rw) = inner_ref_w {
+                (
+                    constrain_size(
+                        rw,
+                        child_style.min_width,
+                        child_style.max_width,
+                        rw,
+                        child.measured_width(),
+                    ),
+                    true,
+                )
+            } else {
+                (child_w, false)
+            };
+            let (eff_h, h_def) = if let Dimension::Px(_) = child_style.height {
+                (child_h, true)
+            } else if let Dimension::Percent(_) = child_style.height
+                && let Some(rh) = inner_ref_h
+            {
+                let resolved = child_style.height.resolve(rh).unwrap_or(Fixed::ZERO);
+                (
+                    constrain_size(
+                        resolved,
+                        child_style.min_height,
+                        child_style.max_height,
+                        rh,
+                        child.measured_height(),
+                    ),
+                    true,
+                )
+            } else if h_stretch && let Some(rh) = inner_ref_h {
+                (
+                    constrain_size(
+                        rh,
+                        child_style.min_height,
+                        child_style.max_height,
+                        rh,
+                        child.measured_height(),
+                    ),
+                    true,
+                )
+            } else {
+                (child_h, false)
+            };
+            let (next_w, next_h) = apply_aspect_ratio(
+                Some(ratio),
+                &child_style,
+                eff_w,
+                eff_h,
+                w_def && !child_flex_x,
+                h_def && !child_flex_y,
+                inner_ref_w.unwrap_or(Fixed::ZERO),
+                inner_ref_h.unwrap_or(Fixed::ZERO),
+                child.measured_width(),
+                child.measured_height(),
+            );
+            if !child_flex_x && child_style.width == Dimension::Auto {
+                child_w = next_w;
+            }
+            if !child_flex_y && child_style.height == Dimension::Auto {
+                child_h = next_h;
+            }
+        }
+
+        let child_min_w =
+            if !scrolls_x && !child_flex_x && child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH)
+            {
+                child.min_content_width.min(child_w)
+            } else {
+                child_w
+            };
 
         match dir {
             FlexDirection::Row => {
@@ -139,21 +243,10 @@ pub(crate) fn measure_snapshot_node(
         return;
     }
 
-    let node_insets = styles.insets(node.entity);
-    let ref_w = static_outer_extent(node_style.width, node_style.min_width, node_style.max_width);
-    let ref_h = static_outer_extent(
-        node_style.height,
-        node_style.min_height,
-        node_style.max_height,
-    );
-    let pad_x = SnapshotNode::resolved_inset_x(node_style.padding, node_insets, ref_w);
-    let pad_y = SnapshotNode::resolved_inset_y(node_style.padding, node_insets, ref_h);
-
     if flow_count > 1 {
         let gaps = (flow_count as i32) - 1;
         match dir {
             FlexDirection::Row => {
-                let inner_ref_w = ref_w.map(|w| (w - pad_x).max(Fixed::ZERO));
                 let gap = match (node_style.column_gap, inner_ref_w) {
                     (Dimension::Px(g), _) => g.max(Fixed::ZERO),
                     (Dimension::Percent(_), Some(w)) => node_style
@@ -172,7 +265,6 @@ pub(crate) fn measure_snapshot_node(
                 }
             }
             FlexDirection::Column => {
-                let inner_ref_h = ref_h.map(|h| (h - pad_y).max(Fixed::ZERO));
                 let gap = match (node_style.row_gap, inner_ref_h) {
                     (Dimension::Px(g), _) => g.max(Fixed::ZERO),
                     (Dimension::Percent(_), Some(h)) => node_style
@@ -286,13 +378,35 @@ pub(crate) fn measure_wrapped_cross(
         } else {
             used_main + main_gap + basis
         };
-        let child_cross = child_measured_cross_for_wrap(
+        let mut child_cross = child_measured_cross_for_wrap(
             &child_style,
             child.flags,
             child.measured_width(),
             child.measured_height(),
             is_row,
         );
+        if let Some(r) = styles.aspect_ratio(child.entity)
+            && r.to_bits() > 0
+            && basis > Fixed::ZERO
+        {
+            if is_row && child_style.height == Dimension::Auto {
+                child_cross = constrain_size(
+                    (basis / r).max(Fixed::ZERO),
+                    child_style.min_height,
+                    child_style.max_height,
+                    Fixed::ZERO,
+                    child.measured_height(),
+                );
+            } else if !is_row && child_style.width == Dimension::Auto {
+                child_cross = constrain_size(
+                    (basis * r).max(Fixed::ZERO),
+                    child_style.min_width,
+                    child_style.max_width,
+                    Fixed::ZERO,
+                    child.measured_width(),
+                );
+            }
+        }
         if item_count > 0 && candidate > main_size {
             total_cross += line_cross;
             line_count += 1;

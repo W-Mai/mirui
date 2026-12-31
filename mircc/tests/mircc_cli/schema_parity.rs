@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x9eba_f529_c5ce_7626
+        0xce4e_02f4_bb59_0b6f
     );
 }
 
@@ -86,10 +86,11 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
         assert_eq!(id.name(), desc.name);
         assert!(types.insert(component_type_id(id)));
         let (ty, count) = match id {
-            BuiltinCompId::Style => (TypeId::of::<ui::Style>(), 20),
+            BuiltinCompId::Style => (TypeId::of::<ui::Style>(), 22),
             BuiltinCompId::TransformState => (TypeId::of::<TransformState>(), 5),
             BuiltinCompId::NodeOpacity => (TypeId::of::<ui::NodeOpacity>(), 1),
             BuiltinCompId::Outline => (TypeId::of::<ui::Outline>(), 2),
+            BuiltinCompId::AspectRatio => (TypeId::of::<ui::AspectRatio>(), 1),
             BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 1),
             BuiltinCompId::ComputedRect => (TypeId::of::<ui::ComputedRect>(), 4),
             BuiltinCompId::Text => (TypeId::of::<Text>(), 1),
@@ -325,6 +326,7 @@ fn style_field_bits_match_miril_style_bits() {
         ("wrap", StyleField::wrap),
         ("justify", StyleField::justify),
         ("align", StyleField::align),
+        ("align_self", StyleField::align_self),
         ("padding", StyleField::padding),
         ("row_gap", StyleField::row_gap),
         ("column_gap", StyleField::column_gap),
@@ -338,7 +340,9 @@ fn style_field_bits_match_miril_style_bits() {
         ("shrink", StyleField::shrink),
         ("position", StyleField::position),
         ("left", StyleField::left),
+        ("right", StyleField::right),
         ("top", StyleField::top),
+        ("bottom", StyleField::bottom),
         ("paragraph", StyleField::paragraph),
         ("normal_color", StyleField::normal_color),
         ("pressed_color", StyleField::pressed_color),
@@ -352,10 +356,11 @@ fn style_field_bits_match_miril_style_bits() {
         ("opacity", StyleField::opacity),
         ("outline_color", StyleField::outline_color),
         ("outline_width", StyleField::outline_width),
+        ("aspect_ratio", StyleField::aspect_ratio),
     ];
     assert_eq!(
         pairs.len(),
-        StyleField::outline_width as usize + 1,
+        StyleField::aspect_ratio as usize + 1,
         "every StyleField variant must be checked"
     );
     let mut union = 0u64;
@@ -369,7 +374,15 @@ fn style_field_bits_match_miril_style_bits() {
         miril::resolve::style_bits("outline"),
         StyleField::outline_color.bit() | StyleField::outline_width.bit()
     );
-    assert_eq!(core::mem::size_of::<mirui::ui::Widget>(), 11);
+    assert_eq!(
+        miril::resolve::style_bits("inset"),
+        StyleField::left.bit()
+            | StyleField::right.bit()
+            | StyleField::top.bit()
+            | StyleField::bottom.bit()
+    );
+    assert_eq!(core::mem::size_of::<mirui::ui::Widget>(), 13);
+    assert_eq!(core::mem::size_of::<mirui::ui::layout::LayoutStyle>(), 144);
 }
 
 #[test]

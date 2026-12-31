@@ -5,7 +5,6 @@ use crate::types::{Dimension, Fixed, Rect};
 use super::super::lookup::StyleLookup;
 use super::super::style::{
     AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutStyle, Position,
-    hash_layout_style_with_insets,
 };
 use super::super::tree::SnapshotTree;
 use super::stack::stack_offset_x;
@@ -49,12 +48,13 @@ pub(crate) fn solve_fixed_box_snapshot_leaf(
         || child.intrinsic_height().is_some()
         || child.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
         || parent.flags.contains(LayoutFlags::SCROLLS_X)
+        || styles.aspect_ratio(child.entity).is_some()
     {
         return None;
     }
     let parent_style = styles.style(parent.entity);
     let parent_insets = styles.insets(parent.entity);
-    if parent.style_hash != hash_layout_style_with_insets(&parent_style, parent_insets)
+    if parent.style_hash != styles.style_hash(parent.entity, &parent_style)
         || !fixed_box_parent_eligible(&parent_style)
         || child.was_absolute()
         || !fixed_box_leaf_style_eligible(&next_style)
@@ -82,9 +82,7 @@ pub(crate) fn solve_fixed_box_snapshot_leaf(
                 continue;
             }
             let sib_style = styles.style(sibling.entity);
-            if sibling.style_hash
-                != hash_layout_style_with_insets(&sib_style, styles.insets(sibling.entity))
-            {
+            if sibling.style_hash != styles.style_hash(sibling.entity, &sib_style) {
                 return None;
             }
             if sib_style.position == Position::Absolute {
@@ -126,19 +124,22 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
     let parent = tree.get(parent_idx)?;
     let children = tree.children(parent_idx);
     let child = children.get(child_offset)?;
-    if !child.is_leaf() || parent.flags.contains(LayoutFlags::SCROLLS_X) {
+    if !child.is_leaf()
+        || parent.flags.contains(LayoutFlags::SCROLLS_X)
+        || styles.aspect_ratio(child.entity).is_some()
+    {
         return None;
     }
     let parent_style = styles.style(parent.entity);
     let parent_insets = styles.insets(parent.entity);
-    if parent.style_hash != hash_layout_style_with_insets(&parent_style, parent_insets)
+    if parent.style_hash != styles.style_hash(parent.entity, &parent_style)
         || !fixed_box_parent_eligible(&parent_style)
         || parent_style.wrap != FlexWrap::NoWrap
     {
         return None;
     }
     let child_style = styles.style(child.entity);
-    if child.style_hash != hash_layout_style_with_insets(&child_style, styles.insets(child.entity))
+    if child.style_hash != styles.style_hash(child.entity, &child_style)
         || child_style.position != Position::Flex
         || child_style.grow != Fixed::ZERO
         || child_style.shrink != Fixed::ZERO
@@ -151,9 +152,7 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
             false
         } else {
             let sib_style = styles.style(sibling.entity);
-            if sibling.style_hash
-                != hash_layout_style_with_insets(&sib_style, styles.insets(sibling.entity))
-            {
+            if sibling.style_hash != styles.style_hash(sibling.entity, &sib_style) {
                 return None;
             }
             sib_style.position == Position::Absolute
@@ -211,7 +210,8 @@ fn compute_fixed_box_leaf_rect(
                 None,
             );
             let offset_x = stack_offset_x(parent_style.justify, inner.w, child_w);
-            let offset_y = align_offset(parent_style.align, inner.h, child_h);
+            let item_align = next_style.align_self.unwrap_or(parent_style.align);
+            let offset_y = align_offset(item_align, inner.h, child_h);
             (inner.x + offset_x, inner.y + offset_y, child_w, child_h)
         }
         FlexDirection::Row | FlexDirection::Column => {
@@ -248,14 +248,15 @@ fn compute_fixed_box_leaf_rect(
             };
             let natural_main = resolve_dimension(main_dim, main_size, None).unwrap_or(Fixed::ZERO);
             let main = constrain_size(natural_main, min_main, max_main, main_size, None);
-            let natural_cross =
-                if cross_dim == Dimension::Auto && parent_style.align == AlignItems::Stretch {
-                    cross_size
-                } else {
-                    resolve_dimension(cross_dim, cross_size, None).unwrap_or(cross_size)
-                };
+            let item_align = next_style.align_self.unwrap_or(parent_style.align);
+            let natural_cross = if cross_dim == Dimension::Auto && item_align == AlignItems::Stretch
+            {
+                cross_size
+            } else {
+                resolve_dimension(cross_dim, cross_size, None).unwrap_or(cross_size)
+            };
             let cross = constrain_size(natural_cross, min_cross, max_cross, cross_size, None);
-            let item_cross_offset = align_offset(parent_style.align, cross_size, cross);
+            let item_cross_offset = align_offset(item_align, cross_size, cross);
             if flow_count == 1 {
                 let free_space = (main_size - main).max(Fixed::ZERO);
                 let (offset, _) = justify_spacing(parent_style.justify, free_space, 1);
@@ -302,10 +303,9 @@ fn compute_fixed_box_intrinsic_leaf_rect(
 
     let (x, y, w, h) = match parent_style.direction {
         FlexDirection::Stack => {
-            let fill_x =
-                style.width == Dimension::Auto && parent_style.align == AlignItems::Stretch;
-            let fill_y =
-                style.height == Dimension::Auto && parent_style.align == AlignItems::Stretch;
+            let item_align = style.align_self.unwrap_or(parent_style.align);
+            let fill_x = style.width == Dimension::Auto && item_align == AlignItems::Stretch;
+            let fill_y = style.height == Dimension::Auto && item_align == AlignItems::Stretch;
             let natural_w = if fill_x {
                 inner.w
             } else {
@@ -326,7 +326,7 @@ fn compute_fixed_box_intrinsic_leaf_rect(
                 h_hint,
             );
             let offset_x = stack_offset_x(parent_style.justify, inner.w, child_w);
-            let offset_y = align_offset(parent_style.align, inner.h, child_h);
+            let offset_y = align_offset(item_align, inner.h, child_h);
             (inner.x + offset_x, inner.y + offset_y, child_w, child_h)
         }
         FlexDirection::Row | FlexDirection::Column => {
@@ -371,8 +371,8 @@ fn compute_fixed_box_intrinsic_leaf_rect(
             let natural_main =
                 resolve_dimension(main_dim, main_size, main_hint).unwrap_or(Fixed::ZERO);
             let main = constrain_size(natural_main, min_main, max_main, main_size, main_hint);
-            let stretch_cross =
-                cross_dim == Dimension::Auto && parent_style.align == AlignItems::Stretch;
+            let item_align = style.align_self.unwrap_or(parent_style.align);
+            let stretch_cross = cross_dim == Dimension::Auto && item_align == AlignItems::Stretch;
             let natural_cross = if stretch_cross {
                 cross_size
             } else {
@@ -381,7 +381,7 @@ fn compute_fixed_box_intrinsic_leaf_rect(
             let cross = constrain_size(natural_cross, min_cross, max_cross, cross_size, cross_hint);
             let free_space = (main_size - main).max(Fixed::ZERO);
             let (offset, _) = justify_spacing(parent_style.justify, free_space, 1);
-            let item_cross_offset = align_offset(parent_style.align, cross_size, cross);
+            let item_cross_offset = align_offset(item_align, cross_size, cross);
             if is_row {
                 (inner.x + offset, inner.y + item_cross_offset, main, cross)
             } else {

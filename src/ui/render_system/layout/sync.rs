@@ -10,7 +10,7 @@ use crate::text::TextGeometry;
 use crate::types::Fixed;
 use crate::ui::layout::{
     LayoutFlags, LayoutStyle, LayoutStyleReader, ParkedArena, ParkedRoot, SnapshotNode,
-    SnapshotTree, hash_layout_style_with_insets,
+    SnapshotTree,
 };
 use crate::ui::view::ViewRegistry;
 use crate::ui::{self, Children, Outputs, Style, Widget};
@@ -94,7 +94,12 @@ fn make_snapshot_node(
         return Ok(None);
     };
     let effective = styles.style_from(entity, &style.layout);
-    let mut node = SnapshotNode::new_with_insets(entity, &effective, styles.insets(entity));
+    let mut node = SnapshotNode::new_with_extras(
+        entity,
+        &effective,
+        styles.insets(entity),
+        styles.aspect_ratio(entity),
+    );
     if world.has::<crate::ui::widgets::Text>(entity) && node_clamp_auto_width(world, entity) {
         node.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
     }
@@ -204,10 +209,11 @@ fn push_parked_subtree(
     };
     let effective = styles.style_from(root_entity, &style.layout);
     let start = parked.nodes.len() as u32;
-    parked.nodes.push(SnapshotNode::new_with_insets(
+    parked.nodes.push(SnapshotNode::new_with_extras(
         root_entity,
         &effective,
         styles.insets(root_entity),
+        styles.aspect_ratio(root_entity),
     ));
     let mut cursor = start as usize;
     while cursor < parked.nodes.len() {
@@ -222,10 +228,11 @@ fn push_parked_subtree(
                     continue;
                 };
                 let sub_eff = styles.style_from(sub, &sub_style.layout);
-                parked.nodes.push(SnapshotNode::new_with_insets(
+                parked.nodes.push(SnapshotNode::new_with_extras(
                     sub,
                     &sub_eff,
                     styles.insets(sub),
+                    styles.aspect_ratio(sub),
                 ));
             }
         }
@@ -487,7 +494,12 @@ pub(in crate::ui::render_system) fn refresh_layout_tree(
                 return node;
             }
             let effective = styles.style(entity);
-            SnapshotNode::new_with_insets(entity, &effective, styles.insets(entity))
+            SnapshotNode::new_with_extras(
+                entity,
+                &effective,
+                styles.insets(entity),
+                styles.aspect_ratio(entity),
+            )
         };
 
         let root_node = take_or_create(root, staging, tree, parked, &mut changes.parked);
@@ -560,7 +572,7 @@ pub(super) fn refresh_layout_values(
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
     let next_style = styles.style_from(entity, &style.layout);
-    let next_hash = hash_layout_style_with_insets(&next_style, styles.insets(entity));
+    let next_hash = styles.style_hash(entity, &next_style);
     let has_text = world.has::<crate::ui::widgets::Text>(entity);
     if changes.reuse_inputs.enabled()
         && !changes.scroll_config_changed

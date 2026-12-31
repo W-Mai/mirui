@@ -6,7 +6,7 @@ use super::super::lookup::StyleLookup;
 use super::super::style::{AlignItems, JustifyContent, LayoutFlags, Position};
 use super::super::tree::SnapshotNode;
 use super::{
-    align_offset, clamp_compressible_width, constrain_size, resolve_dimension,
+    align_offset, apply_aspect_ratio, clamp_compressible_width, constrain_size, resolve_dimension,
     resolve_snapshot_rect_with_style,
 };
 
@@ -35,11 +35,14 @@ pub(crate) fn layout_stack(
         if child_style.position == Position::Absolute {
             continue;
         }
+        let item_align = child_style.align_self.unwrap_or(align);
+        let ratio = styles.aspect_ratio(child.entity);
         let is_container = !child.is_leaf();
         let fill_x = child_style.width == Dimension::Auto
-            && (align == AlignItems::Stretch
+            && (item_align == AlignItems::Stretch
                 || child.flags.contains(LayoutFlags::FLEX_WIDTH)
                 || (is_container
+                    && ratio.is_none()
                     && matches!(
                         justify,
                         JustifyContent::FlexStart
@@ -48,9 +51,9 @@ pub(crate) fn layout_stack(
                             | JustifyContent::SpaceEvenly
                     )));
         let fill_y = child_style.height == Dimension::Auto
-            && (align == AlignItems::Stretch
+            && (item_align == AlignItems::Stretch
                 || child.flags.contains(LayoutFlags::FLEX_HEIGHT)
-                || (is_container && align == AlignItems::FlexStart));
+                || (is_container && ratio.is_none() && item_align == AlignItems::FlexStart));
         let mut natural_w = if fill_x {
             inner.w
         } else {
@@ -66,22 +69,36 @@ pub(crate) fn layout_stack(
             resolve_dimension(child_style.height, inner.h, child.measured_height())
                 .unwrap_or(inner.h)
         };
-        let child_w = constrain_size(
+        let raw_w = constrain_size(
             natural_w,
             child_style.min_width,
             child_style.max_width,
             inner.w,
             child.measured_width(),
         );
-        let child_h = constrain_size(
+        let raw_h = constrain_size(
             natural_h,
             child_style.min_height,
             child_style.max_height,
             inner.h,
             child.measured_height(),
         );
+        let w_definite = child_style.width != Dimension::Auto || fill_x;
+        let h_definite = child_style.height != Dimension::Auto || fill_y;
+        let (child_w, child_h) = apply_aspect_ratio(
+            ratio,
+            &child_style,
+            raw_w,
+            raw_h,
+            w_definite,
+            h_definite,
+            inner.w,
+            inner.h,
+            child.measured_width(),
+            child.measured_height(),
+        );
         let offset_x = stack_offset_x(justify, inner.w, child_w);
-        let offset_y = align_offset(align, inner.h, child_h);
+        let offset_y = align_offset(item_align, inner.h, child_h);
         resolve_snapshot_rect_with_style(
             child,
             &child_style,

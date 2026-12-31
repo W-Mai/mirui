@@ -600,7 +600,12 @@ pub mod prop {
     pub struct RowGap;
     pub struct ColumnGap;
     pub struct Left;
+    pub struct Right;
     pub struct Top;
+    pub struct Bottom;
+    pub struct AlignSelf;
+    pub struct Inset;
+    pub struct AspectRatio;
 
     impl Property for ImageSource {
         type Value = crate::ui::widgets::image::ImageSource;
@@ -809,7 +814,9 @@ pub mod prop {
         role = Ordinary
     );
     slot_property!(Left, Left, Dimension, AnimValue::Dimension);
+    slot_property!(Right, Right, Dimension, AnimValue::Dimension);
     slot_property!(Top, Top, Dimension, AnimValue::Dimension);
+    slot_property!(Bottom, Bottom, Dimension, AnimValue::Dimension);
     slot_property!(
         RowGap,
         RowGap,
@@ -986,6 +993,36 @@ pub mod prop {
     dimension_pair_property!(Frame, Width, Height);
     dimension_pair_property!(Gap, RowGap, ColumnGap, role = Ordinary);
 
+    impl Property for Inset {
+        type Value = DimensionPair;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            Left::apply(world, entity, value.first)
+                .merge(Right::apply(world, entity, value.first))
+                .merge(Top::apply(world, entity, value.second))
+                .merge(Bottom::apply(world, entity, value.second))
+        }
+
+        fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, initial: bool) {
+            Left::apply_binding(world, entity, value.first, initial);
+            Right::apply_binding(world, entity, value.first, initial);
+            Top::apply_binding(world, entity, value.second, initial);
+            Bottom::apply_binding(world, entity, value.second, initial);
+        }
+    }
+
+    impl Property for AspectRatio {
+        type Value = Fixed;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if crate::ui::layout::set_aspect_ratio(world, entity, value) {
+                PropertyChange::Layout
+            } else {
+                PropertyChange::Unchanged
+            }
+        }
+    }
+
     impl Property for ProgressValue {
         type Value = crate::types::Fixed;
 
@@ -1131,6 +1168,7 @@ pub mod prop {
     layout_field_property!(FlexWrap, wrap, crate::ui::layout::FlexWrap);
     layout_field_property!(JustifyContent, justify, crate::ui::layout::JustifyContent);
     layout_field_property!(AlignItems, align, crate::ui::layout::AlignItems);
+    layout_field_property!(AlignSelf, align_self, Option<crate::ui::layout::AlignItems>);
     layout_field_property!(
         Padding,
         padding,
@@ -1305,7 +1343,9 @@ prop_set_commands!(
     MinHeight,
     MaxHeight,
     Left,
+    Right,
     Top,
+    Bottom,
     RowGap,
     ColumnGap,
     FontSize,
@@ -1325,6 +1365,7 @@ prop_set_commands!(
     FlexWrap,
     JustifyContent,
     AlignItems,
+    AlignSelf,
     Padding,
     Grow,
     Shrink,
@@ -1332,6 +1373,8 @@ prop_set_commands!(
     ClipChildren,
     Gap,
     Frame,
+    Inset,
+    AspectRatio,
     TextPath,
     TextSpans,
 );
@@ -2332,6 +2375,44 @@ pub mod schema_dispatch {
         unsupported(PropId::Frame)
     }
 
+    fn apply_align_self(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::AlignSelf,
+            });
+        };
+        let align = if raw == u32::MAX {
+            None
+        } else {
+            let align: crate::ui::layout::AlignItems = u8::try_from(raw)
+                .ok()
+                .and_then(mirui_schema::layout::AlignItems::from_u8)
+                .ok_or(PropDispatchError::TypeMismatch {
+                    prop: PropId::AlignSelf,
+                })?
+                .into();
+            Some(align)
+        };
+        Ok(apply_typed::<prop::AlignSelf>(world, entity, align))
+    }
+
+    prop_fn!(apply_right, Right, prop::Right, Dimension);
+    prop_fn!(apply_bottom, Bottom, prop::Bottom, Dimension);
+
+    fn apply_inset(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::Inset)
+    }
+
+    prop_fn!(apply_aspect_ratio, AspectRatio, prop::AspectRatio, Fixed);
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -2420,6 +2501,11 @@ pub mod schema_dispatch {
         apply_clip_children,
         apply_gap,
         apply_frame,
+        apply_align_self,
+        apply_right,
+        apply_bottom,
+        apply_inset,
+        apply_aspect_ratio,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

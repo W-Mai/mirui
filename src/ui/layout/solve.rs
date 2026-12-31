@@ -64,6 +64,7 @@ fn solve_leaf(tree: &mut SnapshotTree, styles: &impl StyleLookup, target: Entity
     solver::layout_absolute_snapshot_leaf(
         child,
         &style,
+        styles.aspect_ratio(target),
         parent_rect.x,
         parent_rect.y,
         parent_rect.w,

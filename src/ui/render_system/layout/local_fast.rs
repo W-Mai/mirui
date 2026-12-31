@@ -51,6 +51,7 @@ impl LocalLeafPolicy {
                 .is_some_and(|registry| registry.has_leaf_intrinsic_for(world, entity))
             || world.has::<ui::widgets::Button>(entity)
             || world.has::<ui::SafeAreaPadding>(entity)
+            || world.has::<ui::AspectRatio>(entity)
             || Self::has_contour_or_safe_area_override(world, entity))
     }
 
@@ -338,7 +339,7 @@ pub(in crate::ui::render_system) fn try_update_local_leaf_geometry(
                 }
                 let current_node = snapshot.layout_tree.node(node_idx);
                 let effective = styles.style_from(entity, &style.layout);
-                let style_hash = hash_layout_style_with_insets(&effective, styles.insets(entity));
+                let style_hash = styles.style_hash(entity, &effective);
                 if style_geometry_changed && current_node.style_hash != style_hash {
                     return Ok(false);
                 }
@@ -439,7 +440,7 @@ pub(in crate::ui::render_system) fn try_update_local_leaf_geometry(
                 return Ok(false);
             };
             let next_style = style.layout;
-            let next_hash = hash_layout_style_with_insets(&next_style, styles.insets(entity));
+            let next_hash = styles.style_hash(entity, &next_style);
             let current_node = snapshot.layout_tree.node(node_idx);
             let new_rect = if current_node.style_hash == next_hash {
                 current_node.rect

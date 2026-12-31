@@ -186,7 +186,9 @@ style_slots! {
     MinHeight => Dimension(layout.min_height), Layout;
     MaxHeight => Dimension(layout.max_height), Layout;
     Left => Dimension(layout.left), Layout;
+    Right => Dimension(layout.right), Layout;
     Top => Dimension(layout.top), Layout;
+    Bottom => Dimension(layout.bottom), Layout;
     RowGap => Dimension(layout.row_gap), Layout;
     ColumnGap => Dimension(layout.column_gap), Layout;
     FontSize => FontSize(font_size), InheritedStyle(FONT_SIZE);
