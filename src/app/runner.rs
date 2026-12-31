@@ -196,6 +196,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 .is_some_and(|system| !system.events.buffer.is_empty());
             if had_events || has_gestures {
                 self.dispatch_gestures();
+                self.flush_event_notifications();
+                self.backend.service_user_gesture();
             }
 
             if quit || self.take_exit_request() {
@@ -203,7 +205,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 return (true, false);
             }
             if had_events || has_gestures {
-                self.flush_event_notifications();
                 let changed = self.apply_suspend_request();
                 let clipboard_completed = self.sync_platform_input();
                 if self.take_exit_request() {

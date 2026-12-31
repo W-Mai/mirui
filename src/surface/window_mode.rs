@@ -169,6 +169,14 @@ impl WindowModeHost {
         self.0.pending.take()
     }
 
+    #[cfg(any(
+        feature = "softbuffer",
+        all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+    ))]
+    pub(crate) fn has_pending(&self) -> bool {
+        self.0.pending.get().is_some()
+    }
+
     /// Take the latest pending request only when `predicate` accepts its target
     /// mode, leaving non-matching requests queued for a later boundary (such as
     /// a browser user-gesture callback).
@@ -292,6 +300,14 @@ impl WinitWindowModeTracker {
         if let Some((request, _)) = self.in_flight.take() {
             host.complete(request, Err(error));
         }
+    }
+
+    #[cfg(any(
+        feature = "softbuffer",
+        all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+    ))]
+    pub(crate) fn has_in_flight(&self) -> bool {
+        self.in_flight.is_some()
     }
 }
 

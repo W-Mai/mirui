@@ -86,8 +86,11 @@ mod desktop {
         /// Full-bleed content view extending into the titlebar band.
         ///
         /// On macOS keeps native traffic lights, rounded window glass, and shadow;
-        /// on Windows and Linux removes system titlebar chrome while preserving
-        /// resizing and [`crate::ui::WindowDragRegion`] dragging.
+        /// on Windows and Linux X11 removes system titlebar chrome while preserving
+        /// resizing and [`crate::ui::WindowDragRegion`] dragging across both winit
+        /// and SDL2 backends. On Linux Wayland, winit backends (`WgpuSurface`,
+        /// `WgpuHost`, `SoftbufferHost`) support interactive move/resize natively;
+        /// SDL2 backends do not expose Wayland `xdg_toplevel` move/resize serials.
         Integrated {
             /// Desired logical titlebar height (`None` uses platform default: 38 lpx).
             titlebar_height: Option<u16>,

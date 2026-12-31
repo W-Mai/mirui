@@ -83,6 +83,8 @@ pub(crate) fn apply_sdl_post_create_chrome(window: &sdl2::video::Window, chrome:
 pub(crate) struct SdlWindowController {
     chrome: WindowChrome,
     cursor: SdlCursorCache,
+    cached_chrome_insets: WindowChromeInsets,
+    cached_screen_radius: Fixed,
     window_control_host: Option<WindowControlHost>,
     close_requested: bool,
 }
@@ -92,6 +94,8 @@ impl SdlWindowController {
         Self {
             chrome,
             cursor: SdlCursorCache::default(),
+            cached_chrome_insets: WindowChromeInsets::ZERO,
+            cached_screen_radius: Fixed::ZERO,
             window_control_host: None,
             close_requested: false,
         }
@@ -105,64 +109,64 @@ impl SdlWindowController {
         core::mem::take(&mut self.close_requested)
     }
 
-    pub(crate) fn chrome_insets(&self, window: &sdl2::video::Window) -> WindowChromeInsets {
+    /// Re-query platform chrome insets and window corner radius on lifecycle
+    /// changes (creation, resize, restore/maximize, fullscreen mode change).
+    /// Zero work in `Standard` or `Borderless` chrome modes.
+    pub(crate) fn refresh_chrome_metrics(&mut self, window: &sdl2::video::Window) {
+        if !matches!(self.chrome, WindowChrome::Integrated { .. }) {
+            self.cached_chrome_insets = WindowChromeInsets::ZERO;
+            self.cached_screen_radius = Fixed::ZERO;
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
             if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
-                return super::macos_chrome::measure_chrome_insets(&ns_window, self.chrome);
+                self.cached_chrome_insets =
+                    super::macos_chrome::measure_chrome_insets(&ns_window, self.chrome);
+                self.cached_screen_radius =
+                    super::macos_chrome::window_corner_radius(&ns_window, self.chrome);
+                return;
             }
-            match self.chrome {
-                WindowChrome::Standard | WindowChrome::Borderless => WindowChromeInsets::ZERO,
-                WindowChrome::Integrated { .. } => {
-                    let is_fs = sdl_window_mode(window) == WindowMode::FullscreenDesktop;
-                    WindowChromeInsets {
-                        titlebar_height: Fixed::from_int(i32::from(
-                            self.chrome.effective_titlebar_height(),
-                        )),
-                        leading: if is_fs {
-                            Fixed::ZERO
-                        } else {
-                            Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_LEADING_INSET)
-                        },
-                        trailing: Fixed::ZERO,
-                    }
-                }
-            }
+            let is_fs = sdl_window_mode(window) == WindowMode::FullscreenDesktop;
+            self.cached_chrome_insets = WindowChromeInsets {
+                titlebar_height: Fixed::from_int(i32::from(
+                    self.chrome.effective_titlebar_height(),
+                )),
+                leading: if is_fs {
+                    Fixed::ZERO
+                } else {
+                    Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_LEADING_INSET)
+                },
+                trailing: Fixed::ZERO,
+            };
+            self.cached_screen_radius = if is_fs {
+                Fixed::ZERO
+            } else {
+                Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_CORNER_RADIUS)
+            };
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = window;
-            match self.chrome {
-                WindowChrome::Standard | WindowChrome::Borderless => WindowChromeInsets::ZERO,
-                WindowChrome::Integrated { .. } => WindowChromeInsets {
-                    titlebar_height: Fixed::from_int(i32::from(
-                        self.chrome.effective_titlebar_height(),
-                    )),
-                    leading: Fixed::ZERO,
-                    trailing: Fixed::ZERO,
-                },
-            }
+            self.cached_chrome_insets = WindowChromeInsets {
+                titlebar_height: Fixed::from_int(i32::from(
+                    self.chrome.effective_titlebar_height(),
+                )),
+                leading: Fixed::ZERO,
+                trailing: Fixed::ZERO,
+            };
+            self.cached_screen_radius = Fixed::ZERO;
         }
     }
 
-    pub(crate) fn screen_radius(&self, window: &sdl2::video::Window) -> Fixed {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
-                return super::macos_chrome::window_corner_radius(&ns_window, self.chrome);
-            }
-            if matches!(self.chrome, WindowChrome::Integrated { .. })
-                && sdl_window_mode(window) != WindowMode::FullscreenDesktop
-            {
-                return Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_CORNER_RADIUS);
-            }
-            Fixed::ZERO
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = window;
-            Fixed::ZERO
-        }
+    #[inline]
+    pub(crate) fn chrome_insets(&self) -> WindowChromeInsets {
+        self.cached_chrome_insets
+    }
+
+    #[inline]
+    pub(crate) fn screen_radius(&self) -> Fixed {
+        self.cached_screen_radius
     }
 
     fn snapshot_state(&self, window: &sdl2::video::Window) -> WindowState {
@@ -173,19 +177,21 @@ impl SdlWindowController {
             minimized: window.is_minimized(),
             fullscreen,
             chrome: self.chrome,
-            chrome_insets: self.chrome_insets(window),
+            chrome_insets: self.cached_chrome_insets,
             available: true,
         }
     }
 
     pub(crate) fn window_control(&mut self, window: &sdl2::video::Window) -> WindowControl {
+        self.refresh_chrome_metrics(window);
         let initial = self.snapshot_state(window);
         self.window_control_host
             .get_or_insert_with(|| WindowControlHost::new(initial))
             .control()
     }
 
-    pub(crate) fn sync_state(&self, window: &sdl2::video::Window) {
+    pub(crate) fn sync_state(&mut self, window: &sdl2::video::Window) {
+        self.refresh_chrome_metrics(window);
         if let Some(host) = self.window_control_host.as_ref() {
             let snap = self.snapshot_state(window);
             host.observe_state(|state| *state = snap);
@@ -193,7 +199,7 @@ impl SdlWindowController {
     }
 
     pub(crate) fn on_window_event(
-        &self,
+        &mut self,
         window: &sdl2::video::Window,
         event: sdl2::event::WindowEvent,
     ) {
@@ -204,31 +210,31 @@ impl SdlWindowController {
                 | WindowEvent::SizeChanged(..)
                 | WindowEvent::Restored
                 | WindowEvent::Maximized
+                | WindowEvent::DisplayChanged(..)
         ) {
             #[cfg(target_os = "macos")]
-            if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
+            if matches!(self.chrome, WindowChrome::Integrated { .. })
+                && let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window)
+            {
                 super::macos_chrome::layout_traffic_lights(&ns_window, self.chrome);
             }
-        }
-        if matches!(
-            event,
-            WindowEvent::FocusGained
-                | WindowEvent::FocusLost
-                | WindowEvent::Maximized
-                | WindowEvent::Minimized
-                | WindowEvent::Restored
-                | WindowEvent::Resized(..)
-                | WindowEvent::SizeChanged(..)
-        ) {
             self.sync_state(window);
+        } else if matches!(
+            event,
+            WindowEvent::FocusGained | WindowEvent::FocusLost | WindowEvent::Minimized
+        ) {
+            if let Some(host) = self.window_control_host.as_ref() {
+                let snap = self.snapshot_state(window);
+                host.observe_state(|state| *state = snap);
+            }
         }
     }
 
     /// Drain pending [`WindowControl`] actions on the owning SDL window.
-    /// Returns `true` when window close was requested.
-    pub(crate) fn service_window_control(&mut self, window: &mut sdl2::video::Window) -> bool {
+    /// Close requests latch `self.close_requested`, drained once by `poll_event()`.
+    pub(crate) fn service_window_control(&mut self, window: &mut sdl2::video::Window) {
         let Some(host) = self.window_control_host.as_ref() else {
-            return false;
+            return;
         };
         let mut dirty = false;
         if let Some(title) = host.take_title() {
@@ -255,18 +261,165 @@ impl SdlWindowController {
             if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
                 let _ = super::macos_chrome::perform_window_drag(&ns_window);
             }
+            #[cfg(target_os = "windows")]
+            start_windows_move_resize(window, None);
+            #[cfg(target_os = "linux")]
+            start_x11_move_resize(window, None);
         }
-        // SDL2 does not expose an imperative drag-resize start call; drain cleanly.
-        let _ = host.take_resize();
+        if let Some(edge) = host.take_resize() {
+            #[cfg(target_os = "windows")]
+            start_windows_move_resize(window, Some(edge));
+            #[cfg(target_os = "linux")]
+            start_x11_move_resize(window, Some(edge));
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            let _ = edge;
+        }
         if host.take_close() {
             self.close_requested = true;
-            return true;
+            return;
         }
         if dirty {
             self.sync_state(window);
         }
-        false
     }
+}
+
+#[cfg(target_os = "windows")]
+fn start_windows_move_resize(
+    window: &sdl2::video::Window,
+    edge: Option<crate::surface::ResizeEdge>,
+) {
+    use crate::surface::ResizeEdge;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::{
+            Input::KeyboardAndMouse::ReleaseCapture,
+            WindowsAndMessaging::{
+                HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
+                HTTOPLEFT, HTTOPRIGHT, SendMessageW, WM_NCLBUTTONDOWN,
+            },
+        },
+    };
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get() as HWND;
+    let hit_test = match edge {
+        None => HTCAPTION,
+        Some(ResizeEdge::North) => HTTOP,
+        Some(ResizeEdge::South) => HTBOTTOM,
+        Some(ResizeEdge::West) => HTLEFT,
+        Some(ResizeEdge::East) => HTRIGHT,
+        Some(ResizeEdge::NorthWest) => HTTOPLEFT,
+        Some(ResizeEdge::NorthEast) => HTTOPRIGHT,
+        Some(ResizeEdge::SouthWest) => HTBOTTOMLEFT,
+        Some(ResizeEdge::SouthEast) => HTBOTTOMRIGHT,
+    };
+    // SAFETY: `hwnd` was obtained from `HasWindowHandle` for the live SDL2 window on
+    // the UI thread; releasing capture and sending `WM_NCLBUTTONDOWN` with a standard
+    // `HT*` hit-test code starts the OS move/resize loop without dereferencing pointers.
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit_test as usize, 0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn start_x11_move_resize(window: &sdl2::video::Window, edge: Option<crate::surface::ResizeEdge>) {
+    use crate::surface::ResizeEdge;
+    use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    use std::ffi::CStr;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{
+        CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt, EventMask,
+    };
+
+    let (Ok(display), Ok(win)) = (window.display_handle(), window.window_handle()) else {
+        return;
+    };
+    let (RawDisplayHandle::Xlib(xlib_disp), RawWindowHandle::Xlib(xlib_win)) =
+        (display.as_raw(), win.as_raw())
+    else {
+        // SDL2 does not expose Wayland `xdg_toplevel::move`/`resize` input serials.
+        return;
+    };
+    let Some(display_ptr) = xlib_disp.display else {
+        return;
+    };
+    let Ok(xlib) = x11_dl::xlib::Xlib::open() else {
+        return;
+    };
+    let display_raw = display_ptr.as_ptr().cast();
+    // SAFETY: `display_raw` is borrowed from the live SDL2 X11 window for this call.
+    // `XUngrabPointer` + `XFlush` releases SDL2's passive button grab so the window
+    // manager can accept `_NET_WM_MOVERESIZE`, and `XDisplayString` returns a live
+    // display-owned NUL-terminated string.
+    let display_name = unsafe {
+        let _ = (xlib.XUngrabPointer)(display_raw, x11_dl::xlib::CurrentTime);
+        let _ = (xlib.XFlush)(display_raw);
+        let name_ptr = (xlib.XDisplayString)(display_raw);
+        if name_ptr.is_null() {
+            None
+        } else {
+            CStr::from_ptr(name_ptr).to_str().ok().map(str::to_owned)
+        }
+    };
+    let Ok((conn, default_screen)) = x11rb::connect(display_name.as_deref()) else {
+        return;
+    };
+    let screen_num = usize::try_from(xlib_disp.screen).unwrap_or(default_screen);
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return;
+    };
+    let root = screen.root;
+    let Ok(atom_cookie) = conn.intern_atom(false, b"_NET_WM_MOVERESIZE") else {
+        return;
+    };
+    let Ok(atom_reply) = atom_cookie.reply() else {
+        return;
+    };
+    let Ok(ptr_cookie) = conn.query_pointer(root) else {
+        return;
+    };
+    let Ok(ptr) = ptr_cookie.reply() else {
+        return;
+    };
+    let direction: u32 = match edge {
+        Some(ResizeEdge::NorthWest) => 0,
+        Some(ResizeEdge::North) => 1,
+        Some(ResizeEdge::NorthEast) => 2,
+        Some(ResizeEdge::East) => 3,
+        Some(ResizeEdge::SouthEast) => 4,
+        Some(ResizeEdge::South) => 5,
+        Some(ResizeEdge::SouthWest) => 6,
+        Some(ResizeEdge::West) => 7,
+        None => 8,
+    };
+    let Ok(window_id) = u32::try_from(xlib_win.window) else {
+        return;
+    };
+    let event = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: window_id,
+        type_: atom_reply.atom,
+        data: ClientMessageData::from([
+            i32::from(ptr.root_x) as u32,
+            i32::from(ptr.root_y) as u32,
+            direction,
+            1,
+            1,
+        ]),
+    };
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    let _ = conn.send_event(false, root, mask, event);
+    let _ = conn.flush();
 }
 
 #[cfg(not(any(

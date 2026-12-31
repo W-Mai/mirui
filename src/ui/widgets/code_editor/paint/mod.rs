@@ -883,4 +883,5 @@ pub fn view() -> crate::ui::View {
         .with_setup(crate::ui::text_input::install_driver)
         .with_leaf_intrinsic(super::geometry::apply_intrinsic, true)
         .with_layout_style(super::geometry::layout_style)
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Text))
 }

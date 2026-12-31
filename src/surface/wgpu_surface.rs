@@ -356,12 +356,6 @@ impl WgpuRuntime {
             .push_back(InputEvent::ClipboardInput(input));
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(crate) fn push_quit(&mut self) {
-        self.flush_pointer_move();
-        self.event_queue.push_back(InputEvent::Quit);
-    }
-
     pub(crate) fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
         self.text_input.set(
             state,
@@ -1151,9 +1145,7 @@ impl WgpuSurface {
             self.handler.controller.service_window_mode(None);
             return;
         };
-        if self.handler.controller.service_window_control(&window) {
-            self.handler.runtime.push_quit();
-        }
+        let _ = self.handler.controller.service_window_control(&window);
         self.handler.controller.service_window_mode(Some(&window));
         let max_dim = self
             .handler
@@ -1218,12 +1210,14 @@ impl WgpuSurface {
             self.handler
                 .runtime
                 .window_event(WindowEvent::Resized(physical));
+            self.handler.controller.sync_state(&window);
         }
-        let info = self.display_info();
-        self.handler.controller.sync_state(&window);
-        self.handler
-            .controller
-            .observe_size_feedback(&window, (info.width, info.height));
+        if reconfigure || self.handler.controller.needs_size_feedback() {
+            let info = self.display_info();
+            self.handler
+                .controller
+                .observe_size_feedback(&window, (info.width, info.height));
+        }
     }
 }
 
@@ -1284,11 +1278,17 @@ impl WgpuTarget for WgpuSurface {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Surface for WgpuSurface {
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {
-        let info = self.display_info();
         let state = self.handler.runtime.state.as_ref()?;
+        let size = mobile_window_drawable_size(&state.window);
+        let scale = scale_from_f64(state.window.scale_factor());
+        let (lw, lh) = logical_from_physical(
+            u16::try_from(size.width).unwrap_or(u16::MAX),
+            u16::try_from(size.height).unwrap_or(u16::MAX),
+            scale,
+        );
         self.handler
             .controller
-            .size_control(&state.window, (info.width, info.height))
+            .size_control(&state.window, (lw, lh))
     }
 
     fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
@@ -1302,23 +1302,11 @@ impl Surface for WgpuSurface {
     }
 
     fn window_chrome_insets(&self) -> WindowChromeInsets {
-        self.handler
-            .runtime
-            .state
-            .as_ref()
-            .map_or(WindowChromeInsets::ZERO, |s| {
-                self.handler.controller.chrome_insets(&s.window)
-            })
+        self.handler.controller.chrome_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
-        self.handler
-            .runtime
-            .state
-            .as_ref()
-            .map_or(Fixed::ZERO, |s| {
-                self.handler.controller.screen_radius(&s.window)
-            })
+        self.handler.controller.screen_radius()
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {

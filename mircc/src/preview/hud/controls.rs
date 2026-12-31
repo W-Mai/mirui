@@ -76,6 +76,10 @@ fn studio_button_attach(entity: entity!(), buttons: query!(StudioButton), comman
     }
     commands.insert(entity, HitTarget);
     commands.insert(entity, InteractionFeedback);
+    commands.insert(
+        entity,
+        mirui::ui::HoverCursor(mirui::surface::CursorIcon::Pointer),
+    );
 }
 
 /// Zero-allocation ambient drop shadow drawn at `priority = 35` (before

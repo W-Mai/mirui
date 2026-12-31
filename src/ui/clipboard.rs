@@ -17,7 +17,7 @@ mod deferred;
     all(test, any(target_os = "macos", target_os = "linux")),
     all(
         any(target_os = "windows", target_os = "linux"),
-        any(feature = "sdl", feature = "wgpu")
+        any(feature = "sdl", feature = "wgpu", feature = "softbuffer")
     )
 ))]
 pub(crate) use data::validate_mime;
@@ -251,7 +251,10 @@ pub struct ClipboardResponse {
 impl ClipboardResponse {
     #[cfg(any(
         all(test, any(target_os = "macos", target_os = "linux")),
-        all(target_os = "linux", any(feature = "sdl", feature = "wgpu"))
+        all(
+            target_os = "linux",
+            any(feature = "sdl", feature = "wgpu", feature = "softbuffer")
+        )
     ))]
     pub(crate) fn reject(mut self, error: ClipboardError) -> Self {
         self.result = Err(error);

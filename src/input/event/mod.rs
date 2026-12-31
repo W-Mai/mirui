@@ -708,16 +708,18 @@ fn handle_pointer_down(
         }
     }
 
-    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-    runtime::observe_pointer(world, event, lw, lh);
     if button == PointerButton::Primary
         && kind == PointerKind::Mouse
         && let Some(target) = pointer_down_target
         && crate::ui::window_chrome::try_handle_window_drag(world, target, x, y, now_ms)
     {
-        focus::apply_pointer_tap_focus(world, Some(target));
+        // Leave `PointerCursor.down == false` because modal OS window drags
+        // swallow the matching PointerUp; blur non-trapped focus cleanly.
+        focus::apply_pointer_tap_focus(world, None);
         return;
     }
+    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+    runtime::observe_pointer(world, event, lw, lh);
     if pointer_down_target.is_none() && button == PointerButton::Primary {
         focus::apply_pointer_tap_focus(world, None);
     }

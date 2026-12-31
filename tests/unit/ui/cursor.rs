@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::App;
-use crate::input::event::input::{InputEvent, PointerKind};
+use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
 use crate::prelude::*;
 use crate::render::RenderError;
 use crate::render::factory::{DefaultRenderer, SwRendererFactory};
@@ -108,6 +108,27 @@ fn cursor_scene() -> Entity {
             ) [HoverCursor(CursorIcon::Grab)] {
                 Text ("Grab")
             }
+            View (
+                id: "plain_canvas",
+                position: Position::Absolute,
+                left: 10,
+                top: 90,
+                width: 60,
+                height: 24
+            ) [HoverCursor(CursorIcon::Crosshair)] {}
+            SplitPane (
+                id: "split",
+                position: Position::Absolute,
+                left: 80,
+                top: 56,
+                width: 140,
+                height: 44,
+                ratio: Fixed::from_f32(0.5),
+                handle_size: Fixed::from_int(8)
+            ) {
+                View (width: Dimension::FULL, height: Dimension::FULL) {}
+                View (width: Dimension::FULL, height: Dimension::FULL) {}
+            }
         }
     }
 }
@@ -151,6 +172,13 @@ fn cursor_resolves_widget_hooks_explicit_override_and_disabled_state() {
     move_mouse(&mut app, 30, 70);
     assert_eq!(app.backend.cursors.last().copied(), Some(CursorIcon::Grab));
 
+    // Hover plain non-Button View with HoverCursor(Crosshair) -> hit-tested automatically
+    move_mouse(&mut app, 30, 100);
+    assert_eq!(
+        app.backend.cursors.last().copied(),
+        Some(CursorIcon::Crosshair)
+    );
+
     // Idle step with unchanged pointer does not re-send set_cursor and allocates 0 bytes
     let count_before = app.backend.cursors.len();
     let allocs = crate::test_support::tracked_allocations(|| {
@@ -159,4 +187,40 @@ fn cursor_resolves_widget_hooks_explicit_override_and_disabled_state() {
     assert_eq!(allocs, 0);
     app.step();
     assert_eq!(app.backend.cursors.len(), count_before);
+
+    // Hover SplitPane horizontal divider (x = 80 + (140 - 8)/2 + 4 = 150, y = 78) -> ColResize
+    move_mouse(&mut app, 150, 78);
+    assert_eq!(
+        app.backend.cursors.last().copied(),
+        Some(CursorIcon::ColResize)
+    );
+
+    // Active drag on SplitPane divider keeps ColResize even when dragging over Button!
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(78),
+    });
+    app.step();
+    move_mouse(&mut app, 30, 22);
+    assert_eq!(
+        app.backend.cursors.last().copied(),
+        Some(CursorIcon::ColResize)
+    );
+
+    // Releasing the drag restores the hovered Button's Pointer cursor.
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(30),
+        y: Fixed::from_int(22),
+    });
+    app.step();
+    assert_eq!(
+        app.backend.cursors.last().copied(),
+        Some(CursorIcon::Pointer)
+    );
 }

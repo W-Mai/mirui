@@ -9,7 +9,8 @@ use objc2_app_kit::{
     NSApplication, NSEventType, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
     NSWindowTitleVisibility,
 };
-use objc2_foundation::NSPoint;
+use objc2_core_foundation::CGFloat;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{WindowChrome, WindowChromeInsets};
@@ -32,6 +33,48 @@ const DEFAULT_TRAFFIC_LIGHT_X: f64 = 14.0;
 
 /// Standard horizontal spacing between adjacent macOS traffic-light buttons.
 const TRAFFIC_LIGHT_STEP: f64 = 20.0;
+
+/// Bottom breathing margin added when expanding the AppKit titlebar superview
+/// to fit traffic lights centered inside a tall (> 28 pt) integrated titlebar.
+const SUPERVIEW_BOTTOM_MARGIN: f64 = 4.0;
+
+/// Pure geometry result for macOS traffic-light button placement inside their
+/// AppKit titlebar container superview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TrafficLightLayout {
+    pub(crate) origin_x: f64,
+    pub(crate) origin_y: f64,
+    pub(crate) target_super_h: f64,
+}
+
+/// Compute traffic-light origin `(origin_x, origin_y)` and required superview
+/// height for both flipped (top-down) and unflipped (bottom-up) AppKit views.
+pub(crate) fn compute_traffic_light_layout(
+    bar_h: f64,
+    btn_h: f64,
+    super_h: f64,
+    is_flipped: bool,
+    explicit_offset: Option<(i16, i16)>,
+) -> TrafficLightLayout {
+    let btn_h = btn_h.max(12.0);
+    let super_h = super_h.max(btn_h);
+    let (origin_x, top_y) = match explicit_offset {
+        Some((x, y)) => (f64::from(x).max(0.0), f64::from(y).max(0.0)),
+        None => (DEFAULT_TRAFFIC_LIGHT_X, ((bar_h - btn_h) * 0.5).max(4.0)),
+    };
+    let needed_h = top_y + btn_h + SUPERVIEW_BOTTOM_MARGIN;
+    let target_super_h = needed_h.max(super_h);
+    let origin_y = if is_flipped {
+        top_y
+    } else {
+        (target_super_h - top_y - btn_h).max(0.0)
+    };
+    TrafficLightLayout {
+        origin_x,
+        origin_y,
+        target_super_h,
+    }
+}
 
 /// Resolve the owning [`NSWindow`] from any `HasWindowHandle` desktop window
 /// (`winit::window::Window` or `sdl2::video::Window`).
@@ -73,22 +116,20 @@ pub(crate) fn apply_chrome(ns_window: &NSWindow, chrome: WindowChrome) {
 }
 
 /// Reposition the standard macOS traffic-light buttons to center cleanly inside
-/// the configured integrated titlebar height (or explicit `traffic_light_offset`).
+/// the configured integrated titlebar height (including `WindowChrome::integrated()`'s
+/// default 38 pt height and taller custom bars > 28 pt) or explicit `traffic_light_offset`.
 ///
 /// Safe to invoke repeatedly after window resize or exiting native fullscreen,
 /// since AppKit resets standard button frames during fullscreen transitions.
 pub(crate) fn layout_traffic_lights(ns_window: &NSWindow, chrome: WindowChrome) {
     let WindowChrome::Integrated {
-        titlebar_height,
         traffic_light_offset,
+        ..
     } = chrome
     else {
         return;
     };
     if is_fullscreen(ns_window) {
-        return;
-    }
-    if titlebar_height.is_none() && traffic_light_offset.is_none() {
         return;
     }
 
@@ -101,31 +142,42 @@ pub(crate) fn layout_traffic_lights(ns_window: &NSWindow, chrome: WindowChrome) 
     let Some(zoom) = ns_window.standardWindowButton(NSWindowButton::ZoomButton) else {
         return;
     };
-    // SAFETY: Standard window buttons always live in a superview owned by AppKit's
-    // titlebar container on the main thread.
+    // SAFETY: Standard window buttons belong to AppKit's live titlebar container
+    // view on the main thread (caller verified via `MainThreadMarker`).
     let Some(superview) = (unsafe { close.superview() }) else {
         return;
     };
 
-    let btn_frame = close.frame();
-    let btn_h = btn_frame.size.height.max(12.0);
-    let super_h = superview.frame().size.height;
+    let btn_h = close.frame().size.height;
+    let super_frame = superview.frame();
     let is_flipped = superview.isFlipped();
-
     let bar_h = f64::from(chrome.effective_titlebar_height());
-    let (origin_x, top_y) = match traffic_light_offset {
-        Some((x, y)) => (f64::from(x), f64::from(y)),
-        None => (DEFAULT_TRAFFIC_LIGHT_X, ((bar_h - btn_h) * 0.5).max(4.0)),
-    };
+    let layout = compute_traffic_light_layout(
+        bar_h,
+        btn_h,
+        super_frame.size.height,
+        is_flipped,
+        traffic_light_offset,
+    );
 
-    // Expand the titlebar container superview when the requested titlebar height
-    // exceeds AppKit's default 28 pt titlebar strip so the buttons stay inside
-    // their superview bounds and remain clickable.
-    let desired_y = if is_flipped {
-        top_y
-    } else {
-        (super_h - top_y - btn_h).max(0.0)
-    };
+    // Expand the titlebar container view downward from the window top edge when
+    // the requested height exceeds AppKit's default 28 pt strip so buttons remain
+    // strictly inside their superview bounds and hit-test reliably.
+    if layout.target_super_h > super_frame.size.height + 0.5 {
+        let delta = layout.target_super_h - super_frame.size.height;
+        // SAFETY: `superview` is a live AppKit view on the main thread; querying its
+        // optional parent view's `isFlipped` is read-only and nil-checked.
+        let parent_flipped = unsafe { superview.superview() }.is_some_and(|p| p.isFlipped());
+        let new_origin_y = if parent_flipped {
+            super_frame.origin.y
+        } else {
+            super_frame.origin.y - delta
+        };
+        superview.setFrame(NSRect::new(
+            NSPoint::new(super_frame.origin.x, new_origin_y),
+            NSSize::new(super_frame.size.width, layout.target_super_h),
+        ));
+    }
 
     let step = {
         let measured = mini.frame().origin.x - close.frame().origin.x;
@@ -137,8 +189,8 @@ pub(crate) fn layout_traffic_lights(ns_window: &NSWindow, chrome: WindowChrome) 
     };
 
     for (idx, btn) in [&close, &mini, &zoom].into_iter().enumerate() {
-        let x = origin_x + step * (idx as f64);
-        btn.setFrameOrigin(NSPoint::new(x, desired_y));
+        let x = layout.origin_x + step * (idx as f64);
+        btn.setFrameOrigin(NSPoint::new(x, layout.origin_y));
     }
 }
 
@@ -186,14 +238,17 @@ pub(crate) fn window_corner_radius(ns_window: &NSWindow, chrome: WindowChrome) -
     if !matches!(chrome, WindowChrome::Integrated { .. }) || is_fullscreen(ns_window) {
         return Fixed::ZERO;
     }
+    // SAFETY: `contentView()` returns an owned `Retained<NSView>` on the main
+    // thread; its superview (`NSThemeFrame`) is owned by `ns_window` and kept alive
+    // for the duration of this call.
     if let Some(content) = ns_window.contentView()
         && let Some(theme_frame) = unsafe { content.superview() }
     {
-        // SAFETY: `CALayer.cornerRadius` returns a `CGFloat` (`f64` on 64-bit macOS);
-        // `layer` may be nil if layer-backing is inactive, in which case we fall back.
+        // SAFETY: `NSView.layer` returns a nullable `CALayer*` (`AnyObject*`) and
+        // `CALayer.cornerRadius` returns `CGFloat` on the AppKit main thread.
         let layer: *mut objc2::runtime::AnyObject = unsafe { msg_send![&*theme_frame, layer] };
         if !layer.is_null() {
-            let radius: f64 = unsafe { msg_send![layer, cornerRadius] };
+            let radius: CGFloat = unsafe { msg_send![layer, cornerRadius] };
             if (0.5..=64.0).contains(&radius) {
                 return Fixed::from_f32(radius as f32);
             }
@@ -231,3 +286,7 @@ pub(crate) fn is_fullscreen(ns_window: &NSWindow) -> bool {
         .styleMask()
         .contains(NSWindowStyleMask::FullScreen)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/surface/macos_chrome.rs"]
+mod tests;

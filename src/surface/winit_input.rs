@@ -428,6 +428,7 @@ impl WinitInputState {
         self.event_queue.pop_front()
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn push_event(&mut self, event: InputEvent) {
         self.flush_pointer_move();
         self.event_queue.push_back(event);

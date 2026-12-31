@@ -305,6 +305,11 @@ impl SdlGpuSurfaceBuilder {
             }
             clipboard
         };
+        let mut controller =
+            crate::surface::sdl_events::SdlWindowController::new(self.window.chrome);
+        if let Ok(canvas) = device.canvas() {
+            controller.refresh_chrome_metrics(canvas.window());
+        }
         Ok(SdlGpuSurface {
             #[cfg(target_os = "macos")]
             menu,
@@ -325,7 +330,7 @@ impl SdlGpuSurfaceBuilder {
             viewport,
             size_host: None,
             window_mode_host: None,
-            controller: crate::surface::sdl_events::SdlWindowController::new(self.window.chrome),
+            controller,
             needs_redraw: true,
             last_mouse_x: 0,
             last_mouse_y: 0,
@@ -487,6 +492,9 @@ impl SdlGpuSurface {
             },
             Err(error) => (Err(error), None),
         };
+        if let Ok(canvas) = self.device.canvas() {
+            self.controller.sync_state(canvas.window());
+        }
         if let Some(host) = &self.window_mode_host {
             host.complete(request, result);
             if let Some(actual) = observed_on_err {
@@ -642,17 +650,11 @@ impl Surface for SdlGpuSurface {
     }
 
     fn window_chrome_insets(&self) -> crate::surface::WindowChromeInsets {
-        let Ok(canvas) = self.device.canvas() else {
-            return crate::surface::WindowChromeInsets::ZERO;
-        };
-        self.controller.chrome_insets(canvas.window())
+        self.controller.chrome_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
-        let Ok(canvas) = self.device.canvas() else {
-            return Fixed::ZERO;
-        };
-        self.controller.screen_radius(canvas.window())
+        self.controller.screen_radius()
     }
 
     fn safe_area_insets(&self) -> crate::surface::SafeAreaInsets {
@@ -660,10 +662,8 @@ impl Surface for SdlGpuSurface {
     }
 
     fn service_user_gesture(&mut self) {
-        if let Ok(mut canvas) = self.device.canvas()
-            && self.controller.service_window_control(canvas.window_mut())
-        {
-            self.pending.push_back(InputEvent::Quit);
+        if let Ok(mut canvas) = self.device.canvas() {
+            self.controller.service_window_control(canvas.window_mut());
         }
     }
 
@@ -672,10 +672,8 @@ impl Surface for SdlGpuSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), RenderError> {
-        if let Ok(mut canvas) = self.device.canvas()
-            && self.controller.service_window_control(canvas.window_mut())
-        {
-            self.pending.push_back(InputEvent::Quit);
+        if let Ok(mut canvas) = self.device.canvas() {
+            self.controller.service_window_control(canvas.window_mut());
         }
         self.service_window_mode_request();
         #[cfg(feature = "sync")]
@@ -845,10 +843,10 @@ impl Surface for SdlGpuSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        if let Ok(mut canvas) = self.device.canvas()
-            && (self.controller.service_window_control(canvas.window_mut())
-                || self.controller.take_close_requested())
-        {
+        if let Ok(mut canvas) = self.device.canvas() {
+            self.controller.service_window_control(canvas.window_mut());
+        }
+        if self.controller.take_close_requested() {
             self.pending.push_back(InputEvent::Quit);
         }
         self.service_window_mode_request();

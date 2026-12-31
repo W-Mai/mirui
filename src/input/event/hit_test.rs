@@ -4,7 +4,7 @@ use crate::ecs::{Entity, World};
 use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D};
 use crate::ui::layout::SnapshotTree;
-use crate::ui::{HitTarget, IgnoreHitTest};
+use crate::ui::{HitTarget, HoverCursor, IgnoreHitTest, WindowDragRegion};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HitShape {
@@ -46,7 +46,9 @@ fn is_hit_target(world: &World, entity: Entity) -> bool {
     !world.has::<IgnoreHitTest>(entity)
         && (world.has::<HitTarget>(entity)
             || world.has::<ScrollOffset>(entity)
-            || world.has::<super::drag_drop::Draggable>(entity))
+            || world.has::<super::drag_drop::Draggable>(entity)
+            || world.has::<HoverCursor>(entity)
+            || world.has::<WindowDragRegion>(entity))
 }
 
 fn hit_flags(world: &World, entity: Entity) -> u8 {
@@ -57,6 +59,8 @@ fn hit_flags(world: &World, entity: Entity) -> u8 {
     if world.has::<HitTarget>(entity)
         || world.has::<ScrollOffset>(entity)
         || world.has::<super::drag_drop::Draggable>(entity)
+        || world.has::<HoverCursor>(entity)
+        || world.has::<WindowDragRegion>(entity)
     {
         flags |= HIT_INTERACTIVE;
     }
@@ -184,6 +188,8 @@ fn register_geometry_watches(world: &mut World) {
         crate::ui::widgets::transform_3d::TransformOrigin,
         ScrollOffset,
         HitTarget,
+        HoverCursor,
+        WindowDragRegion,
         IgnoreHitTest,
         super::drag_drop::Draggable,
         super::drag_drop::DropTarget,
@@ -479,6 +485,12 @@ fn rebuild_hit_test_geometry(
             .is_some_and(|s| !s.is_empty())
         || world
             .storage::<super::drag_drop::DropTarget>()
+            .is_some_and(|s| !s.is_empty())
+        || world
+            .storage::<HoverCursor>()
+            .is_some_and(|s| !s.is_empty())
+        || world
+            .storage::<WindowDragRegion>()
             .is_some_and(|s| !s.is_empty());
     if !has_targets {
         let changed = !geometry.entries.is_empty() || !geometry.matches(root, logical_w, logical_h);

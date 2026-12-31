@@ -8,8 +8,10 @@ use core::time::Duration;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event::{ElementState, WindowEvent};
+#[cfg(target_os = "macos")]
+use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::WindowId;
 
 use super::{
@@ -137,6 +139,10 @@ impl WgpuHostSurface {
             || self.controller.has_pending()
     }
 
+    fn is_close_requested(&self) -> bool {
+        self.controller.is_close_requested()
+    }
+
     fn handle_window_event(&mut self, event: WindowEvent) -> bool {
         if let Some(state) = self.runtime.state.as_ref() {
             self.controller.on_window_event(&state.window, &event);
@@ -175,9 +181,7 @@ impl WgpuHostSurface {
             self.controller.service_window_mode(None);
             return;
         };
-        if self.controller.service_window_control(&window) {
-            self.runtime.push_quit();
-        }
+        self.controller.service_window_control(&window);
         self.controller.service_window_mode(Some(&window));
         let max_dim = self
             .runtime
@@ -232,8 +236,8 @@ impl WgpuTarget for WgpuHostSurface {
 
 impl Surface for WgpuHostSurface {
     fn size_control(&mut self) -> Option<SurfaceSizeControl> {
-        let info = self.display_info();
         let state = self.runtime.state.as_ref()?;
+        let info = self.display_info_from_state(state);
         self.controller
             .size_control(&state.window, (info.width, info.height))
     }
@@ -249,19 +253,11 @@ impl Surface for WgpuHostSurface {
     }
 
     fn window_chrome_insets(&self) -> WindowChromeInsets {
-        self.runtime
-            .state
-            .as_ref()
-            .map_or(WindowChromeInsets::ZERO, |s| {
-                self.controller.chrome_insets(&s.window)
-            })
+        self.controller.chrome_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
-        self.runtime
-            .state
-            .as_ref()
-            .map_or(Fixed::ZERO, |s| self.controller.screen_radius(&s.window))
+        self.controller.screen_radius()
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
@@ -511,6 +507,7 @@ impl WgpuHost {
             app: None,
             error: None,
             woken: false,
+            urgent_input: false,
             stepped_in_redraw: false,
             last_tick: Instant::now(),
             next_frame_at: None,
@@ -541,6 +538,7 @@ where
     app: Option<App<WgpuHostSurface, F>>,
     error: Option<WgpuSurfaceError>,
     woken: bool,
+    urgent_input: bool,
     stepped_in_redraw: bool,
     last_tick: Instant,
     next_frame_at: Option<Instant>,
@@ -566,6 +564,7 @@ where
         self.last_tick = frame_start;
 
         let woken = core::mem::take(&mut self.woken);
+        self.urgent_input = false;
         let keep_pacing = (self.on_tick)(app, HostTick { woken, delta_ns });
         let presented = match app.try_step() {
             Ok(StepOutcome::Quit) => {
@@ -584,6 +583,12 @@ where
                 false
             }
         };
+
+        if app.backend.is_close_requested() {
+            let _ = app.try_step();
+            event_loop.exit();
+            return;
+        }
 
         if keep_pacing || presented || app.backend.has_pending_work() {
             let deadline = match app.tick_wait_ns() {
@@ -678,6 +683,15 @@ where
             return;
         };
         let is_redraw = matches!(event, WindowEvent::RedrawRequested);
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        ) {
+            self.urgent_input = true;
+        }
         let quit = app.backend.handle_window_event(event);
         if quit {
             let _ = app.try_step();
@@ -700,6 +714,7 @@ where
         }
         if let Some(deadline) = self.next_frame_at
             && !self.woken
+            && !self.urgent_input
             && Instant::now() < deadline
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));

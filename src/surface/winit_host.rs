@@ -236,6 +236,8 @@ pub(crate) struct WinitWindowController {
     chrome: WindowChrome,
     cursor: CursorIcon,
     focused: bool,
+    cached_chrome_insets: WindowChromeInsets,
+    cached_screen_radius: Fixed,
     window_control_host: Option<WindowControlHost>,
     window_mode_host: Option<WindowModeHost>,
     window_mode_tracker: WinitWindowModeTracker,
@@ -252,6 +254,8 @@ impl WinitWindowController {
             chrome,
             cursor: CursorIcon::Default,
             focused: true,
+            cached_chrome_insets: WindowChromeInsets::ZERO,
+            cached_screen_radius: Fixed::ZERO,
             window_control_host: None,
             window_mode_host: None,
             window_mode_tracker: WinitWindowModeTracker::default(),
@@ -268,6 +272,17 @@ impl WinitWindowController {
         self.resize_revision = self.resize_revision.wrapping_add(1);
     }
 
+    #[cfg(feature = "wgpu")]
+    #[inline]
+    pub(crate) fn needs_size_feedback(&self) -> bool {
+        self.pending_size.is_some() || self.observed_size_revision != self.resize_revision
+    }
+
+    #[inline]
+    pub(crate) fn is_close_requested(&self) -> bool {
+        self.close_requested
+    }
+
     #[inline]
     pub(crate) fn take_close_requested(&mut self) -> bool {
         core::mem::take(&mut self.close_requested)
@@ -275,70 +290,75 @@ impl WinitWindowController {
 
     pub(crate) fn has_pending(&self) -> bool {
         self.close_requested
+            || self.window_mode_tracker.has_in_flight()
+            || self
+                .window_mode_host
+                .as_ref()
+                .is_some_and(WindowModeHost::has_pending)
             || self
                 .window_control_host
                 .as_ref()
                 .is_some_and(WindowControlHost::has_pending)
     }
 
-    pub(crate) fn chrome_insets(&self, window: &Window) -> WindowChromeInsets {
+    /// Re-query platform chrome insets and window corner radius on lifecycle
+    /// changes (init, resize, scale change, fullscreen transition). Zero work
+    /// in `Standard` or `Borderless` chrome modes.
+    pub(crate) fn refresh_chrome_metrics(&mut self, window: &Window) {
+        if !matches!(self.chrome, WindowChrome::Integrated { .. }) {
+            self.cached_chrome_insets = WindowChromeInsets::ZERO;
+            self.cached_screen_radius = Fixed::ZERO;
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
             if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
-                return super::macos_chrome::measure_chrome_insets(&ns_window, self.chrome);
+                self.cached_chrome_insets =
+                    super::macos_chrome::measure_chrome_insets(&ns_window, self.chrome);
+                self.cached_screen_radius =
+                    super::macos_chrome::window_corner_radius(&ns_window, self.chrome);
+                return;
             }
-            match self.chrome {
-                WindowChrome::Standard | WindowChrome::Borderless => WindowChromeInsets::ZERO,
-                WindowChrome::Integrated { .. } => {
-                    let is_fs = window.fullscreen().is_some();
-                    WindowChromeInsets {
-                        titlebar_height: Fixed::from_int(i32::from(
-                            self.chrome.effective_titlebar_height(),
-                        )),
-                        leading: if is_fs {
-                            Fixed::ZERO
-                        } else {
-                            Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_LEADING_INSET)
-                        },
-                        trailing: Fixed::ZERO,
-                    }
-                }
-            }
+            let is_fs = window.fullscreen().is_some();
+            self.cached_chrome_insets = WindowChromeInsets {
+                titlebar_height: Fixed::from_int(i32::from(
+                    self.chrome.effective_titlebar_height(),
+                )),
+                leading: if is_fs {
+                    Fixed::ZERO
+                } else {
+                    Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_LEADING_INSET)
+                },
+                trailing: Fixed::ZERO,
+            };
+            self.cached_screen_radius = if is_fs {
+                Fixed::ZERO
+            } else {
+                Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_CORNER_RADIUS)
+            };
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = window;
-            match self.chrome {
-                WindowChrome::Standard | WindowChrome::Borderless => WindowChromeInsets::ZERO,
-                WindowChrome::Integrated { .. } => WindowChromeInsets {
-                    titlebar_height: Fixed::from_int(i32::from(
-                        self.chrome.effective_titlebar_height(),
-                    )),
-                    leading: Fixed::ZERO,
-                    trailing: Fixed::ZERO,
-                },
-            }
+            self.cached_chrome_insets = WindowChromeInsets {
+                titlebar_height: Fixed::from_int(i32::from(
+                    self.chrome.effective_titlebar_height(),
+                )),
+                leading: Fixed::ZERO,
+                trailing: Fixed::ZERO,
+            };
+            self.cached_screen_radius = Fixed::ZERO;
         }
     }
 
-    pub(crate) fn screen_radius(&self, window: &Window) -> Fixed {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
-                return super::macos_chrome::window_corner_radius(&ns_window, self.chrome);
-            }
-            if matches!(self.chrome, WindowChrome::Integrated { .. })
-                && window.fullscreen().is_none()
-            {
-                return Fixed::from_int(super::macos_chrome::DEFAULT_MACOS_CORNER_RADIUS);
-            }
-            Fixed::ZERO
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = window;
-            Fixed::ZERO
-        }
+    #[inline]
+    pub(crate) fn chrome_insets(&self) -> WindowChromeInsets {
+        self.cached_chrome_insets
+    }
+
+    #[inline]
+    pub(crate) fn screen_radius(&self) -> Fixed {
+        self.cached_screen_radius
     }
 
     pub(crate) fn set_cursor(&mut self, window: &Window, cursor: CursorIcon) {
@@ -385,12 +405,13 @@ impl WinitWindowController {
             minimized: window.is_minimized().unwrap_or(false),
             fullscreen,
             chrome: self.chrome,
-            chrome_insets: self.chrome_insets(window),
+            chrome_insets: self.cached_chrome_insets,
             available: true,
         }
     }
 
     pub(crate) fn sync_state(&mut self, window: &Window) {
+        self.refresh_chrome_metrics(window);
         let snap = self.snapshot_state(window);
         if let Some(host) = self.window_control_host.as_ref() {
             host.observe_state(|state| *state = snap);
@@ -405,12 +426,17 @@ impl WinitWindowController {
         match event {
             WindowEvent::Focused(focused) => {
                 self.focused = *focused;
-                self.sync_state(window);
+                if let Some(host) = self.window_control_host.as_ref() {
+                    let focused = *focused;
+                    host.observe_state(|state| state.focused = focused);
+                }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.bump_resize_revision();
                 #[cfg(target_os = "macos")]
-                if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window) {
+                if matches!(self.chrome, WindowChrome::Integrated { .. })
+                    && let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window)
+                {
                     super::macos_chrome::layout_traffic_lights(&ns_window, self.chrome);
                 }
                 self.sync_state(window);

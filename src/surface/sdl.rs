@@ -217,10 +217,13 @@ impl SdlSurfaceBuilder {
             clipboard
         };
 
+        let mut controller = super::sdl_events::SdlWindowController::new(self.window.chrome);
+        controller.refresh_chrome_metrics(canvas.window());
+
         Ok(SdlSurface {
             size_host: None,
             window_mode_host: None,
-            controller: super::sdl_events::SdlWindowController::new(self.window.chrome),
+            controller,
             #[cfg(target_os = "macos")]
             menu,
             tex,
@@ -482,6 +485,7 @@ impl SdlSurface {
                 },
                 Err(error) => (Err(error), None),
             };
+        self.controller.sync_state(self.canvas.window());
         if let Some(host) = &self.window_mode_host {
             host.complete(request, result);
             if let Some(actual) = observed_on_err {
@@ -633,11 +637,11 @@ impl Surface for SdlSurface {
     }
 
     fn window_chrome_insets(&self) -> WindowChromeInsets {
-        self.controller.chrome_insets(self.canvas.window())
+        self.controller.chrome_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
-        self.controller.screen_radius(self.canvas.window())
+        self.controller.screen_radius()
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
@@ -645,12 +649,8 @@ impl Surface for SdlSurface {
     }
 
     fn service_user_gesture(&mut self) {
-        if self
-            .controller
-            .service_window_control(self.canvas.window_mut())
-        {
-            self.pending.push_back(InputEvent::Quit);
-        }
+        self.controller
+            .service_window_control(self.canvas.window_mut());
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {
@@ -745,12 +745,8 @@ impl Surface for SdlSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
-        if self
-            .controller
-            .service_window_control(self.canvas.window_mut())
-        {
-            self.pending.push_back(InputEvent::Quit);
-        }
+        self.controller
+            .service_window_control(self.canvas.window_mut());
         self.service_window_mode_request();
         self.end_flush()
     }
@@ -833,11 +829,9 @@ impl Surface for SdlSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        if self
-            .controller
-            .service_window_control(self.canvas.window_mut())
-            || self.controller.take_close_requested()
-        {
+        self.controller
+            .service_window_control(self.canvas.window_mut());
+        if self.controller.take_close_requested() {
             self.pending.push_back(InputEvent::Quit);
         }
         self.service_window_mode_request();

@@ -25,7 +25,7 @@ type PlatformPresenter = macos_iosurface::MacIoSurfacePresenter;
 type PlatformPresenter = crate_presenter::SoftbufferCratePresenter;
 
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 #[cfg(target_os = "macos")]
 use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -260,11 +260,13 @@ impl SoftbufferSurface {
         self.needs_redraw || self.input.has_pending() || self.controller.has_pending()
     }
 
+    fn is_close_requested(&self) -> bool {
+        self.controller.is_close_requested()
+    }
+
     fn service_controls(&mut self) {
         let window = self.window.clone();
-        if self.controller.service_window_control(&window) {
-            self.input.push_event(InputEvent::Quit);
-        }
+        self.controller.service_window_control(&window);
         self.controller.service_window_mode(Some(&window));
         let buf = &mut self.buf;
         let phys_w = &mut self.phys_w;
@@ -313,11 +315,11 @@ impl Surface for SoftbufferSurface {
     }
 
     fn window_chrome_insets(&self) -> WindowChromeInsets {
-        self.controller.chrome_insets(&self.window)
+        self.controller.chrome_insets()
     }
 
     fn screen_radius(&self) -> Fixed {
-        self.controller.screen_radius(&self.window)
+        self.controller.screen_radius()
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
@@ -531,6 +533,7 @@ impl SoftbufferHost {
             app: None,
             error: None,
             woken: false,
+            urgent_input: false,
             stepped_in_redraw: false,
             last_tick: Instant::now(),
             next_frame_at: None,
@@ -559,6 +562,7 @@ where
     app: Option<App<SoftbufferSurface, F>>,
     error: Option<SoftbufferError>,
     woken: bool,
+    urgent_input: bool,
     stepped_in_redraw: bool,
     last_tick: Instant,
     next_frame_at: Option<Instant>,
@@ -584,6 +588,7 @@ where
         self.last_tick = frame_start;
 
         let woken = core::mem::take(&mut self.woken);
+        self.urgent_input = false;
         let keep_pacing = (self.on_tick)(app, HostTick { woken, delta_ns });
         let presented = match app.try_step() {
             Ok(StepOutcome::Quit) => {
@@ -602,6 +607,12 @@ where
                 false
             }
         };
+
+        if app.backend.is_close_requested() {
+            let _ = app.try_step();
+            event_loop.exit();
+            return;
+        }
 
         if keep_pacing || presented || app.backend.has_pending_work() {
             let deadline = match app.tick_wait_ns() {
@@ -694,6 +705,17 @@ where
             return;
         };
         let is_redraw = matches!(event, WindowEvent::RedrawRequested);
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        ) {
+            // Deliver primary press immediately so native OS gestures such as
+            // `performWindowDragWithEvent:` run while `currentEvent` is still mouse-down.
+            self.urgent_input = true;
+        }
         let quit = app.backend.handle_window_event(event);
         if quit {
             let _ = app.try_step();
@@ -715,9 +737,11 @@ where
             return;
         }
         // Coalesce high-frequency pointer/key events inside the active vsync interval
-        // instead of burning sub-millisecond full-frame CPU passes and truncating dt.
+        // instead of burning sub-millisecond full-frame CPU passes and truncating dt,
+        // while delivering urgent mouse-down gestures immediately.
         if let Some(deadline) = self.next_frame_at
             && !self.woken
+            && !self.urgent_input
             && Instant::now() < deadline
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
