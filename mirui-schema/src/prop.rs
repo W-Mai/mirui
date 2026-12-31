@@ -740,6 +740,26 @@ prop_table! {
         marker:false,
         attr_name: "focus_border_color",
         widgets: &["TextInput"],
+        value_kind: PropValueKind::OptionalThemedColor,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputSelectionColor => {
+        marker:false,
+        attr_name: "selection_color",
+        widgets: &["TextInput"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputPreeditUnderlineColor => {
+        marker:false,
+        attr_name: "preedit_underline_color",
+        widgets: &["TextInput"],
         value_kind: PropValueKind::ThemedColor,
         effect_role: Display,
         supports_reactive: false,

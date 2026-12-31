@@ -208,7 +208,9 @@ mod tests {
                     text_color: mirui::ui::ColorToken::Primary,
                     placeholder_color: mirui::ui::ColorToken::Secondary,
                     cursor_color: mirui::ui::ColorToken::OnPrimary,
-                    focus_border_color: mirui::ui::ColorToken::OnSurface
+                    focus_border_color: mirui::ui::ColorToken::OnSurface,
+                    selection_color: mirui::ui::ColorToken::Tertiary,
+                    preedit_underline_color: mirui::ui::ColorToken::Error
                 )
             }
         });
@@ -233,7 +235,36 @@ mod tests {
         assert_eq!(ti.cursor_color, mirui::ui::ColorToken::OnPrimary.into());
         assert_eq!(
             ti.focus_border_color,
-            mirui::ui::ColorToken::OnSurface.into()
+            Some(mirui::ui::ColorToken::OnSurface.into())
+        );
+        assert_eq!(ti.selection_color, mirui::ui::ColorToken::Tertiary.into());
+        assert_eq!(
+            ti.preedit_underline_color,
+            mirui::ui::ColorToken::Error.into()
+        );
+
+        let mut borderless = App::headless(128, 128);
+        let borderless_root = borderless.spawn_root().id();
+        borderless.compose(borderless_root, |cx| {
+            ui! {
+                TextInput (
+                    id: "borderless",
+                    focus_border_color: None,
+                    selection_color: mirui::types::Color::rgba(80, 140, 255, 110),
+                    preedit_underline_color: mirui::types::Color::rgb(255, 200, 40)
+                )
+            }
+        });
+        let b_entity = borderless.world.find_by_id("borderless").unwrap();
+        let b_ti = borderless.world.get::<TextInput>(b_entity).unwrap();
+        assert_eq!(b_ti.focus_border_color, None);
+        assert_eq!(
+            b_ti.selection_color,
+            mirui::types::Color::rgba(80, 140, 255, 110).into()
+        );
+        assert_eq!(
+            b_ti.preedit_underline_color,
+            mirui::types::Color::rgb(255, 200, 40).into()
         );
         assert!(
             world

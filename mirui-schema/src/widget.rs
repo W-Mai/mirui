@@ -133,6 +133,8 @@ const TEXT_INPUT_STYLE_FIELDS: &[&str] = &[
     "placeholder_color",
     "cursor_color",
     "focus_border_color",
+    "selection_color",
+    "preedit_underline_color",
     "lines",
     "max_rows",
 ];

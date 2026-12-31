@@ -314,6 +314,12 @@ fn every_component_style_field_reaches_its_component() {
                 ("TextInput", "focus_border_color") => ("Color::rgb(1, 2, 3)", |input| {
                     format!("{:?}", input.focus_border_color)
                 }),
+                ("TextInput", "selection_color") => ("Color::rgb(4, 5, 6)", |input| {
+                    format!("{:?}", input.selection_color)
+                }),
+                ("TextInput", "preedit_underline_color") => ("Color::rgb(7, 8, 9)", |input| {
+                    format!("{:?}", input.preedit_underline_color)
+                }),
                 other => panic!("no dynamic module check for {other:?}"),
             };
             let app = mount(&module(&format!(

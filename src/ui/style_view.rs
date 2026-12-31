@@ -56,13 +56,16 @@ pub(crate) fn resolve_entity_overlay(
             || world
                 .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
                 .is_some_and(|editing| editing.focused());
-        if is_focused {
-            return Some(EntityOverlay {
-                color: ti.focus_border_color.resolve_in(theme, state),
-                width: style.border_inset().max(outline_width).max(Fixed::ONE),
-                radius,
-                kind: focus_kind,
-            });
+        if is_focused && let Some(border_color) = ti.focus_border_color {
+            let color = border_color.resolve_in(theme, state);
+            if color.a > 0 {
+                return Some(EntityOverlay {
+                    color,
+                    width: style.border_inset().max(outline_width).max(Fixed::ONE),
+                    radius,
+                    kind: focus_kind,
+                });
+            }
         }
     } else if focus_matches && world.has::<crate::input::event::focus::Focusable>(entity) {
         return Some(EntityOverlay {
@@ -87,11 +90,17 @@ fn is_entity_focused(world: &World, entity: Entity) -> bool {
     let focus_matches = world
         .resource::<crate::input::event::focus::FocusState>()
         .is_some_and(|focus| focus.focused == Some(entity));
-    if world.has::<crate::ui::widgets::TextInput>(entity) {
-        focus_matches
-            || world
-                .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
-                .is_some_and(|editing| editing.focused())
+    if let Some(ti) = world.get::<crate::ui::widgets::TextInput>(entity) {
+        let has_visible_focus_border = match ti.focus_border_color {
+            None => false,
+            Some(crate::ui::theme::ThemedColor::Raw(c)) => c.a > 0,
+            Some(crate::ui::theme::ThemedColor::Token(_)) => true,
+        };
+        has_visible_focus_border
+            && (focus_matches
+                || world
+                    .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
+                    .is_some_and(|editing| editing.focused()))
     } else {
         focus_matches && world.has::<crate::input::event::focus::Focusable>(entity)
     }

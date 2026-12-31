@@ -709,6 +709,9 @@ fn handle_pointer_down(
 
     update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
     runtime::observe_pointer(world, event, lw, lh);
+    if pointer_down_target.is_none() && button == PointerButton::Primary {
+        focus::apply_pointer_tap_focus(world, None);
+    }
     if let Some(root) = root {
         feed_recognizers(world, root, event, now_ms, lw, lh, pointer_down_target);
     }

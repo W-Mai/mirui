@@ -230,6 +230,14 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
         "A TextInput style field applied when a dynamic module builds the widget.",
     ),
     (
+        "TextInputPreeditUnderlineColor",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
+        "TextInputSelectionColor",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
         "TextInputLines",
         "A TextInput style field applied when a dynamic module builds the widget.",
     ),

@@ -17,7 +17,9 @@ use super::text_editing::{CursorBlinkPhase, TabKey, TextEditing};
 pub struct TextInput {
     pub placeholder_color: ThemedColor,
     pub cursor_color: ThemedColor,
-    pub focus_border_color: ThemedColor,
+    pub focus_border_color: Option<ThemedColor>,
+    pub selection_color: ThemedColor,
+    pub preedit_underline_color: ThemedColor,
     /// Rows of text shown at once. One is a field, a single line that scrolls
     /// sideways and sends `Submitted` on Return; more is a text area, which
     /// wraps, takes a line break on Return and scrolls up and down.
@@ -34,7 +36,9 @@ impl TextInput {
         Self {
             placeholder_color: ThemedColor::Token(ColorToken::OnSurfaceVariant),
             cursor_color: ThemedColor::Token(ColorToken::OnSurface),
-            focus_border_color: ThemedColor::Token(ColorToken::Primary),
+            focus_border_color: Some(ThemedColor::Token(ColorToken::Primary)),
+            selection_color: ThemedColor::Token(ColorToken::Primary),
+            preedit_underline_color: ThemedColor::Token(ColorToken::Primary),
             lines: 1,
             max_rows: 0,
         }
@@ -89,8 +93,23 @@ impl TextInput {
         self
     }
 
-    pub fn with_focus_border_color(mut self, color: impl Into<ThemedColor>) -> Self {
+    pub fn with_focus_border_color(mut self, color: impl Into<Option<ThemedColor>>) -> Self {
         self.focus_border_color = color.into();
+        self
+    }
+
+    pub fn without_focus_border(mut self) -> Self {
+        self.focus_border_color = None;
+        self
+    }
+
+    pub fn with_selection_color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.selection_color = color.into();
+        self
+    }
+
+    pub fn with_preedit_underline_color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.preedit_underline_color = color.into();
         self
     }
 
@@ -189,8 +208,23 @@ impl<P, B, S> TextInputBuilder<P, B, S> {
         self
     }
 
-    pub fn focus_border_color(mut self, color: impl Into<ThemedColor>) -> Self {
+    pub fn focus_border_color(mut self, color: impl Into<Option<ThemedColor>>) -> Self {
         self.text_input.focus_border_color = color.into();
+        self
+    }
+
+    pub fn without_focus_border(mut self) -> Self {
+        self.text_input.focus_border_color = None;
+        self
+    }
+
+    pub fn selection_color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.text_input.selection_color = color.into();
+        self
+    }
+
+    pub fn preedit_underline_color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.text_input.preedit_underline_color = color.into();
         self
     }
 
@@ -342,7 +376,8 @@ fn text_input_render(
     let text_color = typography.text_color.resolve_in(&theme, state);
     let placeholder_color = ti.placeholder_color.resolve_in(&theme, state);
     let cursor_color = ti.cursor_color.resolve_in(&theme, state);
-    let focus_border_color = ti.focus_border_color.resolve_in(&theme, state);
+    let selection_color = ti.selection_color.resolve_in(&theme, state);
+    let preedit_underline_color = ti.preedit_underline_color.resolve_in(&theme, state);
 
     let rows =
         super::text_editing::geometry::visible_rows(ti, rect, paint.style(), metrics.line_height);
@@ -425,14 +460,24 @@ fn text_input_render(
                                 metrics.line_height
                             },
                         };
+                        let draw_color = if underline {
+                            preedit_underline_color
+                        } else {
+                            selection_color
+                        };
+                        let draw_opa = if underline || draw_color.a < 255 {
+                            255
+                        } else {
+                            80
+                        };
                         paint.draw_clipped(
                             &DrawCommand::Fill {
                                 area: sel_area,
                                 transform,
                                 quad: paint.quad_for(sel_area),
-                                color: focus_border_color,
+                                color: draw_color,
                                 radius: Fixed::ZERO,
-                                opa: if underline { 255 } else { 80 },
+                                opa: draw_opa,
                             },
                             content_clip,
                         );

@@ -2168,10 +2168,29 @@ pub mod schema_dispatch {
         TextInputCursorColor,
         cursor_color
     );
+    fn apply_text_input_focus_border_color(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::ThemedColor(color) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TextInputFocusBorderColor,
+            });
+        };
+        Ok(set_text_input(world, entity, Some(color), |input| {
+            &mut input.focus_border_color
+        }))
+    }
     text_input_color_fn!(
-        apply_text_input_focus_border_color,
-        TextInputFocusBorderColor,
-        focus_border_color
+        apply_text_input_selection_color,
+        TextInputSelectionColor,
+        selection_color
+    );
+    text_input_color_fn!(
+        apply_text_input_preedit_underline_color,
+        TextInputPreeditUnderlineColor,
+        preedit_underline_color
     );
 
     prop_fn!(apply_origin, Origin, prop::Origin, Origin);
@@ -2556,6 +2575,8 @@ pub mod schema_dispatch {
         apply_text_input_placeholder_color,
         apply_text_input_cursor_color,
         apply_text_input_focus_border_color,
+        apply_text_input_selection_color,
+        apply_text_input_preedit_underline_color,
         apply_progress_track_color,
         apply_progress_fill_color,
         apply_outline_color,

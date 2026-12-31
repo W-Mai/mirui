@@ -122,6 +122,24 @@ impl FnCx<'_, '_> {
             }
             return self.coerce(value, &t);
         }
+        if let Ty::Option(inner) = &t
+            && let Ty::Extern(x) = **inner
+        {
+            let value = self.expr(a, None);
+            let vt = self.shallow(&value.ty);
+            if matches!(vt, Ty::Option(_) | Ty::Error) || vt == t {
+                return self.coerce(value, &t);
+            }
+            let numeric = self.vars.is_int_var(&vt) || self.vars.is_float_var(&vt);
+            let inner_val = if !numeric && (vt == **inner || matches!(vt, Ty::Infer(_))) {
+                self.coerce(value, inner)
+            } else {
+                self.described_into(value, &x, span)
+            };
+            let v = self.fresh_ident("some");
+            let body: syn::Expr = syn::parse_quote!(Some(#v));
+            return self.with_bindings(vec![(v, inner_val, false)], &body, Some(&t), span);
+        }
         let Ty::Extern(x) = &t else {
             return self.expr_coerce(a, &t);
         };

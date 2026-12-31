@@ -1096,3 +1096,110 @@ fn active_focus_trap_ignores_dead_layer_root_and_matches_children_only_trees() {
         );
     }
 }
+
+#[test]
+fn clicking_blank_background_blurs_text_input_unless_focus_trap_is_active() {
+    use crate::app::App;
+    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
+    use crate::prelude::*;
+
+    let mut app = App::headless(200, 140);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (frame: (200, 140), padding: 10, gap: 10) {
+                TextInput (
+                    id: "editor",
+                    width: 140,
+                    height: 32,
+                    focus_border_color: None,
+                    selection_color: Color::rgba(80, 140, 255, 110),
+                    preedit_underline_color: Color::rgb(255, 180, 40)
+                )
+            }
+        }
+    });
+    app.tick();
+    app.render().unwrap();
+
+    let editor = app.world.find_by_id("editor").unwrap();
+    // Click inside TextInput -> focused.
+    for ev in [
+        InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: 40.into(),
+            y: 24.into(),
+        },
+        InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: 40.into(),
+            y: 24.into(),
+        },
+    ] {
+        crate::input::event::deliver_input(&mut app.world, Some(root), &ev, 10, 200, 140);
+    }
+    assert_eq!(
+        app.world.resource::<FocusState>().unwrap().focused,
+        Some(editor)
+    );
+    // Borderless focused TextInput emits no overlay ring (keeps Scroll Blit eligible).
+    let style = app.world.get::<crate::ui::Style>(editor).unwrap();
+    assert_eq!(
+        crate::ui::style_view::entity_overlay_width(&app.world, editor, style),
+        Fixed::ZERO
+    );
+    assert!(
+        crate::ui::style_view::resolve_entity_overlay(
+            &app.world,
+            editor,
+            style,
+            &Theme::dark(),
+            crate::ui::theme::WidgetState::Enabled,
+        )
+        .is_none()
+    );
+
+    // Click empty non-HitTarget background below the editor -> focus is cleared.
+    crate::input::event::deliver_input(
+        &mut app.world,
+        Some(root),
+        &InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: 100.into(),
+            y: 120.into(),
+        },
+        20,
+        200,
+        140,
+    );
+    assert_eq!(app.world.resource::<FocusState>().unwrap().focused, None);
+
+    // With an active trapping FocusScope around the editor, clicking blank space preserves focus.
+    app.world.insert(root, FocusScope::modal());
+    assert!(focus_entity(&mut app.world, editor));
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    crate::input::event::deliver_input(
+        &mut app.world,
+        Some(root),
+        &InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: 100.into(),
+            y: 120.into(),
+        },
+        30,
+        200,
+        140,
+    );
+    assert_eq!(
+        app.world.resource::<FocusState>().unwrap().focused,
+        Some(editor)
+    );
+}
