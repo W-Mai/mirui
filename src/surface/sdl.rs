@@ -720,7 +720,18 @@ impl Surface for SdlSurface {
     }
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
-        self.text_input.set(state);
+        let (win_w, win_h) = self.canvas.window().size();
+        let resolved = self.resolved;
+        self.text_input.set_mapped(state, |rect| {
+            let (x, y, w, h) = resolved.map_logical_rect_to_host(
+                rect,
+                (
+                    Fixed::from_int(i32::try_from(win_w.max(1)).unwrap_or(i32::MAX)),
+                    Fixed::from_int(i32::try_from(win_h.max(1)).unwrap_or(i32::MAX)),
+                ),
+            );
+            SdlRect::new(x, y, w, h)
+        });
     }
 
     fn write_clipboard(
@@ -826,7 +837,7 @@ impl Surface for SdlSurface {
                     self.pending_present = false;
                 }
                 event @ (Event::KeyDown { .. } | Event::KeyUp { .. }) => {
-                    if let Some(input) = super::sdl_events::keyboard_input(&event) {
+                    if let Some(input) = self.text_input.keyboard_input(&event) {
                         self.pending.push_back(input);
                     }
                 }
@@ -948,7 +959,9 @@ impl Surface for SdlSurface {
                 }
                 _ => {}
             }
-            if let Some(input) = self.pending.pop_front() {
+            if !self.text_input.has_pending_clear()
+                && let Some(input) = self.pending.pop_front()
+            {
                 return Some(input);
             }
         }

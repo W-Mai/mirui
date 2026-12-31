@@ -192,6 +192,55 @@ impl ResolvedPresentation {
         (lx.to_fixed(), ly.to_fixed())
     }
 
+    /// Map a rectangle in resolved logical coordinates back into host coordinate
+    /// space `(host_width, host_height)` (inverse of [`Self::map_host_point`],
+    /// e.g. for `SDL_SetTextInputRect` window coordinates).
+    pub fn map_logical_rect_to_host(
+        &self,
+        rect: crate::types::Rect,
+        (host_width, host_height): (Fixed, Fixed),
+    ) -> (i32, i32, u32, u32) {
+        let hw = host_width.max(Fixed::ONE);
+        let hh = host_height.max(Fixed::ONE);
+        let lw = Fixed64::from_int(i64::from(self.logical_width.max(1)));
+        let lh = Fixed64::from_int(i64::from(self.logical_height.max(1)));
+        let (hx0, hy0, hx1, hy1) = if self.covers_host() {
+            let sx = Fixed64::from_fixed(hw) / lw;
+            let sy = Fixed64::from_fixed(hh) / lh;
+            (
+                Fixed64::from_fixed(rect.x) * sx,
+                Fixed64::from_fixed(rect.y) * sy,
+                Fixed64::from_fixed(rect.x + rect.w) * sx,
+                Fixed64::from_fixed(rect.y + rect.h) * sy,
+            )
+        } else {
+            let [rx, ry, rw, rh] = self.present_rect;
+            let phys_w = Fixed64::from_int(i64::from(self.host_physical[0].max(1)));
+            let phys_h = Fixed64::from_int(i64::from(self.host_physical[1].max(1)));
+            let map_x = |lx: Fixed| {
+                let px = Fixed64::from_int(i64::from(rx))
+                    + Fixed64::from_fixed(lx) * Fixed64::from_int(i64::from(rw.max(1))) / lw;
+                px * Fixed64::from_fixed(hw) / phys_w
+            };
+            let map_y = |ly: Fixed| {
+                let py = Fixed64::from_int(i64::from(ry))
+                    + Fixed64::from_fixed(ly) * Fixed64::from_int(i64::from(rh.max(1))) / lh;
+                py * Fixed64::from_fixed(hh) / phys_h
+            };
+            (
+                map_x(rect.x),
+                map_y(rect.y),
+                map_x(rect.x + rect.w),
+                map_y(rect.y + rect.h),
+            )
+        };
+        let x0 = hx0.to_fixed().round().to_int();
+        let y0 = hy0.to_fixed().round().to_int();
+        let x1 = hx1.to_fixed().round().to_int();
+        let y1 = hy1.to_fixed().round().to_int();
+        (x0, y0, (x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32)
+    }
+
     /// Map a pixel-space delta (such as trackpad scroll delta) from host physical
     /// pixels into resolved logical units.
     pub fn map_physical_delta(&self, dx: Fixed, dy: Fixed) -> (Fixed, Fixed) {

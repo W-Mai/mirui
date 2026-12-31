@@ -836,7 +836,7 @@ impl Surface for SdlGpuSurface {
                     self.device.invalidate();
                 }
                 event @ (Event::KeyDown { .. } | Event::KeyUp { .. }) => {
-                    if let Some(input) = crate::surface::sdl_events::keyboard_input(&event) {
+                    if let Some(input) = self.text_input.keyboard_input(&event) {
                         self.pending.push_back(input);
                     }
                 }
@@ -951,7 +951,9 @@ impl Surface for SdlGpuSurface {
                 }
                 _ => {}
             }
-            if let Some(input) = self.pending.pop_front() {
+            if !self.text_input.has_pending_clear()
+                && let Some(input) = self.pending.pop_front()
+            {
                 return Some(input);
             }
         }

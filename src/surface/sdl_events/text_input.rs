@@ -8,6 +8,7 @@ pub(crate) struct NativeTextInput {
     input: TextInputUtil,
     events: EventSubsystem,
     utf16: bool,
+    composing: bool,
     pending_clear: Option<crate::ui::text_input::TextInputSession>,
 }
 
@@ -26,19 +27,25 @@ impl NativeTextInput {
             input,
             events,
             utf16,
+            composing: false,
             pending_clear: None,
         }
     }
 
-    pub fn set(&mut self, next: Option<TextInputState>) {
+    pub fn set_mapped(
+        &mut self,
+        next: Option<TextInputState>,
+        map_rect: impl FnOnce(crate::types::Rect) -> sdl2::rect::Rect,
+    ) {
         let next = next.filter(|state| state.ime_enabled);
         if self.state == next {
             return;
         }
         if self.state.map(|state| state.session) != next.map(|state| state.session) {
             self.pending_clear = None;
+            self.composing = false;
             if self.state.is_some() {
-                // The video subsystem is retained and this runs on SDL's event thread.
+                // SAFETY: The video subsystem is retained and this runs on SDL's event thread.
                 unsafe { sdl2::sys::SDL_ClearComposition() };
             }
             self.input.stop();
@@ -49,24 +56,41 @@ impl NativeTextInput {
             }
         }
         if let Some(rect) = next.and_then(|state| state.caret) {
-            self.input.set_rect(sdl2::rect::Rect::new(
-                rect.x.to_int(),
-                rect.y.to_int(),
-                rect.w.to_int().max(1) as u32,
-                rect.h.to_int().max(1) as u32,
-            ));
+            self.input.set_rect(map_rect(rect));
         }
         self.state = next;
     }
 
+    pub fn set(&mut self, next: Option<TextInputState>) {
+        self.set_mapped(next, |rect| {
+            sdl2::rect::Rect::new(
+                rect.x.to_int(),
+                rect.y.to_int(),
+                rect.w.to_int().max(1) as u32,
+                rect.h.to_int().max(1) as u32,
+            )
+        });
+    }
+
+    pub fn has_pending_clear(&self) -> bool {
+        self.pending_clear.is_some()
+    }
+
+    pub fn keyboard_input(&self, event: &sdl2::event::Event) -> Option<InputEvent> {
+        let input = super::keyboard_input(event)?;
+        filter_composing_key(self.composing, input)
+    }
+
     pub fn commit(&mut self, text: String) -> Option<InputEvent> {
         let session = self.state?.session;
+        self.composing = false;
         self.pending_clear = None;
         (!text.is_empty()).then(|| session.commit(text))
     }
 
     pub fn preedit(&mut self, text: String, start: i32, length: i32) -> Option<InputEvent> {
         let session = self.state?.session;
+        self.composing = !text.is_empty();
         self.pending_clear = text.is_empty().then_some(session);
         let selection = selection(&text, start, length, self.utf16);
         Some(session.preedit(text, selection))
@@ -74,7 +98,33 @@ impl NativeTextInput {
 
     pub fn idle(&mut self) -> Option<InputEvent> {
         // SDL sends an empty preview before commit as well as on cancellation.
+        self.composing = false;
         self.pending_clear.take().map(|session| session.cancel())
+    }
+}
+
+fn filter_composing_key(composing: bool, input: InputEvent) -> Option<InputEvent> {
+    if !composing {
+        return Some(input);
+    }
+    match input {
+        InputEvent::Key {
+            code,
+            modifiers: Some(mods),
+            ..
+        } if (mods.meta || (mods.control && !mods.alt))
+            && matches!(
+                code,
+                crate::input::event::input::KEY_A
+                    | crate::input::event::input::KEY_C
+                    | crate::input::event::input::KEY_V
+                    | crate::input::event::input::KEY_X
+            ) =>
+        {
+            Some(input)
+        }
+        InputEvent::Key { .. } => None,
+        other => Some(other),
     }
 }
 
