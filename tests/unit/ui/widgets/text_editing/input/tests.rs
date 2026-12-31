@@ -751,6 +751,7 @@ fn primary_undo_guards_foreign_model_and_skips_mutation_on_empty_history() {
     });
     app.step();
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(live_node);
+    app.step(); // settle FocusState -> editor.focused = true before measuring revision
     let rev_before = app.world.component_revision::<TextEditing>();
     app.send_input(InputEvent::from(Key {
         code: b'z' as u32,
