@@ -41,6 +41,7 @@ pub mod logic_circuit;
 pub mod lumen_lab;
 pub mod marble_play;
 pub mod marble_workshop;
+pub mod material_studio;
 pub mod module_factory;
 pub mod moss_study;
 mod motion;

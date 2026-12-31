@@ -388,6 +388,10 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     responsive!(widgets);
     compact!(widgets_compact);
     responsive!(workbench, [(320, 568), (480, 320), (680, 440), (1024, 640)]);
+    responsive!(
+        material_studio,
+        [(320, 568), (480, 320), (760, 480), (1024, 640)]
+    );
     tui_responsive!(tui_workbench);
     tui_responsive!(tui_ops);
     tui_responsive!(tui_agent);

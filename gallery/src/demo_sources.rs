@@ -989,6 +989,16 @@ split_demo_sources! {
             "composition.rs",
         ]
     },
+    MATERIAL_STUDIO => {
+        demo: "material_studio",
+        marker: "fn studio_view",
+        parts: [
+            "state.rs",
+            "preview.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
+    },
 }
 
 #[cfg(test)]

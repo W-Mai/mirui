@@ -379,6 +379,7 @@ register_demos! {
     ("widgets",              "widgets",              "Components",  widgets, source = demo_sources::WIDGETS, builder = app_builder),
     ("widgets_compact",      "widgets compact",      "Components",  widgets_compact, source = demo_sources::WIDGETS_COMPACT),
     ("workbench",            "Workbench",            "Components",  workbench, source = demo_sources::WORKBENCH, preferred_size = mirui::gallery::demos::workbench::VIEWPORT),
+    ("material_studio",      "Material Studio",      "Components",  material_studio, source = demo_sources::MATERIAL_STUDIO, preferred_size = mirui::gallery::demos::material_studio::VIEWPORT),
     ("builder_form",         "builder API (no DSL)", "Components",  builder_form),
 }
 
