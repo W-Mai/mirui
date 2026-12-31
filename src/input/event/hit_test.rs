@@ -48,7 +48,8 @@ fn is_hit_target(world: &World, entity: Entity) -> bool {
             || world.has::<ScrollOffset>(entity)
             || world.has::<super::drag_drop::Draggable>(entity)
             || world.has::<HoverCursor>(entity)
-            || world.has::<WindowDragRegion>(entity))
+            || world.has::<WindowDragRegion>(entity)
+            || world.has::<crate::ui::widgets::Tooltip>(entity))
 }
 
 fn hit_flags(world: &World, entity: Entity) -> u8 {
@@ -61,6 +62,7 @@ fn hit_flags(world: &World, entity: Entity) -> u8 {
         || world.has::<super::drag_drop::Draggable>(entity)
         || world.has::<HoverCursor>(entity)
         || world.has::<WindowDragRegion>(entity)
+        || world.has::<crate::ui::widgets::Tooltip>(entity)
     {
         flags |= HIT_INTERACTIVE;
     }
@@ -190,6 +192,7 @@ fn register_geometry_watches(world: &mut World) {
         HitTarget,
         HoverCursor,
         WindowDragRegion,
+        crate::ui::widgets::Tooltip,
         IgnoreHitTest,
         super::drag_drop::Draggable,
         super::drag_drop::DropTarget,
@@ -491,6 +494,9 @@ fn rebuild_hit_test_geometry(
             .is_some_and(|s| !s.is_empty())
         || world
             .storage::<WindowDragRegion>()
+            .is_some_and(|s| !s.is_empty())
+        || world
+            .storage::<crate::ui::widgets::Tooltip>()
             .is_some_and(|s| !s.is_empty());
     if !has_targets {
         let changed = !geometry.entries.is_empty() || !geometry.matches(root, logical_w, logical_h);

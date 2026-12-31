@@ -6,6 +6,8 @@ pub mod canvas;
 pub(crate) mod cell_helpers;
 pub mod checkbox;
 pub mod code_editor;
+pub mod dialog;
+pub mod disclosure;
 pub mod divider;
 pub mod drop_shadow;
 pub mod follow_bounds;
@@ -34,6 +36,7 @@ pub mod text;
 pub mod text_document;
 pub mod text_editing;
 pub mod text_input;
+pub mod tooltip;
 pub mod transform;
 pub mod transform_3d;
 pub mod tree_view;
@@ -51,6 +54,12 @@ pub use code_editor::{
     HighlightSpan, IndentStyle, LexState, LineEnding, LineNumberMode, SearchQuery, SelectionSet,
     SyntaxHighlighter, SyntaxLanguage, SyntaxStyle, SyntaxTheme,
 };
+pub use dialog::{
+    Closed as FloatingPanelClosed, Dialog, DialogBuilder, DialogDismissReason,
+    Dismissed as DialogDismissed, FloatingPanel, FloatingPanelBuilder, Moved as FloatingPanelMoved,
+    clamp_panel_position,
+};
+pub use disclosure::{Disclosure, DisclosureBuilder, Toggled as DisclosureToggled};
 pub use divider::{Divider, DividerOrientation};
 pub use drop_shadow::{DropGlow, DropShadow};
 pub use follow_bounds::FollowBounds;
@@ -104,6 +113,7 @@ pub use text_document::{
 };
 pub use text_editing::{TabKey, TextEditing, TextSelection};
 pub use text_input::{Placeholder, TextInput};
+pub use tooltip::{DEFAULT_TOOLTIP_DELAY_MS, Tooltip, TooltipState};
 pub use transform::WidgetTransform;
 pub use transform_3d::{TransformOrigin, WidgetTransform3D};
 pub use tree_view::{

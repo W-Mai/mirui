@@ -14,7 +14,12 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
         "CornerReticle",
         "Gallery AfterChildren overlay demo widget.",
     ),
+    ("Dialog", "Native modal dialog widget."),
     ("Diamond", "Gallery diamond demo widget."),
+    (
+        "Disclosure",
+        "Native collapsible disclosure section widget.",
+    ),
     (
         "EntityPresence",
         "Runtime presence transition configuration.",
@@ -22,6 +27,7 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("EntityTransitions", "Runtime property transition state."),
     ("FillRules", "Gallery fill-rule demo widget."),
     ("FlipCard", "Gallery book-flip page state."),
+    ("FloatingPanel", "Native draggable floating panel widget."),
     ("FpsReadout", "Gallery performance readout."),
     ("Gradient", "Gallery gradient demo widget."),
     (
@@ -69,6 +75,7 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("TextPath", "Native path geometry configuration."),
     ("ThemeChoice", "Gallery theme selection state."),
     ("Timer", "Native scheduler registration."),
+    ("Tooltip", "Native delayed hover tooltip widget."),
     ("TransformState", "Runtime snapshot of resolved transforms."),
     ("VectorMandala", "Gallery mandala demo widget."),
     ("Widget", "Framework widget identity marker."),
@@ -76,6 +83,7 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
 
 pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("ClipboardFinished", "Host clipboard completion payload."),
+    ("Closed", "Native overlay and dialog close notification."),
     ("CompositionEnded", "Native IME session notification."),
     ("CompositionStarted", "Native IME session notification."),
     ("CompositionUpdated", "Native IME preedit notification."),
@@ -86,6 +94,12 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
         "Host display-rotation notification.",
     ),
     ("DragCancelled", "ProgressBar-specific drag notification."),
+    ("FileDropped", "Host OS file-drop payload."),
+    (
+        "FileHoverCancelled",
+        "Host OS file-hover cancel notification.",
+    ),
+    ("FileHovered", "Host OS file-hover notification."),
     ("HostFocusChanged", "Host window focus notification."),
     (
         "HostInteraction",
@@ -99,6 +113,7 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("InspectSelection", "Native editor selection request."),
     ("Magnify", "Host magnification input payload."),
     ("MemoryWarning", "Host memory pressure notification."),
+    ("Moved", "Native floating panel move notification."),
     ("PasteSelection", "Host clipboard paste request."),
     ("PointerCancel", "Host raw pointer cancel input payload."),
     ("PointerDown", "Host raw pointer down input payload."),

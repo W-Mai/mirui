@@ -44,6 +44,11 @@ macro_rules! catalog {
         $visit!(spinner::view_declaration().using(spinner::view));
         $visit!(tree_view::guides_view_declaration().using(tree_view::view));
         $visit!(help_bar::view_declaration().using(help_bar::view));
+        $visit!(disclosure::view_declaration().using(disclosure::view));
+        $visit!(tooltip::view_declaration().using(tooltip::view));
+        $visit!(tooltip::overlay_view_declaration().using(tooltip::overlay_view));
+        $visit!(dialog::view_declaration().using(dialog::view));
+        $visit!(dialog::floating_view_declaration().using(dialog::floating_view));
     };
 }
 

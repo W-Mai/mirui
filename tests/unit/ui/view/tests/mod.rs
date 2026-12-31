@@ -790,7 +790,12 @@ mod catalog {
             Divider,
             Spinner,
             TreeGuides,
-            HelpBar
+            HelpBar,
+            Disclosure,
+            Tooltip,
+            tooltip::TooltipOverlay,
+            Dialog,
+            FloatingPanel
         );
         let mut actual = names(&app.world);
         let full = ViewRegistry::with_builtins();
@@ -798,7 +803,7 @@ mod catalog {
         expected.sort();
         actual.sort();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 35);
+        assert_eq!(actual.len(), 40);
     }
 }
 

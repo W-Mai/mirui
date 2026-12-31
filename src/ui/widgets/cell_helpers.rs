@@ -2,10 +2,11 @@
 //! used across cross-backend widgets (`Scrollbar`, `Divider`, `SplitPane`, `Table`,
 //! `TreeGuides`, `Spinner`, `HelpBar`, `TabBar`).
 
+use crate::core::cache::Handle;
 use crate::ecs::Entity;
 use crate::input::event::scroll::ScrollOffset;
 use crate::render::command::DrawCommand;
-use crate::render::font::{Font, FontManager, FontToken};
+use crate::render::font::{Font, FontManager, FontStack, FontToken};
 use crate::render::text_style::GlyphStyle;
 use crate::text::{FlowPoint, GlyphId, PositionedGlyph};
 use crate::types::{Color, Fixed, Point, Rect, fixed::to_textflow};
@@ -179,5 +180,324 @@ pub(crate) fn draw_cell_glyph_strip(
         }
         drawn += n;
     }
+    true
+}
+
+/// Chunk capacity for zero-allocation stack glyph runs.
+///
+/// [`draw_inline_text`] and [`draw_stack_text`] loop over arbitrarily long
+/// strings in chunks of this size so text is never truncated.
+pub(crate) const STACK_TEXT_CAPACITY: usize = 64;
+
+const MAX_INLINE_FACES: usize = 8;
+
+/// Resolve the effective line height for the current paint context.
+pub(crate) fn paint_line_height(fonts: Option<&FontManager>, paint: &PaintCtx<'_>) -> Fixed {
+    let typography = paint.typography();
+    if let Some(manager) = fonts {
+        let key = typography.font_stack.primary().cache_key();
+        let font = manager
+            .resolve_registered(key)
+            .unwrap_or_else(|| manager.fallback_value());
+        let ppem = font.ppem_for(typography.font_size);
+        font.metrics(ppem).line_height.max(Fixed::ONE)
+    } else {
+        Fixed::from_int(i32::from(typography.font_size.unwrap_or(16))).max(Fixed::ONE)
+    }
+}
+
+fn collect_stack_faces(
+    manager: &FontManager,
+    stack: Option<&FontStack>,
+) -> ([Option<Handle<Font>>; MAX_INLINE_FACES], usize) {
+    let mut faces: [Option<Handle<Font>>; MAX_INLINE_FACES] = [const { None }; MAX_INLINE_FACES];
+    let mut count = 0usize;
+    let mut push_unique = |handle: Handle<Font>| {
+        if count >= MAX_INLINE_FACES {
+            return;
+        }
+        let fid = handle.face_id();
+        if faces[..count]
+            .iter()
+            .any(|existing| existing.as_ref().is_some_and(|f| f.face_id() == fid))
+        {
+            return;
+        }
+        faces[count] = Some(handle);
+        count += 1;
+    };
+    if let Some(stack) = stack {
+        for token in stack.iter() {
+            if let Some(found) = manager.resolve_registered(token.cache_key()) {
+                push_unique(found);
+            }
+        }
+    }
+    push_unique(manager.fallback_value());
+    (faces, count)
+}
+
+#[inline]
+fn resolve_char_in_faces(faces: &[Option<Handle<Font>>], ch: char) -> Option<(usize, GlyphId)> {
+    for (idx, slot) in faces.iter().enumerate() {
+        if let Some(face) = slot.as_ref()
+            && let Some(gid) = face.map_char(ch)
+        {
+            return Some((idx, gid));
+        }
+    }
+    faces[0]
+        .as_ref()
+        .and_then(|f| f.provider().notdef_glyph())
+        .map(|gid| (0, gid))
+}
+
+#[inline]
+fn char_advance(font: &Font, ppem: u16, ch: char, gid: GlyphId, is_tui: bool) -> Fixed {
+    if is_tui {
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        Fixed::from_int(textflow::unicode::display_width(s) as i32).max(Fixed::ONE)
+    } else {
+        font.glyph_advance(gid, ppem).unwrap_or(Fixed::ZERO)
+    }
+}
+
+/// Measure an arbitrarily long single-line string using `FontStack` fallback
+/// resolution with zero heap allocations and no 64-character truncation.
+pub(crate) fn measure_inline_text(
+    fonts: Option<&FontManager>,
+    stack: Option<&FontStack>,
+    font_size: Option<u16>,
+    text: &str,
+    is_tui: bool,
+) -> Fixed {
+    let Some(manager) = fonts else {
+        return Fixed::from_int((text.chars().count() as i32).saturating_mul(7));
+    };
+    let (faces, count) = collect_stack_faces(manager, stack);
+    if count == 0 {
+        return Fixed::ZERO;
+    }
+    let mut pen_x = Fixed::ZERO;
+    for ch in text.chars() {
+        if let Some((face_idx, gid)) = resolve_char_in_faces(&faces[..count], ch)
+            && let Some(face) = faces[face_idx].as_ref()
+        {
+            let ppem = face.ppem_for(font_size);
+            pen_x += char_advance(face.as_ref(), ppem, ch, gid, is_tui);
+        }
+    }
+    pen_x
+}
+
+fn emit_font_chunk(
+    paint: &mut PaintCtx<'_>,
+    base: &Font,
+    font_size: Option<u16>,
+    glyphs: &[PositionedGlyph],
+    pos: Point,
+    color: Color,
+    clip: Rect,
+) {
+    if glyphs.is_empty() {
+        return;
+    }
+    let ppem = base.ppem_for(font_size);
+    if base.size == ppem {
+        paint.draw_clipped(
+            &DrawCommand::GlyphRun {
+                pos,
+                transform: paint.transform(),
+                glyphs,
+                font: base,
+                color,
+                style: GlyphStyle::PLAIN,
+                opa: 255,
+            },
+            clip,
+        );
+    } else {
+        let mut sized = base.clone();
+        sized.size = ppem;
+        paint.draw_clipped(
+            &DrawCommand::GlyphRun {
+                pos,
+                transform: paint.transform(),
+                glyphs,
+                font: &sized,
+                color,
+                style: GlyphStyle::PLAIN,
+                opa: 255,
+            },
+            clip,
+        );
+    }
+}
+
+/// Draw an arbitrarily long single-line string onto `paint` using chunked 64-glyph
+/// stack buffers and full `FontStack` fallback resolution (zero heap allocations,
+/// no 64-character truncation). Returns the total measured advance width.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_inline_text(
+    paint: &mut PaintCtx<'_>,
+    fonts: Option<&FontManager>,
+    text: &str,
+    pos: Point,
+    color: Color,
+    clip: Rect,
+    is_tui: bool,
+) -> Fixed {
+    let Some(manager) = fonts else {
+        return Fixed::ZERO;
+    };
+    let (font_size, faces, count) = {
+        let typography = paint.typography();
+        let (faces, count) = collect_stack_faces(manager, Some(typography.font_stack));
+        (typography.font_size, faces, count)
+    };
+    if count == 0 {
+        return Fixed::ZERO;
+    }
+    let blank = PositionedGlyph::new(GlyphId::new(0), FlowPoint { x: 0, y: 0 });
+    let mut buf = [blank; STACK_TEXT_CAPACITY];
+    let mut len = 0usize;
+    let mut active_face = 0usize;
+    let mut pen_x = Fixed::ZERO;
+    let mut chunk_origin_x = Fixed::ZERO;
+
+    for ch in text.chars() {
+        let Some((face_idx, gid)) = resolve_char_in_faces(&faces[..count], ch) else {
+            continue;
+        };
+        if len > 0 && (face_idx != active_face || len >= STACK_TEXT_CAPACITY) {
+            if let Some(face) = faces[active_face].as_ref() {
+                emit_font_chunk(
+                    paint,
+                    face.as_ref(),
+                    font_size,
+                    &buf[..len],
+                    Point::new(pos.x + chunk_origin_x, pos.y),
+                    color,
+                    clip,
+                );
+            }
+            len = 0;
+            chunk_origin_x = pen_x;
+        }
+        if len == 0 {
+            active_face = face_idx;
+            chunk_origin_x = pen_x;
+        }
+        let local_x = pen_x - chunk_origin_x;
+        buf[len] = PositionedGlyph::new(
+            gid,
+            FlowPoint {
+                x: to_textflow(local_x),
+                y: 0,
+            },
+        );
+        len += 1;
+        if let Some(face) = faces[face_idx].as_ref() {
+            let ppem = face.ppem_for(font_size);
+            pen_x += char_advance(face.as_ref(), ppem, ch, gid, is_tui);
+        }
+    }
+    if len > 0
+        && let Some(face) = faces[active_face].as_ref()
+    {
+        emit_font_chunk(
+            paint,
+            face.as_ref(),
+            font_size,
+            &buf[..len],
+            Point::new(pos.x + chunk_origin_x, pos.y),
+            color,
+            clip,
+        );
+    }
+    pen_x
+}
+
+/// Resolve the logical viewport rectangle from [`crate::surface::DisplayInfo`] or the live root.
+pub(crate) fn viewport_rect(world: &crate::ecs::World) -> Rect {
+    if let Some(info) = world.resource::<crate::surface::DisplayInfo>()
+        && info.width > 0
+        && info.height > 0
+    {
+        return Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(i32::from(info.width)),
+            Fixed::from_int(i32::from(info.height)),
+        );
+    }
+    if let Some(root) = crate::ui::layers::AppLayers::render_root_in(world)
+        && let Some(rect) = world.get::<crate::ui::ComputedRect>(root)
+        && rect.0.w > Fixed::ZERO
+        && rect.0.h > Fixed::ZERO
+    {
+        return rect.0;
+    }
+    Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(800),
+        Fixed::from_int(600),
+    )
+}
+
+/// Resolve the overlay host root for popups (`Select`, `ContextMenu`, `Tooltip`, `ColorPicker`).
+pub(crate) fn ensure_top_layer(world: &mut crate::ecs::World) -> Option<Entity> {
+    use crate::ui::layers::{AppLayer, AppLayers};
+
+    if let Some(top) = world
+        .resource::<AppLayers>()
+        .and_then(|layers| layers.get(AppLayer::Top))
+        .filter(|&e| world.is_alive(e))
+    {
+        return Some(top);
+    }
+
+    if let Some(main) = world
+        .resource::<AppLayers>()
+        .and_then(|layers| layers.get(AppLayer::Main))
+        .filter(|&e| world.is_alive(e))
+    {
+        return Some(main);
+    }
+
+    world
+        .resource::<crate::ui::WidgetRoot>()
+        .map(|r| r.0)
+        .filter(|&r| world.is_alive(r))
+}
+
+/// Toggle [`crate::ui::Hidden`] on `entity` while keeping [`crate::ui::render_system::LayoutSnapshot`]
+/// and hit-test geometry synchronized. Returns `true` if visibility actually changed.
+pub(crate) fn set_entity_hidden(
+    world: &mut crate::ecs::World,
+    entity: Entity,
+    hidden: bool,
+) -> bool {
+    if !world.is_alive(entity) {
+        return false;
+    }
+    let was_hidden = world.has::<crate::ui::Hidden>(entity);
+    if was_hidden == hidden {
+        return false;
+    }
+    if let Some(snapshot) = world.resource_mut::<crate::ui::render_system::LayoutSnapshot>() {
+        snapshot.invalidate();
+    }
+    if hidden {
+        world.invalidate_subtree_paint(entity);
+        world.insert(entity, crate::ui::Hidden);
+    } else {
+        world.remove::<crate::ui::Hidden>(entity);
+        world.mark_subtree_dirty(entity);
+    }
+    crate::input::event::hit_test::invalidate_hit_test_geometry(world);
+    world.invalidate(entity);
     true
 }
