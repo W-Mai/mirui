@@ -70,6 +70,8 @@ pub(crate) use paint::{
 #[cfg(test)]
 use paint::{draw_output_subtree, rects_intersect};
 pub use paint::{render, render_region};
+#[cfg(test)]
+pub(crate) use scroll::PaintedScroll;
 
 #[cfg(test)]
 pub(crate) use text_layout::apply_text_intrinsic;

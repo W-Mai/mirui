@@ -12,7 +12,7 @@ enum ContourShiftAxis {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PaintedScroll {
+pub(crate) struct PaintedScroll {
     pub offset: ScrollOffset,
     area: Rect,
     pub(super) full_area: Rect,

@@ -27,10 +27,10 @@ const DRIVER: ScrollDriver = ScrollDriver {
     },
 };
 
-/// Internal resource set from `RendererFactory::snap_pixels()` so scroll
-/// inertia and elastic drag quantize published `ScrollOffset` values to
-/// integer physical pixels while keeping full `Fixed64` physics state inside
-/// `ScrollMotion`.
+/// Internal resource set when the renderer snaps pixels or supports framebuffer
+/// scroll blitting, so pointer drags, wheel/trackpad streams, and scroll inertia
+/// quantize published `ScrollOffset` values onto the exact physical-pixel grid
+/// while preserving subpixel remainders internally.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScrollPixelSnap(pub(crate) bool);
 
@@ -48,28 +48,37 @@ fn snap_scroll_scale(world: &World) -> Option<Fixed> {
 }
 
 #[inline]
+fn scroll_snap_shift(scale: Fixed) -> Option<u32> {
+    let s_bits = scale.to_bits();
+    if s_bits <= 0 {
+        return None;
+    }
+    // `x * scale` is an exact integer in Q24.8 iff `(x_bits * s_bits) % 65536 == 0`,
+    // i.e. `x_bits` is a multiple of `1 << (16 - tz)` where `tz = s_bits.trailing_zeros().min(16)`.
+    // Cap at 4 logical pixels (`shift <= 10`, step `<= 1024` Q8 bits) so non-binary scales
+    // (such as `1.33`) never quantize coarsely.
+    let tz = s_bits.trailing_zeros().min(16);
+    let shift = 16 - tz;
+    (shift <= 10).then_some(shift)
+}
+
+#[inline]
 fn snap_scroll_axis(value: Fixed, max: Fixed, elastic: bool, scale: Fixed) -> Fixed {
-    let inv = Fixed::ONE / scale;
-    if inv * scale == Fixed::ONE {
-        let s = (value * scale).round() / scale;
-        if !elastic && s > max {
-            (max * scale).floor() / scale
-        } else if !elastic && s < Fixed::ZERO {
-            Fixed::ZERO
-        } else {
-            s
-        }
-    } else if scale.fract() == Fixed::ZERO {
-        let s = value.round();
-        if !elastic && s > max {
-            max.floor()
-        } else if !elastic && s < Fixed::ZERO {
-            Fixed::ZERO
-        } else {
-            s
-        }
+    let Some(shift) = scroll_snap_shift(scale) else {
+        return value;
+    };
+    let step = 1i64 << shift;
+    let half = step >> 1;
+    let raw = i64::from(value.to_bits());
+    let snapped_bits = ((raw + half) >> shift) << shift;
+    let s = Fixed::from_bits(snapped_bits.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+    if !elastic && s > max {
+        let floor_mask = !((1i32 << shift) - 1);
+        Fixed::from_bits(max.to_bits() & floor_mask)
+    } else if !elastic && s < Fixed::ZERO {
+        Fixed::ZERO
     } else {
-        value
+        s
     }
 }
 
@@ -92,6 +101,11 @@ pub struct ScrollDragState {
     pub(crate) last_published_x: Fixed,
     pub(crate) last_published_y: Fixed,
     pub(crate) has_exact: bool,
+    pub(crate) wheel_target: Option<Entity>,
+    pub(crate) wheel_exact_x: Fixed,
+    pub(crate) wheel_exact_y: Fixed,
+    pub(crate) wheel_published_x: Fixed,
+    pub(crate) wheel_published_y: Fixed,
 }
 
 impl Default for ScrollDragState {
@@ -118,6 +132,11 @@ impl Default for ScrollDragState {
             last_published_x: Fixed::ZERO,
             last_published_y: Fixed::ZERO,
             has_exact: false,
+            wheel_target: None,
+            wheel_exact_x: Fixed::ZERO,
+            wheel_exact_y: Fixed::ZERO,
+            wheel_published_x: Fixed::ZERO,
+            wheel_published_y: Fixed::ZERO,
         }
     }
 }
@@ -128,6 +147,13 @@ impl ScrollDragState {
         self.active = false;
         self.resolved = false;
         self.has_exact = false;
+    }
+
+    #[inline]
+    fn clear_wheel_for(&mut self, entity: Entity) {
+        if self.wheel_target == Some(entity) {
+            self.wheel_target = None;
+        }
     }
 }
 
@@ -218,10 +244,11 @@ pub(crate) fn set_position(world: &mut World, entity: Entity, position: ScrollOf
 
 pub(in crate::input::event) fn retire(world: &mut World, entity: Entity) {
     take_input_motion(world, entity);
-    if let Some(state) = world.resource_mut::<ScrollDragState>()
-        && state.last_resolved_target == Some(entity)
-    {
-        state.last_resolved_target = None;
+    if let Some(state) = world.resource_mut::<ScrollDragState>() {
+        if state.last_resolved_target == Some(entity) {
+            state.last_resolved_target = None;
+        }
+        state.clear_wheel_for(entity);
     }
 }
 
@@ -235,8 +262,11 @@ pub(super) fn take_input_motion(world: &mut World, entity: Entity) {
     if dragging || moving {
         crate::input::event::runtime::cancel_scroll(world, entity);
     }
-    if dragging && let Some(state) = world.resource_mut::<ScrollDragState>() {
-        state.clear();
+    if let Some(state) = world.resource_mut::<ScrollDragState>() {
+        if dragging {
+            state.clear();
+        }
+        state.clear_wheel_for(entity);
     }
     if moving && let Some(motion) = world.resource_mut::<ScrollMotion>() {
         *motion = ScrollMotion::default();
@@ -588,8 +618,22 @@ pub(crate) fn scroll_system_with_target(
             let needs_y =
                 matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both) && delta_y != Fixed::ZERO;
             accepted = needs_x || needs_y;
-            let (next_x, next_y) = displace(
-                (offset_x, offset_y),
+            let snap_scale = snap_scroll_scale(world);
+            let wheel_base = if snap_scale.is_some() {
+                world
+                    .resource::<ScrollDragState>()
+                    .filter(|state| {
+                        state.wheel_target == Some(target)
+                            && state.wheel_published_x == offset_x
+                            && state.wheel_published_y == offset_y
+                    })
+                    .map(|state| (state.wheel_exact_x, state.wheel_exact_y))
+                    .unwrap_or((offset_x, offset_y))
+            } else {
+                (offset_x, offset_y)
+            };
+            let (exact_x, exact_y) = displace(
+                wheel_base,
                 (
                     if needs_x { delta_x } else { Fixed::ZERO },
                     if needs_y { delta_y } else { Fixed::ZERO },
@@ -597,6 +641,14 @@ pub(crate) fn scroll_system_with_target(
                 bounds,
                 elastic,
             );
+            let (next_x, next_y) = if let Some(scale) = snap_scale {
+                (
+                    snap_scroll_axis(exact_x, bounds.max_x, elastic, scale),
+                    snap_scroll_axis(exact_y, bounds.max_y, elastic, scale),
+                )
+            } else {
+                (exact_x, exact_y)
+            };
             if accepted {
                 super::commands::cancel_chain(world, Some(hit));
                 settle_previous_motion(world, Some(target));
@@ -607,6 +659,17 @@ pub(crate) fn scroll_system_with_target(
                         Driver::Stream,
                         now_ms,
                     );
+                }
+                if let Some(state) = world.resource_mut::<ScrollDragState>() {
+                    if snap_scale.is_some() {
+                        state.wheel_target = Some(target);
+                        state.wheel_exact_x = exact_x;
+                        state.wheel_exact_y = exact_y;
+                        state.wheel_published_x = next_x;
+                        state.wheel_published_y = next_y;
+                    } else {
+                        state.clear_wheel_for(target);
+                    }
                 }
             }
             if let Some(offset) = world.get_mut::<ScrollOffset>(target) {

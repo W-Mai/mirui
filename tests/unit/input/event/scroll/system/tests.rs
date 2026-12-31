@@ -1315,3 +1315,110 @@ fn drag_updates_scroll_offset_across_frames() {
         delta
     );
 }
+
+#[test]
+fn fractional_wheel_snaps_to_physical_grid_with_subpixel_accumulator_and_hits_scroll_blit() {
+    use crate::app::RenderViewport;
+    use crate::types::{Point, Rect, Transform, Transform3D, Viewport};
+    use crate::ui::render_system::PaintedScroll;
+
+    for scale in [
+        Fixed::ONE,
+        Fixed::from_ratio(3, 2),
+        Fixed::from_int(2),
+        Fixed::from_int(3),
+    ] {
+        let (mut world, root) = fallback_scroll_world();
+        world.insert_resource(ScrollPixelSnap(true));
+        world.insert_resource(RenderViewport(Viewport::new(100, 100, scale)));
+        world.get_mut::<ScrollConfig>(root).unwrap().elastic = false;
+        world.get_mut::<ScrollConfig>(root).unwrap().content_height = Fixed::from_int(600);
+
+        let rect = Rect::new(0, 0, 100, 100);
+        let mut prev = PaintedScroll::capture(
+            &world,
+            root,
+            rect,
+            None,
+            Transform::IDENTITY,
+            Transform3D::IDENTITY,
+            None,
+        )
+        .unwrap();
+
+        let delta = Fixed::from_f32(-11.33);
+        let event = InputEvent::Wheel {
+            dx: Fixed::ZERO,
+            dy: delta,
+            x: 20.into(),
+            y: 20.into(),
+        };
+        let mut blit_hits = 0usize;
+        let allocs = crate::test_support::tracked_allocations(|| {
+            for frame in 1..=8 {
+                assert!(scroll_system_with_target(
+                    &mut world,
+                    root,
+                    &event,
+                    100,
+                    100,
+                    None,
+                    frame * 16
+                ));
+                let cur = PaintedScroll::capture(
+                    &world,
+                    root,
+                    rect,
+                    None,
+                    Transform::IDENTITY,
+                    Transform3D::IDENTITY,
+                    None,
+                )
+                .unwrap();
+                let y = world.get::<ScrollOffset>(root).unwrap().y;
+                assert_eq!(
+                    (y * scale).fract(),
+                    Fixed::ZERO,
+                    "scale {scale:?}: scroll offset {y:?} must land on exact physical pixel"
+                );
+                assert!(
+                    cur.shift_from(prev, Some(Point::ZERO), scale).is_some(),
+                    "scale {scale:?}: frame {frame} must hit PaintedScroll::shift_from"
+                );
+                blit_hits += 1;
+                prev = cur;
+            }
+        });
+        assert_eq!(allocs, 0);
+        assert_eq!(blit_hits, 8);
+        // Total displacement ~ 8 * 11.33 = 90.64 (within 1 logical step, zero drift).
+        let final_y = world.get::<ScrollOffset>(root).unwrap().y;
+        assert!((final_y - Fixed::from_f32(90.64)).abs() <= Fixed::from_int(2));
+    }
+
+    // Slow subpixel trackpad stream at 2x Retina (step = 0.5 logical px) accumulates smoothly.
+    let (mut world, root) = fallback_scroll_world();
+    world.insert_resource(ScrollPixelSnap(true));
+    world.insert_resource(RenderViewport(Viewport::new(100, 100, Fixed::from_int(2))));
+    world.get_mut::<ScrollConfig>(root).unwrap().elastic = false;
+    let tiny = InputEvent::Wheel {
+        dx: Fixed::ZERO,
+        dy: Fixed::from_f32(-0.2),
+        x: 20.into(),
+        y: 20.into(),
+    };
+    scroll_system_with_target(&mut world, root, &tiny, 100, 100, None, 16);
+    assert_eq!(world.get::<ScrollOffset>(root).unwrap().y, Fixed::ZERO);
+    scroll_system_with_target(&mut world, root, &tiny, 100, 100, None, 32);
+    assert_eq!(
+        world.get::<ScrollOffset>(root).unwrap().y,
+        Fixed::from_ratio(1, 2)
+    );
+    // Programmatic jump resets the wheel accumulator.
+    world.get_mut::<ScrollOffset>(root).unwrap().y = Fixed::from_int(40);
+    scroll_system_with_target(&mut world, root, &tiny, 100, 100, None, 48);
+    assert_eq!(
+        world.get::<ScrollOffset>(root).unwrap().y,
+        Fixed::from_int(40)
+    );
+}

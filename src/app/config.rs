@@ -604,7 +604,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
         );
         let fonts = fonts.resolve(&factory);
         world.insert_resource(crate::input::event::scroll::ScrollPixelSnap(
-            factory.snap_pixels(),
+            factory.snap_pixels() || factory.supports_scroll_blit(),
         ));
         init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
         if config.offscreen_pool_bytes > 0 {
