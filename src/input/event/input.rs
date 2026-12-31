@@ -334,6 +334,7 @@ macro_rules! typed_inputs {
             },
             HostFocus { focused: bool },
             HostVisibility { visible: bool },
+            ColorSchemeChanged(crate::ui::ColorScheme),
             TextCommitted(TextCommitted),
             TextInput(crate::ui::text_input::TextInputEvent),
             Clipboard(crate::ui::clipboard::ClipboardResponse),
@@ -622,7 +623,8 @@ impl InputEvent {
             | Self::AppResume
             | Self::Quit
             | Self::HostFocus { .. }
-            | Self::HostVisibility { .. } => false,
+            | Self::HostVisibility { .. }
+            | Self::ColorSchemeChanged(_) => false,
         }
     }
 }

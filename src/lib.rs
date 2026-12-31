@@ -456,7 +456,8 @@ pub mod prelude {
         TextInputSession, TextInputState,
     };
     pub use crate::ui::theme::{
-        ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource, ThemedColor,
+        ColorScheme, ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource,
+        ThemedColor,
     };
     pub use crate::ui::widgets::{
         AnchorTarget, CodeDiagnostic, CodeEditor, CodeEditorCommand, CodeEditorConfig, CodeWrap,

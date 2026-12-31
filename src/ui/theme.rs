@@ -52,6 +52,14 @@ impl ColorTokenKey {
     }
 }
 
+/// Host or palette light/dark polarity.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorScheme {
+    Dark,
+    Light,
+}
+
 /// Token = role. State modifiers (Disabled / Hovered / …) belong on
 /// [`WidgetState`], not in this enum.
 #[mirui::native]
@@ -486,6 +494,19 @@ impl Theme {
         Self::ansi16_const()
     }
 
+    /// Returns whether this palette is predominantly [`ColorScheme::Dark`] or
+    /// [`ColorScheme::Light`], derived from its `Surface` luminance.
+    pub const fn color_scheme(&self) -> ColorScheme {
+        let luma = (self.surface.r as u32) * 299
+            + (self.surface.g as u32) * 587
+            + (self.surface.b as u32) * 114;
+        if luma > 128_000 {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        }
+    }
+
     pub fn resolve(&self, token: ColorToken) -> Color {
         match token {
             ColorToken::Primary => self.primary,
@@ -736,6 +757,150 @@ pub enum ThemeError {
 pub enum ThemeSource {
     Theme(Theme),
     Id(ThemeId),
+    /// Follow the host OS, browser, or terminal light/dark preference using
+    /// `dark` and `light` themes registered in [`ThemeCatalog`] (falling back
+    /// to `dark` when the host does not report a color scheme).
+    System {
+        dark: ThemeId,
+        light: ThemeId,
+    },
+}
+
+#[mirui::native]
+impl ThemeSource {
+    /// Follow the host light/dark preference using the bundled `"dark"` and
+    /// `"light"` themes.
+    pub const fn system() -> Self {
+        Self::System {
+            dark: ThemeId::new("dark"),
+            light: ThemeId::new("light"),
+        }
+    }
+
+    /// Follow the host light/dark preference using two custom themes registered
+    /// in [`ThemeCatalog`].
+    #[native(skip)]
+    pub fn system_pair(dark: impl Into<ThemeId>, light: impl Into<ThemeId>) -> Self {
+        Self::System {
+            dark: dark.into(),
+            light: light.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum ThemeBinding {
+    #[default]
+    Fixed,
+    System {
+        dark: ThemeId,
+        light: ThemeId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SystemColorScheme(Option<ColorScheme>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PendingWindowTheme(Option<Option<ColorScheme>>);
+
+#[inline]
+fn queue_window_theme(world: &mut World, desired: Option<ColorScheme>) {
+    if let Some(pending) = world.resource_mut::<PendingWindowTheme>() {
+        pending.0 = Some(desired);
+    } else {
+        world.insert_resource(PendingWindowTheme(Some(desired)));
+    }
+}
+
+pub(crate) fn take_pending_window_theme(world: &mut World) -> Option<Option<ColorScheme>> {
+    world.resource_mut::<PendingWindowTheme>()?.0.take()
+}
+
+pub(crate) fn system_color_scheme(world: &World) -> Option<ColorScheme> {
+    world.resource::<SystemColorScheme>().and_then(|s| s.0)
+}
+
+pub(crate) fn init_theme(
+    world: &mut World,
+    source: ThemeSource,
+    system_scheme: Option<ColorScheme>,
+) {
+    world.insert_resource(SystemColorScheme(system_scheme));
+    match source {
+        ThemeSource::Theme(theme) => {
+            let desired = Some(theme.color_scheme());
+            world.insert_resource(ThemeBinding::Fixed);
+            world.insert_resource(theme);
+            queue_window_theme(world, desired);
+        }
+        ThemeSource::Id(id) => {
+            let theme = world
+                .resource::<ThemeCatalog>()
+                .and_then(|catalog| catalog.get(&id))
+                .cloned()
+                .unwrap_or_else(|| {
+                    crate::warn!(
+                        target: "mirui::theme",
+                        "initial theme id '{}' not found in ThemeCatalog; falling back to dark",
+                        id.as_str()
+                    );
+                    Theme::dark()
+                });
+            let desired = Some(theme.color_scheme());
+            world.insert_resource(ThemeBinding::Fixed);
+            world.insert_resource(theme);
+            queue_window_theme(world, desired);
+        }
+        ThemeSource::System { dark, light } => {
+            let target = match system_scheme {
+                Some(ColorScheme::Light) => &light,
+                Some(ColorScheme::Dark) | None => &dark,
+            };
+            let theme = world
+                .resource::<ThemeCatalog>()
+                .and_then(|catalog| catalog.get(target))
+                .cloned()
+                .unwrap_or_else(|| match system_scheme {
+                    Some(ColorScheme::Light) => Theme::light(),
+                    Some(ColorScheme::Dark) | None => Theme::dark(),
+                });
+            world.insert_resource(ThemeBinding::System { dark, light });
+            world.insert_resource(theme);
+            queue_window_theme(world, None);
+        }
+    }
+}
+
+pub(crate) fn on_system_color_scheme_changed(world: &mut World, scheme: ColorScheme) -> bool {
+    let prev = system_color_scheme(world);
+    if prev == Some(scheme) {
+        return false;
+    }
+    world.insert_resource(SystemColorScheme(Some(scheme)));
+    let target_id = match world.resource::<ThemeBinding>() {
+        Some(ThemeBinding::System { dark, light }) => match scheme {
+            ColorScheme::Light => light.clone(),
+            ColorScheme::Dark => dark.clone(),
+        },
+        _ => return false,
+    };
+    let next_theme = world
+        .resource::<ThemeCatalog>()
+        .and_then(|catalog| catalog.get(&target_id))
+        .cloned();
+    let Some(next_theme) = next_theme else {
+        return false;
+    };
+    if world
+        .resource::<Theme>()
+        .is_some_and(|current| current.id() == next_theme.id())
+    {
+        return false;
+    }
+    world.insert_resource(next_theme);
+    super::layers::AppLayers::mark_all_dirty(world);
+    true
 }
 
 #[mirui::native]
@@ -784,18 +949,51 @@ pub(crate) fn set_theme(
     world: &mut World,
     source: impl Into<ThemeSource>,
 ) -> Result<(), ThemeError> {
-    let theme = match source.into() {
+    match source.into() {
         ThemeSource::Theme(theme) => {
+            let desired = Some(theme.color_scheme());
             register(world, theme.clone());
-            theme
+            world.insert_resource(ThemeBinding::Fixed);
+            world.insert_resource(theme);
+            queue_window_theme(world, desired);
         }
-        ThemeSource::Id(id) => world
-            .resource::<ThemeCatalog>()
-            .and_then(|catalog| catalog.get(&id))
-            .cloned()
-            .ok_or(ThemeError::NotFound(id))?,
-    };
-    world.insert_resource(theme);
+        ThemeSource::Id(id) => {
+            let theme = world
+                .resource::<ThemeCatalog>()
+                .and_then(|catalog| catalog.get(&id))
+                .cloned()
+                .ok_or(ThemeError::NotFound(id))?;
+            let desired = Some(theme.color_scheme());
+            world.insert_resource(ThemeBinding::Fixed);
+            world.insert_resource(theme);
+            queue_window_theme(world, desired);
+        }
+        ThemeSource::System { dark, light } => {
+            let (dark_found, light_found) = world
+                .resource::<ThemeCatalog>()
+                .map_or((false, false), |catalog| {
+                    (catalog.get(&dark).is_some(), catalog.get(&light).is_some())
+                });
+            if !dark_found {
+                return Err(ThemeError::NotFound(dark));
+            }
+            if !light_found {
+                return Err(ThemeError::NotFound(light));
+            }
+            let target = match system_color_scheme(world) {
+                Some(ColorScheme::Light) => &light,
+                Some(ColorScheme::Dark) | None => &dark,
+            };
+            let theme = world
+                .resource::<ThemeCatalog>()
+                .and_then(|catalog| catalog.get(target))
+                .cloned()
+                .expect("validated system theme pair exists in ThemeCatalog");
+            world.insert_resource(ThemeBinding::System { dark, light });
+            world.insert_resource(theme);
+            queue_window_theme(world, None);
+        }
+    }
     super::layers::AppLayers::mark_all_dirty(world);
     Ok(())
 }
@@ -840,7 +1038,14 @@ pub(crate) fn edit(world: &mut World, update: impl FnOnce(&mut Theme)) -> bool {
     };
     update(theme);
     let snapshot = theme.clone();
+    let scheme = snapshot.color_scheme();
     register(world, snapshot);
+    if !matches!(
+        world.resource::<ThemeBinding>(),
+        Some(ThemeBinding::System { .. })
+    ) {
+        queue_window_theme(world, Some(scheme));
+    }
     super::layers::AppLayers::mark_all_dirty(world);
     true
 }
@@ -870,7 +1075,14 @@ pub(crate) fn edit_registered(
         .resource::<Theme>()
         .is_some_and(|theme| theme.id() == &id)
     {
+        let scheme = snapshot.color_scheme();
         world.insert_resource(snapshot);
+        if !matches!(
+            world.resource::<ThemeBinding>(),
+            Some(ThemeBinding::System { .. })
+        ) {
+            queue_window_theme(world, Some(scheme));
+        }
         super::layers::AppLayers::mark_all_dirty(world);
     }
     Ok(())

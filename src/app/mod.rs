@@ -419,10 +419,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    /// Replace the active [`Theme`]. Defaults to [`Theme::dark`].
+    /// Replace the active [`Theme`], locking it until another theme is selected.
     pub fn with_theme(&mut self, theme: Theme) -> &mut Self {
         crate::ui::theme::set_theme(&mut self.world, theme)
             .expect("an owned theme is always accepted");
+        self.sync_window_theme();
         self
     }
 
@@ -730,9 +731,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    /// Runtime counterpart to `with_theme`: also forces a full-tree repaint.
+    /// Runtime counterpart to `with_theme`: switches themes (or [`ThemeSource::system`]),
+    /// forces a full-tree repaint, and synchronizes native window chrome appearance.
     pub fn set_theme(&mut self, source: impl Into<ThemeSource>) -> Result<(), ThemeError> {
-        crate::ui::theme::set_theme(&mut self.world, source)
+        crate::ui::theme::set_theme(&mut self.world, source)?;
+        self.sync_window_theme();
+        Ok(())
+    }
+
+    /// Last light/dark color scheme reported by the host surface, if available.
+    pub fn system_color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        crate::ui::theme::system_color_scheme(&self.world)
     }
 
     pub fn register_theme(&mut self, theme: Theme) -> &mut Self {
@@ -755,6 +764,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn edit_theme(&mut self, update: impl FnOnce(&mut Theme)) {
         let edited = crate::ui::theme::edit(&mut self.world, update);
         debug_assert!(edited, "App always owns an active Theme");
+        self.sync_window_theme();
     }
 
     pub fn edit_theme_id(
@@ -762,7 +772,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         id: impl Into<crate::ui::theme::ThemeId>,
         update: impl FnOnce(&mut Theme),
     ) -> Result<(), ThemeError> {
-        crate::ui::theme::edit_registered(&mut self.world, id, update)
+        crate::ui::theme::edit_registered(&mut self.world, id, update)?;
+        self.sync_window_theme();
+        Ok(())
     }
 
     /// Consume an independent completed output, retaining its pixel storage, geometry and original output-budget charge.
@@ -1496,6 +1508,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             InputEvent::HostVisibility { visible } if self.host_visibility != Some(visible) => {
                 self.host_visibility = Some(visible);
                 self.notify_app(crate::input::event::lifecycle::HostVisibilityChanged { visible });
+            }
+            InputEvent::ColorSchemeChanged(scheme) => {
+                crate::ui::theme::on_system_color_scheme_changed(&mut self.world, scheme);
             }
             _ => {}
         }

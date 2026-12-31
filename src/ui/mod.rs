@@ -87,7 +87,8 @@ pub(crate) fn flush_bindings(world: &mut crate::ecs::World) {
     crate::anim::PropertyAnimationPool::flush_pending_enters(world);
 }
 pub use theme::{
-    ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource, ThemedColor,
+    ColorScheme, ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource,
+    ThemedColor,
 };
 pub use view::{PaintPhase, View, ViewInvalidation, ViewRegistry};
 pub use visibility::{Hidden, HitTarget, IgnoreHitTest, InteractionFeedback};

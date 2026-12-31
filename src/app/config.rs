@@ -262,7 +262,7 @@ pub struct AppBuilder<B: Surface, F = UseDefaultRenderer, M = UseDefaultFonts> {
     config: AppConfig,
     text_engine: Option<TextEngine>,
     fonts: M,
-    theme: Option<Theme>,
+    theme: Option<ThemeSource>,
     clock: ClockSelection,
     fps_limit: FpsLimit,
     sleep_ns: Option<fn(u64)>,
@@ -359,10 +359,12 @@ impl<B: Surface, F, M> AppBuilder<B, F, M> {
         }
     }
 
-    /// Select the initial [`Theme`]. Defaults to [`Theme::dark`].
+    /// Select the initial theme or theme source. Defaults to [`ThemeSource::system`],
+    /// which follows the host OS, browser, or terminal light/dark scheme and falls back
+    /// to [`Theme::dark`] on surfaces without a system color scheme.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn theme(mut self, theme: Theme) -> Self {
-        self.theme = Some(theme);
+    pub fn theme(mut self, source: impl Into<ThemeSource>) -> Self {
+        self.theme = Some(source.into());
         self
     }
 
@@ -607,7 +609,8 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
         world.insert_resource(crate::input::event::scroll::ScrollPixelSnap(
             factory.snap_pixels() || factory.supports_scroll_blit(),
         ));
-        init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
+        let system_scheme = backend.color_scheme();
+        init_world_ui_resources(&mut world, theme, system_scheme, fonts, layouts, paths);
         if config.offscreen_pool_bytes > 0 {
             world.insert_resource(Outputs::<WidgetTexture>::with_budget(
                 config.offscreen_pool_bytes,
@@ -677,6 +680,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
         for plugin in plugins {
             app.install_boxed_plugin(plugin);
         }
+        app.sync_window_theme();
         Ok(app)
     }
 }
@@ -722,14 +726,19 @@ fn init_world_surface_resources(
 #[inline(never)]
 fn init_world_ui_resources(
     world: &mut World,
-    theme: Option<Theme>,
+    theme: Option<ThemeSource>,
+    system_scheme: Option<crate::ui::ColorScheme>,
     fonts: FontManager,
     layouts: TextLayoutCache,
     paths: PathStore,
 ) {
     world.insert_resource(ViewRegistry::base());
     world.insert_resource(ThemeCatalog::default());
-    world.insert_resource(theme.unwrap_or_default());
+    crate::ui::theme::init_theme(
+        world,
+        theme.unwrap_or_else(ThemeSource::system),
+        system_scheme,
+    );
     world.insert_resource(fonts);
     world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
     world.insert_resource(paths);

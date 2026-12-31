@@ -391,3 +391,141 @@ fn edit_registered_missing_theme_does_not_materialize_builtins() {
     );
     assert!(world.get::<crate::ui::dirty::Dirty>(root).is_some());
 }
+
+#[test]
+fn theme_color_scheme_classifies_builtin_and_custom_palettes() {
+    assert_eq!(Theme::dark().color_scheme(), ColorScheme::Dark);
+    assert_eq!(Theme::light().color_scheme(), ColorScheme::Light);
+    assert_eq!(Theme::monochrome().color_scheme(), ColorScheme::Dark);
+    assert_eq!(Theme::ansi16().color_scheme(), ColorScheme::Dark);
+
+    let bright = Theme::dark().with(ColorToken::Surface, Color::rgb(240, 240, 240));
+    assert_eq!(bright.color_scheme(), ColorScheme::Light);
+    let dim = Theme::light().with(ColorToken::Surface, Color::rgb(24, 28, 34));
+    assert_eq!(dim.color_scheme(), ColorScheme::Dark);
+}
+
+#[test]
+fn app_defaults_to_system_theme_tracks_live_changes_and_syncs_window_theme() {
+    use crate::app::App;
+    use crate::render::RenderError;
+    use crate::render::factory::{DefaultRenderer, SwRendererFactory};
+    use crate::render::texture::{ColorFormat, Texture};
+    use crate::surface::{DisplayInfo, FramebufferAccess, InputEvent, Surface};
+    use crate::types::{Fixed, PhysicalRect};
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    struct SchemeSurface {
+        buf: Vec<u8>,
+        initial: Option<ColorScheme>,
+        window_themes: Vec<Option<ColorScheme>>,
+    }
+
+    impl SchemeSurface {
+        fn new(initial: Option<ColorScheme>) -> Self {
+            Self {
+                buf: vec![0u8; 32 * 32 * 4],
+                initial,
+                window_themes: Vec::new(),
+            }
+        }
+    }
+
+    impl DefaultRenderer for SchemeSurface {
+        type Factory = SwRendererFactory;
+        fn default_renderer(&self) -> Self::Factory {
+            SwRendererFactory::platform_default()
+        }
+    }
+
+    impl Surface for SchemeSurface {
+        fn display_info(&self) -> DisplayInfo {
+            DisplayInfo::new(32, 32, Fixed::ONE, ColorFormat::RGBA8888)
+        }
+        fn flush(&mut self, _: PhysicalRect) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+        fn color_scheme(&self) -> Option<ColorScheme> {
+            self.initial
+        }
+        fn set_window_theme(&mut self, scheme: Option<ColorScheme>) {
+            self.window_themes.push(scheme);
+        }
+    }
+
+    impl FramebufferAccess for SchemeSurface {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            Texture::new(&mut self.buf, 32, 32, ColorFormat::RGBA8888).unwrap()
+        }
+    }
+
+    // 1. Default builder on a Light host automatically picks "light" and keeps native OS inheritance (None).
+    let mut app = App::builder(SchemeSurface::new(Some(ColorScheme::Light))).build();
+    assert_eq!(app.theme().id().as_str(), "light");
+    assert_eq!(app.system_color_scheme(), Some(ColorScheme::Light));
+    assert_eq!(app.backend.window_themes, vec![None]);
+
+    // Live OS switch to Dark switches theme automatically without overriding native window inheritance.
+    app.send_input(InputEvent::ColorSchemeChanged(ColorScheme::Dark));
+    app.step();
+    assert_eq!(app.theme().id().as_str(), "dark");
+    assert_eq!(app.system_color_scheme(), Some(ColorScheme::Dark));
+    assert_eq!(app.backend.window_themes, vec![None]);
+
+    // Locking an explicit theme exits System mode and locks OS window chrome to match the canvas.
+    app.set_theme("light").unwrap();
+    assert_eq!(app.theme().id().as_str(), "light");
+    assert_eq!(
+        app.backend.window_themes,
+        vec![None, Some(ColorScheme::Light)]
+    );
+
+    // While locked, OS changes update system_color_scheme() without overriding the user's fixed theme.
+    app.send_input(InputEvent::ColorSchemeChanged(ColorScheme::Light));
+    app.send_input(InputEvent::ColorSchemeChanged(ColorScheme::Dark));
+    app.step();
+    assert_eq!(app.theme().id().as_str(), "light");
+    assert_eq!(app.system_color_scheme(), Some(ColorScheme::Dark));
+
+    // Custom dark/light pair validation catches missing IDs eagerly, then follows OS once registered.
+    assert!(
+        app.set_theme(ThemeSource::system_pair("studio-dark", "studio-light"))
+            .is_err()
+    );
+    app.register_theme(Theme::dark().with_info(ThemeInfo::new("studio-dark", "Studio Dark", "")))
+        .register_theme(Theme::light().with_info(ThemeInfo::new(
+            "studio-light",
+            "Studio Light",
+            "",
+        )));
+    app.set_theme(ThemeSource::system_pair("studio-dark", "studio-light"))
+        .unwrap();
+    assert_eq!(app.theme().id().as_str(), "studio-dark");
+    assert_eq!(
+        app.backend.window_themes,
+        vec![None, Some(ColorScheme::Light), None]
+    );
+
+    app.send_input(InputEvent::ColorSchemeChanged(ColorScheme::Light));
+    app.step();
+    assert_eq!(app.theme().id().as_str(), "studio-light");
+
+    // 2. Host without system color scheme (embedded / headless) defaults cleanly to "dark".
+    let embedded = App::builder(SchemeSurface::new(None)).build();
+    assert_eq!(embedded.theme().id().as_str(), "dark");
+    assert_eq!(embedded.system_color_scheme(), None);
+
+    // 3. Explicit fixed initial theme locks OS window chrome immediately at startup.
+    let fixed_dark = App::builder(SchemeSurface::new(Some(ColorScheme::Light)))
+        .theme(Theme::dark())
+        .build();
+    assert_eq!(fixed_dark.theme().id().as_str(), "dark");
+    assert_eq!(
+        fixed_dark.backend.window_themes,
+        vec![Some(ColorScheme::Dark)]
+    );
+}

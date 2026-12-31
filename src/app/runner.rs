@@ -562,6 +562,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.snapshot_system_perf();
         self.sync_cursor();
+        self.sync_window_theme();
         self.flush_event_notifications();
         self.apply_suspend_request();
         if let Some(keyboard) = self
@@ -627,6 +628,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             let next = resolved.current;
             resolved.applied = next;
             self.backend.set_cursor(next);
+        }
+    }
+
+    pub(super) fn sync_window_theme(&mut self) {
+        if let Some(desired) = crate::ui::theme::take_pending_window_theme(&mut self.world) {
+            self.backend.set_window_theme(desired);
         }
     }
 

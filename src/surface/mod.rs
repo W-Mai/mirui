@@ -776,6 +776,21 @@ pub trait Surface {
         HostCapabilities::default()
     }
 
+    /// Host OS, browser, or terminal light/dark color scheme, if detectable.
+    ///
+    /// Returns `None` on embedded, headless, or platforms without a system
+    /// appearance preference (in which case [`ThemeSource::system`] selects dark).
+    fn color_scheme(&self) -> Option<crate::ui::ColorScheme> {
+        None
+    }
+
+    /// Synchronize native OS window chrome appearance with the active UI theme.
+    ///
+    /// `Some(scheme)` locks native window chrome (titlebar/frame) to match a
+    /// fixed dark or light palette; `None` restores native OS inheritance so
+    /// system appearance changes keep flowing while following [`ThemeSource::system`].
+    fn set_window_theme(&mut self, _scheme: Option<crate::ui::ColorScheme>) {}
+
     /// Authoritative logical-to-physical mapping for this surface.
     fn viewport(&self) -> Viewport {
         let info = self.display_info();

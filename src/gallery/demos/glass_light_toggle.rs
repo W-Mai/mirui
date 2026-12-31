@@ -38,9 +38,7 @@ fn lead_host(glasses: query!(GlassToggle), theme: res!(Theme), commands: command
 /// The switch follows the host theme, judged by how bright its surface is.
 #[crate::system(order=Animation)]
 fn follow_host(glasses: query!(GlassToggle), theme: res!(Theme)) {
-    let surface = theme.resolve(ColorToken::Surface);
-    let luma = u32::from(surface.r) * 299 + u32::from(surface.g) * 587 + u32::from(surface.b) * 114;
-    let day = luma > 128_000;
+    let day = theme.color_scheme() == ColorScheme::Light;
     for glass in glasses {
         if glass.model.host_day() != Some(day) {
             glass.model.follow_host(day);
