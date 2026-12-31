@@ -795,7 +795,14 @@ mod catalog {
             Tooltip,
             tooltip::TooltipOverlay,
             Dialog,
-            FloatingPanel
+            FloatingPanel,
+            Select,
+            select::SelectPopup,
+            NumberInput,
+            ColorPicker,
+            color_picker::ColorPickerPopup,
+            ContextMenu,
+            context_menu::ContextMenuPopup
         );
         let mut actual = names(&app.world);
         let full = ViewRegistry::with_builtins();
@@ -803,7 +810,7 @@ mod catalog {
         expected.sort();
         actual.sort();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 40);
+        assert_eq!(actual.len(), 47);
     }
 }
 

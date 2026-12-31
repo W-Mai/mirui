@@ -49,6 +49,13 @@ macro_rules! catalog {
         $visit!(tooltip::overlay_view_declaration().using(tooltip::overlay_view));
         $visit!(dialog::view_declaration().using(dialog::view));
         $visit!(dialog::floating_view_declaration().using(dialog::floating_view));
+        $visit!(select::view_declaration().using(select::view));
+        $visit!(select::popup_view_declaration().using(select::popup_view));
+        $visit!(number_input::view_declaration().using(number_input::view));
+        $visit!(color_picker::view_declaration().using(color_picker::view));
+        $visit!(color_picker::popup_view_declaration().using(color_picker::popup_view));
+        $visit!(context_menu::view_declaration().using(context_menu::view));
+        $visit!(context_menu::popup_view_declaration().using(context_menu::popup_view));
     };
 }
 

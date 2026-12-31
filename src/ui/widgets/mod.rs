@@ -6,6 +6,8 @@ pub mod canvas;
 pub(crate) mod cell_helpers;
 pub mod checkbox;
 pub mod code_editor;
+pub mod color_picker;
+pub mod context_menu;
 pub mod dialog;
 pub mod disclosure;
 pub mod divider;
@@ -19,11 +21,13 @@ pub mod lazy_list;
 pub mod list_selection;
 pub mod mirror;
 pub mod navigation;
+pub mod number_input;
 pub mod page_view;
 pub mod popover;
 pub mod progress_bar;
 pub mod recipes;
 pub mod scrollbar;
+pub mod select;
 pub mod slider;
 pub mod spinner;
 pub mod split_pane;
@@ -54,6 +58,15 @@ pub use code_editor::{
     HighlightSpan, IndentStyle, LexState, LineEnding, LineNumberMode, SearchQuery, SelectionSet,
     SyntaxHighlighter, SyntaxLanguage, SyntaxStyle, SyntaxTheme,
 };
+pub use color_picker::{
+    Changed as ColorPickerChanged, Closed as ColorPickerClosed, ColorPicker, ColorPickerBuilder,
+    ColorPickerMode, Hsva, Opened as ColorPickerOpened, ParseHexError, color_to_hsva, format_hex,
+    hsv_to_rgb, hsva_to_color, parse_hex, rgb_to_hsv,
+};
+pub use context_menu::{
+    Closed as ContextMenuClosed, ContextMenu, ContextMenuBuilder, ContextMenuItem,
+    ContextMenuSelectors, ItemSelected as ContextMenuSelected, Opened as ContextMenuOpened,
+};
 pub use dialog::{
     Closed as FloatingPanelClosed, Dialog, DialogBuilder, DialogDismissReason,
     Dismissed as DialogDismissed, FloatingPanel, FloatingPanelBuilder, Moved as FloatingPanelMoved,
@@ -77,6 +90,11 @@ pub use navigation::{
     NavigationError, NavigationPath, NavigationStack, PageDirection, PageTransition,
     insert_navigation_stack, set_stack_path, set_stack_transition,
 };
+pub use number_input::{
+    Committed as NumberInputCommitted, EditCancelled as NumberInputCancelled, NumberInput,
+    NumberInputBuilder, ParseNumberError, ValueChanged as NumberInputChanged, format_number,
+    parse_number,
+};
 pub use page_view::{PageView, insert_page_view, set_page, set_page_transition};
 pub use popover::{
     AnchorTarget, DismissPolicy, DismissReason, Dismissed as PopoverDismissed, Placement, Popover,
@@ -87,6 +105,10 @@ pub use recipes::{PickerFilter, ToastEntry, ToastQueue, ToastTone, fuzzy_score};
 pub use scrollbar::{
     Scrollbar, ScrollbarAxes, ScrollbarAxis, ScrollbarGeometry, ScrollbarInteraction,
     ScrollbarPlacement, ScrollbarState, ScrollbarVisibility,
+};
+pub use select::{
+    Changed as SelectChanged, Closed as SelectClosed, Opened as SelectOpened, Select,
+    SelectBuilder, SelectOption,
 };
 pub use slider::Slider;
 pub use spinner::{ASCII_FRAMES, BRAILLE_FRAMES, Spinner};
