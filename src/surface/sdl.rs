@@ -14,9 +14,10 @@ use sdl2::render::{Canvas, Texture as SdlTexture, TextureCreator};
 use sdl2::video::{Window, WindowContext};
 
 use super::{
-    DisplayInfo, FramebufferAccess, InputEvent, PresentFilter, PresentationOptions,
-    PresentationSurfaceBuilder, ResolvedPresentation, ScalePolicy, Surface, VsyncSurfaceBuilder,
-    WakeLockSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder, resolve_presentation,
+    CursorIcon, DisplayInfo, FramebufferAccess, InputEvent, PresentFilter, PresentationOptions,
+    PresentationSurfaceBuilder, ResolvedPresentation, SafeAreaInsets, ScalePolicy, Surface,
+    VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowChromeInsets, WindowControl, WindowMode,
+    WindowOptions, WindowSurfaceBuilder, resolve_presentation,
 };
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Fixed;
@@ -115,9 +116,11 @@ impl SdlSurfaceBuilder {
                 window_builder.fullscreen_desktop();
             }
         }
+        super::sdl_events::apply_sdl_builder_chrome(&mut window_builder, self.window.chrome);
         let mut window = window_builder.build().map_err(|e| {
             SdlSurfaceError::Backend(alloc::format!("SDL2 window creation failed: {e}"))
         })?;
+        super::sdl_events::apply_sdl_post_create_chrome(&window, self.window.chrome);
         if let Some((min_w, min_h)) = self.window.min_size {
             window
                 .set_minimum_size(u32::from(min_w), u32::from(min_h))
@@ -217,6 +220,7 @@ impl SdlSurfaceBuilder {
         Ok(SdlSurface {
             size_host: None,
             window_mode_host: None,
+            controller: super::sdl_events::SdlWindowController::new(self.window.chrome),
             #[cfg(target_os = "macos")]
             menu,
             tex,
@@ -274,6 +278,7 @@ struct MultiGestureState {
 pub struct SdlSurface {
     size_host: Option<super::SurfaceSizeHost>,
     window_mode_host: Option<super::WindowModeHost>,
+    controller: super::sdl_events::SdlWindowController,
     #[cfg(target_os = "android")]
     clipboard: super::host_clipboard::android::Clipboard,
     #[cfg(target_os = "macos")]
@@ -622,6 +627,35 @@ impl Surface for SdlSurface {
                 .control(),
         )
     }
+
+    fn window_control(&mut self) -> Option<WindowControl> {
+        Some(self.controller.window_control(self.canvas.window()))
+    }
+
+    fn window_chrome_insets(&self) -> WindowChromeInsets {
+        self.controller.chrome_insets(self.canvas.window())
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        self.controller.screen_radius(self.canvas.window())
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        SafeAreaInsets::ZERO
+    }
+
+    fn service_user_gesture(&mut self) {
+        if self
+            .controller
+            .service_window_control(self.canvas.window_mut())
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
+    }
+
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        self.controller.set_cursor(cursor);
+    }
     fn display_info(&self) -> DisplayInfo {
         DisplayInfo::new(
             self.resolved.logical_width,
@@ -711,6 +745,12 @@ impl Surface for SdlSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
+        if self
+            .controller
+            .service_window_control(self.canvas.window_mut())
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
         self.service_window_mode_request();
         self.end_flush()
     }
@@ -793,6 +833,13 @@ impl Surface for SdlSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        if self
+            .controller
+            .service_window_control(self.canvas.window_mut())
+            || self.controller.take_close_requested()
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
         self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.pending.pop_front() {
@@ -932,6 +979,8 @@ impl Surface for SdlSurface {
                     }
                 }
                 Event::Window { win_event, .. } => {
+                    self.controller
+                        .on_window_event(self.canvas.window(), win_event);
                     if matches!(
                         win_event,
                         sdl2::event::WindowEvent::SizeChanged(..)

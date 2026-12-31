@@ -232,7 +232,9 @@ impl SdlGpuSurfaceBuilder {
                 window.fullscreen_desktop();
             }
         }
+        crate::surface::sdl_events::apply_sdl_builder_chrome(&mut window, self.window.chrome);
         let mut window = window.build().map_err(|e| backend_error("SDL window", e))?;
+        crate::surface::sdl_events::apply_sdl_post_create_chrome(&window, self.window.chrome);
         if let Some((min_w, min_h)) = self.window.min_size {
             window
                 .set_minimum_size(u32::from(min_w), u32::from(min_h))
@@ -323,6 +325,7 @@ impl SdlGpuSurfaceBuilder {
             viewport,
             size_host: None,
             window_mode_host: None,
+            controller: crate::surface::sdl_events::SdlWindowController::new(self.window.chrome),
             needs_redraw: true,
             last_mouse_x: 0,
             last_mouse_y: 0,
@@ -337,6 +340,7 @@ impl SdlGpuSurfaceBuilder {
 pub struct SdlGpuSurface {
     size_host: Option<crate::surface::SurfaceSizeHost>,
     window_mode_host: Option<crate::surface::WindowModeHost>,
+    controller: crate::surface::sdl_events::SdlWindowController,
     #[cfg(target_os = "macos")]
     menu: Option<crate::surface::native_menu::SdlMenu>,
     #[cfg(target_os = "linux")]
@@ -632,7 +636,47 @@ impl Surface for SdlGpuSurface {
         )
     }
 
+    fn window_control(&mut self) -> Option<crate::surface::WindowControl> {
+        let canvas = self.device.canvas().ok()?;
+        Some(self.controller.window_control(canvas.window()))
+    }
+
+    fn window_chrome_insets(&self) -> crate::surface::WindowChromeInsets {
+        let Ok(canvas) = self.device.canvas() else {
+            return crate::surface::WindowChromeInsets::ZERO;
+        };
+        self.controller.chrome_insets(canvas.window())
+    }
+
+    fn screen_radius(&self) -> Fixed {
+        let Ok(canvas) = self.device.canvas() else {
+            return Fixed::ZERO;
+        };
+        self.controller.screen_radius(canvas.window())
+    }
+
+    fn safe_area_insets(&self) -> crate::surface::SafeAreaInsets {
+        crate::surface::SafeAreaInsets::ZERO
+    }
+
+    fn service_user_gesture(&mut self) {
+        if let Ok(mut canvas) = self.device.canvas()
+            && self.controller.service_window_control(canvas.window_mut())
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
+    }
+
+    fn set_cursor(&mut self, cursor: crate::surface::CursorIcon) {
+        self.controller.set_cursor(cursor);
+    }
+
     fn frame_end(&mut self) -> Result<(), RenderError> {
+        if let Ok(mut canvas) = self.device.canvas()
+            && self.controller.service_window_control(canvas.window_mut())
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
         self.service_window_mode_request();
         #[cfg(feature = "sync")]
         self.device.collect_targets()?;
@@ -801,6 +845,12 @@ impl Surface for SdlGpuSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        if let Ok(mut canvas) = self.device.canvas()
+            && (self.controller.service_window_control(canvas.window_mut())
+                || self.controller.take_close_requested())
+        {
+            self.pending.push_back(InputEvent::Quit);
+        }
         self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.pending.pop_front() {
@@ -927,6 +977,9 @@ impl Surface for SdlGpuSurface {
                 }
                 Event::Window { win_event, .. } => {
                     use sdl2::event::WindowEvent;
+                    if let Ok(canvas) = self.device.canvas() {
+                        self.controller.on_window_event(canvas.window(), win_event);
+                    }
                     if matches!(
                         win_event,
                         WindowEvent::Exposed

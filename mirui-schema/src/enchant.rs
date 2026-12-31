@@ -96,6 +96,8 @@ enchant_table! {
         &[arg("margin", Fixed), arg("axis", Enum)]
     ),
     KeepAwake => (false, false, &[]),
+    HoverCursor => (false, false, &[]),
+    WindowDragRegion => (false, false, &[]),
     Focusable => (false, false, &[]),
     PointerFocus => (false, false, &[arg("mode", Enum)]),
     UserState => (false, false, &[arg("state", Enum)]),
