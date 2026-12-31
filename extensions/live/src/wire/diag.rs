@@ -529,23 +529,21 @@ pub const fn wire_format_bpp(fmt: WireColorFormat) -> usize {
     }
 }
 
-/// Stream pixel-width RLE encoding of tightly-packed `pixels` (`bpp` bytes per pixel)
-/// into a consumer closure without allocating a full-frame buffer.
-///
-/// The consumer returns `true` to continue streaming or `false` to stop early (for
-/// example once a paged transfer window is full).
-///
-/// Packet format (PackBits-style over whole pixels):
-/// - `hdr & 0x80 != 0`: repeat the following single `bpp`-byte pixel `((hdr & 0x7F) + 1)` times (`1..=128`).
-/// - `hdr & 0x80 == 0`: copy `((hdr & 0x7F) + 1)` literal `bpp`-byte pixels (`1..=128`).
-pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]) -> bool) {
+/// Internal packet-boundary variant of [`stream_rle_pixels`] reporting `(src_start_byte, src_end_byte)`
+/// per RLE packet so sequential paged readers can resume in O(N) without extra memory.
+pub(crate) fn stream_rle_pixels_with_pos(
+    pixels: &[u8],
+    bpp: usize,
+    mut on_packet: impl FnMut(usize, usize, &[u8], &[u8]) -> bool,
+) {
     if bpp == 0 || pixels.len() < bpp {
         return;
     }
     let pixel_count = pixels.len() / bpp;
     let mut i = 0usize;
     while i < pixel_count {
-        let p0 = &pixels[i * bpp..(i + 1) * bpp];
+        let start_byte = i * bpp;
+        let p0 = &pixels[start_byte..start_byte + bpp];
         let mut run = 1usize;
         while run < 128 && i + run < pixel_count {
             let pn = &pixels[(i + run) * bpp..(i + run + 1) * bpp];
@@ -557,7 +555,8 @@ pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]) 
         }
         if run >= 2 {
             let hdr = [0x80 | ((run - 1) as u8)];
-            if !emit(&hdr) || !emit(p0) {
+            let end_byte = (i + run) * bpp;
+            if !on_packet(start_byte, end_byte, &hdr, p0) {
                 return;
             }
             i += run;
@@ -575,12 +574,26 @@ pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]) 
                 lit += 1;
             }
             let hdr = [(lit - 1) as u8];
-            if !emit(&hdr) || !emit(&pixels[start * bpp..(start + lit) * bpp]) {
+            let end_byte = (start + lit) * bpp;
+            if !on_packet(start_byte, end_byte, &hdr, &pixels[start_byte..end_byte]) {
                 return;
             }
             i += lit;
         }
     }
+}
+
+/// Stream pixel-width RLE encoding of tightly-packed `pixels` (`bpp` bytes per pixel)
+/// into a consumer closure without allocating a full-frame buffer.
+///
+/// The consumer returns `true` to continue streaming or `false` to stop early (for
+/// example once a paged transfer window is full).
+///
+/// Packet format (PackBits-style over whole pixels):
+/// - `hdr & 0x80 != 0`: repeat the following single `bpp`-byte pixel `((hdr & 0x7F) + 1)` times (`1..=128`).
+/// - `hdr & 0x80 == 0`: copy `((hdr & 0x7F) + 1)` literal `bpp`-byte pixels (`1..=128`).
+pub fn stream_rle_pixels(pixels: &[u8], bpp: usize, mut emit: impl FnMut(&[u8]) -> bool) {
+    stream_rle_pixels_with_pos(pixels, bpp, |_, _, hdr, body| emit(hdr) && emit(body));
 }
 
 /// Decode pixel-width RLE `encoded` into `out` (returns `Some(written_bytes)` or `None` on malformed/overflow).

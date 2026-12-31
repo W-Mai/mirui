@@ -934,3 +934,125 @@ fn diagnostics_resist_wrap_tight_mtu_small_trace_budget_errors_and_steady_allocs
         assert_eq!(rle_padded.rgba, expected_tight);
     }
 }
+
+#[test]
+fn animated_screenshot_freezes_atomically_across_rle_pages_and_send_log_records_history() {
+    use mirui::surface::FramebufferAccess;
+    use mirui::types::Color;
+    use mirui_live::host::HostClient;
+    use mirui_live::wire::FrameEncoding;
+    use std::cell::Cell;
+
+    let queues = Rc::new(RefCell::new(SharedQueues::default()));
+    let frame_counter = Rc::new(Cell::new(0u32));
+    let surface = FramebufSurface::headless(64, 64);
+    let app = Rc::new(RefCell::new(
+        App::builder(surface)
+            .renderer(mirui::render::SwRendererFactory::affine())
+            .config(mirui::app::AppConfig::desktop())
+            .manual_clock()
+            .build(),
+    ));
+    let box_entity = {
+        let mut a = app.borrow_mut();
+        let root = a.spawn_root().bg_color(Color::rgb(20, 40, 80)).id();
+        a.step();
+        root
+    };
+
+    let live = Rc::new(RefCell::new(
+        LiveHost::new(DeviceSideLink(Rc::clone(&queues))).with_screenshot_enabled(true),
+    ));
+    live.borrow_mut().attach_diagnostics(&mut app.borrow_mut());
+    // Explicit `send_log` before Hello must be retained in the bounded history ring.
+    live.borrow_mut().send_log(0, "boot-diag-line-ok");
+
+    let clock_ms = Rc::new(Cell::new(100u64));
+    let pump_live = Rc::clone(&live);
+    let pump_app = Rc::clone(&app);
+    let pump_clock = Rc::clone(&clock_ms);
+    let pump_frames = Rc::clone(&frame_counter);
+    let pump: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(move || {
+        // Advance clock by 20ms every poll so `should_step` would fire between every page
+        // unless `LiveHost::finish_tick` freezes frame advancement during active capture!
+        let now_ms = pump_clock.get() + 20;
+        pump_clock.set(now_ms);
+        let mut a = pump_app.borrow_mut();
+        let n = pump_frames.get();
+        if let Some(s) = a.world.get_mut::<mirui::ui::Style>(box_entity) {
+            s.bg_color = Some(mirui::ui::theme::ThemedColor::Raw(Color::rgb(
+                ((n * 17) & 0xFF) as u8,
+                ((n * 31) & 0xFF) as u8,
+                ((n * 53) & 0xFF) as u8,
+            )));
+        }
+        let report = pump_live
+            .borrow_mut()
+            .tick_with_framebuffer(&mut a, now_ms * 1_000_000);
+        if matches!(report.step, Some(Ok(mirui::app::StepOutcome::Presented))) {
+            pump_frames.set(n + 1);
+        }
+    }));
+
+    // Paint a non-trivial multi-page RLE pattern directly into the framebuffer (64x64 RGBA = 16KB).
+    let expected_rgba = {
+        let mut a = app.borrow_mut();
+        let mut tex = a.backend.framebuffer();
+        let mut px = tex.pixels_mut().expect("fb pixels");
+        let bytes = px.bytes_mut();
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let i = (y * 64 + x) * 4;
+                // Mix repeated runs and distinct literals so RLE spans 10+ wire pages.
+                if x < 20 {
+                    bytes[i..i + 4].copy_from_slice(&[12, 34, 56, 255]);
+                } else {
+                    bytes[i..i + 4].copy_from_slice(&[
+                        (x * 3) as u8,
+                        (y * 4) as u8,
+                        ((x ^ y) * 2) as u8,
+                        255,
+                    ]);
+                }
+            }
+        }
+        bytes.to_vec()
+    };
+
+    let mut host = HostClient::new(HostSideLink {
+        queues: Rc::clone(&queues),
+        pump: Rc::clone(&pump),
+    });
+    let timeout = Duration::from_secs(2);
+    let info = host.hello(timeout).expect("Hello");
+    assert!(info.caps.contains(Caps::SCREENSHOT));
+    assert!(info.caps.contains(Caps::LOG_HISTORY));
+
+    // Verify `send_log` pre-connect boot line is replayed via QueryLogHistory.
+    let history = host.query_log_history(timeout).expect("QueryLogHistory");
+    assert!(
+        history.iter().any(|entry| entry.msg == "boot-diag-line-ok"),
+        "expected send_log line in history, got: {history:?}"
+    );
+
+    // Re-seed exact expected framebuffer right before starting capture.
+    {
+        let mut a = app.borrow_mut();
+        let mut tex = a.backend.framebuffer();
+        tex.pixels_mut()
+            .expect("fb")
+            .bytes_mut()
+            .copy_from_slice(&expected_rgba);
+    }
+    let frames_before = frame_counter.get();
+    let shot = host
+        .query_framebuffer(FrameEncoding::Rle, timeout)
+        .expect("multi-page RLE screenshot must freeze animation atomically without CRC mismatch");
+    assert_eq!(shot.rgba, expected_rgba);
+    // Once final page completed, the very next tick must resume rendering normally.
+    (pump.borrow_mut())();
+    assert!(
+        frame_counter.get() > frames_before,
+        "animation must resume immediately after screenshot finishes"
+    );
+}

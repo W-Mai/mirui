@@ -263,6 +263,19 @@ impl LogRelay {
         });
     }
 
+    /// Retain an explicitly sent `LiveHost::send_log` line inside the bounded
+    /// pre-connect / recent log history ring for `QueryLogHistory`.
+    pub(super) fn record_external(&self, level: u8, msg: &str) {
+        let trimmed = prefix(msg, Log::MAX_BYTES);
+        let mut line = Record {
+            level,
+            len: trimmed.len() as u8,
+            bytes: [0; Log::MAX_BYTES],
+        };
+        line.bytes[..trimmed.len()].copy_from_slice(trimmed.as_bytes());
+        self.queue.listener.with(|q| q.enqueue_history(&line));
+    }
+
     /// Replay retained pre-connect and recent runtime log records in chronological order.
     pub(super) fn replay_history<L: LiveLink>(&self, tx: &mut DeviceTx<'_, L>, req_seq: u16) {
         let mut cursor = self.queue.listener.with(|q| q.history_start);

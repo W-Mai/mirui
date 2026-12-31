@@ -602,9 +602,10 @@ impl<L: LiveLink> LiveHost<L> {
             .expect("Live needs the app's VM during setup")
     }
 
-    /// Send one protocol diagnostic immediately. For application logs use
-    /// the mirui log macros to reach every registered sink.
+    /// Send one protocol diagnostic immediately (also retained in the bounded
+    /// `QueryLogHistory` ring so `logs --history` replays startup/status lines).
     pub fn send_log(&mut self, level: u8, msg: &str) {
+        self.session.record_log_history(level, msg);
         DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session).log(level, msg);
     }
 
@@ -882,7 +883,8 @@ impl<L: LiveLink> LiveHost<L> {
             let mut handled = if hdr.msg_id == QueryFramebuffer::ID {
                 let fb_tex = read_fb(app, hdr.msg_id);
                 let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
-                self.diag.handle_framebuffer(&mut tx, hdr, fb_tex.as_ref());
+                self.diag
+                    .handle_framebuffer(&mut tx, hdr, fb_tex.as_ref(), now_ms);
                 true
             } else {
                 let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
@@ -1016,7 +1018,8 @@ impl<L: LiveLink> LiveHost<L> {
     ) -> LivePollReport {
         self.session.apply_debug_power_policy(app);
         let now_ms = now_ns / 1_000_000;
-        if !report.transfer_active {
+        let transfer_or_capture = report.transfer_active || self.diag.is_screenshot_active(now_ms);
+        if !transfer_or_capture {
             let pending_input = self.mirror.take_pending_input_step();
             let force_step = report.force_full_render || pending_input;
             if report.step.is_none() && self.session.should_step(now_ns, force_step, &self.limits) {
@@ -1034,7 +1037,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
-        if !report.transfer_active {
+        if !transfer_or_capture {
             self.session.maybe_emit_display_changed(app, &mut tx);
             self.session.emit_render_status(&mut tx);
         }
@@ -1042,15 +1045,17 @@ impl<L: LiveLink> LiveHost<L> {
         let (reloads, mirx_bytes) = (self.transfer.reloads(), self.transfer.current_mirx_bytes());
         #[cfg(not(feature = "vm"))]
         let (reloads, mirx_bytes) = (0u16, 0u32);
-        self.session.maybe_emit_telemetry(
-            &mut tx,
-            now_ms,
-            &self.limits,
-            reloads,
-            mirx_bytes,
-            self.mirror.xray_enabled(),
-        );
-        if !report.transfer_active {
+        if !self.diag.is_screenshot_active(now_ms) {
+            self.session.maybe_emit_telemetry(
+                &mut tx,
+                now_ms,
+                &self.limits,
+                reloads,
+                mirx_bytes,
+                self.mirror.xray_enabled(),
+            );
+        }
+        if !transfer_or_capture {
             self.session.poll_logs(&mut tx, now_ms);
         }
         report

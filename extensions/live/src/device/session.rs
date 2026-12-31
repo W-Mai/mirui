@@ -101,6 +101,12 @@ impl SessionService {
         }
     }
 
+    pub(super) fn record_log_history(&self, level: u8, msg: &str) {
+        if LOGS_ENABLED && let Some(logs) = &self.logs {
+            logs.record_external(level, msg);
+        }
+    }
+
     pub(super) fn poll_logs<L: LiveLink>(&mut self, tx: &mut DeviceTx<'_, L>, now_ms: u64) {
         if LOGS_ENABLED
             && self.hello_seq.is_some()

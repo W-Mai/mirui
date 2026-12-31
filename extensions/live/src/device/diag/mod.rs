@@ -79,6 +79,10 @@ impl DiagService {
         self.screenshot_override.unwrap_or(self.fb_hook_seen)
     }
 
+    pub(crate) fn is_screenshot_active(&self, now_ms: u64) -> bool {
+        self.fb.is_capture_active(now_ms)
+    }
+
     pub(crate) fn reset_session(&mut self) {
         self.trace.reset();
         self.fb.reset();
@@ -89,6 +93,7 @@ impl DiagService {
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
         fb_tex: Option<&Texture<'_>>,
+        now_ms: u64,
     ) {
         let mut r = WireReader::new(hdr.body);
         let Some(query) = QueryFramebuffer::decode_body(&mut r) else {
@@ -100,7 +105,7 @@ impl DiagService {
             return;
         }
         if let Some(tex) = fb_tex {
-            self.fb.reply_from_texture(tx, hdr.seq, query, tex);
+            self.fb.reply_from_texture(tx, hdr.seq, query, tex, now_ms);
         } else {
             tx.ack(hdr.seq, QueryFramebuffer::ID, StatusCode::Unsupported, 0);
         }
