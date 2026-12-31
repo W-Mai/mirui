@@ -73,7 +73,8 @@ fn apply_leaf_intrinsics(
     {
         for hook in registry.leaf_intrinsic_iter() {
             if world.has_type_ref(entity, &hook.component) {
-                (hook.apply)(world, entity, style, effective_layout, node);
+                hook.apply
+                    .invoke(world, entity, style, effective_layout, node);
                 if node.intrinsic_width().is_some() || node.intrinsic_height().is_some() {
                     break;
                 }

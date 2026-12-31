@@ -90,7 +90,7 @@ pub use theme::{
     ColorScheme, ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource,
     ThemedColor,
 };
-pub use view::{PaintPhase, View, ViewInvalidation, ViewRegistry};
+pub use view::{IntrinsicSizeCtx, PaintPhase, View, ViewInvalidation, ViewRegistry};
 pub use visibility::{Hidden, HitTarget, IgnoreHitTest, InteractionFeedback};
 pub use window_chrome::WindowDragRegion;
 

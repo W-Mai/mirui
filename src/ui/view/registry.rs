@@ -491,7 +491,7 @@ impl ViewRegistry {
         let order = view.definition.order;
         let paint_priority = view.priority();
         let paint_phase = view.paint_phase();
-        if let Some((apply, depends_on_font_metrics)) = view.definition.leaf_intrinsic {
+        if let Some((apply, depends_on_font_metrics)) = view.definition.leaf_intrinsic.clone() {
             let component = view
                 .component_filter()
                 .expect("View with leaf_intrinsic requires a component filter");

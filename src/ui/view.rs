@@ -66,10 +66,97 @@ pub(crate) type LeafIntrinsicFn = fn(
     &mut crate::ui::layout::SnapshotNode,
 );
 
-#[derive(Clone, Copy)]
+/// Read-only measurement context passed to [`View::with_intrinsic_size`] for
+/// external custom leaf widgets (without exposing `World` or layout internals).
+pub struct IntrinsicSizeCtx<'a> {
+    world: &'a World,
+    entity: Entity,
+    style: &'a crate::ui::Style,
+    layout: &'a crate::ui::layout::LayoutStyle,
+}
+
+impl<'a> IntrinsicSizeCtx<'a> {
+    /// Authored [`crate::ui::Style`] on this entity.
+    #[inline]
+    pub const fn style(&self) -> &'a crate::ui::Style {
+        self.style
+    }
+
+    /// Effective [`crate::ui::layout::LayoutStyle`] on this entity.
+    #[inline]
+    pub const fn layout(&self) -> &'a crate::ui::layout::LayoutStyle {
+        self.layout
+    }
+
+    /// Resolved inherited logical line height for this entity.
+    pub fn line_height(&self) -> Fixed {
+        crate::ui::render_system::resolve_inherited_line_height(self.world, self.entity, self.style)
+    }
+
+    /// Resolved inherited explicit pixel font size (`None` when using native/default font size).
+    pub fn font_size(&self) -> Option<u16> {
+        match crate::ui::widgets::cell_helpers::resolve_inherited_font_size(self.world, self.entity)
+        {
+            crate::ui::FontSize::Pixels(px) => Some(px.max(1)),
+            crate::ui::FontSize::Inherit | crate::ui::FontSize::Native => None,
+        }
+    }
+
+    /// Measure a single-line string using this entity's inherited font stack,
+    /// `FontToken::FALLBACK`, and font size (zero heap allocations).
+    pub fn measure_text(&self, text: &str) -> Fixed {
+        let lh = self.line_height();
+        let is_tui = lh <= Fixed::ONE;
+        let stack =
+            crate::ui::widgets::cell_helpers::resolve_inherited_font_stack(self.world, self.entity)
+                .or(self.style.font_stack.as_ref());
+        crate::ui::widgets::cell_helpers::measure_inline_text(
+            self.world.resource::<crate::render::font::FontManager>(),
+            stack,
+            self.font_size(),
+            text,
+            is_tui,
+        )
+    }
+}
+
+type DynamicLeafIntrinsic = Rc<
+    dyn Fn(
+        &World,
+        Entity,
+        &crate::ui::Style,
+        &crate::ui::layout::LayoutStyle,
+        &mut crate::ui::layout::SnapshotNode,
+    ),
+>;
+
+#[derive(Clone)]
+pub(crate) enum LeafIntrinsicApply {
+    Internal(LeafIntrinsicFn),
+    Dynamic(DynamicLeafIntrinsic),
+}
+
+impl LeafIntrinsicApply {
+    #[inline]
+    pub(crate) fn invoke(
+        &self,
+        world: &World,
+        entity: Entity,
+        style: &crate::ui::Style,
+        layout: &crate::ui::layout::LayoutStyle,
+        node: &mut crate::ui::layout::SnapshotNode,
+    ) {
+        match self {
+            Self::Internal(f) => f(world, entity, style, layout, node),
+            Self::Dynamic(f) => f(world, entity, style, layout, node),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct LeafIntrinsicHook {
     pub(crate) component: ComponentKey,
-    pub(crate) apply: LeafIntrinsicFn,
+    pub(crate) apply: LeafIntrinsicApply,
     pub(crate) depends_on_font_metrics: bool,
 }
 
@@ -353,7 +440,7 @@ struct LayoutUpdate {
 
 struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
-    leaf_intrinsic: Option<(LeafIntrinsicFn, bool)>,
+    leaf_intrinsic: Option<(LeafIntrinsicApply, bool)>,
     layout_style: Option<LayoutStyleFn>,
     cursor: Option<CursorResolveFn>,
     active_cursor: Option<ActiveCursorFn>,
@@ -569,12 +656,53 @@ impl<Systems> View<Systems> {
         self
     }
 
-    pub(crate) const fn with_leaf_intrinsic(
+    pub(crate) fn with_leaf_intrinsic(
         mut self,
         apply: LeafIntrinsicFn,
         depends_on_font_metrics: bool,
     ) -> Self {
-        self.definition.leaf_intrinsic = Some((apply, depends_on_font_metrics));
+        self.definition.leaf_intrinsic =
+            Some((LeafIntrinsicApply::Internal(apply), depends_on_font_metrics));
+        self
+    }
+
+    /// Supply a natural border-box `(width, height)` intrinsic size for a custom
+    /// leaf widget component `C` when authored with `Dimension::Auto` /
+    /// `Dimension::Content`, without exposing `World` or internal layout types.
+    ///
+    /// Also promotes direct mutations of `C` to layout invalidation so intrinsic
+    /// size stays in sync when `C` changes.
+    pub fn with_intrinsic_size<C: crate::ecs::Component>(
+        mut self,
+        measure: impl Fn(&C, &IntrinsicSizeCtx<'_>) -> Option<(Fixed, Fixed)> + 'static,
+        depends_on_font_metrics: bool,
+    ) -> Self {
+        assert_eq!(
+            self.definition.component_filter,
+            Some(ComponentKey::of::<C>()),
+            "View::with_intrinsic_size::<C> must match the View's primary component filter"
+        );
+        self.definition.leaf_intrinsic = Some((
+            LeafIntrinsicApply::Dynamic(Rc::new(move |world, entity, style, layout, node| {
+                if node.intrinsic_width().is_some() || node.intrinsic_height().is_some() {
+                    return;
+                }
+                let Some(component) = world.get::<C>(entity) else {
+                    return;
+                };
+                let ctx = IntrinsicSizeCtx {
+                    world,
+                    entity,
+                    style,
+                    layout,
+                };
+                if let Some((w, h)) = measure(component, &ctx) {
+                    node.set_intrinsic_size(w.max(Fixed::ZERO), h.max(Fixed::ZERO));
+                }
+            })),
+            depends_on_font_metrics,
+        ));
+        self.definition.component_layout_invalidation = true;
         self
     }
 

@@ -864,3 +864,84 @@ fn layout_updates_run_in_order_even_if_the_first_changes_geometry() {
     assert!(ViewRegistry::update_layout(&mut app.world));
     assert_eq!(app.world.resource::<Vec<u8>>().unwrap(), &[1, 2]);
 }
+
+#[crate::component]
+struct CustomBadge {
+    label: &'static str,
+    extra_pad: Fixed,
+}
+
+#[crate::view(component = CustomBadge, name = "CustomBadge")]
+fn custom_badge_render(_badge: component!(), _paint: paint!()) {}
+
+#[test]
+fn public_with_intrinsic_size_measures_custom_leaf_and_updates_on_mutation() {
+    use crate::ui::ComputedRect;
+
+    let mut app = crate::app::App::headless(320, 120);
+    app.with_widget(
+        custom_badge_render::view().with_intrinsic_size::<CustomBadge>(
+            |badge, ctx| {
+                let text_w = ctx.measure_text(badge.label);
+                let h = ctx.line_height() + Fixed::from_int(8);
+                Some((text_w + badge.extra_pad * Fixed::from_int(2), h))
+            },
+            true,
+        ),
+    );
+
+    let root = app
+        .spawn_root()
+        .align(crate::ui::layout::AlignItems::FlexStart)
+        .id();
+    let badge = crate::ui::UiScope::new(&mut app.world, root).spawn((
+        crate::ui::widgets::builtin::View::build(),
+        CustomBadge {
+            label: "OK",
+            extra_pad: Fixed::from_int(6),
+        },
+    ));
+    let fixed_badge = crate::ui::UiScope::new(&mut app.world, root).spawn((
+        crate::ui::widgets::builtin::View::build().style(crate::ui::Style {
+            layout: crate::ui::layout::LayoutStyle {
+                width: crate::types::Dimension::px(150),
+                height: crate::types::Dimension::px(40),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        CustomBadge {
+            label: "OK",
+            extra_pad: Fixed::from_int(6),
+        },
+    ));
+    app.step();
+
+    let r1 = app.world.get::<ComputedRect>(badge).unwrap().0;
+    assert!(
+        r1.w > Fixed::from_int(12),
+        "expected measured width > 12, got {:?}",
+        r1.w
+    );
+    assert!(
+        r1.h >= Fixed::from_int(16),
+        "expected measured height >= 16, got {:?}",
+        r1.h
+    );
+
+    // Explicit width/height override intrinsic sizing.
+    let rf = app.world.get::<ComputedRect>(fixed_badge).unwrap().0;
+    assert_eq!(rf.w, Fixed::from_int(150));
+    assert_eq!(rf.h, Fixed::from_int(40));
+
+    // Mutating the component automatically invalidates layout and grows ComputedRect.w.
+    app.world.get_mut::<CustomBadge>(badge).unwrap().label = "Longer Label Text";
+    app.step();
+    let r2 = app.world.get::<ComputedRect>(badge).unwrap().0;
+    assert!(
+        r2.w > r1.w + Fixed::from_int(40),
+        "mutating CustomBadge must recompute intrinsic width: {:?} -> {:?}",
+        r1.w,
+        r2.w
+    );
+}
