@@ -1,4 +1,4 @@
-use super::layout_snapshot::{
+use super::layout::{
     LayoutSnapshot, build_snapshot_tree, compute_layout_snapshot, reconcile_layout_snapshot,
     record_text_layout_failure, reset_paint_preparation,
 };
@@ -1318,16 +1318,9 @@ pub(crate) fn try_collect_dirty_regions_into(
         .is_some_and(|regions| !regions.is_empty());
     let hit_geometry_valid =
         crate::input::event::hit_test::geometry_matches(world, root, logical_w, logical_h);
-    let snapshot_stale = world.resource::<LayoutSnapshot>().is_some_and(|snapshot| {
-        !snapshot.matches(root, logical_w, logical_h)
-            || !snapshot.screen_radius_current(world)
-            || !snapshot.screen_insets_current(world)
-            || !snapshot.safe_area_current(world)
-            || !snapshot.contour_scroll_current(world)
-            || !snapshot.maintenance_current(world)
-            || snapshot.bindings_pending
-            || !snapshot.scroll_config_current(world)
-    });
+    let snapshot_stale = world
+        .resource::<LayoutSnapshot>()
+        .is_some_and(|snapshot| !snapshot.layout_inputs_current(world, root, logical_w, logical_h));
     if !has_layout_dirty
         && !has_visual_dirty
         && !has_exact_dirty
@@ -1404,7 +1397,7 @@ fn collect_active_dirty_regions(
         && !snapshot_stale
         && let Some(snapshot) = existing.as_mut()
     {
-        match super::layout_snapshot::try_update_local_leaf_geometry(
+        match super::layout::try_update_local_leaf_geometry(
             world,
             root,
             snapshot,
@@ -1434,7 +1427,7 @@ fn collect_active_dirty_regions(
     if !layout_recomputed {
         // Visual-only parent `Style.border_radius` mutations (including transitions)
         // can change enclosing rounded frames without triggering full layout.
-        super::layout_snapshot::resolve_concentric_radii(
+        super::layout::resolve_concentric_radii(
             &snapshot.layout_tree,
             &mut snapshot.concentric_frames,
             logical_w,

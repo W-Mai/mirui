@@ -33,7 +33,7 @@ use crate::{
 use alloc::boxed::Box;
 
 mod damage;
-mod layout_snapshot;
+mod layout;
 pub(crate) mod output_plan;
 mod paint;
 mod prepared_paint;
@@ -49,17 +49,15 @@ pub use damage::{LastDirtyRegions, collect_dirty_region, collect_dirty_regions, 
 #[cfg(test)]
 use damage::{needs_geometry_preparation, prepare_dirty_rects, quad_bbox, visible_paint_coverage};
 use damage::{resolve_widget_state, visual_bounds};
-pub use layout_snapshot::try_update_layout;
-pub(crate) use layout_snapshot::{
+pub use layout::try_update_layout;
+pub(crate) use layout::{
     LayoutSnapshot, display_pixel_aspect, prepare_input_geometry, resolve_inherited_line_height,
     resolve_padding_line_height, write_computed_rects_subtree,
 };
 #[cfg(test)]
-use layout_snapshot::{LayoutTreeChanges, refresh_layout_tree, refresh_stable_layout_tree};
+use layout::{LayoutTreeChanges, refresh_layout_tree, refresh_stable_layout_tree};
 #[cfg(test)]
-use layout_snapshot::{
-    collect_entities_preorder, compute_layout_snapshot, reset_paint_preparation,
-};
+use layout::{collect_entities_preorder, compute_layout_snapshot, reset_paint_preparation};
 #[cfg(test)]
 pub(crate) use paint::ScopedRenderer;
 pub(in crate::ui) use paint::draw_prepared_output_branch;

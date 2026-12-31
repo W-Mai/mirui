@@ -348,6 +348,7 @@ fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
                 app.world
                     .resource_mut::<LayoutSnapshot>()
                     .unwrap()
+                    .inputs
                     .logical_w = 119;
             }
         }

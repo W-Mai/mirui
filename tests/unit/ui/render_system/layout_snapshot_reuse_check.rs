@@ -375,8 +375,8 @@ fn parked_refresh_reports_swaps_without_a_pool_length_change() {
         refresh_layout_tree(
             &mut world,
             root,
-            snapshot.logical_w,
-            snapshot.logical_h,
+            snapshot.inputs.logical_w,
+            snapshot.inputs.logical_h,
             &mut snapshot.layout_tree,
             &mut snapshot.safe_area,
             &mut snapshot.staging_nodes,
@@ -536,6 +536,7 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
         .world
         .resource::<LayoutSnapshot>()
         .unwrap()
+        .inputs
         .maintenance_revisions;
 
     app.world.get_mut::<Style>(input).unwrap();
@@ -546,13 +547,13 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
         assert!(matches!(app.render_dirty(), Err(RenderError::TextLayout)));
         let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
         assert!(!snapshot.maintenance_current(&app.world));
-        assert_eq!(snapshot.maintenance_revisions, revisions);
+        assert_eq!(snapshot.inputs.maintenance_revisions, revisions);
     }
     app.world.insert(input, Placeholder::new("A"));
     app.render_dirty().unwrap();
     let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
     assert!(snapshot.maintenance_current(&app.world));
-    assert_ne!(snapshot.maintenance_revisions, revisions);
+    assert_ne!(snapshot.inputs.maintenance_revisions, revisions);
     assert_eq!(snapshot.parked.len(), 1);
 }
 
@@ -3627,6 +3628,7 @@ fn contour_scroll_only_reuses_text_and_bypasses_when_style_mutates() {
         app.world
             .resource::<LayoutSnapshot>()
             .unwrap()
+            .inputs
             .contour_scroll_hash,
         0,
         "test must track scroller inside contour_scrollers"

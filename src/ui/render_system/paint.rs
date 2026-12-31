@@ -1,5 +1,5 @@
 use super::damage::{planned_visual_bounds, resolve_widget_state};
-use super::layout_snapshot::{LayoutSnapshot, build_snapshot_tree, reset_paint_preparation};
+use super::layout::{LayoutSnapshot, build_snapshot_tree, reset_paint_preparation};
 use super::{output_plan, prepared_paint, prepared_paint::PreparedPaint};
 use crate::core::reactive::PaintRequestScope;
 use crate::ecs::{Entity, World};
