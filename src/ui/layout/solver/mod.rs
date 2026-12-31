@@ -284,49 +284,44 @@ fn resolve_snapshot_rect_with_style_and_ratio(
     avail_h: Fixed,
     resolve_self: bool,
 ) {
-    let (natural_w, min_max_w_hint) = if resolve_self {
-        let content_hint = node.measured_width();
-        let natural_hint = if style.width == Dimension::Content {
-            content_hint
-        } else {
-            node.intrinsic_width()
+    if !resolve_self {
+        node.rect = Rect {
+            x,
+            y,
+            w: avail_w,
+            h: avail_h,
         };
-        (
-            resolve_dimension(style.width, avail_w, natural_hint).unwrap_or(avail_w),
-            content_hint,
-        )
+        return;
+    }
+    let content_w = node.measured_width();
+    let natural_w_hint = if style.width == Dimension::Content {
+        content_w
     } else {
-        (avail_w, node.intrinsic_width())
+        node.intrinsic_width()
     };
-    let (natural_h, min_max_h_hint) = if resolve_self {
-        let content_hint = node.measured_height();
-        let natural_hint = if style.height == Dimension::Content {
-            content_hint
-        } else {
-            node.intrinsic_height()
-        };
-        (
-            resolve_dimension(style.height, avail_h, natural_hint).unwrap_or(avail_h),
-            content_hint,
-        )
+    let natural_w = resolve_dimension(style.width, avail_w, natural_w_hint).unwrap_or(avail_w);
+    let content_h = node.measured_height();
+    let natural_h_hint = if style.height == Dimension::Content {
+        content_h
     } else {
-        (avail_h, node.intrinsic_height())
+        node.intrinsic_height()
     };
+    let natural_h = resolve_dimension(style.height, avail_h, natural_h_hint).unwrap_or(avail_h);
     let raw_w = constrain_size(
         natural_w,
         style.min_width,
         style.max_width,
         avail_w,
-        min_max_w_hint,
+        content_w,
     );
     let raw_h = constrain_size(
         natural_h,
         style.min_height,
         style.max_height,
         avail_h,
-        min_max_h_hint,
+        content_h,
     );
-    let (w, h) = if resolve_self && aspect_ratio.is_some() {
+    let (w, h) = if aspect_ratio.is_some() {
         apply_aspect_ratio(
             aspect_ratio,
             style,
@@ -336,8 +331,8 @@ fn resolve_snapshot_rect_with_style_and_ratio(
             style.height != Dimension::Auto,
             avail_w,
             avail_h,
-            min_max_w_hint,
-            min_max_h_hint,
+            content_w,
+            content_h,
         )
     } else {
         (raw_w, raw_h)

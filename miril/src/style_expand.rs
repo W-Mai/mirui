@@ -469,7 +469,7 @@ fn dimension_ext_const(value: &Expr) -> Option<TokenStream> {
         return None;
     };
     match lit {
-        Lit::Int(number) if matches!(number.suffix(), "" | "i32" | "u16") => {
+        Lit::Int(number) if matches!(number.suffix(), "" | "i32") => {
             let n = if neg {
                 let inner = as_i32(number);
                 quote! { -(#inner) }

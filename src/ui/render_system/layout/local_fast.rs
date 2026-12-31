@@ -52,6 +52,7 @@ impl LocalLeafPolicy {
             || world.has::<ui::widgets::Button>(entity)
             || world.has::<ui::SafeAreaPadding>(entity)
             || world.has::<ui::AspectRatio>(entity)
+            || ui::layout::is_grid_container(world, entity)
             || ui::layout::is_grid_item(world, entity)
             || Self::has_contour_or_safe_area_override(world, entity))
     }

@@ -38,6 +38,7 @@ const STACK_COLS: usize = 16;
 pub(crate) static GRID_DRIVER: GridDriver = GridDriver {
     is_grid: world_is_grid,
     has_grid_item: world_has_grid_item,
+    has_em: world_grid_has_em,
     hash_entity: world_hash_grid_entity,
     revisions: world_grid_revisions,
     measure_node: world_measure_grid_node,
@@ -50,6 +51,31 @@ fn world_is_grid(world: &World, entity: Entity) -> bool {
 
 fn world_has_grid_item(world: &World, entity: Entity) -> bool {
     world.has::<GridItem>(entity)
+}
+
+fn world_grid_has_em(world: &World) -> bool {
+    world.storage::<GridConfig>().is_some_and(|configs| {
+        configs
+            .iter()
+            .any(|(_, cfg)| matches!(cfg.row_height, Dimension::Em(_)))
+    })
+}
+
+fn resolve_row_height(
+    world: &World,
+    entity: Entity,
+    row_height: Dimension,
+    inner_ref_h: Fixed,
+) -> Option<Fixed> {
+    let dim = if matches!(row_height, Dimension::Em(_)) {
+        let fallback = crate::ui::Style::default();
+        let style = world.get::<crate::ui::Style>(entity).unwrap_or(&fallback);
+        let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+        row_height.resolve_em(lh)
+    } else {
+        row_height
+    };
+    dim.resolve(inner_ref_h).map(|h| h.max(Fixed::ZERO))
 }
 
 fn world_hash_grid_entity(world: &World, entity: Entity, mut h: u64) -> u64 {
@@ -83,6 +109,9 @@ fn col_span_of(world: &World, entity: Entity, col_count: usize) -> usize {
 
 #[inline]
 fn adaptive_column_count(avail_w: Fixed, col_gap: Fixed, min: Fixed) -> usize {
+    if min <= Fixed::ZERO {
+        return 1;
+    }
     let min_w = min.max(Fixed::ONE);
     let gap = col_gap.max(Fixed::ZERO);
     let denom = min_w + gap;
@@ -526,10 +555,7 @@ fn world_measure_grid_node(
             styles,
             cols: &cols,
             col_gap,
-            explicit_row_h: config
-                .row_height
-                .resolve(inner_ref_h)
-                .map(|h| h.max(Fixed::ZERO)),
+            explicit_row_h: resolve_row_height(world, node.entity, config.row_height, inner_ref_h),
             ref_h: inner_ref_h,
         };
         let total_h = measure_grid_content_height(row_ctx, children, row_gap);
@@ -665,10 +691,7 @@ fn world_layout_grid_children(
         .max(Fixed::ZERO);
 
     let (cols, _) = resolve_grid_columns(world, config, children, styles, inner.w, col_gap);
-    let explicit_row_h = config
-        .row_height
-        .resolve(inner.h)
-        .map(|h| h.max(Fixed::ZERO));
+    let explicit_row_h = resolve_row_height(world, node.entity, config.row_height, inner.h);
 
     let mut wrap_changed = false;
     let height_depends_on_content = (!resolve_self && node_style.height == Dimension::Auto)
@@ -710,21 +733,26 @@ fn world_layout_grid_children(
 
             let v_align = child_style.align_self.unwrap_or(node_style.align);
             let aspect = styles.aspect_ratio(child.entity);
+            let pct_ref_h = if explicit_row_h.is_some() {
+                row_h
+            } else {
+                inner.h
+            };
             let child_h = if child_style.height == Dimension::Auto && v_align == AlignItems::Stretch
             {
                 if aspect.is_some() {
-                    resolve_cell_natural_height(child, &child_style, aspect, child_w, row_h)
+                    resolve_cell_natural_height(child, &child_style, aspect, child_w, pct_ref_h)
                 } else {
                     constrain_size(
                         row_h,
                         child_style.min_height,
                         child_style.max_height,
-                        row_h,
+                        pct_ref_h,
                         child.measured_height(),
                     )
                 }
             } else {
-                resolve_cell_natural_height(child, &child_style, aspect, child_w, row_h)
+                resolve_cell_natural_height(child, &child_style, aspect, child_w, pct_ref_h)
             };
             let y_off = align_offset(v_align, row_h, child_h);
 

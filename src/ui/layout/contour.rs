@@ -212,10 +212,11 @@ fn contour_cap_target_extent(
         )
     };
     let is_container = !child.is_leaf();
+    let item_align = child_style.align_self.unwrap_or(parent_align);
     let fills_cross = dim == Dimension::Auto
-        && (parent_align == AlignItems::Stretch
+        && (item_align == AlignItems::Stretch
             || flex_cross
-            || (is_container && parent_align == AlignItems::FlexStart));
+            || (is_container && item_align == AlignItems::FlexStart));
     let explicit = if fills_cross {
         None
     } else {

@@ -58,13 +58,11 @@ pub(crate) fn layout_absolute_leaf_rect(
         w,
         h,
     );
-    let final_w = constrain_size(abs_w, style.min_width, style.max_width, abs_w, measured_w);
-    let final_h = constrain_size(abs_h, style.min_height, style.max_height, abs_h, measured_h);
     Rect {
         x: abs_x,
         y: abs_y,
-        w: final_w,
-        h: final_h,
+        w: abs_w,
+        h: abs_h,
     }
 }
 

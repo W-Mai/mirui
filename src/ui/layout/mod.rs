@@ -35,6 +35,7 @@ pub(crate) use tree::{LayoutInsets, ParkedArena, ParkedRoot, SnapshotNode, Snaps
 pub(crate) struct GridDriver {
     pub(crate) is_grid: fn(&World, Entity) -> bool,
     pub(crate) has_grid_item: fn(&World, Entity) -> bool,
+    pub(crate) has_em: fn(&World) -> bool,
     pub(crate) hash_entity: fn(&World, Entity, u64) -> u64,
     pub(crate) revisions: fn(&World) -> [u64; 2],
     pub(crate) measure_node: fn(
@@ -69,6 +70,14 @@ pub(crate) fn grid_revisions(world: &World) -> [u64; 2] {
     world
         .resource::<GridRuntime>()
         .map_or([0, 0], |rt| (rt.0.revisions)(world))
+}
+
+/// True when any `GridConfig` carries an `Em`-unit `row_height` (`false` with zero linking when `Grid` is unused).
+#[inline]
+pub(crate) fn grid_has_em(world: &World) -> bool {
+    world
+        .resource::<GridRuntime>()
+        .is_some_and(|rt| (rt.0.has_em)(world))
 }
 
 /// True when `entity` is a `Grid` container (`false` with zero linking when `Grid` is unused).

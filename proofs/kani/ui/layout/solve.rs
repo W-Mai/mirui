@@ -46,6 +46,17 @@ fn any_u8_px(min_px: u8, max_px: u8) -> Fixed {
     Fixed::from_int(i32::from(v))
 }
 
+fn any_abs_dim_with_percent() -> Dimension {
+    let tag: u8 = kani::any();
+    kani::assume(tag < 4);
+    match tag {
+        0 => Dimension::Auto,
+        1 => Dimension::Px(any_u8_px(0, 64)),
+        2 => Dimension::Percent(any_u8_px(0, 100)),
+        _ => Dimension::Content,
+    }
+}
+
 fn any_abs_dim_no_percent() -> Dimension {
     let tag: u8 = kani::any();
     kani::assume(tag < 3);
@@ -107,16 +118,16 @@ fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
 
     let mut style = LayoutStyle::default();
     style.position = Position::Absolute;
-    style.left = any_abs_dim_no_percent();
-    style.right = any_abs_dim_no_percent();
-    style.top = any_abs_dim_no_percent();
-    style.bottom = any_abs_dim_no_percent();
-    style.width = any_abs_dim_no_percent();
-    style.height = any_abs_dim_no_percent();
-    style.min_width = any_abs_dim_no_percent();
-    style.max_width = any_abs_dim_no_percent();
-    style.min_height = any_abs_dim_no_percent();
-    style.max_height = any_abs_dim_no_percent();
+    style.left = any_abs_dim_with_percent();
+    style.right = any_abs_dim_with_percent();
+    style.top = any_abs_dim_with_percent();
+    style.bottom = any_abs_dim_with_percent();
+    style.width = any_abs_dim_with_percent();
+    style.height = any_abs_dim_with_percent();
+    style.min_width = any_abs_dim_with_percent();
+    style.max_width = any_abs_dim_with_percent();
+    style.min_height = any_abs_dim_with_percent();
+    style.max_height = any_abs_dim_with_percent();
 
     let has_iw: bool = kani::any();
     let has_ih: bool = kani::any();
@@ -175,6 +186,16 @@ fn proof_layout_absolute_leaf_matches_full_solver_bit_exact() {
     assert!(!wrap_changed);
     assert_eq!(fast.rect, nodes[1].rect);
     assert!(fast.rect.w >= Fixed::ZERO && fast.rect.h >= Fixed::ZERO);
+    if style.left.resolve(parent_w).is_none()
+        && let Some(r) = style.right.resolve(parent_w)
+    {
+        assert_eq!(fast.rect.x + fast.rect.w + r, origin_x + parent_w);
+    }
+    if style.top.resolve(parent_h).is_none()
+        && let Some(b) = style.bottom.resolve(parent_h)
+    {
+        assert_eq!(fast.rect.y + fast.rect.h + b, origin_y + parent_h);
+    }
 }
 
 #[kani::proof]

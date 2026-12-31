@@ -933,3 +933,50 @@ fn proof_solve_tracks_bounds_and_total_width() {
     }
     assert_eq!(total, expected_total);
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_solve_tracks_budget_conservation() {
+    use super::super::track::{TrackKind, TrackSpec, solve_tracks};
+
+    let any_spec = || {
+        let kind_tag: u8 = kani::any();
+        kani::assume(kind_tag < 3);
+        let kind = match kind_tag {
+            0 => TrackKind::Fixed(any_u8_px(0, 64)),
+            1 => TrackKind::Percent(any_u8_px(0, 100)),
+            _ => TrackKind::Flex(any_u8_px(1, 3)),
+        };
+        let min = any_u8_px(0, 48);
+        let has_max: bool = kani::any();
+        let max = if has_max {
+            any_u8_px(1, 64)
+        } else {
+            Fixed::ZERO
+        };
+        TrackSpec { kind, min, max }
+    };
+
+    let specs = [any_spec(), any_spec()];
+    let avail = any_u8_px(0, 160);
+    let gap = any_u8_px(0, 16);
+    let mut out = [Fixed::ZERO; 2];
+    let total = solve_tracks(&specs, avail, gap, &mut out);
+
+    let mut base_used = gap;
+    for i in 0..2 {
+        let lo = specs[i].min;
+        assert!(out[i] >= lo);
+        if specs[i].max > Fixed::ZERO {
+            assert!(out[i] <= specs[i].max.max(lo));
+        }
+        base_used += match specs[i].kind {
+            TrackKind::Flex(_) => lo,
+            TrackKind::Fixed(_) | TrackKind::Percent(_) => out[i],
+        };
+    }
+    assert_eq!(total, out[0] + out[1] + gap);
+    if base_used <= avail {
+        assert!(total <= avail);
+    }
+}

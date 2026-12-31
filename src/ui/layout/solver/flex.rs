@@ -360,7 +360,9 @@ fn child_size(
     // with non-start `justify`) so nested `Column { Row { ... } }` works without
     // repeating `width: Dimension::FULL` on every wrapper row.
     let is_container = !child.is_leaf();
+    let has_active_ratio = ratio.is_some_and(|r| r.to_bits() > 0);
     let container_fills_cross = is_container
+        && !has_active_ratio
         && ((item_align == AlignItems::FlexStart && layout.single_line)
             || (!axis.is_row
                 && style.direction == FlexDirection::Row

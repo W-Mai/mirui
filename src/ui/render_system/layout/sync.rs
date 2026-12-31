@@ -54,6 +54,7 @@ pub(super) fn world_has_font_metric_leaf(world: &World) -> bool {
         || world
             .storage::<Style>()
             .is_some_and(|styles| styles.iter().any(|(_, style)| style.layout.has_em()))
+        || ui::layout::grid_has_em(world)
 }
 
 fn apply_leaf_intrinsics(

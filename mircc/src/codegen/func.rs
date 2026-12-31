@@ -1347,16 +1347,30 @@ impl FnCx<'_, '_> {
     }
 
     fn variant_into(&mut self, ty: &Ty, variant: u32, fields: &[&Expr], off: u16) -> R {
-        if self.m.layout.is_enum(ty)? {
+        let is_enum = self.m.layout.is_enum(ty)?;
+        if is_enum {
             self.push_u32(variant)?;
             self.store_local(off, 1)?;
         }
+        let mut used = u16::from(is_enum);
         for (i, f) in fields.iter().enumerate() {
             let fo = self.m.layout.field_offset(ty, variant, i as u32)?;
             let at = off
                 .checked_add(fo)
                 .ok_or_else(|| "slot offset overflow".to_string())?;
             self.expr_into(f, at)?;
+            used = used.max(fo.saturating_add(self.slots(&f.ty)?));
+        }
+        if is_enum {
+            let total = self.slots(ty)?;
+            for k in used..total {
+                self.emit(Inst::op(Op::PushUnit), 0, 1)?;
+                self.store_local(
+                    off.checked_add(k)
+                        .ok_or_else(|| "slot offset overflow".to_string())?,
+                    1,
+                )?;
+            }
         }
         Ok(())
     }
@@ -2687,7 +2701,7 @@ impl FnCx<'_, '_> {
         self.emit(ops::arith(ArithOp::Sub, NumKind::U32), 2, 1)
     }
 
-    fn field_native_slots(&self, e: &Expr) -> R<Option<u32>> {
+    fn field_native_slots(&self, e: &Expr) -> Option<u32> {
         let is_resource = matches!(e.kind, ExprKind::ResourceRow { .. })
             || matches!(&e.kind, ExprKind::Deref(x) if matches!(x.kind, ExprKind::ResourceRow { .. }));
         if self.native_component_of(e).is_some() || is_resource {
@@ -2695,82 +2709,133 @@ impl FnCx<'_, '_> {
                 Ty::Ref(_, inner) => inner,
                 t => t,
             };
-            return Ok(Some(u32::from(self.slots(value_ty)?)));
+            return Some(self.slots(value_ty).map(u32::from).unwrap_or(2));
         }
         if let ExprKind::Field(base, _) = &e.kind {
             if self.native_component_of(base).is_some() {
-                return Ok(Some(u32::from(self.slots(&e.ty)?)));
+                return Some(self.slots(&e.ty).map(u32::from).unwrap_or(2));
             }
             return self.field_native_slots(base);
         }
-        Ok(None)
+        None
     }
 
-    fn expr_peak_slots(&self, e: &Expr) -> R<u32> {
-        let own = u32::from(self.slots(&e.ty)?);
-        let peak = match &e.kind {
+    fn expr_peak_slots(&self, e: &Expr) -> u32 {
+        let own = self.slots(&e.ty).map(u32::from).unwrap_or(2);
+        match &e.kind {
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Static(_)
             | ExprKind::Const(_)
             | ExprKind::FnPtr(_) => own.max(1),
             ExprKind::Field(base, _) => {
-                if let Some(native_slots) = self.field_native_slots(e)? {
+                if let Some(native_slots) = self.field_native_slots(e) {
                     native_slots.max(own)
                 } else if matches!(base.kind, ExprKind::Local(_) | ExprKind::Static(_)) {
                     own.max(1)
                 } else {
-                    self.expr_peak_slots(base)?.max(own)
+                    self.expr_peak_slots(base).max(own)
                 }
             }
             ExprKind::Unary(_, a)
             | ExprKind::Cast(a)
             | ExprKind::Deref(a)
             | ExprKind::Ref(_, a)
-            | ExprKind::Unsize(a) => self.expr_peak_slots(a)?.max(own) + 1,
+            | ExprKind::Unsize(a) => self.expr_peak_slots(a).max(own) + 1,
             ExprKind::Binary(_, a, b) | ExprKind::Logic(_, a, b) => {
-                let a_slots = u32::from(self.slots(&a.ty)?);
-                self.expr_peak_slots(a)?
-                    .max(a_slots + self.expr_peak_slots(b)?)
+                let a_slots = self.slots(&a.ty).map(u32::from).unwrap_or(2);
+                self.expr_peak_slots(a)
+                    .max(a_slots + self.expr_peak_slots(b))
                     .max(own)
             }
             ExprKind::Call { args, .. } => {
                 let mut acc = 0u32;
                 let mut max_p = own;
                 for arg in args {
-                    max_p = max_p.max(acc + self.expr_peak_slots(arg)?);
-                    acc += u32::from(self.slots(&arg.ty)?);
+                    max_p = max_p.max(acc + self.expr_peak_slots(arg));
+                    acc += self.slots(&arg.ty).map(u32::from).unwrap_or(2);
                 }
                 max_p.max(acc) + 2
             }
             ExprKind::Adt { fields, .. } => {
-                let mut acc = u32::from(self.m.layout.is_enum(&e.ty)?);
+                let mut acc = u32::from(self.m.layout.is_enum(&e.ty).unwrap_or(false));
                 let mut max_p = own;
                 for f in fields {
-                    max_p = max_p.max(acc + self.expr_peak_slots(f)?);
-                    acc += u32::from(self.slots(&f.ty)?);
+                    max_p = max_p.max(acc + self.expr_peak_slots(f));
+                    acc += self.slots(&f.ty).map(u32::from).unwrap_or(2);
                 }
                 max_p.max(acc)
             }
             ExprKind::LangVariant { value, .. } => {
                 let mut max_p = own;
                 if let Some(f) = value {
-                    max_p = max_p.max(1 + self.expr_peak_slots(f)?);
+                    max_p = max_p.max(1 + self.expr_peak_slots(f));
                 }
                 max_p
             }
-            ExprKind::Tuple(xs) | ExprKind::Array(xs) => {
+            ExprKind::Tuple(xs) | ExprKind::Array(xs) | ExprKind::VecLit(xs) => {
                 let mut acc = 0u32;
                 let mut max_p = own;
                 for x in xs {
-                    max_p = max_p.max(acc + self.expr_peak_slots(x)?);
-                    acc += u32::from(self.slots(&x.ty)?);
+                    max_p = max_p.max(acc + self.expr_peak_slots(x));
+                    acc += self.slots(&x.ty).map(u32::from).unwrap_or(2);
                 }
-                max_p.max(acc)
+                max_p.max(acc) + 1
             }
-            _ => (own + 16).max(32),
-        };
-        Ok(peak)
+            ExprKind::Repeat(x, count) => {
+                let elem = self.slots(&x.ty).map(u32::from).unwrap_or(2);
+                self.expr_peak_slots(x)
+                    .max(elem.saturating_mul(*count))
+                    .max(own)
+                    + 1
+            }
+            ExprKind::Block(b) => {
+                let mut max_p = own;
+                for s in &b.stmts {
+                    match s {
+                        Stmt::Expr(x) => max_p = max_p.max(self.expr_peak_slots(x)),
+                        Stmt::Let {
+                            init, otherwise, ..
+                        } => {
+                            if let Some(x) = init {
+                                max_p = max_p.max(self.expr_peak_slots(x));
+                            }
+                            if let Some(x) = otherwise {
+                                max_p = max_p.max(self.expr_peak_slots(x));
+                            }
+                        }
+                    }
+                }
+                if let Some(t) = &b.tail {
+                    max_p = max_p.max(self.expr_peak_slots(t));
+                }
+                max_p
+            }
+            ExprKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let mut max_p = own
+                    .max(self.expr_peak_slots(cond))
+                    .max(self.expr_peak_slots(then));
+                if let Some(o) = otherwise {
+                    max_p = max_p.max(self.expr_peak_slots(o));
+                }
+                max_p
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let mut max_p = own.max(self.expr_peak_slots(scrutinee));
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        max_p = max_p.max(self.expr_peak_slots(g));
+                    }
+                    max_p = max_p.max(self.expr_peak_slots(&arm.body));
+                }
+                max_p + 2
+            }
+            _ => mirvm::format::MAX_STACK_DEPTH as u32 + 1,
+        }
     }
 
     fn variant(&mut self, ty: &Ty, variant: u32, fields: &[&Expr]) -> R {
@@ -2780,7 +2845,7 @@ impl FnCx<'_, '_> {
             let mut acc = self.depth + u32::from(is_enum);
             let mut spills = false;
             for f in fields {
-                if acc + self.expr_peak_slots(f)? > mirvm::format::MAX_STACK_DEPTH as u32 {
+                if acc + self.expr_peak_slots(f) > mirvm::format::MAX_STACK_DEPTH as u32 {
                     spills = true;
                     break;
                 }
@@ -2789,21 +2854,6 @@ impl FnCx<'_, '_> {
             if spills {
                 let tmp = self.alloc_temp(total)?;
                 self.variant_into(ty, variant, fields, tmp)?;
-                if is_enum {
-                    let mut used = 1u16;
-                    for (i, f) in fields.iter().enumerate() {
-                        let fo = self.m.layout.field_offset(ty, variant, i as u32)?;
-                        used = used.max(fo.saturating_add(self.slots(&f.ty)?));
-                    }
-                    for k in used..total {
-                        self.emit(Inst::op(Op::PushUnit), 0, 1)?;
-                        self.store_local(
-                            tmp.checked_add(k)
-                                .ok_or_else(|| "slot offset overflow".to_string())?,
-                            1,
-                        )?;
-                    }
-                }
                 return self.load_local(tmp, total);
             }
         }

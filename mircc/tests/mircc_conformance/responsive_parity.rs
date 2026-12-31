@@ -465,7 +465,7 @@ fn align_self_inset_right_bottom_and_aspect_ratio_match_native_and_vm() {
             "initial rect mismatch for {id}"
         );
     }
-    dual.same("wp5 initial");
+    dual.same("layout props initial");
 
     // Verify exact geometry
     assert_eq!(
@@ -521,7 +521,7 @@ fn align_self_inset_right_bottom_and_aspect_ratio_match_native_and_vm() {
             "flipped rect mismatch for {id}"
         );
     }
-    dual.same("wp5 flipped");
+    dual.same("layout props flipped");
     assert_eq!(
         rect_of(&dual.native.world, "self_reactive"),
         Rect::new(160, 20, 40, 20)
@@ -554,7 +554,7 @@ fn align_self_inset_right_bottom_and_aspect_ratio_match_native_and_vm() {
         rect_of(&dual.native.world, "preset_ratio"),
         rect_of(&dual.vm.world, "preset_ratio")
     );
-    dual.same("wp5 withdrawn preset");
+    dual.same("layout props withdrawn preset");
 }
 
 crate::dual_module!(grid_parity_mod {
@@ -659,7 +659,7 @@ fn grid_columns_tracks_col_span_and_responsive_match_native_and_vm() {
             "initial rect mismatch for {id}"
         );
     }
-    dual.same("wp6 grid initial 260px");
+    dual.same("grid initial 260px");
 
     // Verify adaptive grid chose 2 columns at inner width 240 ((240+8)/(100+8)=2)
     let a0 = rect_of(&dual.native.world, "a0");
@@ -685,11 +685,11 @@ fn grid_columns_tracks_col_span_and_responsive_match_native_and_vm() {
         rect_of(&dual.native.world, "g_tail"),
         rect_of(&dual.vm.world, "g_tail")
     );
-    dual.same("wp6 grid reactive col_span=3");
+    dual.same("grid reactive col_span=3");
 
     // Resize narrow (160px -> inner 140px): adaptive grid & responsive grid both collapse to 1 column
     resize_both(&mut dual, 160, 260);
     assert!(rect_of(&dual.native.world, "a1").y > rect_of(&dual.native.world, "a0").y);
     assert!(rect_of(&dual.native.world, "r1").y > rect_of(&dual.native.world, "r0").y);
-    dual.same("wp6 grid narrow 160px");
+    dual.same("grid narrow 160px");
 }

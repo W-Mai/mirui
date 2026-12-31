@@ -1850,3 +1850,265 @@ fn grid_exceeding_16_columns_and_shared_table_track_kernel() {
     assert_eq!(table_total, Fixed::from_int(200));
     let _ = ColumnWidth::default();
 }
+
+#[test]
+fn layout_oversight_regression_suite() {
+    use crate::app::App;
+    use crate::prelude::*;
+    use crate::surface::ScreenRadiusSignal;
+    use crate::types::Viewport;
+    use crate::ui::ComputedRect;
+    use crate::ui::layout::{GridColumns, Track};
+    use crate::ui::render_system::try_update_layout;
+
+    // 1. GridConfig.row_height resolves Dimension::Em against inherited line_height.
+    let mut app_em = App::headless(200, 200);
+    let root_em = app_em.spawn_root().id();
+    app_em.compose(root_em, |cx| {
+        ui! {
+            Grid (id: "em_grid", frame: (200, Dimension::Content), columns: 2, row_height: 2.em(), font_size: 16) {
+                View (id: "em_a")
+                View (id: "em_b")
+                View (id: "em_c")
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_em.world,
+        root_em,
+        &Viewport::new(200, 200, Fixed::ONE),
+    )
+    .unwrap();
+    let grid_e = app_em.world.find_by_id("em_grid").unwrap();
+    let grid_style = app_em.world.get::<crate::ui::Style>(grid_e).unwrap();
+    let expected_lh =
+        crate::ui::render_system::resolve_inherited_line_height(&app_em.world, grid_e, grid_style);
+    assert!(expected_lh > Fixed::ZERO);
+    let expected_row_h = expected_lh * Fixed::from_int(2);
+    assert_eq!(
+        app_em
+            .world
+            .get::<ComputedRect>(app_em.world.find_by_id("em_a").unwrap())
+            .unwrap()
+            .0
+            .h,
+        expected_row_h
+    );
+    assert_eq!(
+        app_em.world.get::<ComputedRect>(grid_e).unwrap().0.h,
+        expected_row_h * Fixed::from_int(2)
+    );
+    assert!(crate::ui::layout::grid_has_em(&app_em.world));
+
+    // 2. Non-leaf container with AspectRatio in default FlexStart Row/Column keeps aspect ratio.
+    let mut app_ar = App::headless(300, 200);
+    let root_ar = app_ar.spawn_root().id();
+    app_ar.compose(root_ar, |cx| {
+        ui! {
+            Row (width: 300, height: 200) {
+                Column (id: "ar_card_in_row", width: 100, aspect_ratio: 2.0) {
+                    View (width: 20, height: 10)
+                }
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_ar.world,
+        root_ar,
+        &Viewport::new(300, 200, Fixed::ONE),
+    )
+    .unwrap();
+    let ar_row_card = app_ar
+        .world
+        .get::<ComputedRect>(app_ar.world.find_by_id("ar_card_in_row").unwrap())
+        .unwrap()
+        .0;
+    assert_eq!(ar_row_card.w, Fixed::from_int(100));
+    assert_eq!(ar_row_card.h, Fixed::from_int(50));
+
+    let mut app_ar_col = App::headless(300, 200);
+    let root_ar_col = app_ar_col.spawn_root().id();
+    app_ar_col.compose(root_ar_col, |cx| {
+        ui! {
+            Column (frame: (300, 200)) {
+                Row (id: "ar_card_in_col", height: 80, aspect_ratio: 2.0) {
+                    View (width: 20, height: 10)
+                }
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_ar_col.world,
+        root_ar_col,
+        &Viewport::new(300, 200, Fixed::ONE),
+    )
+    .unwrap();
+    let ar_col_card = app_ar_col
+        .world
+        .get::<ComputedRect>(app_ar_col.world.find_by_id("ar_card_in_col").unwrap())
+        .unwrap()
+        .0;
+    assert_eq!(ar_col_card.w, Fixed::from_int(160));
+    assert_eq!(ar_col_card.h, Fixed::from_int(80));
+
+    // 3. Wrapped Row measures multi-line height accurately when children derive width from AspectRatio.
+    let mut app_wrap = App::headless(200, 200);
+    let root_wrap = app_wrap.spawn_root().id();
+    app_wrap.compose(root_wrap, |cx| {
+        ui! {
+            Row (id: "wrap_ar_row", width: 200, height: Dimension::Content, wrap: FlexWrap::Wrap) {
+                View (id: "w0", height: 50, aspect_ratio: 2.0)
+                View (id: "w1", height: 50, aspect_ratio: 2.0)
+                View (id: "w2", height: 50, aspect_ratio: 2.0)
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_wrap.world,
+        root_wrap,
+        &Viewport::new(200, 200, Fixed::ONE),
+    )
+    .unwrap();
+    assert_eq!(
+        app_wrap
+            .world
+            .get::<ComputedRect>(app_wrap.world.find_by_id("wrap_ar_row").unwrap())
+            .unwrap()
+            .0
+            .h,
+        Fixed::from_int(100)
+    );
+    assert_eq!(
+        app_wrap
+            .world
+            .get::<ComputedRect>(app_wrap.world.find_by_id("w2").unwrap())
+            .unwrap()
+            .0,
+        Rect::new(0, 50, 100, 50)
+    );
+
+    // 4. Grid child height: Percent(...) is not double-scaled under row_height: Auto.
+    let mut app_pct = App::headless(200, 200);
+    let root_pct = app_pct.spawn_root().id();
+    app_pct.compose(root_pct, |cx| {
+        ui! {
+            Grid (id: "pct_grid", frame: (200, 200), columns: 2) {
+                View (id: "pct_child", height: 50.pct())
+                View (id: "auto_peer", align_self: AlignItems::FlexStart, height: 20)
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_pct.world,
+        root_pct,
+        &Viewport::new(200, 200, Fixed::ONE),
+    )
+    .unwrap();
+    assert_eq!(
+        app_pct
+            .world
+            .get::<ComputedRect>(app_pct.world.find_by_id("pct_child").unwrap())
+            .unwrap()
+            .0
+            .h,
+        Fixed::from_int(100)
+    );
+
+    // 5. Absolute box with right + Percent max_width stays anchored 10px from right edge.
+    let mut app_abs = App::headless(160, 100);
+    let root_abs = app_abs.spawn_root().id();
+    app_abs.compose(root_abs, |cx| {
+        ui! {
+            View (frame: (160, 100)) {
+                View (
+                    id: "abs_right_pct",
+                    position: Position::Absolute,
+                    right: 10.px(),
+                    bottom: 6.px(),
+                    width: 100.px(),
+                    height: 80.px(),
+                    max_width: 50.pct(),
+                    max_height: 50.pct(),
+                )
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_abs.world,
+        root_abs,
+        &Viewport::new(160, 100, Fixed::ONE),
+    )
+    .unwrap();
+    assert_eq!(
+        app_abs
+            .world
+            .get::<ComputedRect>(app_abs.world.find_by_id("abs_right_pct").unwrap())
+            .unwrap()
+            .0,
+        Rect::new(70, 44, 80, 50)
+    );
+
+    // 6. FollowContour cap clearance honors child align_self override.
+    let mut app_fc = App::headless(200, 200);
+    app_fc
+        .world
+        .insert_resource(ScreenRadiusSignal::new(Fixed::from_int(100)));
+    let root_fc = app_fc.spawn_root().id();
+    app_fc.compose(root_fc, |cx| {
+        ui! {
+            Column (id: "fc_col", frame: (200, 200), align: AlignItems::Center) [
+                IgnoreSafeArea::all(),
+                FollowContour::new(),
+            ] {
+                View (id: "fc_stretched", align_self: AlignItems::Stretch, height: 24)
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_fc.world,
+        root_fc,
+        &Viewport::new(200, 200, Fixed::ONE),
+    )
+    .unwrap();
+    let fc_rect = app_fc
+        .world
+        .get::<ComputedRect>(app_fc.world.find_by_id("fc_stretched").unwrap())
+        .unwrap()
+        .0;
+    // On a 200x200 circular display (R=100), a stretched first item needs cap clearance y > 0
+    // so its target extent (100px half-diameter) fits inside the circular chord.
+    assert!(
+        fc_rect.y > Fixed::ZERO,
+        "align_self: Stretch must trigger contour cap clearance"
+    );
+
+    // 7. Track::adaptive(0) safely resolves to 1 column without exploding allocations.
+    let mut app_z = App::headless(1000, 100);
+    let root_z = app_z.spawn_root().id();
+    app_z.compose(root_z, |cx| {
+        ui! {
+            Grid (frame: (1000, Dimension::Content), columns: GridColumns::from(Track::adaptive(0))) {
+                View (id: "z0", height: 12)
+                View (id: "z1", height: 12)
+            }
+        }
+    });
+    try_update_layout(
+        &mut app_z.world,
+        root_z,
+        &Viewport::new(1000, 100, Fixed::ONE),
+    )
+    .unwrap();
+    let z0 = app_z
+        .world
+        .get::<ComputedRect>(app_z.world.find_by_id("z0").unwrap())
+        .unwrap()
+        .0;
+    let z1 = app_z
+        .world
+        .get::<ComputedRect>(app_z.world.find_by_id("z1").unwrap())
+        .unwrap()
+        .0;
+    assert_eq!(z0, Rect::new(0, 0, 1000, 12));
+    assert_eq!(z1, Rect::new(0, 12, 1000, 12));
+}

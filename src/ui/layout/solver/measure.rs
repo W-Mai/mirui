@@ -9,7 +9,7 @@ use super::super::style::{
     AlignItems, FlexDirection, FlexWrap, LayoutFlags, LayoutStyle, Position,
 };
 use super::super::tree::SnapshotNode;
-use super::flex::wrap_basis_main;
+use super::flex::{FlexAxis, wrap_basis_main_with_ratio};
 use super::{
     apply_aspect_ratio, child_measured_cross_for_wrap, compute_compressible_width_leaf,
     constrain_size, static_child_extent, static_min_bound, static_outer_extent, static_px,
@@ -375,12 +375,23 @@ pub(crate) fn measure_wrapped_cross(
     let mut line_cross = Fixed::ZERO;
     let mut item_count = 0usize;
 
+    let measure_axis = FlexAxis {
+        is_row,
+        main_size,
+        cross_size: Fixed::ZERO,
+        main_gap,
+        should_wrap: true,
+        scrolls_x: false,
+        align: node_style.align,
+    };
+
     for child in children {
         let child_style = styles.style(child.entity);
         if child_style.position == Position::Absolute {
             continue;
         }
-        let basis = wrap_basis_main(child, &child_style, is_row, main_size);
+        let ratio = styles.aspect_ratio(child.entity);
+        let basis = wrap_basis_main_with_ratio(child, &child_style, ratio, measure_axis);
         let candidate = if item_count == 0 {
             basis
         } else {
@@ -393,7 +404,7 @@ pub(crate) fn measure_wrapped_cross(
             child.measured_height(),
             is_row,
         );
-        if let Some(r) = styles.aspect_ratio(child.entity)
+        if let Some(r) = ratio
             && r.to_bits() > 0
             && basis > Fixed::ZERO
         {

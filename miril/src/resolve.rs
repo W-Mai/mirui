@@ -430,6 +430,7 @@ pub fn attribute_names() -> impl Iterator<Item = &'static str> {
         "id",
         "style",
         "class",
+        "col_span",
     ])
 }
 
