@@ -115,15 +115,14 @@ pub(super) fn caret_overlay_render(
             continue;
         }
         let baseline = content.y + crate::types::fixed::from_textflow(caret.position.y);
+        let line_top =
+            baseline - crate::ui::widgets::text::baseline_in_line(metrics, metrics.line_height);
         draw_line(
             paint,
+            Point { x, y: line_top },
             Point {
                 x,
-                y: baseline - metrics.ascender,
-            },
-            Point {
-                x,
-                y: baseline - metrics.ascender + metrics.line_height,
+                y: line_top + metrics.line_height,
             },
             if caret.bidi_level & 1 == 0 {
                 primary

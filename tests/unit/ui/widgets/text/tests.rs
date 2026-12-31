@@ -1134,3 +1134,44 @@ fn spanned_text_splits_glyph_runs_without_allocating_and_prop_text_spans_is_visu
         UnderlineStyle::Curly
     );
 }
+
+#[test]
+fn layout_request_distributes_half_leading_for_vertical_centering() {
+    use crate::render::font::FontMetrics;
+    use crate::types::fixed::from_textflow;
+
+    // Font with 4px of extra line_gap: ascender = 12, descender = -4, line_height = 20.
+    // Half-leading is (20 - 16) / 2 = 2 -> baseline sits at 14 (top gap 2, bottom gap 2).
+    let with_gap = FontMetrics {
+        ascender: Fixed::from_int(12),
+        descender: Fixed::from_int(-4),
+        line_height: Fixed::from_int(20),
+    };
+    let label = ParagraphStyle::label();
+    let req = label.layout_request("Hi", with_gap, Fixed::from_int(6), None);
+    assert_eq!(from_textflow(req.line_height), Fixed::from_int(20));
+    assert_eq!(from_textflow(req.baseline), Fixed::from_int(14));
+
+    // Explicit larger line_height (28) distributes (28 - 16) / 2 = 6 -> baseline at 18.
+    let tall_style = ParagraphStyle::label_start().with_line_height(28);
+    let tall = tall_style.layout_request("Hi", with_gap, Fixed::from_int(6), None);
+    assert_eq!(from_textflow(tall.line_height), Fixed::from_int(28));
+    assert_eq!(from_textflow(tall.baseline), Fixed::from_int(18));
+
+    // Font with zero line_gap and TUI 1x1 cell fonts preserve ascender unchanged.
+    let tight = FontMetrics {
+        ascender: Fixed::from_int(12),
+        descender: Fixed::from_int(-4),
+        line_height: Fixed::from_int(16),
+    };
+    assert_eq!(
+        baseline_in_line(tight, tight.line_height),
+        Fixed::from_int(12)
+    );
+    let tui = FontMetrics {
+        ascender: Fixed::ONE,
+        descender: Fixed::ZERO,
+        line_height: Fixed::ONE,
+    };
+    assert_eq!(baseline_in_line(tui, tui.line_height), Fixed::ONE);
+}

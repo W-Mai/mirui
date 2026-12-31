@@ -660,13 +660,15 @@ impl ParagraphStyle {
             TextOverflow::Clip => Overflow::Clip,
             TextOverflow::Ellipsis => Overflow::Ellipsis,
         };
+        let line_height = self.line_height.unwrap_or(metrics.line_height);
+        let baseline = baseline_in_line(metrics, line_height);
         crate::text::layout::TextLayoutRequest {
             text,
             max_width,
             width: width.map(|width| to_textflow(width.max(Fixed::ZERO))),
             max_lines: self.max_lines.map(usize::from).unwrap_or(usize::MAX),
-            line_height: to_textflow(self.line_height.unwrap_or(metrics.line_height)),
-            baseline: to_textflow(metrics.ascender),
+            line_height: to_textflow(line_height),
+            baseline: to_textflow(baseline),
             direction,
             wrap,
             alignment,
@@ -1512,6 +1514,10 @@ fn text_render(
             text.capacity().map(|_| entity),
         );
     } else {
+        let resolved_line_height = text
+            .paragraph()
+            .line_height
+            .unwrap_or(fonts.metrics().line_height);
         draw_spanned_text_layout(
             paint,
             &layout,
@@ -1519,6 +1525,7 @@ fn text_render(
             TextPaint::new(origin, transform, &clip, color),
             base_style,
             spans,
+            resolved_line_height,
             &theme,
             state,
         );
@@ -2205,6 +2212,19 @@ fn point_segment_distance_squared(point: Point, start: Point, end: Point) -> Fix
     square_wide(cross).div_wide(length_squared)
 }
 
+/// Baseline offset from the top of a line box of height `line_height`,
+/// distributing `(line_height - (ascender - descender)) / 2` half-leading
+/// symmetrically above and below the font's ascender..descender extent.
+#[inline]
+pub(crate) fn baseline_in_line(
+    metrics: crate::render::font::FontMetrics,
+    line_height: Fixed,
+) -> Fixed {
+    let glyph_height = metrics.ascender - metrics.descender;
+    let half_leading = (line_height - glyph_height) / Fixed::from_int(2);
+    metrics.ascender + half_leading
+}
+
 pub(in crate::ui) fn vertical_offset(
     align: TextVerticalAlign,
     box_height: Fixed,
@@ -2323,6 +2343,7 @@ fn draw_spanned_text_layout(
     text_paint: TextPaint<'_>,
     base_style: TextStyle,
     spans: &[TextSpan],
+    line_height: Fixed,
     theme: &Theme,
     state: WidgetState,
 ) {
@@ -2350,6 +2371,8 @@ fn draw_spanned_text_layout(
         text_paint.transform.classify(),
         crate::types::TransformClass::Identity | crate::types::TransformClass::Translate
     );
+    let primary_metrics = fonts.metrics();
+    let line_baseline = baseline_in_line(primary_metrics, line_height);
     let mut fonts = fonts.for_paint();
     for run in linear_runs(layout) {
         if paint_ctx.error().is_some() {
@@ -2358,7 +2381,6 @@ fn draw_spanned_text_layout(
         let Some(font) = fonts.font(run.face) else {
             continue;
         };
-        let metrics = font.metrics(font.size.max(1));
         let glyphs = run.glyphs;
         let mut seg_start = 0usize;
         while seg_start < glyphs.len() {
@@ -2398,9 +2420,9 @@ fn draw_spanned_text_layout(
                 if bg_w > Fixed::ZERO {
                     let bg_rect = Rect {
                         x: draw_pos.x + crate::types::fixed::from_textflow(min_x),
-                        y: draw_pos.y,
+                        y: text_paint.origin.y + baseline.y - line_baseline,
                         w: bg_w,
-                        h: metrics.line_height,
+                        h: line_height,
                     };
                     paint_ctx.draw_clipped(
                         &DrawCommand::Fill {

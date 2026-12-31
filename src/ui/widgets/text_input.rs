@@ -407,11 +407,12 @@ fn text_input_render(
                             }))
                         });
                     if let Some((left, right)) = span.filter(|(left, right)| left < right) {
+                        let line_top = crate::types::fixed::from_textflow(line.origin().y)
+                            - super::text::baseline_in_line(metrics, metrics.line_height);
                         let sel_area = Rect {
                             x: content_rect.x - scroll + crate::types::fixed::from_textflow(left),
                             y: content_rect.y - view.scroll_y
-                                + crate::types::fixed::from_textflow(line.origin().y)
-                                - metrics.ascender
+                                + line_top
                                 + if underline {
                                     metrics.line_height - Fixed::ONE
                                 } else {
