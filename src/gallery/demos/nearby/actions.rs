@@ -396,7 +396,6 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         frame: (Dimension::FULL, 14),
                         min_width: 0,
                         shrink: 0,
-                        container: true,
                         bg_color: BACKGROUND,
                         border: (SECONDARY, 1)
                     ) {

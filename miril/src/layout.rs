@@ -41,7 +41,8 @@ impl Axis {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Source {
-    Nearest,
+    SelfNode,
+    Parent,
     Named(String),
 }
 
@@ -75,7 +76,8 @@ impl Dependency {
             return BindingKey::Bare(alias.to_string());
         }
         match &self.source {
-            Source::Nearest => BindingKey::Bare(self.axis.ident(self.span).to_string()),
+            Source::SelfNode => BindingKey::Bare(self.axis.ident(self.span).to_string()),
+            Source::Parent => BindingKey::Field("parent".into(), self.axis),
             Source::Named(name) => BindingKey::Field(name.clone(), self.axis),
         }
     }
@@ -103,8 +105,12 @@ impl Parse for Dependency {
             input.parse::<Token![.]>()?;
             let axis_ident: Ident = input.parse()?;
             (Source::Named(name), Axis::parse(&axis_ident)?)
+        } else if first == "parent" {
+            input.parse::<Token![.]>()?;
+            let axis_ident: Ident = input.parse()?;
+            (Source::Parent, Axis::parse(&axis_ident)?)
         } else {
-            (Source::Nearest, Axis::parse(&first)?)
+            (Source::SelfNode, Axis::parse(&first)?)
         };
         let alias = if input.peek(Token![as]) {
             input.parse::<Token![as]>()?;
@@ -318,6 +324,17 @@ fn rewrite_layout_value(tokens: &[TokenTree]) -> syn::Result<Option<(usize, Toke
     };
     let mut body_index = match first {
         TokenTree::Ident(ident) if ident == "width" || ident == "height" => 1,
+        TokenTree::Ident(ident) if ident == "parent" => {
+            if tokens.len() < 4 {
+                return Ok(None);
+            }
+            let valid = matches!(&tokens[1], TokenTree::Punct(p) if p.as_char() == '.')
+                && matches!(&tokens[2], TokenTree::Ident(axis) if axis == "width" || axis == "height");
+            if !valid {
+                return Ok(None);
+            }
+            3
+        }
         TokenTree::Ident(ident) if ident == "id" => {
             if tokens.len() < 5 {
                 return Ok(None);

@@ -129,20 +129,20 @@ fn lap(p: model!(Pace), index: i32, split: bool) -> Entity {
         Row (
             id: format!("session-{}", index),
             width: Dimension::FULL,
-            height: @height { (height / 4).clamp(22.into(), (height / 8).clamp(42.into(), 64.into())) },
+            height: @id(pace_history).height as height { (height / 4).clamp(22.into(), (height / 8).clamp(42.into(), 64.into())) },
             shrink: 0,
-            padding: @width { Padding::hv(if width < 100 { 3 } else { 8 }, 0) },
+            padding: @id(pace_history).width as width { Padding::hv(if width < 100 { 3 } else { 8 }, 0) },
             border_radius: 11,
             bg_color: ColorToken::SurfaceVariant,
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
-            font_size: @width { (width.to_int() / 12).clamp(9, 15) as u16 }
+            font_size: @id(pace_history).width as width { (width.to_int() / 12).clamp(9, 15) as u16 }
         ) {
             Text (course(index), grow: 1)
             if split {
                 Text (
                     "{}.{:02} km",
-                    visible: @width { width >= 228 },
+                    visible: @id(pace_history).width as width { width >= 228 },
                     width: 70,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
@@ -150,7 +150,7 @@ fn lap(p: model!(Pace), index: i32, split: bool) -> Entity {
                     ${ km(index) % 100 }
                 )
             }
-            Text ("{}m", visible: @width { width >= 100 }, text_color: ink, ${ minutes(index) })
+            Text ("{}m", visible: @id(pace_history).width as width { width >= 100 }, text_color: ink, ${ minutes(index) })
         } on Tap { p.show(Page::Session(index)); }
     }
 }
@@ -161,13 +161,13 @@ fn back(p: model!(Pace), title: &'static str, parent: Page) -> Entity {
         Row (
             id: if parent == Page::Run { "history-back" } else { "session-back" },
             width: Dimension::FULL,
-            height: @height { (height / 5).clamp(16.into(), 32.into()) },
+            height: @parent.height { (parent.height / 5).clamp(16.into(), 32.into()) },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             gap: 2
         ) {
             Icon (ICON_CHEVRON_LEFT, frame: 12, color: ColorToken::Primary)
-            Text (title, font_size: @width { (width.to_int() / 10).clamp(8, 17) as u16 })
+            Text (title, font_size: @parent.width { (parent.width.to_int() / 10).clamp(8, 17) as u16 })
         } on Tap { p.show(parent); }
     }
 }
@@ -186,14 +186,14 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             back (p, course(index), Page::Activity)
             Text (
                 "{}.{:02} km",
-                font_size: @(width, height) { (width.min(height).to_int() / 6).clamp(10, 34) as u16 },
+                font_size: @(parent.width, parent.height) { (parent.width.min(parent.height).to_int() / 6).clamp(10, 34) as u16 },
                 ${ distance / 100 },
                 ${ distance % 100 }
             )
             Text (
                 "DEC {}   /   {}:00 /km",
-                visible: @(width, height) { width.min(height) >= 98 },
-                font_size: @(width, height) { (width.min(height).to_int() / 14).clamp(9, 14) as u16 },
+                visible: @(parent.width, parent.height) { parent.width.min(parent.height) >= 98 },
+                font_size: @(parent.width, parent.height) { (parent.width.min(parent.height).to_int() / 14).clamp(9, 14) as u16 },
                 text_color: ColorToken::OnSurfaceVariant,
                 ${ 14 - index },
                 ${ 5 + index % 3 }
@@ -201,8 +201,8 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             Canvas (
                 id: "chart",
                 width: Dimension::FULL,
-                height: @height { (height / 8).min(54.into()) },
-                visible: @(width, height) { width.min(height) >= 98 }
+                height: @parent.height { (parent.height / 8).min(54.into()) },
+                visible: @(parent.width, parent.height) { parent.width.min(parent.height) >= 98 }
             ) [
                 Profile {
                     index,
@@ -214,7 +214,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             Row (
                 id: "use",
                 width: Dimension::FULL,
-                height: @height { (height / 5).clamp(20.into(), 36.into()) },
+                height: @parent.height { (parent.height / 5).clamp(20.into(), 36.into()) },
                 bg_color: ColorToken::Primary,
                 border_radius: 18,
                 align: AlignItems::Center,
@@ -222,7 +222,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             ) {
                 Text (
                     "Use {}m",
-                    font_size: @width { (width.to_int() / 11).clamp(10, 15) as u16 },
+                    font_size: @parent.width { (parent.width.to_int() / 11).clamp(10, 15) as u16 },
                     text_color: ColorToken::OnPrimary,
                     ${ minutes(index) }
                 )
@@ -235,6 +235,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
 pub(crate) fn history(p: model!(Pace), split: bool) -> Entity {
     ui! {
         Column (
+            id: "pace_history",
             frame: Dimension::FULL,
             enter: SNAPPY.slide_px(0, 10).fade(),
             padding: @(width, height) { panel_inset(width, height) },
@@ -243,13 +244,13 @@ pub(crate) fn history(p: model!(Pace), split: bool) -> Entity {
             if split {
                 Row (
                     width: Dimension::FULL,
-                    height: @height { (height / 5).clamp(16.into(), 32.into()) },
+                    height: @parent.height { (parent.height / 5).clamp(16.into(), 32.into()) },
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) {
                     Text (
                         "Activity",
-                        font_size: @width { (width.to_int() / 10).clamp(11, 18) as u16 }
+                        font_size: @id(pace_history).width as width { (width.to_int() / 10).clamp(11, 18) as u16 }
                     )
                     Text (
                         "{} RUNS",

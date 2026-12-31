@@ -96,9 +96,8 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 min_height: 128,
                 frame: Dimension::FULL,
                 id: "glass",
-                container: true,
-                padding: @(id(glass).width, id(glass).height) { Padding::all((glass.width.min(glass.height) / 18).clamp(4.into(), 14.into())) },
-                row_gap: @(id(glass).height) { (glass.height / 30).clamp(3.into(), 8.into()) },
+                padding: @(width, height) { Padding::all((width.min(height) / 18).clamp(4.into(), 14.into())) },
+                row_gap: @height { (height / 30).clamp(3.into(), 8.into()) },
                 bg_color: ColorToken::Surface,
                 border: (ColorToken::Outline, 1),
                 border_radius: 10
@@ -109,13 +108,13 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     justify: JustifyContent::SpaceBetween
                 ) {
                     Text (
-                        visible: @width { width >= 228 },
+                        visible: @id(glass).width { glass.width >= 228 },
                         font_size: 13,
                         text_color: ColorToken::OnSurface,
                         "GLASS & 3D THEME"
                     )
                     Button (
-                        height: @height { if height < 180 { 20 } else { 26 } },
+                        height: @id(glass).height { if glass.height < 180 { 20 } else { 26 } },
                         padding: (10, 2),
                         border_radius: 6,
                         font_size: 10,
@@ -123,9 +122,9 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     ) on Tap(toggle_theme::callback(state))
                 }
                 Stack (
+                    id: "glass_stage",
                     width: Dimension::FULL,
                     grow: 1,
-                    container: true,
                     border_radius: 10,
                     bg_color: ColorToken::SurfaceVariant,
                     align: AlignItems::Center,
@@ -140,9 +139,9 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     ]
                     Column (
                         id: "glass_card",
-                        width: @width { (width - Fixed::from_int(14)).min(184.into()) },
-                        height: @height { (height * 2 / 3).min(78.into()) },
-                        padding: @height { if height < 110 { Padding::all(5) } else { Padding::all(12) } },
+                        width: @parent.width { (parent.width - Fixed::from_int(14)).min(184.into()) },
+                        height: @parent.height { (parent.height * 2 / 3).min(78.into()) },
+                        padding: @parent.height { if parent.height < 110 { Padding::all(5) } else { Padding::all(12) } },
                         gap: 4,
                         border_radius: 10,
                         bg_color: ColorToken::Primary,
@@ -153,13 +152,13 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                         WidgetTransform3D(Transform3D::IDENTITY),
                     ] {
                         Text (
-                            font_size: @width { if width < 200 { 10_u16 } else { 13_u16 } },
+                            font_size: @id(glass_stage).width { if glass_stage.width < 200 { 10_u16 } else { 13_u16 } },
                             text_color: ColorToken::OnPrimary,
                             "MIRUI 3D CARD"
                         )
                         Text (
                             capacity: 32,
-                            font_size: @width { if width < 200 { 8_u16 } else { 10_u16 } },
+                            font_size: @id(glass_stage).width { if glass_stage.width < 200 { 8_u16 } else { 10_u16 } },
                             text_color: ColorToken::OnPrimary,
                             ${
                                 format_args!(
@@ -170,7 +169,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     }
                     Column (
                         frame: Dimension::FULL,
-                        padding: @height { if height < 118 { Padding::ZERO } else { Padding::all(8) } },
+                        padding: @parent.height { if parent.height < 118 { Padding::ZERO } else { Padding::all(8) } },
                         align: AlignItems::Center,
                         justify: JustifyContent::FlexEnd
                     ) [

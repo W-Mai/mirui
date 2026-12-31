@@ -1588,14 +1588,14 @@ fn counter_panel(counter: model!(Counter)) {
                   <article class="build-demo-card build-code-card" data-build-panel="2" role="button" tabindex="0" aria-label="Respond">
                     <div class="build-card-head"><span>Respond · @</span><span>README.md</span></div>
                     <pre data-rust>ui! {
-    Column (container: true) {
+    Column {
         Text(
             "Adaptive title",
-            font_size: @width {
-                if width &lt; Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+            font_size: @parent.width {
+                if parent.width &lt; Fixed::from_int(520) { 18_u16 } else { 30_u16 }
             },
-            padding: @(width, height) {
-                Padding::all(width.min(height) / 24)
+            padding: @(parent.width, parent.height) {
+                Padding::all(parent.width.min(parent.height) / 24)
             }
         )
     }

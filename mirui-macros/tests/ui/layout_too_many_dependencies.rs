@@ -7,7 +7,7 @@ fn main() {
     app.compose(root, |cx| {
         ui! {
             View (
-                width: @(width, height, id(a).width, id(b).width) { width },
+                width: @(parent.width, height, id(a).width, id(b).width) { parent.width },
                 height: @id(c).height { c.height },
             )
         }

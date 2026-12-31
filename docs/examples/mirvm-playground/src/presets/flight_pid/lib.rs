@@ -64,14 +64,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 min_width: 128,
                 min_height: 128,
                 id: "flight_deck",
-                container: true,
                 frame: Dimension::FULL,
-                padding: @(id(flight_deck).width, id(flight_deck).height) {
-                    Padding::all(
-                        (flight_deck.width.min(flight_deck.height) / 32).clamp(4.into(), 10.into()),
-                    )
+                padding: @(width, height) {
+                    Padding::all((width.min(height) / 32).clamp(4.into(), 10.into()))
                 },
-                row_gap: @(id(flight_deck).height) { (flight_deck.height / 44).clamp(3.into(), 7.into()) },
+                row_gap: @height { (height / 44).clamp(3.into(), 7.into()) },
                 bg_color: ColorToken::Surface,
                 border: (ColorToken::Outline, 1),
                 border_radius: 10
@@ -90,7 +87,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             bg_color: ${ if state.is_oscillating() { WARN_COLOR } else { SAFE_COLOR } }
                         )
                         Text (
-                            visible: @width { width >= 184 },
+                            visible: @id(flight_deck).width { flight_deck.width >= 184 },
                             font_size: 11,
                             text_color: ColorToken::OnSurface,
                             ${ if state.compact() { "FCS-01" } else { "FCS-01 · ROLL PID" } }
@@ -226,7 +223,9 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                 chase_viewport (state)
                                 // Digital Avionics Telemetry Strip
                                 Row (
-                                    visible: @(width, height) { width >= 206 && height >= 180 },
+                                    visible: @(id(flight_deck).width, id(flight_deck).height) {
+                                        flight_deck.width >= 206 && flight_deck.height >= 180
+                                    },
                                     style: SURFACE_WELL,
                                     width: Dimension::FULL,
                                     padding: (8, 4),
@@ -335,7 +334,9 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 Row (
                     style: SURFACE_WELL,
                     width: Dimension::FULL,
-                    padding: @(width, height) { if width < 186 || height < 176 { Padding::all(4) } else { Padding::hv(9, 6) } },
+                    padding: @(parent.width, parent.height) {
+                        if parent.width < 186 || parent.height < 176 { Padding::all(4) } else { Padding::hv(9, 6) }
+                    },
                     gap: 10,
                     align: AlignItems::Center
                 ) {
@@ -343,7 +344,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                             Row (font_size: 9, text_color: ColorToken::OnSurfaceVariant) {
                                 Text ("P")
-                                Text (visible: @width { width >= 186 }, " · PROP")
+                                Text (visible: @id(flight_deck).width { flight_deck.width >= 186 }, " · PROP")
                             }
                             Text (
                                 capacity: 10,
@@ -388,7 +389,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                             Row (font_size: 9, text_color: ColorToken::OnSurfaceVariant) {
                                 Text ("D")
-                                Text (visible: @width { width >= 186 }, " · DAMP")
+                                Text (visible: @id(flight_deck).width { flight_deck.width >= 186 }, " · DAMP")
                             }
                             Text (
                                 capacity: 10,

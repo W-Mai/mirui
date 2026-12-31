@@ -38,9 +38,9 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
             },
         ] {
             Column (
+                id: "motion_shell",
                 min_width: 128,
                 min_height: 128,
-                container: true,
                 frame: Dimension::FULL,
                 padding: 8,
                 gap: 8,
@@ -48,14 +48,14 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                 bg_color: ColorToken::Surface
             ) {
                 Row (
-                    visible: @height { height >= 178 },
+                    visible: @parent.height { parent.height >= 178 },
                     gap: 6,
                     align: AlignItems::Center,
-                    direction: @width { if width >= 208 && width < 300 { FlexDirection::Column } else { FlexDirection::Row } }
+                    direction: @parent.width { if parent.width >= 208 && parent.width < 300 { FlexDirection::Column } else { FlexDirection::Row } }
                 ) {
                     Image (id: "pulse", src: "pulse_frames", frame: 32)
                     Text (
-                        font_size: @width { if width < 208 { 12_u16 } else { 18_u16 } },
+                        font_size: @id(motion_shell).width { if motion_shell.width < 208 { 12_u16 } else { 18_u16 } },
                         t!("motion.title")
                     )
                 }
@@ -63,7 +63,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                     width: Dimension::FULL,
                     gap: 4,
                     align: AlignItems::Center,
-                    direction: @width { if width < 208 { FlexDirection::Column } else { FlexDirection::Row } }
+                    direction: @parent.width { if parent.width < 208 { FlexDirection::Column } else { FlexDirection::Row } }
                 ) {
                     Row (gap: 6, align: AlignItems::Center) {
                         View (
@@ -77,7 +77,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                         Text (
                             "{:02}%",
                             id: "motion_readout",
-                            font_size: @height { if height < 180 { 20_u16 } else { 26_u16 } },
+                            font_size: @id(motion_shell).height { if motion_shell.height < 180 { 20_u16 } else { 26_u16 } },
                             capacity: 8,
                             smooth.get()
                         )
@@ -99,7 +99,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                             OffscreenRender::new(),
                         ] {
                             Text (
-                                font_size: @width { if width < 208 { 10_u16 } else { 14_u16 } },
+                                font_size: @id(motion_shell).width { if motion_shell.width < 208 { 10_u16 } else { 14_u16 } },
                                 t!("motion.alert")
                             )
                         }

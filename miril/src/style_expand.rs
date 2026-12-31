@@ -18,7 +18,7 @@ impl StyleFieldCodegen for StyleFieldSpec {
     fn layout_value(&self, value: &Expr, constant: bool) -> TokenStream {
         match self.convert {
             Convert::Dimension if constant => dimension(value),
-            Convert::Dimension => quote! { ::mirui::types::Dimension::from(#value) },
+            Convert::Dimension => dimension_runtime(value),
             Convert::FlexFactor => fixed(value),
             _ => quote! { #value },
         }
@@ -340,6 +340,10 @@ pub fn padding(value: &Expr) -> syn::Result<TokenStream> {
             let number = as_i32(number);
             Ok(quote! { ::mirui::ui::layout::Padding::px(#number) })
         }
+        other if dimension_ext_const(other).is_some() => {
+            let dim = dimension_ext_const(other).expect("checked");
+            Ok(quote! { ::mirui::ui::layout::Padding::from_dim(#dim) })
+        }
         other if matches!(type_prefix(other).as_deref(), Some("Dimension")) => {
             Ok(quote! { ::mirui::ui::layout::Padding::from_dim(#other) })
         }
@@ -365,7 +369,14 @@ fn optional_color(value: &Expr) -> TokenStream {
     }
 }
 
+pub fn dimension_runtime(value: &Expr) -> TokenStream {
+    dimension_ext_const(value).unwrap_or_else(|| quote! { ::mirui::types::Dimension::from(#value) })
+}
+
 fn dimension(value: &Expr) -> TokenStream {
+    if let Some(folded) = dimension_ext_const(value) {
+        return folded;
+    }
     if let Expr::Lit(ExprLit {
         lit: Lit::Int(number),
         ..
@@ -378,6 +389,68 @@ fn dimension(value: &Expr) -> TokenStream {
         quote! { #value }
     } else {
         quote! { ::mirui::types::Dimension::from(#value) }
+    }
+}
+
+/// Fold literal `DimensionExt` calls (`100.pct()`, `24.px()`, `1.em()`, `0.5.em()`, `(-8).px()`)
+/// into `const`-evaluable `Dimension` expressions so `const style! { ... }` accepts them.
+fn dimension_ext_const(value: &Expr) -> Option<TokenStream> {
+    let Expr::MethodCall(call) = value else {
+        return None;
+    };
+    if !call.args.is_empty() || call.turbofish.is_some() {
+        return None;
+    }
+    let unit = call.method.to_string();
+    if !matches!(unit.as_str(), "px" | "pct" | "em") {
+        return None;
+    }
+    let mut recv = call.receiver.as_ref();
+    while let Expr::Paren(p) = recv {
+        recv = p.expr.as_ref();
+    }
+    let (neg, lit_expr) = match recv {
+        Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => (true, u.expr.as_ref()),
+        other => (false, other),
+    };
+    let Expr::Lit(ExprLit { lit, .. }) = lit_expr else {
+        return None;
+    };
+    match lit {
+        Lit::Int(number) if matches!(number.suffix(), "" | "i32" | "u16") => {
+            let n = if neg {
+                let inner = as_i32(number);
+                quote! { -(#inner) }
+            } else {
+                as_i32(number)
+            };
+            Some(match unit.as_str() {
+                "px" => quote! { ::mirui::types::Dimension::px(#n) },
+                "pct" => quote! { ::mirui::types::Dimension::percent(#n) },
+                "em" => quote! { ::mirui::types::Dimension::em(#n) },
+                _ => unreachable!(),
+            })
+        }
+        Lit::Float(number) if matches!(number.suffix(), "" | "f32") => {
+            let f = if neg {
+                quote! { -(#number) }
+            } else {
+                quote! { #number }
+            };
+            Some(match unit.as_str() {
+                "px" => {
+                    quote! { ::mirui::types::Dimension::Px(::mirui::types::Fixed::from_f32(#f)) }
+                }
+                "pct" => {
+                    quote! { ::mirui::types::Dimension::Percent(::mirui::types::Fixed::from_f32(#f)) }
+                }
+                "em" => {
+                    quote! { ::mirui::types::Dimension::Em(::mirui::types::Fixed::from_f32(#f)) }
+                }
+                _ => unreachable!(),
+            })
+        }
+        _ => None,
     }
 }
 

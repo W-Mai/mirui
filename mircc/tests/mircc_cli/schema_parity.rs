@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0xb7c5_1caa_1074_edb9
+        0x9eba_f529_c5ce_7626
     );
 }
 
@@ -99,7 +99,6 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
             BuiltinCompId::IgnoreHitTest => (TypeId::of::<ui::IgnoreHitTest>(), 0),
             BuiltinCompId::HitTarget => (TypeId::of::<ui::HitTarget>(), 0),
             BuiltinCompId::Focusable => (TypeId::of::<Focusable>(), 0),
-            BuiltinCompId::LayoutContainer => (TypeId::of::<ui::LayoutContainer>(), 0),
             BuiltinCompId::InteractionFeedback => (TypeId::of::<ui::InteractionFeedback>(), 0),
             BuiltinCompId::InputBlocked => (TypeId::of::<InputBlocked>(), 0),
             BuiltinCompId::DropShadow => (TypeId::of::<DropShadow>(), 5),

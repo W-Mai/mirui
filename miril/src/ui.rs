@@ -73,7 +73,6 @@ pub struct WidgetNodeIr {
     pub name: Ident,
     pub widget_id: Option<WidgetId>,
     pub kind: UiWidgetKind,
-    pub is_container: bool,
     pub enter: Option<Expr>,
     pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
@@ -318,33 +317,6 @@ struct UiLowerer {
     error: Option<syn::Error>,
 }
 
-/// Parse the shared static opt-in for a responsive layout container.
-pub fn parse_container(attrs: &[DsAttr]) -> syn::Result<bool> {
-    let mut found = false;
-    for attr in attrs
-        .iter()
-        .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "container"))
-    {
-        if found {
-            return Err(syn::Error::new_spanned(
-                &attr.value,
-                "duplicate `container` attribute",
-            ));
-        }
-        if attr.reactive
-            || layout::is_layout_placeholder(&attr.value)
-            || !matches!(&attr.value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(value), .. }) if value.value)
-        {
-            return Err(syn::Error::new_spanned(
-                &attr.value,
-                "`container` only accepts static `true`",
-            ));
-        }
-        found = true;
-    }
-    Ok(found)
-}
-
 impl UiLowerer {
     fn record_error(&mut self, error: syn::Error) {
         if self.error.is_none() {
@@ -450,13 +422,6 @@ impl DsRune for UiLowerer {
             }
         }
 
-        let is_container = match parse_container(attrs) {
-            Ok(value) => value,
-            Err(error) => {
-                self.record_error(error);
-                false
-            }
-        };
         let attrs = formatted_text_attrs(&widget_name, attrs).unwrap_or_else(|| {
             attrs
                 .iter()
@@ -476,7 +441,6 @@ impl DsRune for UiLowerer {
                 name: name.clone(),
                 widget_id,
                 kind,
-                is_container,
                 enter,
                 exit,
                 transitions,

@@ -168,9 +168,16 @@ impl FnCx<'_, '_> {
                         "to_string",
                     ];
                     let fallback = if self.vars.is_int_var(&t)
-                        && (TRAIT.contains(&name) || matches!(name, "min" | "max" | "clamp"))
+                        && (TRAIT.contains(&name)
+                            || matches!(name, "min" | "max" | "clamp")
+                            || (args.is_empty() && matches!(name, "px" | "pct" | "em")))
                     {
                         Some(Ty::Int(IntTy::I32))
+                    } else if self.vars.is_float_var(&t)
+                        && args.is_empty()
+                        && matches!(name, "px" | "pct" | "em")
+                    {
+                        Some(Ty::Float(FloatTy::F32))
                     } else if self.vars.is_float_var(&t) && TRAIT.contains(&name) {
                         Some(Ty::Float(FloatTy::F64))
                     } else {
@@ -205,6 +212,46 @@ impl FnCx<'_, '_> {
                     return err_expr(span);
                 }
                 _ => {}
+            }
+            // `DimensionExt` postfix helpers (`16.px()`, `50.pct()`, `1.em()`, `0.5.em()`, `w.px()`).
+            if args.is_empty() && matches!(name, "px" | "pct" | "em") {
+                let body: Option<syn::Expr> = match &t {
+                    Ty::Int(IntTy::I32) => {
+                        let v = self.fresh_ident("dim");
+                        let expr = match name {
+                            "px" => syn::parse_quote!(::mirui::types::Dimension::px(#v)),
+                            "pct" => syn::parse_quote!(::mirui::types::Dimension::percent(#v)),
+                            _ => syn::parse_quote!(::mirui::types::Dimension::em(#v)),
+                        };
+                        return self.with_bindings(vec![(v, cur, false)], &expr, expected, span);
+                    }
+                    Ty::Float(FloatTy::F32) => {
+                        let v = self.fresh_ident("dim");
+                        let expr = match name {
+                            "px" => {
+                                syn::parse_quote!(::mirui::types::Dimension::Px(::mirui::types::Fixed::from_f32(#v)))
+                            }
+                            "pct" => {
+                                syn::parse_quote!(::mirui::types::Dimension::Percent(::mirui::types::Fixed::from_f32(#v)))
+                            }
+                            _ => {
+                                syn::parse_quote!(::mirui::types::Dimension::Em(::mirui::types::Fixed::from_f32(#v)))
+                            }
+                        };
+                        return self.with_bindings(vec![(v, cur, false)], &expr, expected, span);
+                    }
+                    Ty::Extern(x) if x.desc.name == "Fixed" => {
+                        let v = self.fresh_ident("dim");
+                        let expr = match name {
+                            "px" => syn::parse_quote!(::mirui::types::Dimension::Px(#v)),
+                            "pct" => syn::parse_quote!(::mirui::types::Dimension::Percent(#v)),
+                            _ => syn::parse_quote!(::mirui::types::Dimension::Em(#v)),
+                        };
+                        return self.with_bindings(vec![(v, cur, false)], &expr, expected, span);
+                    }
+                    _ => None,
+                };
+                let _ = body;
             }
             // `clone` / `to_owned` on Copy values (and ranges of them) copy
             // them.

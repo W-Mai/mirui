@@ -1454,7 +1454,7 @@ fn short_catalog_search_and_connection_lists_use_native_titles_and_bounded_windo
 }
 
 fn discovery_deck(app: &TestApp, state: &model::DisplayStateHandle) -> Entity {
-    use crate::ui::{LayoutContainer, Parent};
+    use crate::ui::Parent;
     let body = app
         .world
         .query::<input::SelectionFrame>()
@@ -1475,14 +1475,15 @@ fn discovery_deck(app: &TestApp, state: &model::DisplayStateHandle) -> Entity {
         })
         .unwrap()
         .0;
-    let mut parent = app.world.get::<Parent>(pane).map(|p| p.0);
-    while let Some(entity) = parent {
-        if app.world.has::<LayoutContainer>(entity) {
-            return entity;
-        }
-        parent = app.world.get::<Parent>(entity).map(|p| p.0);
-    }
-    panic!("discovery pane must have a local layout container");
+    let sheet = app
+        .world
+        .get::<Parent>(pane)
+        .expect("discovery pane must sit inside a sheet wrapper")
+        .0;
+    app.world
+        .get::<Parent>(sheet)
+        .expect("discovery sheet must sit inside the deck column")
+        .0
 }
 
 #[test]

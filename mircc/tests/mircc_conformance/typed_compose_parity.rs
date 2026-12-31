@@ -391,7 +391,7 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn styled(w: i32) -> Entity {
         ui! {
-            Column (width: 100, height: w, bg_color: Color::rgb(10, 20, 30), border_radius: 4, gap: 3, container: true) {
+            Column (width: 100, height: w, bg_color: Color::rgb(10, 20, 30), border_radius: 4, gap: 3) {
                 View (frame: (20, 30), border: (ColorToken::Outline, 2), left: 5, top: 6, padding: 3)
                 View (frame: w, border_color: Color::rgb(4, 5, 6), grow: 2, shrink: 0, padding: (2, w))
                 Row (padding: Padding::hv_px(4, 1))
@@ -453,15 +453,14 @@ fn transforms(world: &World, root: Entity) -> Vec<Option<Transform>> {
 /// style, and the components construction inserts.
 fn built(world: &World, root: Entity) -> Vec<String> {
     use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
-    use mirui::ui::{IgnoreHitTest, LayoutContainer, Style};
+    use mirui::ui::{IgnoreHitTest, Style};
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
         out.push(format!(
-            "{:?} hit-transparent={} container={} scroll={}",
+            "{:?} hit-transparent={} scroll={}",
             world.get::<Style>(entity),
             world.has::<IgnoreHitTest>(entity),
-            world.has::<LayoutContainer>(entity),
             world.has::<ScrollOffset>(entity) && world.has::<ScrollConfig>(entity),
         ));
         if let Some(children) = world.get::<Children>(entity) {
@@ -542,7 +541,6 @@ fn static_styles_and_construction_match_native() {
             expected.iter().any(|b| b.contains("hit-transparent=true")),
             "{expected:#?}"
         );
-        assert!(expected.iter().any(|b| b.contains("container=true")));
         assert!(expected.iter().any(|b| b.contains("scroll=true")));
         assert_eq!(expected, built(&vm.world, vm_root), "{w}");
         assert_eq!(

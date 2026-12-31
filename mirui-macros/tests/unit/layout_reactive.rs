@@ -54,11 +54,16 @@ fn parse(source: TokenStream) -> LayoutValue {
 }
 
 #[test]
-fn preprocesses_single_nearest_dependency() {
+fn preprocesses_single_self_and_parent_dependencies() {
     let value = parse(quote! { View (padding: @width { width / 24 }) });
     assert_eq!(value.dependencies.len(), 1);
-    assert_eq!(value.dependencies[0].source, Source::Nearest);
+    assert_eq!(value.dependencies[0].source, Source::SelfNode);
     assert_eq!(value.dependencies[0].axis, Axis::Width);
+
+    let parent = parse(quote! { View (width: @parent.width { parent.width / 2 }) });
+    assert_eq!(parent.dependencies.len(), 1);
+    assert_eq!(parent.dependencies[0].source, Source::Parent);
+    assert_eq!(parent.dependencies[0].axis, Axis::Width);
 }
 
 #[test]
@@ -85,9 +90,14 @@ fn parses_alias_on_single_dependency() {
 }
 
 #[test]
-fn parses_alias_on_single_nearest_dependency() {
-    let value = parse(quote! { View (width: @width as available { available }) });
+fn parses_alias_on_single_self_and_parent_dependency() {
+    let value = parse(quote! { View (padding: @width as available { available }) });
+    assert_eq!(value.dependencies[0].source, Source::SelfNode);
     assert_eq!(value.dependencies[0].alias.as_ref().unwrap(), "available");
+
+    let parent = parse(quote! { View (width: @parent.width as pw { pw / 2 }) });
+    assert_eq!(parent.dependencies[0].source, Source::Parent);
+    assert_eq!(parent.dependencies[0].alias.as_ref().unwrap(), "pw");
 }
 
 #[test]

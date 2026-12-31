@@ -46,3 +46,41 @@ fn rejects_mixed_text_and_button_fields() {
         .unwrap();
     assert!(err.to_string().contains("same widget type"));
 }
+
+#[test]
+fn folds_dimension_ext_literals_for_const_style() {
+    let expanded = crate::style_expand::expand(quote!(
+        width: 100.pct(),
+        height: 24.px(),
+        padding: (1.em(), 0.5.em()),
+        left: (-8).px(),
+    ))
+    .unwrap()
+    .to_string();
+    assert!(
+        expanded.contains("Dimension :: percent (100)"),
+        "expected percent const fold: {expanded}"
+    );
+    assert!(
+        expanded.contains("Dimension :: px (24)"),
+        "expected px const fold: {expanded}"
+    );
+    assert!(
+        expanded.contains("Dimension :: em (1)"),
+        "expected em const fold: {expanded}"
+    );
+    assert!(
+        expanded.contains("Fixed :: from_f32 (0.5)"),
+        "expected float em const fold: {expanded}"
+    );
+    assert!(
+        expanded.contains("Dimension :: px (- (8))"),
+        "expected negated px const fold: {expanded}"
+    );
+    assert!(
+        !expanded.contains(". pct ()")
+            && !expanded.contains(". px ()")
+            && !expanded.contains(". em ()"),
+        "const style expansion must not emit trait calls: {expanded}"
+    );
+}

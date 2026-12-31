@@ -1151,12 +1151,14 @@ fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -
         ));
     }
     let mut dep_axes = [0u8; 4];
-    let mut dep_named_strs = [u16::MAX; 4];
+    let mut dep_named_strs = [mirvm::format::LAYOUT_DEP_SELF; 4];
     for (i, dep) in prop.layout.iter().enumerate() {
         dep_axes[i] = u8::from(dep.height);
-        if let Some(named) = &dep.named {
-            dep_named_strs[i] = m.intern_str(named)?;
-        }
+        dep_named_strs[i] = match &dep.source {
+            miril::thir::LayoutDepSource::SelfNode => mirvm::format::LAYOUT_DEP_SELF,
+            miril::thir::LayoutDepSource::Parent => mirvm::format::LAYOUT_DEP_PARENT,
+            miril::thir::LayoutDepSource::Named(named) => m.intern_str(named)?,
+        };
     }
     let name = format!("{}#layout", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, 1)?;

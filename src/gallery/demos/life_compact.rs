@@ -23,13 +23,8 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
     ui! {
         View (
             id: "compact_life_shell",
-            style: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                super::compact_layout::shell_style(
-                    compact_life_shell.width,
-                    compact_life_shell.height,
-                    3,
-                    4,
-                )
+            style: @(width, height) {
+                super::compact_layout::shell_style(width, height, 3, 4)
             },
             row_gap: 4,
             column_gap: 4,

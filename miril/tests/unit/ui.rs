@@ -4,26 +4,43 @@ use mirui_schema::prop::PropId;
 use quote::{ToTokens, quote};
 
 #[test]
-fn container_requires_a_single_static_true() {
+fn container_attribute_is_no_longer_recognized() {
     let tree = parse_ui(quote!(View(container: true))).unwrap();
     let UiNodeIr::Widget(view) = &tree.nodes[0] else {
         panic!("expected a View");
     };
-    assert!(view.is_container);
-    assert!(view.resolve().entries.is_empty());
+    assert!(
+        view.resolve()
+            .authored()
+            .any(|(authored, _)| authored.name == "container"
+                && matches!(authored.class, Class::Unknown))
+    );
+}
+
+#[test]
+fn responsive_same_axis_self_cycle_is_rejected() {
     for input in [
-        quote!(View(container: false)),
-        quote!(View(container: ${ true })),
-        quote!(View(container: @width { true })),
+        quote!(View(width: @width { width / 2 })),
+        quote!(View(min_width: @width { width })),
+        quote!(View(max_width: @width { width })),
+        quote!(View(height: @height { height / 2 })),
+        quote!(View(min_height: @height { height })),
+        quote!(View(max_height: @height { height })),
+        quote!(View(frame: @width { width })),
+        quote!(View(frame: @height { height })),
     ] {
         let error = parse_ui(input).err().unwrap().to_string();
-        assert!(error.contains("only accepts static"), "{error}");
+        assert!(error.contains("cannot depend on its own"), "{error}");
     }
-    let error = parse_ui(quote!(View(container: true, container: true)))
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(error.contains("duplicate `container`"), "{error}");
+    // Cross-axis self dependency and parent dependency are allowed.
+    for input in [
+        quote!(View(width: @height { height })),
+        quote!(View(height: @width { width })),
+        quote!(View(width: @parent.width { parent.width / 2 })),
+        quote!(View(padding: @width { width / 10 })),
+    ] {
+        assert!(parse_ui(input).is_ok());
+    }
 }
 
 #[test]
@@ -61,7 +78,7 @@ fn parses_static_widget_presence_and_rejects_duplicate_and_bound_values() {
 #[test]
 fn parses_nested_widgets_reactive_props_layout_and_events() {
     let ir = parse_ui(quote! {
-        Column (padding: 12, gap: 8, width: @width { width / 2 }) {
+        Column (padding: 12, gap: 8, width: @parent.width { parent.width / 2 }) {
             Text (text: ${ format_args!("Count: {}", count) }, capacity: 16)
             Button ("+1", id: "inc") on Tap { inc(); }
             if ${ active } {

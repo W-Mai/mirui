@@ -268,7 +268,7 @@ fn retiring_subtree_detaches_its_bindings_and_ids_before_departure() {
     presence.upsert_ui(PresencePhase::Exit, SNAPPY.slide_px(0, 20));
     world.insert(target, presence);
 
-    static DEPS: [LayoutDependency; 1] = [LayoutDependency::container(LayoutAxis::Width)];
+    static DEPS: [LayoutDependency; 1] = [LayoutDependency::parent(LayoutAxis::Width)];
     let mut ids = IdMap::new();
     ids.insert("target", target);
     ids.insert("descendant", descendant);

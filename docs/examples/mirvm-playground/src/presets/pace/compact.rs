@@ -13,6 +13,7 @@ pub(crate) fn panel_inset(width: Fixed, height: Fixed) -> Padding {
 pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
     ui! {
         Column (
+            id: "pace_goal",
             frame: Dimension::FULL,
             enter: SNAPPY.slide_px(0, 10).fade(),
             align: AlignItems::Center,
@@ -21,7 +22,7 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
         ) {
             Text (
                 "TIME GOAL",
-                visible: @height { height >= 142 },
+                visible: @parent.height { parent.height >= 142 },
                 text_color: ColorToken::OnSurfaceVariant,
                 font_size: 11
             )
@@ -34,13 +35,15 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
                 Text (
                     "{} min",
                     id: "minutes",
-                    font_size: @(width, height) { (width.min(height).to_int() / 6).clamp(11, 38) as u16 },
+                    font_size: @(id(pace_goal).width, id(pace_goal).height) {
+                        (pace_goal.width.min(pace_goal.height).to_int() / 6).clamp(11, 38) as u16
+                    },
                     ${ p.goal() }
                 )
             }
             goal_slider (p, true)
             Row (
-                visible: @height { height >= 190 },
+                visible: @parent.height { parent.height >= 190 },
                 width: Dimension::FULL,
                 justify: JustifyContent::SpaceBetween,
                 font_size: 10,
@@ -57,7 +60,7 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
 #[preview(name = "Goal", size = (128, 128))]
 pub fn goal_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Column (frame: Dimension::FULL, container: true, bg_color: ColorToken::Surface) {
+        Column (frame: Dimension::FULL, bg_color: ColorToken::Surface) {
             edit_goal (p)
         }
     }

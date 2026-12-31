@@ -66,7 +66,7 @@ fn mirui_macros_compile_contracts() {
     cases.pass("tests/ui/cached_if_widget_slot.rs");
     cases.pass("tests/ui/on_qualified_path.rs");
     cases.compile_fail("tests/ui/duplicate_widget_attributes.rs");
-    cases.compile_fail("tests/ui/layout_container_false.rs");
+    cases.compile_fail("tests/ui/layout_self_axis_cycle.rs");
     cases.compile_fail("tests/ui/layout_too_many_dependencies.rs");
     cases.compile_fail("tests/ui/layout_undeclared_value.rs");
     cases.compile_fail("tests/ui/on_non_tap_with_args.rs");

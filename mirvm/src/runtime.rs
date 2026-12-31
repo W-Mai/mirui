@@ -168,7 +168,6 @@ pub fn component_type_id(id: mirui_schema::ecs::BuiltinCompId) -> core::any::Typ
         BuiltinCompId::IgnoreHitTest => TypeId::of::<mirui::ui::IgnoreHitTest>(),
         BuiltinCompId::HitTarget => TypeId::of::<mirui::ui::HitTarget>(),
         BuiltinCompId::Focusable => TypeId::of::<mirui::input::event::focus::Focusable>(),
-        BuiltinCompId::LayoutContainer => TypeId::of::<mirui::ui::LayoutContainer>(),
         BuiltinCompId::InteractionFeedback => TypeId::of::<mirui::ui::InteractionFeedback>(),
         BuiltinCompId::InputBlocked => TypeId::of::<mirui::input::event::InputBlocked>(),
         BuiltinCompId::DropShadow => TypeId::of::<DropShadow>(),
@@ -5638,14 +5637,13 @@ impl VmRuntime {
                     } else {
                         LayoutAxis::Height
                     };
-                    let dep = if dep_named_strs[i] == u16::MAX {
-                        LayoutDependency::container(axis)
-                    } else {
-                        let name = st
-                            .view
-                            .get_str(dep_named_strs[i])
-                            .ok_or(VmError::TypeMismatch)?;
-                        LayoutDependency::named_dynamic(String::from(name), axis)
+                    let dep = match dep_named_strs[i] {
+                        crate::format::LAYOUT_DEP_SELF => LayoutDependency::self_node(axis),
+                        crate::format::LAYOUT_DEP_PARENT => LayoutDependency::parent(axis),
+                        named_idx => {
+                            let name = st.view.get_str(named_idx).ok_or(VmError::TypeMismatch)?;
+                            LayoutDependency::named_dynamic(String::from(name), axis)
+                        }
                     };
                     let merged_idx = if let Some(pos) = group.deps.iter().position(|d| *d == dep) {
                         pos

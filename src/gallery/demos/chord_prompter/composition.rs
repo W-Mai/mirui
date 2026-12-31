@@ -11,7 +11,6 @@ fn compact(width: Fixed, height: Fixed) -> bool {
 pub(super) fn build_widgets(session: model!(Session)) {
     ui! {
         Column (
-            container: true,
             padding: 4,
             gap: 2,
             align: AlignItems::Stretch,
@@ -103,7 +102,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                 id: "prompter_controls",
                 height: 20,
                 gap: 2,
-                visible: @(width, height) { !compact(width, height) }
+                visible: @(parent.width, parent.height) { !compact(parent.width, parent.height) }
             ) {
                 Text (
                     text: ${ session.tempo() },

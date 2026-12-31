@@ -4,7 +4,7 @@ const RUST_AND_DSL_KEYWORDS = new Set([
   'let', 'loop', 'match', 'mod', 'move', 'mut', 'on', 'pub', 'ref', 'return',
   'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type',
   'union', 'unsafe', 'use', 'walk', 'where', 'while', 'with',
-  'animate', 'container', 'enter', 'exit',
+  'animate', 'enter', 'exit',
 ]);
 
 const MOTION_BUILTINS = new Set(['without_animation', 'with_transition']);
@@ -281,7 +281,6 @@ const GENERAL_COMPLETIONS = [
   { label: 'animate', insert: 'animate: (bg_color = SNAPPY)', kind: 'prop', detail: 'Property transitions' },
   { label: 'enter', insert: 'enter: SNAPPY.slide_px(0, 12).fade()', kind: 'prop', detail: 'Starting pose on entry' },
   { label: 'exit', insert: 'exit: INTERACTIVE.fade()', kind: 'prop', detail: 'Ending pose on exit' },
-  { label: 'container', insert: 'container: true', kind: 'prop', detail: 'Responsive layout query scope' },
   { label: 'normal_color', insert: 'normal_color: ColorToken::Primary', kind: 'prop', detail: 'Button fill' },
   { label: 'pressed_color', insert: 'pressed_color: ColorToken::Secondary', kind: 'prop', detail: 'Button pressed fill' },
   { label: 'on Tap', insert: 'on Tap {\n    \n}', kind: 'event', detail: 'Tap handler' },

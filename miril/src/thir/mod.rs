@@ -559,11 +559,19 @@ pub struct UiProp {
     pub layout: Vec<LayoutDep>,
 }
 
-/// A size a `@` value reads: the width or height of the widget with `id`
-/// `named`, or of the nearest container, in `local` (a `Fixed`).
+/// Which widget a `@` layout dependency reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutDepSource {
+    SelfNode,
+    Parent,
+    Named(String),
+}
+
+/// A size a `@` value reads: the width or height of self, parent, or the
+/// widget with `id` `named`, in `local` (a `Fixed`).
 #[derive(Clone, Debug)]
 pub struct LayoutDep {
-    pub named: Option<String>,
+    pub source: LayoutDepSource,
     pub height: bool,
     pub local: LocalId,
 }

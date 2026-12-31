@@ -97,7 +97,8 @@ impl DependencyCodegen for Dependency {
             Axis::Height => quote! { ::mirui::ui::LayoutAxis::Height },
         };
         match &self.source {
-            Source::Nearest => quote! { ::mirui::ui::LayoutDependency::container(#axis) },
+            Source::SelfNode => quote! { ::mirui::ui::LayoutDependency::self_node(#axis) },
+            Source::Parent => quote! { ::mirui::ui::LayoutDependency::parent(#axis) },
             Source::Named(name) => quote! { ::mirui::ui::LayoutDependency::named(#name, #axis) },
         }
     }

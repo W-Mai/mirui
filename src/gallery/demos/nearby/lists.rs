@@ -32,7 +32,7 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
     mode.page = Page::Mode;
     mode.network_only = false;
     ui! {
-        Column (grow: 1, min_height: 0, container: true) {
+        Column (grow: 1, min_height: 0) {
             walk [false, true].into_iter() with actions {
                 Column (
                     width: Dimension::FULL,
@@ -60,7 +60,7 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
                 ) {
                     Column (
                         width: Dimension::FULL,
-                        height: @(height as deck_height) { deck_height * DECK_FULL },
+                        height: ${ state.deck_height() * DECK_FULL },
                         top: 0,
                         transform: ${
                             sheet_transform(
@@ -121,7 +121,6 @@ pub(super) fn games(view: &Snapshot, state: model!(DisplayState), metrics: Metri
                     grow: 1,
                     min_height: 0,
                     bg_color: PANEL,
-                    container: true,
                     clip_children: true
                 ) {
                     walk ${ core::iter::once(state.selected_platform()) } with platform by platform {

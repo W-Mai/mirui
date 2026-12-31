@@ -48,7 +48,11 @@ crate::dual_module!(module {
                     height: @(id(box_b).height as tall) { tall - Fixed::from_int(GAP) },
                 )
                 Column (id: "inner", width: 100, height: 60) {
-                    View (id: "nearest", width: @(width) { width - Fixed::from_int(GAP * 2) }, height: 4)
+                    View (
+                        id: "from_parent",
+                        width: @parent.width { parent.width - Fixed::from_int(GAP * 2) },
+                        height: @width { width / 2 },
+                    )
                 }
             }
         }
@@ -112,6 +116,18 @@ fn layout_values_native_code_rejects_are_rejected() {
         (
             "let gap = 2; ui! { Column (id: \"p\") { View (width: @(id(p).width) { p.width - Fixed::from_int(gap) }) } }",
             "gap",
+        ),
+        (
+            "ui! { Column { View (width: @width { width / 2 }) } }",
+            "cannot depend on its own `@width`",
+        ),
+        (
+            "ui! { Column { View (height: @height { height / 2 }) } }",
+            "cannot depend on its own `@height`",
+        ),
+        (
+            "ui! { Column { View (frame: @width { width }) } }",
+            "`frame` cannot depend on its own",
         ),
     ] {
         let source = format!("#[compose(export)] fn panel() -> Entity {{ {body} }}");

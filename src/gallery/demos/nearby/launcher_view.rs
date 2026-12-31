@@ -262,7 +262,7 @@ fn launcher_deck(
         ..metrics
     };
     ui! {
-        Column (style: StylePreset::EXPAND, bg_color: BACKGROUND, container: true) {
+        Column (style: StylePreset::EXPAND, bg_color: BACKGROUND) {
             background (state, library, deck, metrics)
             Column (
                 id: "nearby_room_scrim",
@@ -335,14 +335,13 @@ fn background(
             View (height: metrics.rule_height(), shrink: 0, bg_color: WARNING)
             Column (grow: 1, min_height: 0, padding: metrics.page_padding(), gap: metrics.gap) {
                 backdrop (Margins)
-                Column (id: "nearby_launcher_deck", style: StylePreset::EXPAND, container: true) {
+                Column (id: "nearby_launcher_deck", style: StylePreset::EXPAND) {
                     Column (
                         width: Dimension::FULL,
                         top: 0,
                         height: ${ Dimension::Percent(shelf_share(deck.expansion()) * 100) },
                         clip_children: true,
-                        min_height: 0,
-                        container: true
+                        min_height: 0
                     ) {
                         Column (
                             top: 0,
@@ -367,8 +366,7 @@ fn background(
                             )
                         },
                         clip_children: true,
-                        min_height: 0,
-                        container: true
+                        min_height: 0
                     ) {
                         Column (
                             top: 0,

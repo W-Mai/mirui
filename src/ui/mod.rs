@@ -57,8 +57,7 @@ pub mod widgets;
 pub use id::{IdMap, NamedId};
 pub use layers::AppLayer;
 pub use layout_binding::{
-    LAYOUT_DEPENDENCY_CAPACITY, LayoutAxis, LayoutContainer, LayoutDependency, LayoutSource,
-    LayoutValues,
+    LAYOUT_DEPENDENCY_CAPACITY, LayoutAxis, LayoutDependency, LayoutSource, LayoutValues,
 };
 pub use layout_geometry::{LayoutGeometry, LayoutGeometryRead};
 pub use lifecycle::attach_handlers_for;

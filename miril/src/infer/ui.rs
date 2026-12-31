@@ -1802,9 +1802,12 @@ impl FnCx<'_, '_> {
             self.bind_name(&name, local);
             replacements.push((dep.binding_key(), syn::Ident::new(&name, dep.span)));
             deps.push(LayoutDep {
-                named: match &dep.source {
-                    crate::layout::Source::Named(n) => Some(n.clone()),
-                    crate::layout::Source::Nearest => None,
+                source: match &dep.source {
+                    crate::layout::Source::SelfNode => crate::thir::LayoutDepSource::SelfNode,
+                    crate::layout::Source::Parent => crate::thir::LayoutDepSource::Parent,
+                    crate::layout::Source::Named(n) => {
+                        crate::thir::LayoutDepSource::Named(n.clone())
+                    }
                 },
                 height: dep.axis == crate::layout::Axis::Height,
                 local,
@@ -3225,10 +3228,6 @@ impl FnCx<'_, '_> {
         let mut border_color = None;
         let mut implied_border_width = None;
         let mut construction = Vec::new();
-        let mut inserts = Vec::new();
-        if matches!(crate::ui::parse_container(&w.attrs), Ok(true)) {
-            inserts.push("LayoutContainer");
-        }
         for entry in &plan.entries {
             match &entry.kind {
                 Kind::Authored(a) => match &a.class {
@@ -3260,14 +3259,15 @@ impl FnCx<'_, '_> {
                         width,
                         height,
                     } => {
-                        layout_fields
-                            .push(quote! { width: ::mirui::types::Dimension::from(#width) });
-                        layout_fields
-                            .push(quote! { height: ::mirui::types::Dimension::from(#height) });
+                        let w = crate::style_expand::dimension_runtime(width);
+                        let h = crate::style_expand::dimension_runtime(height);
+                        layout_fields.push(quote! { width: #w });
+                        layout_fields.push(quote! { height: #h });
                     }
                     Class::Frame { width, .. } => {
+                        let dim = crate::style_expand::dimension_runtime(width);
                         layout_preludes.push(quote! {
-                            let __mirui_frame = ::mirui::types::Dimension::from(#width);
+                            let __mirui_frame = #dim;
                         });
                         layout_fields.push(quote! { width: __mirui_frame });
                         layout_fields.push(quote! { height: __mirui_frame });
@@ -3394,11 +3394,6 @@ impl FnCx<'_, '_> {
                 "insert_page_view"
             };
             out.extend(self.erased_call(insert, entity, None, route, span));
-        }
-        for component in inserts {
-            let ident = quote::format_ident!("{component}");
-            let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
-            out.extend(self.attach(component, &value, entity, span));
         }
         // Its `enter:` / `exit:` presence and `animate:` transitions, as
         // the native expansion installs them before applying its style.
@@ -4555,19 +4550,6 @@ impl FnCx<'_, '_> {
             ret,
             span,
         ))
-    }
-
-    /// Insert the framework component `name` with its default value into
-    /// the widget now, as construction inserts it.
-    fn attach(
-        &mut self,
-        name: &str,
-        value: &syn::Expr,
-        entity: LocalId,
-        span: Span,
-    ) -> Option<Expr> {
-        let value = self.expr(value, None);
-        self.attach_value(name, value, entity, span)
     }
 
     /// The `NamedId` of `id: name`, through its described constructor.

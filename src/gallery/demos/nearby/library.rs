@@ -360,7 +360,6 @@ fn cartridge_grid(
             Column (
                 style: StylePreset::EXPAND,
                 padding: Padding::all(shelf::CARD_INSET),
-                container: true,
                 bg_color: ${ library.shelf_card_motion().card_color(key) }
             ) [
                 LibraryTarget {
@@ -377,7 +376,6 @@ fn cartridge_grid(
                     height: shelf::LABEL_HEIGHT,
                     shrink: 0,
                     min_width: 0,
-                    container: true,
                     padding: Padding {
                         left: metrics.gap.into(),
                         right: shelf::LABEL_ACTOR_SPACE.into(),

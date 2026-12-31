@@ -165,7 +165,6 @@ enchant_table! {
         false,
         &[arg("source", Entity), arg("mix", U8)]
     ),
-    LayoutContainer => (false, false, &[]),
     DropGlow => (
         true,
         false,

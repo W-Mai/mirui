@@ -62,7 +62,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                     gap: metrics.gap * 3
                 ) {
                     text_block (${ state.status() }, FOREGROUND, TITLE_SIZE, Center, 0, 2)
-                    View (height: 8, bg_color: PANEL, container: true) {
+                    View (height: 8, bg_color: PANEL) {
                         View (
                             left: ${ Dimension::Percent(state.span_start() * Fixed::from_int(100)) },
                             top: 0,
@@ -83,7 +83,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                     }
                 }
             } else {
-                Column (style: StylePreset::EXPAND, container: true) {
+                Column (style: StylePreset::EXPAND) {
                     walk ${ core::iter::once(state.tab()) } with tab by tab {
                         Row (style: StylePreset::EXPAND, gap: metrics.gap * 2) {
                             if tab == Tab::Session {
@@ -377,7 +377,6 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
             grow: 1,
             min_height: 48,
             min_width: 0,
-            container: true,
             clip_children: true,
             border: (DIVIDER, 2),
             bg_color: PANEL

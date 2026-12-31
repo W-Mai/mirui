@@ -66,15 +66,14 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 min_height: 128,
                 frame: Dimension::FULL,
                 id: "widgets",
-                container: true,
-                padding: @(id(widgets).width, id(widgets).height) { Padding::all((widgets.width.min(widgets.height) / 18).clamp(4.into(), 14.into())) },
-                row_gap: @(id(widgets).height) { (widgets.height / 24).clamp(4.into(), 10.into()) },
+                padding: @(width, height) { Padding::all((width.min(height) / 18).clamp(4.into(), 14.into())) },
+                row_gap: @height { (height / 24).clamp(4.into(), 10.into()) },
                 bg_color: ColorToken::Surface,
                 border: (ColorToken::Outline, 1),
                 border_radius: 10
             ) {
                 Row (
-                    visible: @(width, height) { width >= 210 && height >= 200 },
+                    visible: @(parent.width, parent.height) { parent.width >= 210 && parent.height >= 200 },
                     width: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
@@ -96,8 +95,8 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 TabBar (
                     id: "lab_tabs",
                     width: Dimension::FULL,
-                    height: @height { if height < 200 { 20 } else { 32 } },
-                    font_size: @width { if width < 190 { 8_u16 } else { 12_u16 } },
+                    height: @parent.height { if parent.height < 200 { 20 } else { 32 } },
+                    font_size: @parent.width { if parent.width < 190 { 8_u16 } else { 12_u16 } },
                     count: 3,
                     selected: ${ state.tab() },
                     indicator_color: ColorToken::Primary,
@@ -114,9 +113,9 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     bg_color: ColorToken::SurfaceVariant
                 ) {
                     Column (
-                        padding: @(width, height) { if width < 190 || height < 200 { Padding::all(4) } else { Padding::all(12) } },
-                        row_gap: @height { if height < 200 { 3 } else { 10 } },
-                        font_size: @width { if width < 190 { 9_u16 } else { 12_u16 } }
+                        padding: @(id(widgets).width, id(widgets).height) { if widgets.width < 190 || widgets.height < 200 { Padding::all(4) } else { Padding::all(12) } },
+                        row_gap: @id(widgets).height { if widgets.height < 200 { 3 } else { 10 } },
+                        font_size: @id(widgets).width { if widgets.width < 190 { 9_u16 } else { 12_u16 } }
                     ) [
                         TabContent {
                             tab_bar: id("lab_tabs"),

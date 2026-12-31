@@ -361,7 +361,7 @@ fn card(model: model!(Town), i: u8, id: &'static str) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            padding: @(height, id(shell_town).width, id(shell_town).height) {
+            padding: @(parent.height as height, id(shell_town).width, id(shell_town).height) {
                 let view = layout((
                     shell_town.width.round().to_int() as u16,
                     shell_town.height.round().to_int() as u16,
@@ -398,7 +398,6 @@ pub(super) fn choices(model: model!(Town)) -> Entity {
                 let l = layout(model.viewport()).pane(model.page());
                 if model.page() == Page::Pause { l.key } else { l.card }
             },
-            container: true,
             column_gap: ${ layout(model.viewport()).pane(model.page()).gap }
         ) {
             card (model, 0, "town_card_0")
@@ -422,7 +421,6 @@ pub(super) fn more_choices(model: model!(Town)) -> Entity {
                 let l = layout(model.viewport()).pane(model.page());
                 if matches!(model.page(), Page::Pause | Page::Refit) { l.key } else { l.card }
             },
-            container: true,
             column_gap: ${ layout(model.viewport()).pane(model.page()).gap }
         ) {
             card (model, 3, "town_book")

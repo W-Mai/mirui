@@ -103,10 +103,9 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 min_width: 128,
                 min_height: 128,
                 id: "hud",
-                container: true,
                 style: PANEL_CARD,
-                padding: @(id(hud).width, id(hud).height) { Padding::all((hud.width.min(hud.height) / 18).clamp(5.into(), 14.into())) },
-                row_gap: @(id(hud).height) { (hud.height / 24).clamp(3.into(), 10.into()) },
+                padding: @(width, height) { Padding::all((width.min(height) / 18).clamp(5.into(), 14.into())) },
+                row_gap: @height { (height / 24).clamp(3.into(), 10.into()) },
                 frame: Dimension::FULL,
                 justify: JustifyContent::SpaceBetween
             ) {
@@ -117,7 +116,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 ) {
                     Row (gap: 8, align: AlignItems::Center) {
                         Image (src: "emblem_img", frame: 22)
-                        Column (visible: @width { width >= 216 }, gap: 1) {
+                        Column (visible: @id(hud).width { hud.width >= 216 }, gap: 1) {
                             Text (
                                 font_size: 14,
                                 text_color: ColorToken::OnSurface,
@@ -171,10 +170,10 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     Row (gap: 6, align: AlignItems::FlexEnd) {
                         Text (
                             capacity: 12,
-                            font_size: @(width, height) {
-                                if width < 280 || height < 180 {
+                            font_size: @(id(hud).width, id(hud).height) {
+                                if hud.width < 280 || hud.height < 180 {
                                     24_u16
-                                } else if width > 440 {
+                                } else if hud.width > 440 {
                                     44_u16
                                 } else {
                                     34_u16
@@ -185,7 +184,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         )
                         Text (font_size: 11, text_color: ColorToken::OnSurfaceVariant, "RPM")
                     }
-                    Column (visible: @width { width >= 212 }, gap: 3, align: AlignItems::FlexEnd) {
+                    Column (visible: @id(hud).width { hud.width >= 212 }, gap: 3, align: AlignItems::FlexEnd) {
                         Text (
                             capacity: 20,
                             font_size: 11,
@@ -207,7 +206,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 Column (
                     style: GAUGE_WELL,
                     width: Dimension::FULL,
-                    height: @height { if height < 192 { 18 } else { 26 } }
+                    height: @parent.height { if parent.height < 192 { 18 } else { 26 } }
                 ) {
                     Row (frame: Dimension::FULL, gap: 2, align: AlignItems::Center) {
                         walk 0..14 with idx {
@@ -229,10 +228,10 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
                 Row (
                     width: Dimension::FULL,
-                    font_size: @width { if width < 212 { 8_u16 } else { 11_u16 } },
-                    height: @height { if height < 192 { 23 } else { 32 } },
-                    column_gap: @width { if width < 212 { 3 } else { 8 } },
-                    padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }
+                    font_size: @parent.width { if parent.width < 212 { 8_u16 } else { 11_u16 } },
+                    height: @parent.height { if parent.height < 192 { 23 } else { 32 } },
+                    column_gap: @parent.width { if parent.width < 212 { 3 } else { 8 } },
+                    padding: @parent.width { if parent.width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }
                 ) {
                     Button (
                         style: BTN_PRIMARY,
@@ -257,7 +256,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     ) on Tap { state.reset(); }
                 }
                 Row (
-                    visible: @(width, height) { width >= 360 && height >= 220 },
+                    visible: @(parent.width, parent.height) { parent.width >= 360 && parent.height >= 220 },
                     width: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween

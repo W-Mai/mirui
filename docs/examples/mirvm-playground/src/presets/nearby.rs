@@ -299,10 +299,9 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                 min_width: 128,
                 min_height: 128,
                 id: "nearby_root",
-                container: true,
                 style: HANDHELD_SHELL,
-                padding: @(id(nearby_root).width, id(nearby_root).height) {
-                    if nearby_root.width < 180 || nearby_root.height < 190 {
+                padding: @(width, height) {
+                    if width < 180 || height < 190 {
                         Padding::all(3)
                     } else {
                         Padding::all(8)
@@ -313,7 +312,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                 grow: 1
             ) {
                 Row (
-                    visible: @height { height >= 182 },
+                    visible: @parent.height { parent.height >= 182 },
                     width: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
@@ -321,7 +320,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     Row (gap: 6, align: AlignItems::Center) {
                         Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 14)
                         Text (
-                            visible: @width { width >= 168 },
+                            visible: @id(nearby_root).width { nearby_root.width >= 168 },
                             font: FontToken::custom("nearby_pixel"),
                             font_size: 13,
                             text_color: ColorToken::OnSurface,
@@ -353,8 +352,8 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     TabBar (
                         id: "nearby_tabs",
                         width: Dimension::FULL,
-                        height: @height { if height < 182 { 18 } else { 26 } },
-                        font_size: @width { if width < 170 { 9_u16 } else { 11_u16 } },
+                        height: @id(nearby_root).height { if nearby_root.height < 182 { 18 } else { 26 } },
+                        font_size: @id(nearby_root).width { if nearby_root.width < 170 { 9_u16 } else { 11_u16 } },
                         count: 3,
                         selected: ${ state.tab() },
                         indicator_color: ColorToken::Primary,
@@ -366,7 +365,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     } on SelectionChanged { state.set_tab(event.new); }
                     Stack (
                         width: Dimension::FULL,
-                        height: @height { if height < 182 { 50 } else { 64 } }
+                        height: @id(nearby_root).height { if nearby_root.height < 182 { 50 } else { 64 } }
                     ) {
                         Column (gap: 3, padding: 2, justify: JustifyContent::Center) [
                             TabContent {
@@ -376,7 +375,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                         ] {
                             Text (
                                 capacity: 32,
-                                font_size: @width { if width < 200 { 9_u16 } else { 12_u16 } },
+                                font_size: @id(nearby_root).width { if nearby_root.width < 200 { 9_u16 } else { 12_u16 } },
                                 text_color: ColorToken::Primary,
                                 ${
                                     match state.launcher().selected() {
@@ -412,7 +411,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                         ] {
                             Text (
                                 capacity: 32,
-                                font_size: @width { if width < 200 { 9_u16 } else { 12_u16 } },
+                                font_size: @id(nearby_root).width { if nearby_root.width < 200 { 9_u16 } else { 12_u16 } },
                                 text_color: ColorToken::OnSurface,
                                 ${
                                     format_args!(

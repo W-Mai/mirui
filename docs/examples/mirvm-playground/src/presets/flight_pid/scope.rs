@@ -140,14 +140,13 @@ pub fn scope_card(state: model!(FlightDeck)) -> Entity {
     ui! {
         Column (
             style: SCOPE_WELL,
-            container: true,
             height: Dimension::FULL,
             grow: 1,
             padding: 6,
             gap: 4
         ) {
             Row (
-                visible: @(width, height) { width >= 158 && height >= 88 },
+                visible: @(parent.width, parent.height) { parent.width >= 158 && parent.height >= 88 },
                 width: Dimension::FULL,
                 justify: JustifyContent::SpaceBetween,
                 align: AlignItems::Center

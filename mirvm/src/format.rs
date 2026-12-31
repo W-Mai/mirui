@@ -1465,6 +1465,13 @@ impl AnimatedKind {
     }
 }
 
+/// Sentinel `dep_named_strs` value in [`BlueprintOp::BindNativeLayoutProp`]
+/// referring to the widget's own laid-out geometry (`@width` / `@height`).
+pub const LAYOUT_DEP_SELF: u16 = u16::MAX;
+/// Sentinel `dep_named_strs` value in [`BlueprintOp::BindNativeLayoutProp`]
+/// referring to the direct parent's laid-out geometry (`@parent.width` / `@parent.height`).
+pub const LAYOUT_DEP_PARENT: u16 = u16::MAX - 1;
+
 /// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5065,7 +5072,10 @@ pub fn verify_module<'a>(
                             return Err(VerifyError::InvalidBlueprint);
                         }
                         let named = dep_named_strs[i];
-                        if named != u16::MAX && view.get_str(named).is_none() {
+                        if named != LAYOUT_DEP_SELF
+                            && named != LAYOUT_DEP_PARENT
+                            && view.get_str(named).is_none()
+                        {
                             return Err(VerifyError::InvalidUtf8 {
                                 string_index: named,
                             });

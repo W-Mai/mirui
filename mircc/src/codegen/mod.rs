@@ -1266,7 +1266,10 @@ fn relocate_blueprint(
                     dep_axes,
                     mut dep_named_strs,
                 } => {
-                    for named in dep_named_strs.iter_mut().filter(|s| **s != u16::MAX) {
+                    for named in dep_named_strs.iter_mut().filter(|s| {
+                        **s != mirvm::format::LAYOUT_DEP_SELF
+                            && **s != mirvm::format::LAYOUT_DEP_PARENT
+                    }) {
                         *named = *strings
                             .get(usize::from(*named))
                             .ok_or("a layout dependency names a string of the module")?;

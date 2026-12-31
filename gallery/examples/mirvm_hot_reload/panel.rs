@@ -188,7 +188,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 #[compose]
 pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) [
+        Column (id: "panel_card", style: PANEL_CARD, width: Dimension::FULL, height: 224) [
             TransformOrigin::CENTER,
         ] {
             Row (
@@ -265,7 +265,7 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: @width { if width < Fixed::from_int(310) { 26_u16 } else { 34_u16 } },
+                        font_size: @id(panel_card).width { if panel_card.width < Fixed::from_int(310) { 26_u16 } else { 34_u16 } },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -320,7 +320,7 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                 Row (
                     width: Dimension::FULL,
                     gap: 3,
-                    padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } },
+                    padding: @id(panel_card).width { if panel_card.width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } },
                     align: AlignItems::Center
                 ) {
                     walk 0..14 with idx {

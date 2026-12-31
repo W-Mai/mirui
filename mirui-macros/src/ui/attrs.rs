@@ -87,12 +87,7 @@ impl MiruiRune {
         );
         let plan = resolve(widget_name, widget.span(), attrs);
         errors.extend(plan.errors.iter().map(syn::Error::to_compile_error));
-        let mut component_inserts = Vec::new();
-        match miril::ui::parse_container(attrs) {
-            Ok(true) => component_inserts.push(quote! { ::mirui::ui::LayoutContainer }),
-            Ok(false) => {}
-            Err(error) => errors.push(error.to_compile_error()),
-        }
+        let component_inserts = Vec::new();
         let mut translation = Translation {
             builder_calls: Vec::new(),
             layout_preludes: Vec::new(),
@@ -332,17 +327,15 @@ impl MiruiRune {
             }
             Class::Frame { shared, .. } => match value {
                 syn::Expr::Tuple(tuple) if !shared => {
-                    let w = &tuple.elems[0];
-                    let h = &tuple.elems[1];
-                    out.layout_fields
-                        .push(quote! { width: ::mirui::types::Dimension::from(#w) });
-                    out.layout_fields
-                        .push(quote! { height: ::mirui::types::Dimension::from(#h) });
+                    let w = miril::style_expand::dimension_runtime(&tuple.elems[0]);
+                    let h = miril::style_expand::dimension_runtime(&tuple.elems[1]);
+                    out.layout_fields.push(quote! { width: #w });
+                    out.layout_fields.push(quote! { height: #h });
                 }
                 other => {
                     let local = syn::Ident::new("__mirui_frame", proc_macro2::Span::mixed_site());
-                    out.layout_preludes
-                        .push(quote! { let #local = ::mirui::types::Dimension::from(#other); });
+                    let dim = miril::style_expand::dimension_runtime(other);
+                    out.layout_preludes.push(quote! { let #local = #dim; });
                     out.layout_fields.push(quote! { width: #local });
                     out.layout_fields.push(quote! { height: #local });
                 }

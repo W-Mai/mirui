@@ -1145,7 +1145,6 @@ pub(crate) fn reactive_control(nodes: &[UiNodeIr]) -> bool {
 /// effect.
 fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool {
     plan.errors.is_empty()
-        && crate::ui::parse_container(&w.attrs).is_ok()
         && plan.entries.iter().all(|entry| match &entry.kind {
             Kind::Default(_) | Kind::Inferred(_) => true,
             Kind::Authored(a) => match (&a.binding, &a.class) {

@@ -106,8 +106,8 @@ fn newly_mounted_bindings_publish_their_final_size_before_the_first_paint() {
         ui! {
             Column (frame: Dimension::FULL) {
                 walk ${ 0..usize::from(measured.get()) } with _index {
-                    Column (container: true, width: 80, height: 40) {
-                        View (width: @width { width / 2 }, height: 20) on SizeChanged(record_size::callback(report.clone(), 0_usize))
+                    Column (width: 80, height: 40) {
+                        View (width: @parent.width { parent.width / 2 }, height: 20) on SizeChanged(record_size::callback(report.clone(), 0_usize))
                     }
                 }
             } on SizeChanged { mount.set(true); }

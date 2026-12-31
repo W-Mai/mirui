@@ -189,14 +189,14 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 #[compose]
 fn dashboard(items: &[Item], show_footer: bool) {
     ui! {
-        Column (container: true, grow: 1.0) {
+        Column (grow: 1.0) {
             Text (
                 "Adaptive title",
-                font_size: @width {
-                    if width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+                font_size: @parent.width {
+                    if parent.width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
                 },
-                padding: @(width, height) {
-                    Padding::all(width.min(height) / 24)
+                padding: @(parent.width, parent.height) {
+                    Padding::all(parent.width.min(parent.height) / 24)
                 }
             )
             // Enchants attach extra ECS components to the spawned entity
@@ -215,7 +215,7 @@ fn dashboard(items: &[Item], show_footer: bool) {
 }
 ```
 
-- `$` binds signal-driven state; `@` binds layout-responsive geometry (`width` / `height` from the nearest `container: true` ancestor, or `id(name).width` / `@id(stage).width as stage_width { ... }`). Up to 4 dependencies are stored inline and verified at compile time.
+- `$` binds signal-driven state; `@` binds layout-responsive geometry (`width` / `height` of the node itself, `parent.width` / `parent.height` of its direct parent, or `id(name).width` / `@id(stage).width as stage_width { ... }`). Up to 4 dependencies are stored inline and verified at compile time.
 - Integer literals in attributes (`height: 40`) coerce to `Fixed` / `Dimension` via `Into`.
 
 <details>

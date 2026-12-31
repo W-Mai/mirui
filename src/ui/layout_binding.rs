@@ -18,7 +18,8 @@ pub enum LayoutAxis {
 pub enum LayoutSource {
     Entity(Entity),
     Named(Cow<'static, str>),
-    NearestContainer,
+    SelfNode,
+    Parent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,8 +37,12 @@ impl LayoutDependency {
         Self::new(LayoutSource::Entity(entity), axis)
     }
 
-    pub const fn container(axis: LayoutAxis) -> Self {
-        Self::new(LayoutSource::NearestContainer, axis)
+    pub const fn self_node(axis: LayoutAxis) -> Self {
+        Self::new(LayoutSource::SelfNode, axis)
+    }
+
+    pub const fn parent(axis: LayoutAxis) -> Self {
+        Self::new(LayoutSource::Parent, axis)
     }
 
     pub const fn named(name: &'static str, axis: LayoutAxis) -> Self {
@@ -167,23 +172,6 @@ impl LayoutBinding {
     }
 }
 
-#[mirui::native(component)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LayoutContainer;
-
-impl crate::ecs::Component for LayoutContainer {}
-
-fn nearest_container(world: &World, entity: Entity) -> Option<Entity> {
-    let mut current = world.get::<Parent>(entity).map(|parent| parent.0);
-    while let Some(candidate) = current {
-        if world.has::<LayoutContainer>(candidate) {
-            return Some(candidate);
-        }
-        current = world.get::<Parent>(candidate).map(|parent| parent.0);
-    }
-    None
-}
-
 fn resolve_cached_source(
     world: &World,
     owner: Entity,
@@ -198,7 +186,11 @@ fn resolve_cached_source(
             let current = world.resource::<IdMap>()?.get(name.as_ref())?;
             world.is_alive(current).then_some(current)
         }
-        LayoutSource::NearestContainer => nearest_container(world, owner),
+        LayoutSource::SelfNode => world.is_alive(owner).then_some(owner),
+        LayoutSource::Parent => world
+            .get::<Parent>(owner)
+            .map(|parent| parent.0)
+            .filter(|&parent| world.is_alive(parent)),
     }
 }
 

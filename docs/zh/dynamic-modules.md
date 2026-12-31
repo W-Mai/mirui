@@ -76,7 +76,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 ### 响应式布局、进退场与导航 {#responsive-motion}
 
-用 `container: true` 定义布局查询范围。后代可用 `@width` 和 `@height` 读取最近容器布局后的尺寸。原生和动态模块均支持用 `FlexDirection` 设置响应式 `direction:`，用 `Padding::px` 或 `Padding::hv_px` 设置响应式 `padding:`。
+使用 `@width` / `@height` 读取控件自身尺寸、`@parent.width` / `@parent.height` 读取直接父容器尺寸，或 `@id(name).width` / `@id(name).height` 读取具名控件尺寸。原生和动态模块均支持响应式 `style: @(...)`、`class: @(...)`、`frame:`/`gap:`、`direction:`、`padding:` 以及全部布局与边框属性。
 
 ```rust,ignore
 #[compose]
@@ -96,13 +96,13 @@ fn alert_card() -> Entity {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (container: true, frame: (300, 160)) {
+        Column (frame: (300, 160)) {
             View (
-                direction: @width {
-                    if width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
+                direction: @parent.width {
+                    if parent.width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
                 },
-                padding: @height {
-                    if height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
+                padding: @parent.height {
+                    if parent.height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
                 }
             ) {
                 Image (src: "anim", frame: (24, 24))
@@ -223,7 +223,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 | 类别 | 内置附加组件 |
 | --- | --- |
 | 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`FocusScope`、`InitialFocus`、`PointerFocus`、`UserState`、`TouchAction`、`Draggable`、`DropTarget`、`InteractionFeedback`、`Hidden`、`InputBlocked`、`Dirty` |
-| 布局、滚动和导航 | `IgnoreSafeArea`、`SafeAreaPadding`、`ConcentricRadius`、`FollowContour`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset`、`Scrollbar`、`ListSelection`、`Popover`、`TreeNavigation` |
+| 布局、滚动和导航 | `IgnoreSafeArea`、`SafeAreaPadding`、`ConcentricRadius`、`FollowContour`、`TabContent`、`ScrollConfig`、`ScrollOffset`、`Scrollbar`、`ListSelection`、`Popover`、`TreeNavigation` |
 | 文本 | `Text`、`Placeholder`、`TextEditing` |
 | 合成和特效 | `NodeOpacity`、`Outline`、`OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
 | 变换 | `TransformOrigin`、`WidgetTransform`、`WidgetTransform3D` |

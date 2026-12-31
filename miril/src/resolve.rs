@@ -12,7 +12,7 @@ use proc_macro2::Span;
 use syn::Expr;
 use xrune::ds_node::ds_attr::DsAttr;
 
-use crate::layout::{LayoutValue, is_layout_placeholder};
+use crate::layout::{Axis, LayoutValue, Source, is_layout_placeholder};
 use crate::ui::{UiWidgetKind, widget_kind};
 use crate::ui_rules::{AttributeRules, is_capacity_attr};
 
@@ -401,9 +401,11 @@ fn authored<'a>(
     let mut entries = Vec::new();
     let mut properties = BTreeSet::new();
     for attr in attrs {
-        if attr.name.as_ref().is_some_and(|name| {
-            name == "animate" || name == "enter" || name == "exit" || name == "container"
-        }) {
+        if attr
+            .name
+            .as_ref()
+            .is_some_and(|name| name == "animate" || name == "enter" || name == "exit")
+        {
             continue;
         }
         let name = match rules.name(attr) {
@@ -556,6 +558,7 @@ fn classify<'a>(
             ));
         };
         let layout = LayoutValue::parse_expr(value)?.expect("a layout placeholder");
+        check_self_axis_cycle(name, &layout)?;
         return Ok(Class::Responsive(prop, Box::new(layout)));
     }
     if binding == Binding::Static
@@ -626,6 +629,45 @@ fn classify<'a>(
         _ if component => Class::Field,
         _ => Class::Unknown,
     })
+}
+
+/// Reject direct same-axis self-dependencies on sizing attributes (e.g.,
+/// `width: @width { ... }`), guiding authors to `@parent.width` / `@parent.height`.
+fn check_self_axis_cycle(attr: &str, layout: &LayoutValue) -> syn::Result<()> {
+    let (blocks_w, blocks_h) = match attr {
+        "width" | "min_width" | "max_width" => (true, false),
+        "height" | "min_height" | "max_height" => (false, true),
+        "frame" => (true, true),
+        _ => return Ok(()),
+    };
+    for dep in &layout.dependencies {
+        if dep.source != Source::SelfNode {
+            continue;
+        }
+        if blocks_w && blocks_h {
+            return Err(syn::Error::new(
+                dep.span,
+                "`frame` cannot depend on its own `@width` or `@height`; use `@parent.width` / `@parent.height` instead",
+            ));
+        }
+        if blocks_w && dep.axis == Axis::Width {
+            return Err(syn::Error::new(
+                dep.span,
+                format!(
+                    "`{attr}` cannot depend on its own `@width`; use `@parent.width` to read the parent's width, or `@height` for cross-axis sizing"
+                ),
+            ));
+        }
+        if blocks_h && dep.axis == Axis::Height {
+            return Err(syn::Error::new(
+                dep.span,
+                format!(
+                    "`{attr}` cannot depend on its own `@height`; use `@parent.height` to read the parent's height, or `@width` for cross-axis sizing"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

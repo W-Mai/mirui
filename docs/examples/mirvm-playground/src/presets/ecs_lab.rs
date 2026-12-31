@@ -104,7 +104,6 @@ pub fn panel() -> Entity {
                 min_height: 128,
                 id: "beacon-card",
                 class: "beacon-shell",
-                container: true,
                 frame: Dimension::FULL,
                 justify: JustifyContent::Center,
                 padding: 8,
@@ -116,11 +115,11 @@ pub fn panel() -> Entity {
                     width: Dimension::FULL
                 ) {
                     Text (
-                        font_size: @width { if width < 200 { 12_u16 } else { 17_u16 } },
+                        font_size: @id("beacon-card").width as width { if width < 200 { 12_u16 } else { 17_u16 } },
                         text_color: ColorToken::OnSurface,
                         t!("ecs.title")
                     )
-                    Row (visible: @width { width >= 204 }, gap: 6, align: AlignItems::Center) [
+                    Row (visible: @id("beacon-card").width as width { width >= 204 }, gap: 6, align: AlignItems::Center) [
                         IgnoreHitTest,
                     ] {
                         Stack (frame: (32, 6)) {
@@ -142,7 +141,7 @@ pub fn panel() -> Entity {
                 }
                 Stack (
                     width: Dimension::FULL,
-                    height: @(width, height) { if width < 200 || height < 180 { 52 } else { 78 } },
+                    height: @(parent.width, parent.height) { if parent.width < 200 || parent.height < 180 { 52 } else { 78 } },
                     border_radius: 10,
                     bg_color: ColorToken::SurfaceVariant,
                     align: AlignItems::Center,
@@ -154,7 +153,7 @@ pub fn panel() -> Entity {
                     ]
                     View (
                         id: "beacon",
-                        max_width: @width { width - Fixed::from_int(32) },
+                        max_width: @id("beacon-card").width as width { width - Fixed::from_int(32) },
                         frame: 32,
                         border_radius: 9,
                         bg_color: ColorToken::Primary
@@ -166,7 +165,7 @@ pub fn panel() -> Entity {
                     ] on Tap(trigger_pulse::callback(1600))
                 }
                 Text (
-                    visible: @(width, height) { width >= 210 && height >= 190 },
+                    visible: @(parent.width, parent.height) { parent.width >= 210 && parent.height >= 190 },
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
                     t!("ecs.caption")

@@ -76,7 +76,7 @@ A model's `new()` initializer runs when the module instantiates (and initializes
 
 ### Responsive layout, presence, and navigation {#responsive-motion}
 
-Use `container: true` to define a layout query scope. Descendants can use `@width` and `@height` to read the nearest container's laid-out dimensions. Both native and dynamic modules support responsive `direction:` values from `FlexDirection` and `padding:` values from `Padding::px` or `Padding::hv_px`.
+Use `@width` / `@height` to read the widget's own laid-out size, `@parent.width` / `@parent.height` to read the direct parent's size, or `@id(name).width` / `@id(name).height` to read any named widget. Both native and dynamic modules support responsive `style: @(...)`, `class: @(...)`, `frame:`/`gap:`, `direction:`, `padding:`, and all layout/border/clip fields.
 
 ```rust,ignore
 #[compose]
@@ -96,13 +96,13 @@ fn alert_card() -> Entity {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (container: true, frame: (300, 160)) {
+        Column (frame: (300, 160)) {
             View (
-                direction: @width {
-                    if width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
+                direction: @parent.width {
+                    if parent.width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
                 },
-                padding: @height {
-                    if height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
+                padding: @parent.height {
+                    if parent.height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
                 }
             ) {
                 Image (src: "anim", frame: (24, 24))
@@ -223,7 +223,7 @@ Use the bracket list on a UI node to attach built-in, module-local, or extension
 | Area | Built-in enchants |
 | --- | --- |
 | Input, focus, and state | `IgnoreHitTest`, `HitTarget`, `Focusable`, `FocusScope`, `InitialFocus`, `PointerFocus`, `UserState`, `TouchAction`, `Draggable`, `DropTarget`, `InteractionFeedback`, `Hidden`, `InputBlocked`, `Dirty` |
-| Layout, scrolling, and navigation | `IgnoreSafeArea`, `SafeAreaPadding`, `ConcentricRadius`, `FollowContour`, `LayoutContainer`, `TabContent`, `ScrollConfig`, `ScrollOffset`, `Scrollbar`, `ListSelection`, `Popover`, `TreeNavigation` |
+| Layout, scrolling, and navigation | `IgnoreSafeArea`, `SafeAreaPadding`, `ConcentricRadius`, `FollowContour`, `TabContent`, `ScrollConfig`, `ScrollOffset`, `Scrollbar`, `ListSelection`, `Popover`, `TreeNavigation` |
 | Text | `Text`, `Placeholder`, `TextEditing` |
 | Compositing and effects | `NodeOpacity`, `Outline`, `OffscreenRender`, `DropShadow`, `DropGlow`, `BackgroundBlur`, `FollowBounds`, `MirrorOf`, `TemporalMix` |
 | Transforms | `TransformOrigin`, `WidgetTransform`, `WidgetTransform3D` |

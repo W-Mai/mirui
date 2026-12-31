@@ -32,7 +32,7 @@ crate::dual_module!(module {
     const WIDE_CARD: StylePreset = style! {
         direction: FlexDirection::Row,
         border_radius: 12,
-        padding: (10, 6),
+        padding: (10.px(), 6.px()),
         bg_color: Color::rgb(30, 40, 50),
     };
 
@@ -70,7 +70,7 @@ crate::dual_module!(module {
 
     const WIDE_CLASS: StylePreset = style! {
         bg_color: Color::rgb(10, 80, 120),
-        padding: 12,
+        padding: 12.px(),
     };
 
     const COMPACT_CLASS: StylePreset = style! {
@@ -92,8 +92,7 @@ crate::dual_module!(module {
         ui! {
             Column (
                 id: "shell",
-                container: true,
-                frame: Dimension::FULL,
+                frame: 100.pct(),
                 gap: ${ if mode.compact() { (2, 4) } else { (8, 12) } },
                 padding: ${ if mode.compact() { (4, 2) } else { (10, 6) } },
                 wrap: ${ if mode.compact() { FlexWrap::Wrap } else { FlexWrap::NoWrap } },
@@ -104,23 +103,23 @@ crate::dual_module!(module {
                 View (
                     id: "style_card",
                     row_gap: 4,
-                    style: @width { if width >= 200 { WIDE_CARD } else { COMPACT_CARD } }
+                    style: @parent.width { if parent.width >= 200 { WIDE_CARD } else { COMPACT_CARD } }
                 ) {
                     Text (
                         id: "label",
                         "HI",
-                        style: @width { label_preset(width >= 200) }
+                        style: @id(shell).width { label_preset(shell.width >= 200) }
                     )
                     Button (
                         id: "action",
                         "GO",
-                        style: @width { action_preset(width >= 200) }
+                        style: @id(shell).width { action_preset(shell.width >= 200) }
                     ) on Tap { mode.toggle(); }
                 }
                 View (
                     id: "class_box",
-                    frame: @width { if width >= 200 { (120, 24) } else { (64, 16) } },
-                    class: @width { if width >= 200 { "wide" } else { "compact" } }
+                    frame: @parent.width { if parent.width >= 200 { (120, 24) } else { (64, 16) } },
+                    class: @parent.width { if parent.width >= 200 { "wide" } else { "compact" } }
                 )
                 View (
                     id: "reactive_box",
@@ -133,23 +132,23 @@ crate::dual_module!(module {
                 )
                 View (
                     id: "responsive_box",
-                    gap: @width { if width >= 200 { (10, 10) } else { (2, 6) } },
-                    padding: @width { if width >= 200 { (8, 4) } else { (3, 3) } },
-                    wrap: @width { if width >= 200 { FlexWrap::NoWrap } else { FlexWrap::Wrap } },
-                    justify: @width { if width >= 200 { JustifyContent::SpaceBetween } else { JustifyContent::Center } },
-                    align: @width { if width >= 200 { AlignItems::Center } else { AlignItems::Stretch } },
-                    grow: @width { if width >= 200 { 1 } else { 0 } },
-                    shrink: @width { if width >= 200 { 1 } else { 0 } },
-                    position: @width { if width >= 200 { Position::Flex } else { Position::Absolute } },
-                    clip_children: @width { width < 200 },
-                    border_width: @width { if width >= 200 { 1 } else { 3 } },
-                    border_color: @width { if width >= 200 { Color::rgb(90, 180, 90) } else { Color::rgb(220, 160, 40) } }
+                    gap: @parent.width { if parent.width >= 200 { (10, 10) } else { (2, 6) } },
+                    padding: @parent.width { if parent.width >= 200 { (8, 4) } else { (3, 3) } },
+                    wrap: @parent.width { if parent.width >= 200 { FlexWrap::NoWrap } else { FlexWrap::Wrap } },
+                    justify: @parent.width { if parent.width >= 200 { JustifyContent::SpaceBetween } else { JustifyContent::Center } },
+                    align: @parent.width { if parent.width >= 200 { AlignItems::Center } else { AlignItems::Stretch } },
+                    grow: @parent.width { if parent.width >= 200 { 1 } else { 0 } },
+                    shrink: @parent.width { if parent.width >= 200 { 1 } else { 0 } },
+                    position: @parent.width { if parent.width >= 200 { Position::Flex } else { Position::Absolute } },
+                    clip_children: @parent.width { parent.width < 200 },
+                    border_width: @parent.width { if parent.width >= 200 { 1 } else { 3 } },
+                    border_color: @parent.width { if parent.width >= 200 { Color::rgb(90, 180, 90) } else { Color::rgb(220, 160, 40) } }
                 )
                 View (
                     id: "scalar_box",
-                    frame: @width { if width >= 200 { 28 } else { 14 } },
-                    gap: @width { if width >= 200 { 6 } else { 2 } },
-                    padding: @width { if width >= 200 { 5 } else { 2 } }
+                    frame: @parent.width { if parent.width >= 200 { 28 } else { 14 } },
+                    gap: @width { if width >= 20 { 6 } else { 2 } },
+                    padding: @width { if width >= 20 { 5 } else { 2 } }
                 )
             }
         }

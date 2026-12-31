@@ -15,7 +15,7 @@ use mirui::ui::widgets::{
 };
 use mirui::ui::{
     ConcentricRadius, FollowContour, Hidden, HitTarget, IgnoreHitTest, IgnoreSafeArea,
-    InteractionFeedback, LayoutContainer, OffscreenRender, SafeAreaPadding, UserState,
+    InteractionFeedback, OffscreenRender, SafeAreaPadding, UserState,
 };
 use mirvm::{Module, Val, VmRuntime};
 
@@ -35,9 +35,7 @@ fixture! {
     #[compose(export)]
     pub fn scene(angle: i32) -> Entity {
         ui! {
-            Stack (id: "container", frame: (100, 100), container: true) [
-                LayoutContainer,
-            ] {
+            Stack (id: "container", frame: (100, 100)) {
                 View (id: "markers", frame: (20, 20)) [
                     IgnoreHitTest,
                     HitTarget,
@@ -184,7 +182,6 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
     VmRuntime::mount(&mut vm.world, root, id, "scene", &[Val::i32(28)]).unwrap();
 
     let (a, v) = (&aot.world, &vm.world);
-    has::<LayoutContainer>(a, v, "container");
     has::<IgnoreHitTest>(a, v, "markers");
     has::<HitTarget>(a, v, "markers");
     has::<SafeAreaPadding>(a, v, "markers");

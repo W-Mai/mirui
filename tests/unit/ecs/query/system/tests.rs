@@ -369,7 +369,6 @@ fn framework_system_query_inventory_is_component_typed() {
     assert_component::<crate::core::timer::Timer>();
     assert_component::<crate::ui::InteractionState>();
     assert_component::<crate::ui::layout_binding::LayoutBinding>();
-    assert_component::<crate::ui::layout_binding::LayoutContainer>();
     assert_component::<crate::ui::offscreen::OffscreenRender>();
     assert_component::<crate::ui::offscreen::OffscreenGeneration>();
     assert_component::<crate::ui::widgets::tabbar::TabIndicatorTween>();

@@ -682,10 +682,10 @@ fn responsive_layout_bindings_capture_outer_locals_and_models() {
     fn responsive_panel(cfg: model!(PanelConfig), cap_px: i32) {
         let cap = Fixed::from_int(cap_px);
         ui! {
-            Column (id: "host", frame: (200, 100), container: true) {
+            Column (id: "host", frame: (200, 100)) {
                 View (
                     id: "clamped",
-                    width: @width { (width - Fixed::from_int(cfg.margin() * 2)).min(cap) },
+                    width: @parent.width { (parent.width - Fixed::from_int(cfg.margin() * 2)).min(cap) },
                     height: 20,
                 )
                 View (

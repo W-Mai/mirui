@@ -146,7 +146,6 @@ ecs_comp_table! {
     IgnoreHitTest => [],
     HitTarget => [],
     Focusable => [],
-    LayoutContainer => [],
     InteractionFeedback => [],
     InputBlocked => [],
     DropShadow => [

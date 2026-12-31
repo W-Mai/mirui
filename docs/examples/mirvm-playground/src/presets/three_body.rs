@@ -102,22 +102,21 @@ pub fn panel(state: model!(WaveState)) -> Entity {
     ui! {
         Column (
             id: "console",
-            container: true,
             frame: Dimension::FULL,
-            padding: @(id(console).width, id(console).height) { Padding::all((console.width.min(console.height) / 18).clamp(3.into(), 14.into())) },
-            row_gap: @(id(console).height) { (console.height / 22).clamp(2.into(), 10.into()) },
+            padding: @(width, height) { Padding::all((width.min(height) / 18).clamp(3.into(), 14.into())) },
+            row_gap: @height { (height / 22).clamp(2.into(), 10.into()) },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
             Row (
-                visible: @(width, height) { width >= 112 && height >= 100 },
+                visible: @(parent.width, parent.height) { parent.width >= 112 && parent.height >= 100 },
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
                 Text (
-                    visible: @width { width >= 218 },
+                    visible: @id(console).width { console.width >= 218 },
                     font_size: 13,
                     text_color: ColorToken::OnSurface,
                     "SIGNAL SCOPE"
@@ -135,7 +134,7 @@ pub fn panel(state: model!(WaveState)) -> Entity {
             Row (
                 width: Dimension::FULL,
                 gap: 4,
-                font_size: @width { if width < 96 { 8_u16 } else { 11_u16 } }
+                font_size: @parent.width { if parent.width < 96 { 8_u16 } else { 11_u16 } }
             ) {
                 Button (
                     grow: 1,

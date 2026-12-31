@@ -6,7 +6,7 @@ fn main() {
 
     app.compose(root, |cx| {
         ui! {
-            View (container: false)
+            View (width: @width { width / 2 })
         }
     });
 }

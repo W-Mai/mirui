@@ -1,0 +1,5 @@
+error: `width` cannot depend on its own `@width`; use `@parent.width` to read the parent's width, or `@height` for cross-axis sizing
+ --> tests/ui/layout_self_axis_cycle.rs:9:27
+  |
+9 |             View (width: @width { width / 2 })
+  |                           ^^^^^

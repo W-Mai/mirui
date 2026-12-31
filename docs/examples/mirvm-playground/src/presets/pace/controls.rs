@@ -43,7 +43,6 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
         Row (id: if mini { "play" } else { "start" }, grow: 1, height: Dimension::FULL) {
             Row (
                 id: "action",
-                container: true,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 align: AlignItems::Center,
@@ -63,7 +62,7 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
                 if !mini {
                     Text (
                         "{}",
-                        visible: @width { width >= 108 },
+                        visible: @parent.width { parent.width >= 108 },
                         font_size: 17,
                         text_color: ColorToken::OnPrimary,
                         $action_label(p.moving(), p.seconds(), p.goal())

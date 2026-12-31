@@ -4,7 +4,7 @@ use mirui::ecs::{MonoClock, World};
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::PhysicalRect;
-use mirui::ui::{Children, ComputedRect, LayoutContainer, OffscreenRender, Style};
+use mirui::ui::{Children, ComputedRect, OffscreenRender, Style};
 use mirvm::{Module, Val, VmRuntime};
 
 use mirui_test_support::alloc_track as tracking_allocator;
@@ -67,28 +67,28 @@ fixture! {
     #[compose(export)]
     pub fn scene(state: model!(State)) -> Entity {
         ui! {
-            Column (id: "container", frame: (120, 180), container: true, direction: FlexDirection::Column) {
+            Column (id: "container", frame: (120, 180), direction: FlexDirection::Column) {
                 View (
                     id: "responsive",
                     frame: (64, 28),
-                    direction: @width {
-                        if width < Fixed::from_int(100) { FlexDirection::Stack } else { FlexDirection::Row }
+                    direction: @parent.width {
+                        if parent.width < Fixed::from_int(100) { FlexDirection::Stack } else { FlexDirection::Row }
                     },
-                    padding: @height {
-                        if height < Fixed::from_int(100) { Padding::px(1) } else { Padding::hv_px(3, 2) }
+                    padding: @parent.height {
+                        if parent.height < Fixed::from_int(100) { Padding::px(1) } else { Padding::hv_px(3, 2) }
                     },
-                    border_radius: @width { if width < Fixed::from_int(100) { 2 } else { 4 } },
+                    border_radius: @parent.width { if parent.width < Fixed::from_int(100) { 2 } else { 4 } },
                     bg_color: Color::rgb(30, 40, 80)
                 ) {
                     View (frame: (10, 14), bg_color: Color::rgb(30, 140, 180))
                     View (frame: (14, 10), bg_color: Color::rgb(190, 120, 40))
                 }
-                Column (frame: (40, 40), container: true) {
+                Column (frame: (40, 40)) {
                     View (
                         id: "stack",
                         frame: (32, 16),
-                        direction: @width { FlexDirection::Stack },
-                        padding: @height { if height < Fixed::from_int(50) { Padding::px(1) } else { Padding::hv_px(3, 2) } },
+                        direction: @parent.width { FlexDirection::Stack },
+                        padding: @parent.height { if parent.height < Fixed::from_int(50) { Padding::px(1) } else { Padding::hv_px(3, 2) } },
                         bg_color: Color::rgb(30, 40, 80)
                     ) {
                         View (frame: (5, 5), bg_color: Color::rgb(100, 90, 30))
@@ -237,8 +237,6 @@ fn layout_and_presence_match_aot_at_mount_during_motion_and_after_reversal() {
     let mut vm = app();
     let (id, slot) = mount_vm(&mut vm, "scene");
     compare(&mut aot, &mut vm, "mount");
-    let vm_container = entity(&vm.world, "container");
-    assert!(vm.world.has::<LayoutContainer>(vm_container));
     let container = entity(&vm.world, "responsive");
     let responsive = vm.world.get::<Style>(container).unwrap();
     assert_eq!(

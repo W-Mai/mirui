@@ -39,13 +39,12 @@ fn unchanged_layout_does_not_invoke_binding_again() {
     world.insert_resource(Probe::default());
     let root = widget(&mut world, 320, 240);
     let target = widget(&mut world, 40, 20);
-    world.insert(root, LayoutContainer);
     world.insert(root, Children(vec![target]));
     world.insert(target, Parent(root));
     world.insert(
         target,
         LayoutBinding::from_closure(
-            const { &[LayoutDependency::container(LayoutAxis::Width)] },
+            const { &[LayoutDependency::parent(LayoutAxis::Width)] },
             record_width,
         ),
     );
@@ -79,13 +78,12 @@ fn binding_changes_converge_in_the_same_update() {
     let mut world = World::new();
     let root = widget(&mut world, 300, 200);
     let target = widget(&mut world, 20, 20);
-    world.insert(root, LayoutContainer);
     world.insert(root, Children(vec![target]));
     world.insert(target, Parent(root));
     world.insert(
         target,
         LayoutBinding::from_closure(
-            const { &[LayoutDependency::container(LayoutAxis::Width)] },
+            const { &[LayoutDependency::parent(LayoutAxis::Width)] },
             size_child,
         ),
     );
@@ -107,13 +105,12 @@ fn dirty_layout_reconciles_bindings_before_rendering() {
     let mut world = World::new();
     let root = widget(&mut world, 300, 200);
     let target = widget(&mut world, 20, 20);
-    world.insert(root, LayoutContainer);
     world.insert(root, Children(vec![target]));
     world.insert(target, Parent(root));
     world.insert(
         target,
         LayoutBinding::from_closure(
-            const { &[LayoutDependency::container(LayoutAxis::Width)] },
+            const { &[LayoutDependency::parent(LayoutAxis::Width)] },
             size_child,
         ),
     );
@@ -230,10 +227,11 @@ fn dependency_chain_longer_than_three_passes_converges() {
 }
 
 #[test]
-fn named_and_nearest_container_sources_resolve_once_available() {
+fn named_parent_and_self_sources_resolve_once_available() {
     const DEPENDENCIES: &[LayoutDependency] = &[
-        LayoutDependency::container(LayoutAxis::Width),
+        LayoutDependency::parent(LayoutAxis::Width),
         LayoutDependency::named("stage", LayoutAxis::Height),
+        LayoutDependency::self_node(LayoutAxis::Width),
     ];
     let mut world = World::new();
     world.insert_resource(Probe::default());
@@ -244,7 +242,6 @@ fn named_and_nearest_container_sources_resolve_once_available() {
     world.insert(root, Children(vec![container]));
     world.insert(container, Parent(root));
     world.insert(container, Children(vec![target]));
-    world.insert(container, LayoutContainer);
     world.insert(target, Parent(container));
     world
         .resource_mut::<IdMap>()
@@ -255,7 +252,7 @@ fn named_and_nearest_container_sources_resolve_once_available() {
         LayoutBinding::from_closure(DEPENDENCIES, |world, _, values| {
             let probe = world.resource_mut::<Probe>().unwrap();
             probe.calls += 1;
-            probe.last = values.get(0) + values.get(1);
+            probe.last = values.get(0) + values.get(1) + values.get(2);
             false
         }),
     );
@@ -268,7 +265,7 @@ fn named_and_nearest_container_sources_resolve_once_available() {
     .unwrap();
     let probe = world.resource::<Probe>().unwrap();
     assert_eq!(probe.calls, 1);
-    assert_eq!(probe.last, Fixed::from_int(300));
+    assert_eq!(probe.last, Fixed::from_int(340));
     assert_eq!(
         world.get::<ComputedRect>(target).unwrap().0,
         Rect::new(0, 0, 40, 20)
@@ -322,8 +319,8 @@ fn named_source_follows_an_explicit_id_rebind() {
 }
 
 #[test]
-fn nearest_container_source_follows_reparenting() {
-    const DEPENDENCIES: &[LayoutDependency] = &[LayoutDependency::container(LayoutAxis::Width)];
+fn parent_source_follows_reparenting() {
+    const DEPENDENCIES: &[LayoutDependency] = &[LayoutDependency::parent(LayoutAxis::Width)];
     let mut world = World::new();
     world.insert_resource(Probe::default());
     let root = widget(&mut world, 320, 240);
@@ -335,8 +332,6 @@ fn nearest_container_source_follows_reparenting() {
     world.insert(second, Parent(root));
     world.insert(first, Children(vec![target]));
     world.insert(second, Children(Vec::new()));
-    world.insert(first, LayoutContainer);
-    world.insert(second, LayoutContainer);
     world.insert(target, Parent(first));
     world.insert(
         target,
@@ -430,11 +425,10 @@ fn dynamic_binding_supports_captured_closure_and_owned_named_id_without_hot_allo
 
 #[test]
 fn from_closure_is_zero_alloc_when_non_capturing_and_supports_outer_captures() {
-    static DEPS: [LayoutDependency; 1] = [LayoutDependency::container(LayoutAxis::Width)];
+    static DEPS: [LayoutDependency; 1] = [LayoutDependency::parent(LayoutAxis::Width)];
 
     let mut world = World::new();
     let root = widget(&mut world, 240, 120);
-    world.insert(root, LayoutContainer);
     let pure_child = widget(&mut world, 20, 20);
     let captured_child = widget(&mut world, 20, 20);
     world.insert(root, Children(alloc::vec![pure_child, captured_child]));

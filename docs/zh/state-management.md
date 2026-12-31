@@ -266,7 +266,7 @@ fn counter_label(label: Signal<i32>) {
 
 <template #exercise>
 
-拖动预览框右下角的圆形手柄改变视口宽度，当容器宽度跨过 `320 px` 时，顶部标题通过 `@width` 自动切换字号，底部卡片则通过 `@id(stage).width / 2` 始终保持 `#stage` 一半的宽度。
+拖动预览框右下角的圆形手柄改变视口宽度，当容器宽度跨过 `320 px` 时，顶部标题通过 `@parent.width` 自动切换字号，底部卡片则通过 `@id(stage).width / 2` 始终保持 `#stage` 一半的宽度。
 
 </template>
 
@@ -274,18 +274,18 @@ fn counter_label(label: Signal<i32>) {
 
 ```rust,ignore
 ui! {
-    Column (container: true) {
+    Column {
         Text(
             "Status",
-            font_size: @width {
-                if width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+            font_size: @parent.width {
+                if parent.width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
             },
             padding: @(width, height) {
                 Padding::all(width.min(height) / 24)
             }
         )
 
-        View(id: "stage", width: Dimension::percent(100), height: 180)
+        View(id: "stage", width: 100.pct(), height: 180)
 
         Text(
             "Stage label",
@@ -296,7 +296,7 @@ ui! {
 }
 ```
 
-不带限定名的 `width` 与 `height` 会向上查找最近一个标记了 `container: true` 的祖先容器；具名依赖（`@id(stage).width`）则通过控件 ID 注册表解析。单个控件最多可声明 4 个不同的几何依赖，全程零运行时堆分配。
+不带限定名的 `width` 与 `height` 读取控件自身布局后的尺寸（`width: @width` 这类直接同轴自依赖会在编译期拦截）；`parent.width` 与 `parent.height` 读取直接父容器的尺寸；具名依赖（`@id(stage).width`）则通过控件 ID 注册表解析。单个控件最多可声明 4 个不同的几何依赖，全程零运行时堆分配。
 
 ---
 

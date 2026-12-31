@@ -115,13 +115,12 @@ pub fn watch(p: model!(Pace)) -> Entity {
                             if face == Face::Split {
                                 Column (
                                     width: Dimension::percent(50),
-                                    height: Dimension::FULL,
-                                    container: true
+                                    height: Dimension::FULL
                                 ) {
                                     dial (p, face)
                                 }
                             }
-                            Column (grow: 1, height: Dimension::FULL, container: true) {
+                            Column (grow: 1, height: Dimension::FULL) {
                                 match ${ panel(face, p.page()) } {
                                     Page::Run => {
                                         dial (p, face)

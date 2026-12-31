@@ -53,7 +53,6 @@ fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity 
                     grow: 1,
                     min_height: 0,
                     bg_color: PANEL,
-                    container: true,
                     clip_children: true
                 ) {
                     walk ${

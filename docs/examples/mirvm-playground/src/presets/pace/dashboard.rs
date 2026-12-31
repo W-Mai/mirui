@@ -228,7 +228,7 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                     View (height: 14)
                     Row (
                         id: "history",
-                        height: @height { (height / 9).clamp(11.into(), 18.into()) },
+                        height: @parent.height { (parent.height / 9).clamp(11.into(), 18.into()) },
                         align: AlignItems::Center,
                         gap: 2
                     ) {
@@ -238,15 +238,15 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                 }
                 Text (
                     "{}",
-                    visible: @(width, height) { width.min(height) >= 128 },
+                    visible: @(parent.width, parent.height) { parent.width.min(parent.height) >= 128 },
                     text_color: ${ if p.easy() { ColorToken::Primary } else { ColorToken::Success } },
                     ${ if p.easy() { "RECOVERY" } else { "OUTDOOR RUN" } }
                 )
                 Text (
                     "{:02}:{:02}",
                     id: "elapsed",
-                    font_size: @(width, height) {
-                        let edge = width.min(height).to_int();
+                    font_size: @(parent.width, parent.height) {
+                        let edge = parent.width.min(parent.height).to_int();
                         (edge * 2 / 9).min((edge + 40) / 6).clamp(12, 76) as u16
                     },
                     capacity: 12,
@@ -256,8 +256,8 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                 Canvas (
                     id: "trace",
                     width: 110,
-                    height: @(width, height) {
-                        ((width.min(height) - Fixed::from_int(128)) / 5)
+                    height: @(parent.width, parent.height) {
+                        ((parent.width.min(parent.height) - Fixed::from_int(128)) / 5)
                             .clamp(Fixed::ZERO, TRACE_HEIGHT.into())
                     }
                 ) [
@@ -269,16 +269,16 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                 ]
                 if compact {
                     View (
-                        direction: @height { if height < METRICS_EDGE { FlexDirection::Row } else { FlexDirection::Column } },
+                        direction: @parent.height { if parent.height < METRICS_EDGE { FlexDirection::Row } else { FlexDirection::Column } },
                         align: AlignItems::Center,
                         gap: 5
                     ) {
                         Row (
-                            visible: @(width, height) { if height < METRICS_EDGE { width >= 160 } else { width >= METRICS_EDGE } },
-                            height: @(width, height) { (width.min(height) / 8).min(40.into()) },
+                            visible: @(id(dial).width, id(dial).height) { if dial.height < METRICS_EDGE { dial.width >= 160 } else { dial.width >= METRICS_EDGE } },
+                            height: @(id(dial).width, id(dial).height) { (dial.width.min(dial.height) / 8).min(40.into()) },
                             gap: 5,
                             align: AlignItems::Center,
-                            font_size: @(width, height) { (width.min(height).to_int() / 11).clamp(9, 18) as u16 }
+                            font_size: @(id(dial).width, id(dial).height) { (dial.width.min(dial.height).to_int() / 11).clamp(9, 18) as u16 }
                         ) {
                             Text (
                                 "{}.{:02} km",
@@ -293,15 +293,15 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                             )
                         }
                         Row (
-                            width: @(width, height) {
-                                let span = if height < METRICS_EDGE {
-                                    width / 2
+                            width: @(id(dial).width, id(dial).height) {
+                                let span = if dial.height < METRICS_EDGE {
+                                    dial.width / 2
                                 } else {
-                                    width.min(height) / 2 + Fixed::from_int(20)
+                                    dial.width.min(dial.height) / 2 + Fixed::from_int(20)
                                 };
                                 span.clamp(60.into(), 184.into())
                             },
-                            height: @height { (height / 5).clamp(20.into(), 30.into()) },
+                            height: @id(dial).height { (dial.height / 5).clamp(20.into(), 30.into()) },
                             gap: 4
                         ) {
                             run_control (p, true)
@@ -340,7 +340,6 @@ pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
     ui! {
         Column (
             id: "run",
-            container: true,
             frame: Dimension::FULL,
             justify: JustifyContent::SpaceBetween,
             align: AlignItems::Center

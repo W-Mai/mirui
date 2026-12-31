@@ -1,5 +1,5 @@
 error: layout value `height` is not declared in the `@` dependency list
- --> tests/ui/layout_undeclared_value.rs:9:45
+ --> tests/ui/layout_undeclared_value.rs:9:47
   |
-9 |             View (width: @width { width.min(height) })
-  |                                             ^^^^^^
+9 |             View (padding: @width { width.min(height) })
+  |                                               ^^^^^^

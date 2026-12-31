@@ -189,14 +189,14 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 #[compose]
 fn dashboard(items: &[Item], show_footer: bool) {
     ui! {
-        Column (container: true, grow: 1.0) {
+        Column (grow: 1.0) {
             Text (
                 "Adaptive title",
-                font_size: @width {
-                    if width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+                font_size: @parent.width {
+                    if parent.width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
                 },
-                padding: @(width, height) {
-                    Padding::all(width.min(height) / 24)
+                padding: @(parent.width, parent.height) {
+                    Padding::all(parent.width.min(parent.height) / 24)
                 }
             )
             // Enchants 为创建的实体挂载额外 ECS 组件
@@ -215,7 +215,7 @@ fn dashboard(items: &[Item], show_footer: bool) {
 }
 ```
 
-- `$` 绑定状态驱动的数据变化；`@` 绑定布局响应式几何（读取最近 `container: true` 祖先的 `width` / `height`，或按 ID 查询 `id(name).width` / `@id(stage).width as stage_width { ... }`），最多内联存储 4 个依赖并在编译期校验。
+- `$` 绑定状态驱动的数据变化；`@` 绑定布局响应式几何（读取自身的 `width` / `height`、直接父节点的 `parent.width` / `parent.height`，或按 ID 查询 `id(name).width` / `@id(stage).width as stage_width { ... }`），最多内联存储 4 个依赖并在编译期校验。
 - 属性中的整数字面量（如 `height: 40`）通过 `Into` 自动转为 `Fixed` / `Dimension`。
 
 <details>

@@ -2370,7 +2370,6 @@ fn compose_niche_scene(state: model!(NicheState)) {
 fn state_at_scene() {
     ui! {
         Column (
-            container: true,
             padding: 18,
             gap: 10,
             justify: JustifyContent::SpaceBetween,
@@ -2378,7 +2377,7 @@ fn state_at_scene() {
         ) {
             Text (
                 "Drag the bottom-right grip to cross 320 px",
-                font_size: @width { if width < 320 { 13_u16 } else { 18_u16 } },
+                font_size: @parent.width { if parent.width < 320 { 13_u16 } else { 18_u16 } },
                 text_color: ColorToken::Primary
             )
             View (

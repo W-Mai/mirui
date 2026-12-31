@@ -266,7 +266,7 @@ Programmatic updates to `Slider.value`, `Switch.on`, or `Checkbox.checked` throu
 
 <template #exercise>
 
-Drag the bottom-right resize grip so the container width crosses `320 px`—the top label switches font size via `@width`, while the bottom bar tracks `@id(stage).width / 2`.
+Drag the bottom-right resize grip so the container width crosses `320 px`—the top label switches font size via `@parent.width`, while the bottom bar tracks `@id(stage).width / 2`.
 
 </template>
 
@@ -274,18 +274,18 @@ Drag the bottom-right resize grip so the container width crosses `320 px`—the 
 
 ```rust,ignore
 ui! {
-    Column (container: true) {
+    Column {
         Text(
             "Status",
-            font_size: @width {
-                if width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+            font_size: @parent.width {
+                if parent.width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
             },
             padding: @(width, height) {
                 Padding::all(width.min(height) / 24)
             }
         )
 
-        View(id: "stage", width: Dimension::percent(100), height: 180)
+        View(id: "stage", width: 100.pct(), height: 180)
 
         Text(
             "Stage label",
@@ -296,7 +296,7 @@ ui! {
 }
 ```
 
-Bare `width` and `height` resolve to the nearest ancestor marked `container: true`. Named dependencies use the widget ID registry. One widget can declare up to 4 distinct geometry dependencies with zero runtime allocation.
+Bare `width` and `height` read the widget's own laid-out size (direct same-axis cycles such as `width: @width` are rejected at compile time). `parent.width` and `parent.height` read the direct parent's laid-out size. Named dependencies (`@id(stage).width`) resolve through the widget ID registry. One widget can declare up to 4 distinct geometry dependencies with zero runtime allocation.
 
 ---
 

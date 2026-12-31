@@ -6,7 +6,7 @@ fn main() {
 
     app.compose(root, |cx| {
         ui! {
-            View (width: @width { width.min(height) })
+            View (padding: @width { width.min(height) })
         }
     });
 }
