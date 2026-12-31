@@ -224,6 +224,36 @@ pub trait WgpuTarget: Surface {
 
     /// Drawable prepared by `Surface::begin_flush` and owned until acceptance or abort.
     fn frame_texture(&self) -> Option<&wgpu::SurfaceTexture>;
+
+    /// Shared device context for rendering.
+    fn device_context(&self) -> Option<&Arc<WgpuDeviceContext>> {
+        self.state().map(WgpuState::context)
+    }
+
+    /// Physical extent of the active target surface.
+    fn target_extent(&self) -> Option<(u32, u32)> {
+        self.state()
+            .map(|state| (state.config.width, state.config.height))
+    }
+
+    /// Sample count shared by render pipelines targeting this surface.
+    fn target_samples(&self) -> u32 {
+        self.state().map_or(1, WgpuState::samples)
+    }
+
+    /// Active frame color attachment and optional MSAA attachment for `begin_frame`.
+    fn frame_attachments(&self) -> Option<(wgpu::TextureView, Option<wgpu::TextureView>)> {
+        let state = self.state()?;
+        let surface_texture = self.frame_texture()?;
+        let view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let msaa_view = state
+            .msaa
+            .as_ref()
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        Some((view, msaa_view))
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

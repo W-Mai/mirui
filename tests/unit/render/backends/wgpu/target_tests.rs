@@ -428,8 +428,8 @@ fn target_switches_reuse_frame_workspace_without_a_window_attachment() {
     let viewport = Viewport::new(8, 8, Fixed::ONE);
     let mut frame = Frame::new(&context.device, attachment.clone(), viewport);
     let viewport_buffer = frame.viewport_buf.clone();
-    let uniforms = frame.uniform_arena.clone();
-    frame.uniform_cursor = 256;
+    let uniforms = frame.uniforms.buffer.clone();
+    frame.uniforms.cursor = 256;
     frame.ops.reserve(8);
     let capacity = frame.ops.capacity();
     for _ in 0..3 {
@@ -444,8 +444,8 @@ fn target_switches_reuse_frame_workspace_without_a_window_attachment() {
                 .is_none()
         );
         assert_eq!(frame.viewport_buf, viewport_buffer);
-        assert_eq!(frame.uniform_arena, uniforms);
-        assert_eq!(frame.uniform_cursor, 256);
+        assert_eq!(frame.uniforms.buffer, uniforms);
+        assert_eq!(frame.uniforms.cursor, 256);
         assert_eq!(frame.ops.capacity(), capacity);
     }
 }

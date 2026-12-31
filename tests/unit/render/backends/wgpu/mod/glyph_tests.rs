@@ -293,7 +293,7 @@ fn projected_quad_and_reused_uniforms_stay_bounded() {
     let mut pipelines = PipelineCache::new(&device);
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("mirui-quad-parity-bind-group"),
-        layout: &pipelines.fill_bgl,
+        layout: &pipelines.quad_sdf_bgl,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,

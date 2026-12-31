@@ -1,16 +1,17 @@
 //! Native source sampling and uploads keyed by source identity, revision and layout.
 
-use crate::core::cache::{Cache, HasSize, HashLookup, Lru, MaxSize};
+use crate::core::cache::{Cache, Handle, HasSize, HashLookup, Lru, MaxSize};
 use crate::render::font::scalar::ScalarSurfaceKey;
 use crate::render::texture::TextureKey;
 use crate::render::texture::{ColorFormat, Region, Texture, UploadCoverage};
 use crate::render::{RenderError, TargetAlpha};
 use crate::surface::wgpu_surface::WgpuDeviceContext;
 use alloc::sync::Arc;
-use core::cell::Cell;
+use core::cell::{Cell, OnceCell};
 
 pub(super) struct BlitSource {
     pub(super) view: wgpu::TextureView,
+    pub(super) cached: Option<Handle<CachedTexture>>,
     pub(super) alpha: TargetAlpha,
     #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
     pub(super) storage: Option<crate::core::threading::Shared<super::target::Storage>>,
@@ -49,6 +50,7 @@ pub(super) fn source_view(
     {
         return Ok(BlitSource {
             view,
+            cached: None,
             alpha: crate::render::BackendTarget::descriptor(target).alpha,
             #[cfg(feature = "sync")]
             storage: Some(crate::core::threading::Shared::clone(&target.storage)),
@@ -69,31 +71,34 @@ pub(super) fn source_view(
             <= budget
     });
     let create = || {
-        Ok(CachedTexture(
-            create_blit_source(&context.device, src),
-            Cell::default(),
-        ))
+        let texture = create_blit_source(&context.device, src);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok(CachedTexture {
+            texture,
+            view,
+            coverage: Cell::default(),
+            blit_bind_group: OnceCell::new(),
+            blit_quad_bind_group: OnceCell::new(),
+        })
     };
-    let view = match key {
+    let (view, cached) = match key {
         Some(key) => {
             let handle = pool
                 .entry(key)
                 .or_try_insert_with::<_, RenderError>(create)?;
             upload_region(context, &handle, src, area, prepared)?;
-            handle
-                .0
-                .create_view(&wgpu::TextureViewDescriptor::default())
+            let view = handle.view.clone();
+            (view, Some(handle))
         }
         None => {
             let texture = create()?;
             upload_region(context, &texture, src, area, prepared)?;
-            texture
-                .0
-                .create_view(&wgpu::TextureViewDescriptor::default())
+            (texture.view, None)
         }
     };
     Ok(BlitSource {
         view,
+        cached,
         alpha: TargetAlpha::Straight,
         #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
         storage: None,
@@ -124,7 +129,7 @@ fn upload_region(
     area: Region,
     prepared: Option<&crate::render::texture::TextureRegion<'_>>,
 ) -> Result<(), RenderError> {
-    let mut coverage = target.1.get();
+    let mut coverage = target.coverage.get();
     if coverage.contains(area) {
         return Ok(());
     }
@@ -147,7 +152,7 @@ fn upload_region(
             };
         context.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &target.0,
+                texture: &target.texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: area.x(),
@@ -173,18 +178,23 @@ fn upload_region(
     }
     // Queue writes copy source bytes before returning; no CPU lease escapes.
     coverage.uploaded(area);
-    target.1.set(coverage);
+    target.coverage.set(coverage);
     Ok(())
 }
 
-/// Cache value newtype so `HasSize` reports real GPU bytes (RGBA8 × w
-/// × h) for the byte budget — `wgpu::Texture` is upstream so we can't
-/// `impl HasSize` on it directly.
-pub struct CachedTexture(pub wgpu::Texture, Cell<UploadCoverage>);
+/// Cache value retaining the GPU texture, its view, upload coverage, and
+/// lazily-created bind groups bound to the factory's long-lived frame buffers.
+pub struct CachedTexture {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    coverage: Cell<UploadCoverage>,
+    pub blit_bind_group: OnceCell<wgpu::BindGroup>,
+    pub blit_quad_bind_group: OnceCell<wgpu::BindGroup>,
+}
 
 impl HasSize for CachedTexture {
     fn cache_size(&self) -> usize {
-        let size = self.0.size();
+        let size = self.texture.size();
         (size.width as usize) * (size.height as usize) * 4 + core::mem::size_of::<UploadCoverage>()
     }
 }
@@ -199,11 +209,28 @@ pub fn new_pool(bytes: usize) -> TexturePool {
     Cache::builder().max_size(MaxSize::Bytes(bytes)).build()
 }
 
-pub struct CachedScalarSurface(pub wgpu::Texture);
+pub struct CachedScalarSurface {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub linear_bind_group: OnceCell<wgpu::BindGroup>,
+    pub nearest_bind_group: OnceCell<wgpu::BindGroup>,
+}
+
+impl CachedScalarSurface {
+    pub fn new(texture: wgpu::Texture) -> Self {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            texture,
+            view,
+            linear_bind_group: OnceCell::new(),
+            nearest_bind_group: OnceCell::new(),
+        }
+    }
+}
 
 impl HasSize for CachedScalarSurface {
     fn cache_size(&self) -> usize {
-        let size = self.0.size();
+        let size = self.texture.size();
         (size.width as usize) * (size.height as usize)
     }
 }

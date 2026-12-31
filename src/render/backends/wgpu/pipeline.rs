@@ -44,15 +44,13 @@ pub struct ViewportUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-pub struct RectUniform {
+pub struct RectInstance {
     pub pos: [f32; 2],
     pub size: [f32; 2],
     pub color: [f32; 4],
-    /// `[radius, 0, 0, 0]` — wrapping in vec4 keeps the layout 48 bytes
-    /// to match the WGSL `Rect` struct. A bare `radius: f32` plus
-    /// `[f32; 3]` padding is 48 bytes Rust-side but 64 bytes WGSL-side
-    /// because `vec3<f32>` aligns to 16.
-    pub radius_pad: [f32; 4],
+    /// `[radius, stroke_width, 0, 0]`: `stroke_width <= 0` paints a solid fill;
+    /// `stroke_width > 0` paints an inward rounded-rect border ring.
+    pub radius_stroke: [f32; 4],
 }
 
 #[repr(C)]
@@ -125,7 +123,7 @@ pub struct QuadSdfVertex {
     pub local_uvw: [f32; 3],
 }
 
-/// Same 48-byte layout as `RectUniform` so the fill bind group covers both.
+/// 48-byte uniform layout for `QuadSdf` dynamic uniform bindings.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct QuadSdfUniform {
@@ -153,7 +151,8 @@ impl HasSize for CachedPipeline {
 const PIPELINE_CACHE_LIMIT: usize = 64;
 
 pub struct PipelineCache {
-    pub fill_bgl: wgpu::BindGroupLayout,
+    pub rect_bgl: wgpu::BindGroupLayout,
+    pub quad_sdf_bgl: wgpu::BindGroupLayout,
     pub blit_bgl: wgpu::BindGroupLayout,
     pub blit_quad_bgl: wgpu::BindGroupLayout,
     pub glyph_bgl: wgpu::BindGroupLayout,
@@ -163,11 +162,17 @@ pub struct PipelineCache {
 
 impl PipelineCache {
     pub fn new(device: &wgpu::Device) -> Self {
+        // Instanced fill/border only binds the frame viewport uniform;
+        // per-rect attributes live in the instanced vertex buffer.
+        let rect_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mirui-rect-bgl"),
+            entries: &[uniform_entry(0)],
+        });
+
         // binding 0 = viewport (frame-shared, offset 0); binding 1 =
-        // per-draw uniform packed into the frame's ring buffer with
-        // a dynamic offset.
-        let fill_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mirui-fill-bgl"),
+        // per-draw uniform packed into the frame's dynamic uniform arena.
+        let quad_sdf_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mirui-quad-sdf-bgl"),
             entries: &[uniform_entry(0), dynamic_uniform_entry(1)],
         });
 
@@ -178,7 +183,7 @@ impl PipelineCache {
 
         let texture_entries = [
             uniform_entry(0),
-            uniform_entry(1),
+            dynamic_uniform_entry(1),
             wgpu::BindGroupLayoutEntry {
                 binding: 2,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -223,19 +228,14 @@ impl PipelineCache {
             label: Some("mirui-blit-quad-bgl"),
             entries: &blit_quad_entries,
         });
-        let glyph_entries = [
-            uniform_entry(0),
-            dynamic_uniform_entry(1),
-            texture_entries[2],
-            texture_entries[3],
-        ];
         let glyph_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mirui-glyph-bgl"),
-            entries: &glyph_entries,
+            entries: &texture_entries,
         });
 
         Self {
-            fill_bgl,
+            rect_bgl,
+            quad_sdf_bgl,
             blit_bgl,
             blit_quad_bgl,
             glyph_bgl,
@@ -253,7 +253,8 @@ impl PipelineCache {
     ) -> wgpu::RenderPipeline {
         // Split-borrow `self` so `entry` and `bgl` borrow disjoint fields.
         let Self {
-            fill_bgl,
+            rect_bgl,
+            quad_sdf_bgl,
             blit_bgl,
             blit_quad_bgl,
             glyph_bgl,
@@ -261,7 +262,8 @@ impl PipelineCache {
             pipelines,
         } = self;
         let bgl = match key.shader {
-            ShaderKind::Fill | ShaderKind::FillReplace | ShaderKind::QuadSdf => fill_bgl,
+            ShaderKind::Fill | ShaderKind::FillReplace => rect_bgl,
+            ShaderKind::QuadSdf => quad_sdf_bgl,
             ShaderKind::Blit | ShaderKind::BlitReplace => blit_bgl,
             ShaderKind::BlitQuad => blit_quad_bgl,
             ShaderKind::GlyphCoverage | ShaderKind::GlyphSdf => glyph_bgl,
@@ -333,6 +335,32 @@ fn build_pipeline(
         immediate_size: 0,
     });
 
+    let rect_instance_layout = wgpu::VertexBufferLayout {
+        array_stride: core::mem::size_of::<RectInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: core::mem::offset_of!(RectInstance, pos) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: core::mem::offset_of!(RectInstance, size) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: core::mem::offset_of!(RectInstance, color) as u64,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: core::mem::offset_of!(RectInstance, radius_stroke) as u64,
+                shader_location: 3,
+            },
+        ],
+    };
     let path_vertex_layout = wgpu::VertexBufferLayout {
         array_stride: 8,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -417,9 +445,11 @@ fn build_pipeline(
     };
 
     let (vertex_buffers, topology): (&[wgpu::VertexBufferLayout], _) = match key.shader {
-        ShaderKind::Fill | ShaderKind::FillReplace | ShaderKind::Blit | ShaderKind::BlitReplace => {
-            (&[], wgpu::PrimitiveTopology::TriangleStrip)
-        }
+        ShaderKind::Fill | ShaderKind::FillReplace => (
+            core::slice::from_ref(&rect_instance_layout),
+            wgpu::PrimitiveTopology::TriangleStrip,
+        ),
+        ShaderKind::Blit | ShaderKind::BlitReplace => (&[], wgpu::PrimitiveTopology::TriangleStrip),
         ShaderKind::BlitQuad => (
             core::slice::from_ref(&blit_quad_vertex_layout),
             wgpu::PrimitiveTopology::TriangleList,
@@ -556,7 +586,7 @@ pub fn blend_state_for(
 const _: () = {
     // Keep Rust uniform layouts in sync with WGSL structs.
     assert!(core::mem::size_of::<ViewportUniform>() == 16);
-    assert!(core::mem::size_of::<RectUniform>() == 48);
+    assert!(core::mem::size_of::<RectInstance>() == 48);
     assert!(core::mem::size_of::<BlitUniform>() == 48);
     // Must match `PathPaint` in shader/path.wgsl and one dynamic-uniform slot.
     assert!(core::mem::size_of::<PathPaintUniform>() == 256);

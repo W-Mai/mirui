@@ -286,17 +286,21 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return Err(error);
         }
         if self
+            .factory
             .frame
             .as_ref()
             .is_some_and(|frame| !frame.ops.is_empty())
         {
             return Err(RenderError::InvalidScope);
         }
-        let surface = self.surface.state().ok_or(RenderError::BackendFailure)?;
-        let context = surface.context();
-        let requested = plan(context, surface.samples(), target.descriptor().layout)?
+        let context = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
+        let samples = self.surface.target_samples();
+        let requested = plan(context, samples, target.descriptor().layout)?
             .ok_or(RenderError::InvalidTexture)?;
-        let child = &matching_target(context, surface.samples(), target, &requested)?
+        let child = &matching_target(context, samples, target, &requested)?
             .ok_or(RenderError::InvalidTexture)?
             .storage;
         if update == TargetUpdate::Incremental && !child.completed() {
@@ -314,10 +318,10 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         )?;
         let mut attachment = child.frame.clone();
         attachment.has_committed_pass = update == TargetUpdate::Incremental;
-        let parent = if let Some(frame) = self.frame.as_mut() {
+        let parent = if let Some(frame) = self.factory.frame.as_mut() {
             frame.replace_target(Some(attachment), viewport, &child.context.queue)
         } else {
-            self.frame = Some(Frame::new(&child.context.device, attachment, viewport));
+            self.factory.frame = Some(Frame::new(&child.context.device, attachment, viewport));
             None
         };
         let state = TargetState {
@@ -339,10 +343,10 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         mut state: TargetState,
         completed: bool,
     ) -> Result<(), RenderError> {
-        let valid = self.surface.state().is_some_and(|context| {
-            Arc::ptr_eq(context.context(), &state.child.context) && context.check().is_ok()
+        let valid = self.surface.device_context().is_some_and(|context| {
+            Arc::ptr_eq(context, &state.child.context) && context.check().is_ok()
         }) && state.child.active()
-            && self.frame.as_ref().is_some_and(|frame| {
+            && self.factory.frame.as_ref().is_some_and(|frame| {
                 frame
                     .target
                     .as_ref()
@@ -351,21 +355,20 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             });
         if !valid {
             state.child.context.invalidate();
-            if let Some(context) = self.surface.state() {
+            if let Some(context) = self.surface.device_context() {
                 context.invalidate();
             }
             self.failure.get_or_insert(RenderError::BackendFailure);
             return Err(RenderError::BackendFailure);
         }
         let successful = completed && self.failure.is_none();
-        let frame = self.frame.as_mut().ok_or(RenderError::InvalidScope)?;
+        let frame = self
+            .factory
+            .frame
+            .as_mut()
+            .ok_or(RenderError::InvalidScope)?;
         if !successful {
-            frame.ops.clear();
-            frame.encoder = state.child.context.device.create_command_encoder(
-                &wgpu::CommandEncoderDescriptor {
-                    label: Some("mirui-wgpu-encoder"),
-                },
-            );
+            frame.clear_pending_pass();
         }
         frame.replace_target(
             state.parent.take(),

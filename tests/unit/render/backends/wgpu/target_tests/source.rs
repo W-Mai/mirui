@@ -433,7 +433,7 @@ fn sample_color(
             ..Default::default()
         });
         pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bindings, &[]);
+        pass.set_bind_group(0, &bindings, &[0]);
         pass.draw(0..4, 0..1);
     }
     context.queue.submit(Some(encoder.finish()));

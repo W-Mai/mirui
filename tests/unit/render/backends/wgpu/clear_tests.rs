@@ -17,35 +17,32 @@ fn clear_replaces_scissored_pixels_with_and_without_multisampling() {
         }),
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    let groups = [
-        [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0, 128.0 / 255.0],
-        [0.0; 4],
-    ]
-    .map(|color| {
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::bytes_of(&RectUniform {
-                size: [4.0 / 1.5, 3.0 / 1.5],
-                color,
-                ..Default::default()
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &cache.fill_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: viewport.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        })
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &cache.rect_bgl,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: viewport.as_entire_binding(),
+        }],
     });
+    let instances = [
+        RectInstance {
+            size: [4.0 / 1.5, 3.0 / 1.5],
+            color: [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0, 128.0 / 255.0],
+            ..Default::default()
+        },
+        RectInstance {
+            size: [4.0 / 1.5, 3.0 / 1.5],
+            color: [0.0; 4],
+            ..Default::default()
+        },
+    ];
+    let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&instances),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let stride = core::mem::size_of::<RectInstance>() as u64;
     for samples in [1, 4] {
         let mut descriptor = wgpu::TextureDescriptor {
             label: None,
@@ -104,10 +101,11 @@ fn clear_replaces_scissored_pixels_with_and_without_multisampling() {
                     ..Default::default()
                 });
                 pass.set_pipeline(&pipeline);
-                pass.set_bind_group(0, &groups[0], &[0]);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.set_vertex_buffer(0, instance_buf.slice(0..stride));
                 pass.set_scissor_rect(1, 1, 3, 2);
                 pass.draw(0..4, 0..1);
-                pass.set_bind_group(0, &groups[1], &[0]);
+                pass.set_vertex_buffer(0, instance_buf.slice(stride..stride * 2));
                 pass.set_scissor_rect(2, 1, 1, 1);
                 pass.draw(0..4, 0..1);
             }

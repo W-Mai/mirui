@@ -1,36 +1,38 @@
-// Solid-fill rounded-rect shader. One draw call per rect; 4 vertices
-// rendered as a triangle strip; rounded corners produced by an SDF
-// mask in the fragment shader.
+// Instanced solid-fill and inward-border rounded-rect shader.
+// Consecutive axis-aligned fills and borders sharing a clip scissor
+// coalesce into a single instanced triangle-strip draw call.
 
 struct Viewport {
-    // Window size in physical pixels.
+    // Window size in logical pixels.
     size: vec2<f32>,
     _pad: vec2<f32>,
 };
 
-struct Rect {
-    // Top-left in physical pixels.
-    pos: vec2<f32>,
-    // Width / height in physical pixels.
-    size: vec2<f32>,
-    // Straight RGBA, premultiplied at the end of the fragment shader.
-    color: vec4<f32>,
-    // .x = corner radius in physical pixels (0 = square). .yzw unused —
-    // the wrapping vec4 is here so the Rust-side struct stays at 48
-    // bytes (vec3 forces 16-byte alignment, which would round to 64).
-    radius_pad: vec4<f32>,
-};
-
 @group(0) @binding(0) var<uniform> view: Viewport;
-@group(0) @binding(1) var<uniform> rect: Rect;
+
+struct RectIn {
+    // Top-left in logical pixels.
+    @location(0) pos: vec2<f32>,
+    // Width / height in logical pixels.
+    @location(1) size: vec2<f32>,
+    // Straight RGBA, premultiplied by hardware blend or fs_replace.
+    @location(2) color: vec4<f32>,
+    // .x = corner radius in logical pixels (0 = square).
+    // .y = inward border stroke width in logical pixels (<= 0 = solid fill).
+    // .zw = reserved.
+    @location(3) radius_stroke: vec4<f32>,
+};
 
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) size: vec2<f32>,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+    @location(3) @interpolate(flat) radius_stroke: vec2<f32>,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
+fn vs_main(in: RectIn, @builtin(vertex_index) idx: u32) -> VertexOut {
     // Triangle strip:
     //   idx 0: top-left      (0, 0)
     //   idx 1: top-right     (1, 0)
@@ -38,7 +40,7 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
     //   idx 3: bottom-right  (1, 1)
     let lx = f32(idx & 1u);
     let ly = f32((idx >> 1u) & 1u);
-    let pixel = rect.pos + rect.size * vec2<f32>(lx, ly);
+    let pixel = in.pos + in.size * vec2<f32>(lx, ly);
 
     // Flip Y: mirui uses screen-space (Y down), NDC is Y up.
     let ndc = vec2<f32>(
@@ -49,29 +51,41 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
     var out: VertexOut;
     out.clip = vec4<f32>(ndc, 0.0, 1.0);
     out.local = vec2<f32>(lx, ly);
+    out.size = in.size;
+    out.color = in.color;
+    out.radius_stroke = in.radius_stroke.xy;
     return out;
 }
 
 @fragment
 fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
-    let half_size = rect.size * 0.5;
-    let pixel_local = v.local * rect.size;
+    let half_size = v.size * 0.5;
+    let pixel_local = v.local * v.size;
     // Vector from rect centre to current pixel.
     let centre = pixel_local - half_size;
     // Clamp the requested radius so it never exceeds half the smaller side.
-    let r = min(rect.radius_pad.x, min(half_size.x, half_size.y));
+    let r = min(v.radius_stroke.x, min(half_size.x, half_size.y));
     // SDF for a rounded rectangle (inigo quilez style):
     //   |centre| - half + r, then collapse outside-corner distance.
     let q = abs(centre) - half_size + vec2<f32>(r);
     let dist = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
 
-    // 1-pixel-wide anti-alias edge.
-    let coverage = clamp(0.5 - dist, 0.0, 1.0);
+    let stroke_w = v.radius_stroke.y;
+    var d: f32;
+    if (stroke_w <= 0.0 || stroke_w * 2.0 >= min(v.size.x, v.size.y)) {
+        d = dist;
+    } else {
+        d = abs(dist + stroke_w * 0.5) - stroke_w * 0.5;
+    }
 
-    return vec4<f32>(rect.color.rgb, rect.color.a * coverage);
+    // 1-physical-pixel anti-alias edge across arbitrary HiDPI scale factors.
+    let aa = max(abs(dpdx(pixel_local.x)), 0.0001);
+    let coverage = clamp(0.5 - d / aa, 0.0, 1.0);
+
+    return vec4<f32>(v.color.rgb, v.color.a * coverage);
 }
 
 @fragment
-fn fs_replace() -> @location(0) vec4<f32> {
-    return vec4<f32>(rect.color.rgb * rect.color.a, rect.color.a);
+fn fs_replace(v: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(v.color.rgb * v.color.a, v.color.a);
 }

@@ -20,7 +20,6 @@ fn transformed_strokes_plan_fallback_before_device_access() {
         factory: &mut factory,
         surface: &mut surface,
         viewport: Viewport::new(64, 64, Fixed::ONE),
-        frame: None,
         failure: None,
         physical_clip: None,
     };
@@ -62,7 +61,7 @@ fn transformed_strokes_plan_fallback_before_device_access() {
                 Ok(RenderRoute::ExactFallback(_))
             ));
             assert!(renderer.factory.target_edit_bytes.is_empty());
-            assert!(renderer.frame.is_none());
+            assert!(renderer.factory.frame.is_none());
         }
     }
 }
@@ -127,7 +126,6 @@ fn target_edits_reject_unprepared_capacity_before_accessing_the_device() {
         factory: &mut factory,
         surface: &mut surface,
         viewport: Viewport::new(2, 2, Fixed::ONE),
-        frame: None,
         failure: None,
         physical_clip: None,
     };
@@ -142,7 +140,7 @@ fn target_edits_reject_unprepared_capacity_before_accessing_the_device() {
         })
     );
     assert_eq!(renderer.factory.target_edit_bytes.capacity(), 0);
-    assert!(renderer.frame.is_none());
+    assert!(renderer.factory.frame.is_none());
 }
 
 impl WgpuTarget for crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)> {
@@ -171,7 +169,6 @@ fn source_preparation_error_survives_later_draw_submission_and_flush() {
         factory: &mut factory,
         surface: &mut target,
         viewport: Viewport::new(2, 2, Fixed::ONE),
-        frame: None,
         failure: None,
         physical_clip: None,
     };
@@ -197,7 +194,7 @@ fn source_preparation_error_survives_later_draw_submission_and_flush() {
         Renderer::flush(&mut renderer),
         Err(RenderError::SurfaceUnavailable)
     );
-    assert!(renderer.frame.is_none());
+    assert!(renderer.factory.frame.is_none());
 }
 
 fn render_radial_path() -> Option<alloc::vec::Vec<u8>> {

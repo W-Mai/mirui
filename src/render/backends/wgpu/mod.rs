@@ -1,5 +1,6 @@
 //! wgpu-backed Renderer + Canvas.
 
+mod arena;
 mod pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 mod readback;
@@ -29,9 +30,14 @@ use crate::render::texture::Texture;
 use crate::surface::wgpu_surface::WgpuTarget;
 use crate::types::{Color, Fixed, PhysicalRect, Point, Rect, Transform, Transform3D, Viewport};
 
+use self::arena::{
+    ByteBufferArena, GLYPHS_PER_BATCH, GlyphBufferArena, RectBufferArena, UniformArena,
+};
+#[cfg(test)]
+use self::arena::{GLYPH_BUFFER_CAPACITY, UNIFORM_ALIGN, UNIFORM_ARENA_SIZE, uniform_arena_full};
 use self::pipeline::{
     BlitQuadVertex, BlitUniform, GlyphInstance, GlyphUniform, PATH_GRADIENT_STOP_CAPACITY,
-    PathPaintUniform, PipelineCache, PipelineKey, QuadSdfUniform, QuadSdfVertex, RectUniform,
+    PathPaintUniform, PipelineCache, PipelineKey, QuadSdfUniform, QuadSdfVertex, RectInstance,
     ShaderKind, ViewportUniform,
 };
 use self::texture_pool::{
@@ -314,7 +320,10 @@ pub struct WgpuRendererFactory {
     scalar_surface_pool: ScalarSurfacePool,
     scalar_samples: alloc::vec::Vec<u8>,
     glyph_instances: alloc::vec::Vec<GlyphInstance>,
-    glyph_buffers: GlyphBufferArena,
+    /// Persistent device-scoped frame workspace (GPU upload arenas,
+    /// viewport/uniform buffers, shared bind groups, and reusable staging
+    /// vectors). Cleared on device switch or `trim_memory()`.
+    frame: Option<Frame>,
     /// Samplers are immutable; one instance covers every frame.
     linear_sampler: Option<wgpu::Sampler>,
     nearest_sampler: Option<wgpu::Sampler>,
@@ -338,7 +347,7 @@ impl WgpuRendererFactory {
             scalar_surface_pool: new_scalar_surface_pool(),
             scalar_samples: alloc::vec::Vec::new(),
             glyph_instances: alloc::vec::Vec::new(),
-            glyph_buffers: GlyphBufferArena::new(),
+            frame: None,
             linear_sampler: None,
             nearest_sampler: None,
         }
@@ -409,28 +418,33 @@ impl<B: WgpuTarget> FullFrameFactory<B> for WgpuRendererFactory {
         B: 'a;
 
     fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> WgpuRenderer<'a, B> {
-        if let Some(error) = backend.state().and_then(|state| state.check().err()) {
+        if let Some(error) = backend
+            .device_context()
+            .and_then(|state| state.check().err())
+        {
             return WgpuRenderer {
                 factory: self,
                 surface: backend,
                 viewport: *transform,
-                frame: None,
                 failure: Some(error),
                 physical_clip: None,
             };
         }
         let device = &backend
-            .state()
+            .device_context()
             .expect("WgpuSurface must be initialised before make()")
             .device;
         if self.device.as_ref() != Some(device) {
             <Self as RendererFactory<B>>::trim_memory(self);
             self.device = Some(device.clone());
         }
-        self.glyph_buffers.reset();
+        if let Some(frame) = self.frame.as_mut() {
+            frame.target = None;
+            frame.clear_pending_pass();
+        }
         if self.cache.is_none() || self.linear_sampler.is_none() || self.nearest_sampler.is_none() {
             let state = backend
-                .state()
+                .device_context()
                 .expect("WgpuSurface must be initialised before make()");
             if self.cache.is_none() {
                 self.cache = Some(PipelineCache::new(&state.device));
@@ -457,7 +471,6 @@ impl<B: WgpuTarget> FullFrameFactory<B> for WgpuRendererFactory {
             factory: self,
             surface: backend,
             viewport: *transform,
-            frame: None,
             failure: None,
             physical_clip: None,
         }
@@ -505,7 +518,7 @@ impl<B: WgpuTarget> RendererFactory<B> for WgpuRendererFactory {
         self.scalar_surface_pool = new_scalar_surface_pool();
         self.scalar_samples = alloc::vec::Vec::new();
         self.glyph_instances = alloc::vec::Vec::new();
-        self.glyph_buffers = GlyphBufferArena::new();
+        self.frame = None;
         self.linear_sampler = None;
         self.nearest_sampler = None;
     }
@@ -515,26 +528,42 @@ pub struct WgpuRenderer<'a, B: WgpuTarget> {
     factory: &'a mut WgpuRendererFactory,
     surface: &'a mut B,
     viewport: Viewport,
-    frame: Option<Frame>,
     failure: Option<RenderError>,
     physical_clip: Option<crate::types::PhysicalRect>,
 }
 
+impl<B: WgpuTarget> Drop for WgpuRenderer<'_, B> {
+    fn drop(&mut self) {
+        // Release the surface drawable's TextureView before Surface::end_flush
+        // presents the swapchain, while preserving GPU arenas and staging capacity.
+        if let Some(frame) = self.factory.frame.as_mut() {
+            frame.target = None;
+            frame.clear_pending_pass();
+        }
+    }
+}
+
 struct Frame {
     target: Option<FrameTarget>,
-    encoder: wgpu::CommandEncoder,
-    /// One viewport uniform shared across the frame's draws.
+    /// One viewport uniform shared across frames and targets on this device.
     viewport_buf: wgpu::Buffer,
-    /// Per-draw uniforms packed back-to-back. `set_bind_group`
-    /// dynamic offsets index into this single buffer.
-    uniform_arena: wgpu::Buffer,
-    /// Bytes already written; advances by `UNIFORM_ALIGN` per draw.
-    uniform_cursor: u32,
-    /// Cached fill / path bind groups — same `(viewport_buf, uniform_arena)`
-    /// pair every draw, so one bind group covers the whole frame.
-    fill_bind_group: Option<wgpu::BindGroup>,
+    last_viewport_size: Option<[f32; 2]>,
+    /// CPU-staged dynamic uniform arena; uploaded once per flush pass.
+    uniforms: UniformArena,
+    /// CPU-staged instanced rect/border upload arena.
+    rects: RectBufferArena,
+    /// CPU-staged instanced glyph upload arena.
+    glyphs: GlyphBufferArena,
+    /// CPU-staged dynamic vertex/index arenas for paths, SDF quads, and blit quads.
+    vertices: ByteBufferArena,
+    indices: ByteBufferArena,
+    /// Cached device-scoped bind groups referencing `(viewport_buf, uniforms.buffer)`.
+    rect_bind_group: Option<wgpu::BindGroup>,
+    quad_sdf_bind_group: Option<wgpu::BindGroup>,
     path_bind_group: Option<wgpu::BindGroup>,
-    /// Encoded into one render pass on `flush`.
+    /// Tail-coalescing metadata for consecutive identical-style glyph batches.
+    last_glyph_coalesce: Option<GlyphCoalesceKey>,
+    /// Encoded into one render pass on `flush_ops`.
     ops: alloc::vec::Vec<DrawOp>,
 }
 
@@ -588,6 +617,16 @@ impl Frame {
             .expect("draw requires an active attachment")
     }
 
+    fn clear_pending_pass(&mut self) {
+        self.ops.clear();
+        self.uniforms.clear();
+        self.rects.clear();
+        self.glyphs.reset();
+        self.vertices.clear();
+        self.indices.clear();
+        self.last_glyph_coalesce = None;
+    }
+
     fn replace_target(
         &mut self,
         target: Option<FrameTarget>,
@@ -595,140 +634,68 @@ impl Frame {
         queue: &wgpu::Queue,
     ) -> Option<FrameTarget> {
         if let Some(target) = &target {
-            queue.write_buffer(
-                &self.viewport_buf,
-                0,
-                bytemuck::bytes_of(&target.viewport_uniform(viewport)),
-            );
+            let uniform = target.viewport_uniform(viewport);
+            if self.last_viewport_size != Some(uniform.size) {
+                queue.write_buffer(&self.viewport_buf, 0, bytemuck::bytes_of(&uniform));
+                self.last_viewport_size = Some(uniform.size);
+            }
         }
         core::mem::replace(&mut self.target, target)
     }
 
     fn new(device: &wgpu::Device, target: FrameTarget, viewport: Viewport) -> Self {
+        let uniform = target.viewport_uniform(viewport);
         Self {
             viewport_buf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mirui-frame-viewport"),
-                contents: bytemuck::bytes_of(&target.viewport_uniform(viewport)),
+                contents: bytemuck::bytes_of(&uniform),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             }),
+            last_viewport_size: Some(uniform.size),
             target: Some(target),
-            encoder: device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mirui-wgpu-encoder"),
-            }),
-            uniform_arena: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("mirui-frame-uniform-arena"),
-                size: UNIFORM_ARENA_SIZE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            uniform_cursor: 0,
-            fill_bind_group: None,
+            uniforms: UniformArena::new(device),
+            rects: RectBufferArena::new(),
+            glyphs: GlyphBufferArena::new(),
+            vertices: ByteBufferArena::new(wgpu::BufferUsages::VERTEX, "mirui-dynamic-vertices"),
+            indices: ByteBufferArena::new(wgpu::BufferUsages::INDEX, "mirui-dynamic-indices"),
+            rect_bind_group: None,
+            quad_sdf_bind_group: None,
             path_bind_group: None,
+            last_glyph_coalesce: None,
             ops: alloc::vec::Vec::new(),
         }
     }
 }
 
-/// A full arena starts another ordered pass before its offsets are reused.
-const UNIFORM_ARENA_SIZE: u64 = 1024 * 1024;
-
-/// Most desktop / mobile GPUs require 256-byte alignment for dynamic
-/// uniform offsets. The path paint occupies one full aligned slot.
-const UNIFORM_ALIGN: u32 = 256;
-const GLYPHS_PER_BATCH: usize = 2_048;
-const GLYPH_BUFFER_CAPACITY: usize = GLYPHS_PER_BATCH * 2;
-
-const fn uniform_arena_full(cursor: u32) -> bool {
-    cursor as u64 + UNIFORM_ALIGN as u64 > UNIFORM_ARENA_SIZE
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VertexBufRef {
+    None,
+    RectArena,
+    GlyphArena,
+    DynamicVertexArena,
 }
 
-struct GlyphBufferArena {
-    instance: Option<wgpu::Buffer>,
-    glyph_cursor: usize,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IndexBufRef {
+    None,
+    DynamicIndexArena,
 }
 
-struct GlyphBufferUpload {
-    instance: wgpu::Buffer,
-    instance_range: core::ops::Range<u64>,
-}
-
-impl GlyphBufferArena {
-    const fn new() -> Self {
-        Self {
-            instance: None,
-            glyph_cursor: 0,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.glyph_cursor = 0;
-    }
-
-    fn can_fit(&self, glyph_count: usize) -> bool {
-        self.glyph_cursor
-            .checked_add(glyph_count)
-            .is_some_and(|end| end <= GLYPH_BUFFER_CAPACITY)
-    }
-
-    fn range(glyph_start: usize, glyph_count: usize) -> Option<core::ops::Range<u64>> {
-        let start = glyph_start.checked_mul(core::mem::size_of::<GlyphInstance>())? as u64;
-        let end = start
-            .checked_add(glyph_count.checked_mul(core::mem::size_of::<GlyphInstance>())? as u64)?;
-        Some(start..end)
-    }
-
-    fn upload(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        instances: &[GlyphInstance],
-    ) -> Option<GlyphBufferUpload> {
-        let glyph_count = instances.len();
-        if !self.can_fit(glyph_count) {
-            return None;
-        }
-        if self.instance.is_none() {
-            self.instance = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("mirui-glyph-instance-arena"),
-                size: (GLYPH_BUFFER_CAPACITY * core::mem::size_of::<GlyphInstance>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-
-        let instance_range = Self::range(self.glyph_cursor, glyph_count)?;
-        let instance = self.instance.as_ref()?;
-        queue.write_buffer(
-            instance,
-            instance_range.start,
-            bytemuck::cast_slice(instances),
-        );
-        self.glyph_cursor += glyph_count;
-
-        Some(GlyphBufferUpload {
-            instance: instance.clone(),
-            instance_range,
-        })
-    }
-}
-
-/// wgpu pipelines / buffers / bind groups are `Arc`-backed clones, so
-/// owning them in the `Vec<DrawOp>` keeps them alive until
-/// `queue.submit` consumes the encoder.
+/// Recorded draw operation referencing persistent arena slices rather than
+/// cloning per-draw GPU buffers.
 struct DrawOp {
+    pipeline_key: PipelineKey,
     pipeline: wgpu::RenderPipeline,
-    /// `None` when the op uses the frame-cached fill/path bind group;
-    /// `Some` for textured blits and cached glyph runs.
     bind_group: BindGroupRef,
-    vertex_buf: Option<wgpu::Buffer>,
-    vertex_range: Option<core::ops::Range<u64>>,
-    index_buf: Option<wgpu::Buffer>,
-    index_range: Option<core::ops::Range<u64>>,
+    vertex_buf: VertexBufRef,
+    vertex_range: core::ops::Range<u64>,
+    index_buf: IndexBufRef,
+    index_range: core::ops::Range<u64>,
     index_format: wgpu::IndexFormat,
-    /// `draw_indexed(0..count)` when `index_buf.is_some()`, else `draw(0..count)`.
+    /// `draw_indexed(0..count)` when `index_buf != None`, else `draw(0..count)`.
     count: u32,
     instance_count: u32,
-    /// Physical-pixel scissor `(x, y, w, h)`; clamped to swapchain extent.
+    /// Physical-pixel scissor `(x, y, w, h)`; clamped to target extent.
     scissor: [u32; 4],
     dynamic_offset: Option<u32>,
     #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
@@ -736,11 +703,33 @@ struct DrawOp {
 }
 
 enum BindGroupRef {
-    /// Owned per-draw — blit / label use this because the texture view
-    /// changes between draws.
+    /// Cached texture/glyph bind group (or ephemeral native-target blit bind group).
     Owned(wgpu::BindGroup),
-    /// Index into a frame-shared bind group. 0 = fill, 1 = path.
-    Shared(u8),
+    /// Frame-shared instanced rect/border bind group (`[viewport_buf]`).
+    Rect,
+    /// Frame-shared QuadSdf bind group (`[viewport_buf, uniform_arena]`).
+    QuadSdf,
+    /// Frame-shared Path bind group (`[viewport_buf, uniform_arena]`).
+    Path,
+}
+
+fn bind_group_eq(a: &BindGroupRef, b: &BindGroupRef) -> bool {
+    match (a, b) {
+        (BindGroupRef::Rect, BindGroupRef::Rect)
+        | (BindGroupRef::QuadSdf, BindGroupRef::QuadSdf)
+        | (BindGroupRef::Path, BindGroupRef::Path) => true,
+        (BindGroupRef::Owned(x), BindGroupRef::Owned(y)) => x == y,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GlyphCoalesceKey {
+    batch: GlyphBatchKey,
+    scissor: [u32; 4],
+    color: Color,
+    opa: u8,
+    projective: Transform3D,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1026,6 +1015,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let needs_fallback = match request.command {
             DrawCommand::Blit { composite, .. } => {
                 (self
+                    .factory
                     .frame
                     .as_ref()
                     .and_then(|frame| frame.target.as_ref())
@@ -1094,21 +1084,31 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         self.factory.reserve_target_edit(region.required_bytes())?;
         self.flush()?;
         let area = region.rect();
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
         state.check()?;
-        let frame = self.frame.as_ref().ok_or(RenderError::BackendFailure)?;
-        let target = frame.target.as_ref().ok_or(RenderError::BackendFailure)?;
         let view = {
+            let WgpuRendererFactory {
+                frame,
+                target_edit_bytes,
+                readback,
+                texture_pool,
+                texture_cache_budget,
+                ..
+            } = &mut *self.factory;
+            let frame = frame.as_ref().ok_or(RenderError::BackendFailure)?;
+            let target = frame.target.as_ref().ok_or(RenderError::BackendFailure)?;
             let mut texture = Texture::new(
-                &mut self.factory.target_edit_bytes[..region.required_bytes()],
+                &mut target_edit_bytes[..region.required_bytes()],
                 area.width(),
                 area.height(),
                 crate::render::texture::ColorFormat::RGBA8888,
             )?
             .with_stride(region.stride_bytes())?;
             texture.alpha_mode = crate::render::texture::AlphaMode::Blend;
-            self.factory
-                .readback
+            readback
                 .try_borrow_mut()
                 .map_err(|_| RenderError::InvalidScope)?
                 .read_into(
@@ -1128,13 +1128,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             {
                 return Err(RenderError::InvalidTexture);
             }
-            texture_pool::source_view(
-                &mut self.factory.texture_pool,
-                self.factory.texture_cache_budget,
-                state.context(),
-                &texture,
-                None,
-            )?
+            texture_pool::source_view(texture_pool, *texture_cache_budget, state, &texture, None)?
         };
         let scale = self.viewport.scale();
         self.blit_view_inner(
@@ -1247,9 +1241,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             DrawCommand::GlyphRun { .. }
             | DrawCommand::PosedGlyphRun { .. }
             | DrawCommand::FillPath { .. }
-            | DrawCommand::StrokePath { .. }
-            | DrawCommand::Line { .. }
-            | DrawCommand::Arc { .. } => true,
+            | DrawCommand::StrokePath { .. } => true,
             _ => false,
         };
         if !supports_affine
@@ -1265,53 +1257,47 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
 
     /// Start recording against the drawable prepared by the surface.
     fn begin_frame(&mut self) -> bool {
-        if let Some(state) = self.surface.state()
+        if let Some(state) = self.surface.device_context()
             && let Err(error) = state.check()
         {
             self.failure.get_or_insert(error);
             return false;
         }
         if self
+            .factory
             .frame
             .as_ref()
             .is_some_and(|frame| frame.target.is_some())
         {
             return true;
         }
-        let Some(surface_texture) = self.surface.frame_texture() else {
+        let Some((view, msaa_view)) = self.surface.frame_attachments() else {
             return false;
         };
         let state = self
             .surface
-            .state()
+            .device_context()
             .expect("WgpuSurface state missing in begin_frame");
-        let view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let msaa_view = state
-            .msaa
-            .as_ref()
-            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
         let target = FrameTarget {
             view,
             msaa_view,
             has_committed_pass: false,
             native: false,
         };
-        if let Some(frame) = self.frame.as_mut() {
+        if let Some(frame) = self.factory.frame.as_mut() {
             frame.replace_target(Some(target), self.viewport, &state.queue);
         } else {
-            self.frame = Some(Frame::new(&state.device, target, self.viewport));
+            self.factory.frame = Some(Frame::new(&state.device, target, self.viewport));
         }
         true
     }
 
     /// Submit recorded operations without presenting the surface-owned drawable.
     fn flush_ops(&mut self) -> Result<(), RenderError> {
-        if let Some(state) = self.surface.state() {
+        if let Some(state) = self.surface.device_context() {
             state.check()?;
         }
-        let Some(frame) = self.frame.as_mut() else {
+        let Some(frame) = self.factory.frame.as_mut() else {
             return Ok(());
         };
         let Some(target) = frame.target.as_mut() else {
@@ -1320,7 +1306,10 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         if frame.ops.is_empty() && target.has_committed_pass {
             return Ok(());
         }
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
         let load = if target.has_committed_pass {
             wgpu::LoadOp::Load
         } else {
@@ -1330,107 +1319,177 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 wgpu::Color::TRANSPARENT
             })
         };
+
+        // Batch-upload all CPU-staged arenas in at most one `queue.write_buffer` each.
+        let Frame {
+            target,
+            uniforms,
+            rects,
+            glyphs,
+            vertices,
+            indices,
+            rect_bind_group,
+            quad_sdf_bind_group,
+            path_bind_group,
+            ops,
+            last_glyph_coalesce,
+            ..
+        } = frame;
+        let target = target.as_mut().expect("target checked above");
+        uniforms.upload(&state.queue);
+        let rect_buf = rects.upload(&state.device, &state.queue);
+        let glyph_buf = glyphs.upload(&state.device, &state.queue);
+        let vertex_buf = vertices.upload(&state.device, &state.queue);
+        let index_buf = indices.upload(&state.device, &state.queue);
+
+        let mut encoder = state
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mirui-wgpu-encoder"),
+            });
         {
             let (view, resolve_target) = match target.msaa_view.as_ref() {
                 Some(msaa_view) => (msaa_view, Some(&target.view)),
                 None => (&target.view, None),
             };
-            let mut pass = frame
-                .encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("mirui-frame-pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        resolve_target,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
-            for op in &frame.ops {
-                pass.set_scissor_rect(op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-                pass.set_pipeline(&op.pipeline);
-                let bg: &wgpu::BindGroup = match &op.bind_group {
-                    BindGroupRef::Owned(bg) => bg,
-                    BindGroupRef::Shared(0) => frame
-                        .fill_bind_group
-                        .as_ref()
-                        .expect("fill bind group must be created before any Shared(0) op"),
-                    BindGroupRef::Shared(1) => frame
-                        .path_bind_group
-                        .as_ref()
-                        .expect("path bind group must be created before any Shared(1) op"),
-                    BindGroupRef::Shared(other) => panic!("unknown shared bind group id {}", other),
-                };
-                match op.dynamic_offset {
-                    Some(o) => pass.set_bind_group(0, bg, &[o]),
-                    None => pass.set_bind_group(0, bg, &[]),
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mirui-frame-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut last_scissor: Option<[u32; 4]> = None;
+            let mut last_pipeline: Option<PipelineKey> = None;
+            let mut last_bg_idx: Option<usize> = None;
+            let mut last_dynamic_offset: Option<u32> = None;
+            for (idx, op) in ops.iter().enumerate() {
+                if last_scissor != Some(op.scissor) {
+                    pass.set_scissor_rect(
+                        op.scissor[0],
+                        op.scissor[1],
+                        op.scissor[2],
+                        op.scissor[3],
+                    );
+                    last_scissor = Some(op.scissor);
                 }
-                if let Some(vb) = &op.vertex_buf {
-                    match &op.vertex_range {
-                        Some(range) => pass.set_vertex_buffer(0, vb.slice(range.clone())),
-                        None => pass.set_vertex_buffer(0, vb.slice(..)),
+                if last_pipeline != Some(op.pipeline_key) {
+                    pass.set_pipeline(&op.pipeline);
+                    last_pipeline = Some(op.pipeline_key);
+                }
+                let same_bg = last_bg_idx.is_some_and(|prev| {
+                    bind_group_eq(&ops[prev].bind_group, &op.bind_group)
+                        && last_dynamic_offset == op.dynamic_offset
+                });
+                if !same_bg {
+                    let bg: &wgpu::BindGroup = match &op.bind_group {
+                        BindGroupRef::Owned(bg) => bg,
+                        BindGroupRef::Rect => rect_bind_group
+                            .as_ref()
+                            .expect("rect bind group must be created before Rect op"),
+                        BindGroupRef::QuadSdf => quad_sdf_bind_group
+                            .as_ref()
+                            .expect("quad_sdf bind group must be created before QuadSdf op"),
+                        BindGroupRef::Path => path_bind_group
+                            .as_ref()
+                            .expect("path bind group must be created before Path op"),
+                    };
+                    match op.dynamic_offset {
+                        Some(o) => pass.set_bind_group(0, bg, &[o]),
+                        None => pass.set_bind_group(0, bg, &[]),
+                    }
+                    last_bg_idx = Some(idx);
+                    last_dynamic_offset = op.dynamic_offset;
+                }
+                match op.vertex_buf {
+                    VertexBufRef::None => {}
+                    VertexBufRef::RectArena => {
+                        let vb = rect_buf.expect("rect instance arena uploaded");
+                        pass.set_vertex_buffer(0, vb.slice(op.vertex_range.clone()));
+                    }
+                    VertexBufRef::GlyphArena => {
+                        let vb = glyph_buf.expect("glyph instance arena uploaded");
+                        pass.set_vertex_buffer(0, vb.slice(op.vertex_range.clone()));
+                    }
+                    VertexBufRef::DynamicVertexArena => {
+                        let vb = vertex_buf.expect("dynamic vertex arena uploaded");
+                        pass.set_vertex_buffer(0, vb.slice(op.vertex_range.clone()));
                     }
                 }
-                if let Some(ib) = &op.index_buf {
-                    match &op.index_range {
-                        Some(range) => {
-                            pass.set_index_buffer(ib.slice(range.clone()), op.index_format)
-                        }
-                        None => pass.set_index_buffer(ib.slice(..), op.index_format),
+                match op.index_buf {
+                    IndexBufRef::None => {
+                        pass.draw(0..op.count, 0..op.instance_count);
                     }
-                    pass.draw_indexed(0..op.count, 0, 0..op.instance_count);
-                } else {
-                    pass.draw(0..op.count, 0..op.instance_count);
+                    IndexBufRef::DynamicIndexArena => {
+                        let ib = index_buf.expect("dynamic index arena uploaded");
+                        pass.set_index_buffer(ib.slice(op.index_range.clone()), op.index_format);
+                        pass.draw_indexed(0..op.count, 0, 0..op.instance_count);
+                    }
                 }
             }
         }
-        let new_encoder = state
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mirui-wgpu-encoder"),
-            });
-        let old_encoder = core::mem::replace(&mut frame.encoder, new_encoder);
-        let commands = old_encoder.finish();
+        let commands = encoder.finish();
         let submission = crate::core::perf::submission("wgpu.queue.submit");
         state.queue.submit(Some(commands));
         submission.finish(crate::core::perf::SubmissionOutcome::Issued);
-        frame.ops.clear();
+        ops.clear();
+        uniforms.clear();
+        rects.clear();
+        glyphs.reset();
+        vertices.clear();
+        indices.clear();
+        *last_glyph_coalesce = None;
         target.has_committed_pass = true;
 
         Ok(())
     }
 
-    /// Append a uniform to the frame's arena. Earlier draws are submitted
-    /// before their offsets are reused by a later pass.
-    fn push_uniform<T: bytemuck::Pod>(&mut self, value: &T) -> Option<u32> {
-        if uniform_arena_full(self.frame.as_ref()?.uniform_cursor) {
-            if !self.frame.as_ref()?.ops.is_empty() && self.flush_ops().is_err() {
-                self.failure.get_or_insert(RenderError::BackendFailure);
-                return None;
-            }
-            self.frame.as_mut()?.uniform_cursor = 0;
+    /// Flush the current pass if the caller needs space in any upload arena.
+    fn ensure_pass_capacity(
+        &mut self,
+        need_uniform: bool,
+        need_rects: usize,
+        need_glyphs: usize,
+        need_vertex_bytes: usize,
+        need_index_bytes: usize,
+    ) -> bool {
+        let needs_flush = {
+            let Some(frame) = self.factory.frame.as_ref() else {
+                return false;
+            };
+            (need_uniform && frame.uniforms.is_full())
+                || (need_rects > 0 && !frame.rects.can_fit(need_rects))
+                || (need_glyphs > 0 && !frame.glyphs.can_fit(need_glyphs))
+                || (need_vertex_bytes > 0 && !frame.vertices.can_fit(need_vertex_bytes))
+                || (need_index_bytes > 0 && !frame.indices.can_fit(need_index_bytes))
+        };
+        if needs_flush
+            && self
+                .factory
+                .frame
+                .as_ref()
+                .is_some_and(|frame| !frame.ops.is_empty())
+            && self.flush_ops().is_err()
+        {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return false;
         }
-        let frame = self.frame.as_mut()?;
-        let offset = frame.uniform_cursor;
-        let state = self.surface.state()?;
-        state.queue.write_buffer(
-            &frame.uniform_arena,
-            offset as u64,
-            bytemuck::bytes_of(value),
-        );
-        frame.uniform_cursor += UNIFORM_ALIGN;
-        Some(offset)
+        true
     }
 
     fn fill_rect_inner(&mut self, area: &Rect, clip: &Rect, color: &Color, radius: Fixed, opa: u8) {
+        if opa == 0 || color.a == 0 || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+            return;
+        }
         if !self.begin_frame() {
             return;
         }
@@ -1439,7 +1498,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
 
-        let rect_uniform = RectUniform {
+        let instance = RectInstance {
             pos: [area.x.to_f32(), area.y.to_f32()],
             size: [area.w.to_f32(), area.h.to_f32()],
             color: [
@@ -1448,73 +1507,123 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 color.b as f32 / 255.0,
                 color.a as f32 / 255.0 * opa as f32 / 255.0,
             ],
-            radius_pad: [radius.to_f32(), 0.0, 0.0, 0.0],
+            radius_stroke: [radius.to_f32().max(0.0), 0.0, 0.0, 0.0],
         };
-        self.submit_fill(rect_uniform, scissor, ShaderKind::Fill);
+        self.submit_rect_instance(instance, scissor, ShaderKind::Fill);
     }
 
-    fn submit_fill(&mut self, rect_uniform: RectUniform, scissor: [u32; 4], shader: ShaderKind) {
-        let Some(offset) = self.push_uniform(&rect_uniform) else {
-            self.failure.get_or_insert(RenderError::BackendFailure);
+    fn stroke_rect_inner(
+        &mut self,
+        area: &Rect,
+        width: Fixed,
+        radius: Fixed,
+        clip: &Rect,
+        color: &Color,
+        opa: u8,
+    ) {
+        if width <= Fixed::ZERO
+            || opa == 0
+            || color.a == 0
+            || area.w <= Fixed::ZERO
+            || area.h <= Fixed::ZERO
+        {
             return;
-        };
+        }
+        if !self.begin_frame() {
+            return;
+        }
+        let scissor = self.scissor_from_clip(clip);
+        if scissor[2] == 0 || scissor[3] == 0 {
+            return;
+        }
 
-        let frame = self.frame.as_mut().expect("frame just initialised");
+        let stroke_w = if width * Fixed::from_int(2) >= area.w.min(area.h) {
+            0.0
+        } else {
+            width.to_f32()
+        };
+        let instance = RectInstance {
+            pos: [area.x.to_f32(), area.y.to_f32()],
+            size: [area.w.to_f32(), area.h.to_f32()],
+            color: [
+                color.r as f32 / 255.0,
+                color.g as f32 / 255.0,
+                color.b as f32 / 255.0,
+                color.a as f32 / 255.0 * opa as f32 / 255.0,
+            ],
+            radius_stroke: [radius.to_f32().max(0.0), stroke_w, 0.0, 0.0],
+        };
+        self.submit_rect_instance(instance, scissor, ShaderKind::Fill);
+    }
+
+    fn submit_rect_instance(
+        &mut self,
+        instance: RectInstance,
+        scissor: [u32; 4],
+        shader: ShaderKind,
+    ) {
+        if !self.ensure_pass_capacity(false, 1, 0, 0, 0) {
+            return;
+        }
         let state = self
             .surface
-            .state()
+            .device_context()
             .expect("WgpuSurface state missing in fill_rect");
-        let cache = self
-            .factory
-            .cache
+        let WgpuRendererFactory { frame, cache, .. } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame just initialised");
+        let cache = cache
             .as_mut()
             .expect("PipelineCache must be initialised before fill_rect");
 
-        if frame.fill_bind_group.is_none() {
-            frame.fill_bind_group =
+        let Some(range) = frame.rects.push(instance) else {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        };
+        frame.last_glyph_coalesce = None;
+
+        let key = frame
+            .target()
+            .pipeline_key(shader, CompositeMode::SourceOver);
+        if let Some(last) = frame.ops.last_mut()
+            && last.vertex_buf == VertexBufRef::RectArena
+            && last.pipeline_key == key
+            && last.scissor == scissor
+            && last.vertex_range.end == range.start
+        {
+            last.vertex_range.end = range.end;
+            last.instance_count += 1;
+            return;
+        }
+
+        if frame.rect_bind_group.is_none() {
+            frame.rect_bind_group =
                 Some(state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("mirui-fill-bind-group"),
-                    layout: &cache.fill_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: frame.viewport_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: &frame.uniform_arena,
-                                offset: 0,
-                                size: core::num::NonZeroU64::new(
-                                    core::mem::size_of::<RectUniform>() as u64,
-                                ),
-                            }),
-                        },
-                    ],
+                    label: Some("mirui-rect-bind-group"),
+                    layout: &cache.rect_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: frame.viewport_buf.as_entire_binding(),
+                    }],
                 }));
         }
 
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame
-                .target()
-                .pipeline_key(shader, CompositeMode::SourceOver),
-        );
+        let pipeline = cache.get_or_build(&state.device, key);
 
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: None,
+            pipeline_key: key,
             pipeline,
-            bind_group: BindGroupRef::Shared(0),
-            vertex_buf: None,
-            vertex_range: None,
-            index_buf: None,
-            index_range: None,
+            bind_group: BindGroupRef::Rect,
+            vertex_buf: VertexBufRef::RectArena,
+            vertex_range: range,
+            index_buf: IndexBufRef::None,
+            index_range: 0..0,
             index_format: wgpu::IndexFormat::Uint32,
             count: 4,
             instance_count: 1,
             scissor,
-            dynamic_offset: Some(offset),
+            dynamic_offset: None,
         });
     }
 
@@ -1542,12 +1651,12 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
     ) -> Result<BlitSource, RenderError> {
         let state = self
             .surface
-            .state()
+            .device_context()
             .ok_or(RenderError::SurfaceUnavailable)?;
         texture_pool::source_view(
             &mut self.factory.texture_pool,
             self.factory.texture_cache_budget,
-            state.context(),
+            state,
             src,
             source,
         )
@@ -1611,19 +1720,24 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         shader: ShaderKind,
         scissor: [u32; 4],
     ) {
-        let frame = self.frame.as_mut().expect("frame just initialised");
+        if !self.ensure_pass_capacity(true, 0, 0, 0, 0) {
+            return;
+        }
         let state = self
             .surface
-            .state()
+            .device_context()
             .expect("WgpuSurface state missing in blit");
-        let cache = self
-            .factory
-            .cache
+        let WgpuRendererFactory {
+            frame,
+            cache,
+            nearest_sampler,
+            ..
+        } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame just initialised");
+        let cache = cache
             .as_mut()
             .expect("PipelineCache must be initialised before blit");
-        let sampler = self
-            .factory
-            .nearest_sampler
+        let sampler = nearest_sampler
             .as_ref()
             .expect("nearest sampler must be initialised before blit");
 
@@ -1650,56 +1764,68 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             ],
         };
 
-        let blit_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-blit-uniform"),
-                contents: bytemuck::bytes_of(&blit_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let Some(offset) = frame.uniforms.push(&blit_uniform) else {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        };
+        frame.last_glyph_coalesce = None;
 
-        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mirui-blit-bind-group"),
-            layout: &cache.blit_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.viewport_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: blit_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&source.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
+        let make_bind_group = |view: &wgpu::TextureView| {
+            state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mirui-blit-bind-group"),
+                layout: &cache.blit_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: frame.viewport_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &frame.uniforms.buffer,
+                            offset: 0,
+                            size: core::num::NonZeroU64::new(
+                                core::mem::size_of::<BlitUniform>() as u64
+                            ),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+        let bind_group = match source.cached.as_ref() {
+            Some(cached) => cached
+                .blit_bind_group
+                .get_or_init(|| make_bind_group(&cached.view))
+                .clone(),
+            None => make_bind_group(&source.view),
+        };
 
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame.target().pipeline_key(shader, composite),
-        );
+        let key = frame.target().pipeline_key(shader, composite);
+        let pipeline = cache.get_or_build(&state.device, key);
 
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: source.storage,
+            pipeline_key: key,
             pipeline,
             bind_group: BindGroupRef::Owned(bind_group),
-            vertex_buf: None,
-            vertex_range: None,
-            index_buf: None,
-            index_range: None,
+            vertex_buf: VertexBufRef::None,
+            vertex_range: 0..0,
+            index_buf: IndexBufRef::None,
+            index_range: 0..0,
             index_format: wgpu::IndexFormat::Uint32,
             count: 4,
             instance_count: 1,
             scissor,
-            dynamic_offset: None,
+            dynamic_offset: Some(offset),
         });
     }
 }
@@ -1765,13 +1891,16 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
 
 impl<B: WgpuTarget> WgpuRenderer<'_, B> {
     fn physical_clip_rect(&self, src: &Rect) -> Option<PhysicalRect> {
-        let rect = if let Some(target) = self.frame.as_ref().and_then(|frame| frame.target.as_ref())
+        let rect = if let Some(target) = self
+            .factory
+            .frame
+            .as_ref()
+            .and_then(|frame| frame.target.as_ref())
         {
             target.clip_rect(self.viewport, *src)?
         } else {
-            let state = self.surface.state()?;
-            self.viewport
-                .physical_rect_in(*src, state.config.width, state.config.height)?
+            let (width, height) = self.surface.target_extent()?;
+            self.viewport.physical_rect_in(*src, width, height)?
         };
         match self.physical_clip {
             Some(clip) => rect.intersection(clip),
@@ -1809,31 +1938,6 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
         let mesh = self.factory.tessellator.take_mesh();
-        self.draw_path_mesh(&mesh.vertices, &mesh.indices, clip, &paint_uniform);
-        self.factory.tessellator.restore_mesh(mesh);
-    }
-
-    fn fill_commands_inner(
-        &mut self,
-        commands: &[PathCmd],
-        clip: &Rect,
-        color: &Color,
-        opa: u8,
-        fill_rule: FillRule,
-    ) {
-        if opa == 0 || color.a == 0 {
-            return;
-        }
-        if let Err(error) = self
-            .factory
-            .tessellator
-            .fill_commands(commands, None, fill_rule)
-        {
-            self.failure.get_or_insert(error);
-            return;
-        }
-        let mesh = self.factory.tessellator.take_mesh();
-        let paint_uniform = solid_path_paint_uniform(*color, opa);
         self.draw_path_mesh(&mesh.vertices, &mesh.indices, clip, &paint_uniform);
         self.factory.tessellator.restore_mesh(mesh);
     }
@@ -1913,43 +2017,39 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
 
-        let Some(offset) = self.push_uniform(paint_uniform) else {
-            self.failure.get_or_insert(RenderError::BackendFailure);
-            return;
-        };
-
-        let frame = self.frame.as_mut().expect("frame just initialised");
-        let state = self
-            .surface
-            .state()
-            .expect("WgpuSurface state missing in path");
-        let cache = self
-            .factory
-            .cache
-            .as_mut()
-            .expect("PipelineCache must be initialised before path");
-
         // lyon::math::Point is repr(C) over (f32, f32) — same wire layout
-        // as `[f32; 2]`, so cast straight into the vertex buffer without
+        // as `[f32; 2]`, so cast straight into the staging arena without
         // an intermediate copy.
+        // SAFETY: `lyon::math::Point` has `#[repr(C)]` layout `(f32, f32)`
+        // matching `[f32; 2]`, and `verts` is live for this immutable slice.
         let vertex_bytes: &[u8] = bytemuck::cast_slice(unsafe {
             core::slice::from_raw_parts(verts.as_ptr() as *const [f32; 2], verts.len())
         });
+        let index_bytes: &[u8] = bytemuck::cast_slice(indices);
 
-        let vertex_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-path-vertices"),
-                contents: vertex_bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-path-indices"),
-                contents: bytemuck::cast_slice(indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+        if !self.ensure_pass_capacity(true, 0, 0, vertex_bytes.len(), index_bytes.len()) {
+            return;
+        }
+
+        let state = self
+            .surface
+            .device_context()
+            .expect("WgpuSurface state missing in path");
+        let WgpuRendererFactory { frame, cache, .. } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame just initialised");
+        let cache = cache
+            .as_mut()
+            .expect("PipelineCache must be initialised before path");
+
+        let (Some(offset), Some(vertex_range), Some(index_range)) = (
+            frame.uniforms.push(paint_uniform),
+            frame.vertices.push(vertex_bytes),
+            frame.indices.push(index_bytes),
+        ) else {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        };
+        frame.last_glyph_coalesce = None;
 
         if frame.path_bind_group.is_none() {
             frame.path_bind_group =
@@ -1964,7 +2064,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                         wgpu::BindGroupEntry {
                             binding: 1,
                             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: &frame.uniform_arena,
+                                buffer: &frame.uniforms.buffer,
                                 offset: 0,
                                 size: core::num::NonZeroU64::new(core::mem::size_of::<
                                     PathPaintUniform,
@@ -1976,23 +2076,22 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 }));
         }
 
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame
-                .target()
-                .pipeline_key(ShaderKind::Path, CompositeMode::SourceOver),
-        );
+        let key = frame
+            .target()
+            .pipeline_key(ShaderKind::Path, CompositeMode::SourceOver);
+        let pipeline = cache.get_or_build(&state.device, key);
 
         let count = indices.len() as u32;
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: None,
+            pipeline_key: key,
             pipeline,
-            bind_group: BindGroupRef::Shared(1),
-            vertex_buf: Some(vertex_buf),
-            vertex_range: None,
-            index_buf: Some(index_buf),
-            index_range: None,
+            bind_group: BindGroupRef::Path,
+            vertex_buf: VertexBufRef::DynamicVertexArena,
+            vertex_range,
+            index_buf: IndexBufRef::DynamicIndexArena,
+            index_range,
             index_format: wgpu::IndexFormat::Uint32,
             count,
             instance_count: 1,
@@ -2095,27 +2194,37 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             ],
             radius_stroke: [radius.to_f32(), stroke_width.to_f32(), 0.0, 0.0],
         };
-        let Some(offset) = self.push_uniform(&uniform) else {
-            self.failure.get_or_insert(RenderError::BackendFailure);
+        let vertex_bytes = bytemuck::cast_slice(&verts);
+        let index_bytes = bytemuck::cast_slice(&indices);
+        if !self.ensure_pass_capacity(true, 0, 0, vertex_bytes.len(), index_bytes.len()) {
             return;
-        };
+        }
 
-        let frame = self.frame.as_mut().expect("frame just initialised");
         let state = self
             .surface
-            .state()
+            .device_context()
             .expect("WgpuSurface state missing in quad_sdf");
-        let cache = self
-            .factory
-            .cache
+        let WgpuRendererFactory { frame, cache, .. } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame just initialised");
+        let cache = cache
             .as_mut()
             .expect("PipelineCache must be initialised before quad_sdf");
 
-        if frame.fill_bind_group.is_none() {
-            frame.fill_bind_group =
+        let (Some(offset), Some(vertex_range), Some(index_range)) = (
+            frame.uniforms.push(&uniform),
+            frame.vertices.push(vertex_bytes),
+            frame.indices.push(index_bytes),
+        ) else {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        };
+        frame.last_glyph_coalesce = None;
+
+        if frame.quad_sdf_bind_group.is_none() {
+            frame.quad_sdf_bind_group =
                 Some(state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("mirui-fill-bind-group"),
-                    layout: &cache.fill_bgl,
+                    label: Some("mirui-quad-sdf-bind-group"),
+                    layout: &cache.quad_sdf_bgl,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -2124,10 +2233,10 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                         wgpu::BindGroupEntry {
                             binding: 1,
                             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: &frame.uniform_arena,
+                                buffer: &frame.uniforms.buffer,
                                 offset: 0,
                                 size: core::num::NonZeroU64::new(
-                                    core::mem::size_of::<RectUniform>() as u64,
+                                    core::mem::size_of::<QuadSdfUniform>() as u64,
                                 ),
                             }),
                         },
@@ -2135,37 +2244,21 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 }));
         }
 
-        let vertex_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-quad-sdf-vertex"),
-                contents: bytemuck::cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-quad-sdf-index"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame
-                .target()
-                .pipeline_key(ShaderKind::QuadSdf, CompositeMode::SourceOver),
-        );
+        let key = frame
+            .target()
+            .pipeline_key(ShaderKind::QuadSdf, CompositeMode::SourceOver);
+        let pipeline = cache.get_or_build(&state.device, key);
 
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: None,
+            pipeline_key: key,
             pipeline,
-            bind_group: BindGroupRef::Shared(0),
-            vertex_buf: Some(vertex_buf),
-            vertex_range: None,
-            index_buf: Some(index_buf),
-            index_range: None,
+            bind_group: BindGroupRef::QuadSdf,
+            vertex_buf: VertexBufRef::DynamicVertexArena,
+            vertex_range,
+            index_buf: IndexBufRef::DynamicIndexArena,
+            index_range,
             index_format: wgpu::IndexFormat::Uint16,
             count: 6,
             instance_count: 1,
@@ -2263,69 +2356,80 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             };
         }
 
-        let frame = self.frame.as_mut().expect("frame just initialised");
+        let vertex_bytes = bytemuck::cast_slice(&verts);
+        let index_bytes = bytemuck::cast_slice(&indices);
+        if !self.ensure_pass_capacity(false, 0, 0, vertex_bytes.len(), index_bytes.len()) {
+            return;
+        }
+
         let state = self
             .surface
-            .state()
+            .device_context()
             .expect("WgpuSurface state missing in blit_quad");
-        let cache = self
-            .factory
-            .cache
+        let WgpuRendererFactory {
+            frame,
+            cache,
+            nearest_sampler,
+            ..
+        } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame just initialised");
+        let cache = cache
             .as_mut()
             .expect("PipelineCache must be initialised before blit_quad");
-        let sampler = self
-            .factory
-            .nearest_sampler
+        let sampler = nearest_sampler
             .as_ref()
             .expect("nearest sampler must be initialised before blit_quad");
-        let vertex_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-blit-quad-vertex"),
-                contents: bytemuck::cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index_buf = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mirui-blit-quad-index"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
 
-        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mirui-blit-quad-bind-group"),
-            layout: &cache.blit_quad_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.viewport_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&source.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
+        let (Some(vertex_range), Some(index_range)) = (
+            frame.vertices.push(vertex_bytes),
+            frame.indices.push(index_bytes),
+        ) else {
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        };
+        frame.last_glyph_coalesce = None;
 
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame.target().pipeline_key(ShaderKind::BlitQuad, composite),
-        );
+        let make_bind_group = |view: &wgpu::TextureView| {
+            state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mirui-blit-quad-bind-group"),
+                layout: &cache.blit_quad_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: frame.viewport_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+        let bind_group = match source.cached.as_ref() {
+            Some(cached) => cached
+                .blit_quad_bind_group
+                .get_or_init(|| make_bind_group(&cached.view))
+                .clone(),
+            None => make_bind_group(&source.view),
+        };
+
+        let key = frame.target().pipeline_key(ShaderKind::BlitQuad, composite);
+        let pipeline = cache.get_or_build(&state.device, key);
 
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: source.storage,
+            pipeline_key: key,
             pipeline,
             bind_group: BindGroupRef::Owned(bind_group),
-            vertex_buf: Some(vertex_buf),
-            vertex_range: None,
-            index_buf: Some(index_buf),
-            index_range: None,
+            vertex_buf: VertexBufRef::DynamicVertexArena,
+            vertex_range,
+            index_buf: IndexBufRef::DynamicIndexArena,
+            index_range,
             index_format: wgpu::IndexFormat::Uint16,
             count: 6,
             instance_count: 1,
@@ -2521,154 +2625,182 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
         let glyph_count = self.factory.glyph_instances.len();
-        if !self.factory.glyph_buffers.can_fit(glyph_count) {
-            if self.flush_ops().is_err() {
-                self.factory.glyph_instances.clear();
+        let coalesce_key = GlyphCoalesceKey {
+            batch: batch.key,
+            scissor,
+            color: *color,
+            opa,
+            projective,
+        };
+
+        // Fast path: extend the immediately preceding glyph batch when all
+        // shader state, atlas surface, scissor, and uniform values match.
+        let can_coalesce = self.factory.frame.as_ref().is_some_and(|frame| {
+            frame.last_glyph_coalesce == Some(coalesce_key)
+                && frame.glyphs.can_fit(glyph_count)
+                && frame
+                    .ops
+                    .last()
+                    .is_some_and(|op| op.vertex_buf == VertexBufRef::GlyphArena)
+        });
+        if can_coalesce {
+            let WgpuRendererFactory {
+                frame,
+                glyph_instances,
+                ..
+            } = &mut *self.factory;
+            let frame = frame.as_mut().expect("frame initialised for glyph batch");
+            if let Some(range) = frame.glyphs.stage(glyph_instances)
+                && let Some(last) = frame.ops.last_mut()
+                && last.vertex_range.end == range.start
+            {
+                last.vertex_range.end = range.end;
+                last.instance_count += glyph_count as u32;
+                glyph_instances.clear();
+                return;
+            }
+            glyph_instances.clear();
+            self.failure.get_or_insert(RenderError::BackendFailure);
+            return;
+        }
+
+        if !self.ensure_pass_capacity(true, 0, glyph_count, 0, 0) {
+            self.factory.glyph_instances.clear();
+            return;
+        }
+
+        let state = self
+            .surface
+            .device_context()
+            .expect("WgpuSurface state missing in glyph batch");
+        let WgpuRendererFactory {
+            frame,
+            cache,
+            scalar_surface_pool,
+            scalar_samples,
+            glyph_instances,
+            linear_sampler,
+            nearest_sampler,
+            ..
+        } = &mut *self.factory;
+        let frame = frame.as_mut().expect("frame initialised for glyph batch");
+        let cache = cache
+            .as_mut()
+            .expect("PipelineCache must be initialised before glyph batch");
+
+        let handle = match scalar_surface_pool
+            .entry(batch.key.surface)
+            .or_try_insert_with::<_, ()>(|| {
+                crate::render::font::scalar::unpack_surface(batch.surface, scalar_samples)
+                    .ok_or(())?;
+                let texture = state.device.create_texture_with_data(
+                    &state.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("mirui-glyph-surface"),
+                        size: wgpu::Extent3d {
+                            width: batch.surface.width(),
+                            height: batch.surface.height(),
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    scalar_samples,
+                );
+                Ok(CachedScalarSurface::new(texture))
+            }) {
+            Ok(handle) => handle,
+            Err(_) => {
+                glyph_instances.clear();
                 self.failure.get_or_insert(RenderError::BackendFailure);
                 return;
             }
-            self.factory.glyph_buffers.reset();
-        }
-        if !self.factory.glyph_buffers.can_fit(glyph_count) {
-            self.factory.glyph_instances.clear();
-            self.failure.get_or_insert(RenderError::BackendFailure);
-            return;
-        }
+        };
+
         let uniform = glyph_uniform(*color, opa, batch.key.spread, projective);
-        let Some(offset) = self.push_uniform(&uniform) else {
-            self.factory.glyph_instances.clear();
-            self.failure.get_or_insert(RenderError::BackendFailure);
-            return;
-        };
-        let texture_view = {
-            let state = self
-                .surface
-                .state()
-                .expect("WgpuSurface state missing in glyph batch");
-            let samples = &mut self.factory.scalar_samples;
-            let handle = match self
-                .factory
-                .scalar_surface_pool
-                .entry(batch.key.surface)
-                .or_try_insert_with::<_, ()>(|| {
-                    crate::render::font::scalar::unpack_surface(batch.surface, samples).ok_or(())?;
-                    let texture = state.device.create_texture_with_data(
-                        &state.queue,
-                        &wgpu::TextureDescriptor {
-                            label: Some("mirui-glyph-surface"),
-                            size: wgpu::Extent3d {
-                                width: batch.surface.width(),
-                                height: batch.surface.height(),
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::R8Unorm,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                                | wgpu::TextureUsages::COPY_DST,
-                            view_formats: &[],
-                        },
-                        wgpu::util::TextureDataOrder::LayerMajor,
-                        samples,
-                    );
-                    Ok(CachedScalarSurface(texture))
-                }) {
-                Ok(handle) => handle,
-                Err(_) => {
-                    self.factory.glyph_instances.clear();
-                    self.failure.get_or_insert(RenderError::BackendFailure);
-                    return;
-                }
-            };
-            handle
-                .0
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let state = self
-            .surface
-            .state()
-            .expect("WgpuSurface state missing in glyph batch");
-        let Some(upload) = self.factory.glyph_buffers.upload(
-            &state.device,
-            &state.queue,
-            &self.factory.glyph_instances,
+        let (Some(offset), Some(vertex_range)) = (
+            frame.uniforms.push(&uniform),
+            frame.glyphs.stage(glyph_instances),
         ) else {
-            self.factory.glyph_instances.clear();
+            glyph_instances.clear();
             self.failure.get_or_insert(RenderError::BackendFailure);
             return;
         };
-        let frame = self
-            .frame
-            .as_mut()
-            .expect("frame initialised for glyph batch");
-        let cache = self
-            .factory
-            .cache
-            .as_mut()
-            .expect("PipelineCache must be initialised before glyph batch");
-        let sampler = match batch.key.sampling {
-            GlyphSampling::Linear => self
-                .factory
-                .linear_sampler
-                .as_ref()
-                .expect("linear sampler must be initialised before glyph batch"),
-            GlyphSampling::Nearest => self
-                .factory
-                .nearest_sampler
-                .as_ref()
-                .expect("nearest sampler must be initialised before glyph batch"),
+
+        let (sampler, slot) = match batch.key.sampling {
+            GlyphSampling::Linear => (
+                linear_sampler
+                    .as_ref()
+                    .expect("linear sampler must be initialised before glyph batch"),
+                &handle.linear_bind_group,
+            ),
+            GlyphSampling::Nearest => (
+                nearest_sampler
+                    .as_ref()
+                    .expect("nearest sampler must be initialised before glyph batch"),
+                &handle.nearest_bind_group,
+            ),
         };
-        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mirui-glyph-bind-group"),
-            layout: &cache.glyph_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.viewport_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &frame.uniform_arena,
-                        offset: 0,
-                        size: core::num::NonZeroU64::new(
-                            core::mem::size_of::<GlyphUniform>() as u64
-                        ),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-        let pipeline = cache.get_or_build(
-            &state.device,
-            frame
-                .target()
-                .pipeline_key(batch.key.shader, CompositeMode::SourceOver),
-        );
+        let bind_group = slot
+            .get_or_init(|| {
+                state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("mirui-glyph-bind-group"),
+                    layout: &cache.glyph_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: frame.viewport_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &frame.uniforms.buffer,
+                                offset: 0,
+                                size: core::num::NonZeroU64::new(
+                                    core::mem::size_of::<GlyphUniform>() as u64,
+                                ),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&handle.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
+            })
+            .clone();
+
+        let key = frame
+            .target()
+            .pipeline_key(batch.key.shader, CompositeMode::SourceOver);
+        let pipeline = cache.get_or_build(&state.device, key);
         frame.ops.push(DrawOp {
             #[cfg(all(feature = "sync", not(target_arch = "wasm32")))]
             _native_source: None,
+            pipeline_key: key,
             pipeline,
             bind_group: BindGroupRef::Owned(bind_group),
-            vertex_buf: Some(upload.instance),
-            vertex_range: Some(upload.instance_range),
-            index_buf: None,
-            index_range: None,
+            vertex_buf: VertexBufRef::GlyphArena,
+            vertex_range,
+            index_buf: IndexBufRef::None,
+            index_range: 0..0,
             index_format: wgpu::IndexFormat::Uint16,
             count: 6,
             instance_count: glyph_count as u32,
             scissor,
             dynamic_offset: Some(offset),
         });
-        self.factory.glyph_instances.clear();
+        frame.last_glyph_coalesce = Some(coalesce_key);
+        glyph_instances.clear();
     }
 }
 
@@ -2712,6 +2844,10 @@ mod blit_tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/wgpu/mod/glyph_tests.rs"]
 mod glyph_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/render/backends/wgpu/mod/bench_and_parity_tests.rs"]
+mod bench_and_parity_tests;
 
 impl<B: WgpuTarget> WgpuRenderer<'_, B> {
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
@@ -3159,11 +3295,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 ..
             } => {
                 let area = offset_rect(area, tx, ty);
-                if let Some(ring) =
-                    crate::render::path::inward_border_ring_commands(area, *width, *radius)
-                {
-                    self.fill_commands_inner(ring.commands(), clip, color, *opa, FillRule::EvenOdd);
-                }
+                self.stroke_rect_inner(&area, *width, *radius, clip, color, *opa);
             }
             DrawCommand::Line { .. } | DrawCommand::Arc { .. } => {
                 unreachable!("line and arc return before transform dispatch")
@@ -3297,9 +3429,16 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let Some(phys) = self.physical_clip_rect(src) else {
             return Ok(None);
         };
-        let frame = self.frame.as_ref().ok_or(RenderError::BackendFailure)?;
+        let frame = self
+            .factory
+            .frame
+            .as_ref()
+            .ok_or(RenderError::BackendFailure)?;
         let target = frame.target.as_ref().ok_or(RenderError::BackendFailure)?;
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
         state.check()?;
         self.factory
             .readback
@@ -3326,11 +3465,11 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let Some(phys) = self.physical_clip_rect(src) else {
             return Ok(());
         };
-        let Some(frame) = self.frame.as_ref() else {
+        let Some(frame) = self.factory.frame.as_ref() else {
             return Err(RenderError::BackendFailure);
         };
         let target = frame.target.as_ref().ok_or(RenderError::BackendFailure)?;
-        let Some(state) = self.surface.state() else {
+        let Some(state) = self.surface.device_context() else {
             return Err(RenderError::BackendFailure);
         };
         state.check()?;
@@ -3390,8 +3529,11 @@ impl<B: WgpuTarget> Renderer for WgpuRenderer<'_, B> {
         if let Some(error) = self.failure {
             return Err(error);
         }
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
-        let plan = target::plan(state, state.samples(), layout)?;
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
+        let plan = target::plan(state, self.surface.target_samples(), layout)?;
         match self.factory.check_target_edit(layout.required_bytes()) {
             Ok(_) => Ok(plan),
             Err(RenderError::MissingWorkspace | RenderError::InsufficientWorkspace { .. }) => {
@@ -3410,8 +3552,11 @@ impl<B: WgpuTarget> Renderer for WgpuRenderer<'_, B> {
         if let Some(error) = self.failure {
             return Err(error);
         }
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
-        target::can_reuse(state.context(), state.samples(), target, plan)
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
+        target::can_reuse(state, self.surface.target_samples(), target, plan)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3419,8 +3564,11 @@ impl<B: WgpuTarget> Renderer for WgpuRenderer<'_, B> {
         &mut self,
         plan: &crate::render::TargetPlan,
     ) -> Result<alloc::boxed::Box<dyn crate::render::BackendTarget>, RenderError> {
-        let state = self.surface.state().ok_or(RenderError::BackendFailure)?;
-        target::create(state.context(), state.samples(), plan)
+        let state = self
+            .surface
+            .device_context()
+            .ok_or(RenderError::BackendFailure)?;
+        target::create(state, self.surface.target_samples(), plan)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3476,9 +3624,9 @@ impl<B: WgpuTarget> Renderer for WgpuRenderer<'_, B> {
             {
                 let state = self
                     .surface
-                    .state()
+                    .device_context()
                     .ok_or(RenderError::SurfaceUnavailable)?;
-                if texture_pool::can_sample(state.context(), texture)? {
+                if texture_pool::can_sample(state, texture)? {
                     return core::task::Poll::Ready(crate::render::PreparedDraw::native(
                         request,
                         route,
@@ -3566,9 +3714,7 @@ impl<B: WgpuTarget> Canvas for WgpuRenderer<'_, B> {
         radius: Fixed,
         opa: u8,
     ) {
-        if let Some(ring) = crate::render::path::inward_border_ring_commands(*area, width, radius) {
-            self.fill_commands_inner(ring.commands(), clip, color, opa, FillRule::EvenOdd);
-        }
+        self.stroke_rect_inner(area, width, radius, clip, color, opa);
     }
 
     fn fill_path(
@@ -3632,7 +3778,12 @@ impl<B: WgpuTarget> Canvas for WgpuRenderer<'_, B> {
         if area.is_empty() || !self.begin_frame() {
             return;
         }
-        let target = self.frame.as_ref().expect("frame initialized").target();
+        let target = self
+            .factory
+            .frame
+            .as_ref()
+            .expect("frame initialized")
+            .target();
         let bounds = PhysicalRect::from_size(
             target.texture().width().min(u32::from(u16::MAX)) as u16,
             target.texture().height().min(u32::from(u16::MAX)) as u16,
@@ -3641,7 +3792,7 @@ impl<B: WgpuTarget> Canvas for WgpuRenderer<'_, B> {
             return;
         };
         let scale = self.viewport.scale().to_f32();
-        let uniform = RectUniform {
+        let instance = RectInstance {
             pos: [0.0; 2],
             size: [
                 f32::from(bounds.width()) / scale,
@@ -3653,10 +3804,10 @@ impl<B: WgpuTarget> Canvas for WgpuRenderer<'_, B> {
                 f32::from(color.b) / 255.0,
                 f32::from(color.a) / 255.0,
             ],
-            radius_pad: [0.0; 4],
+            radius_stroke: [0.0; 4],
         };
-        self.submit_fill(
-            uniform,
+        self.submit_rect_instance(
+            instance,
             [
                 u32::from(area.x()),
                 u32::from(area.y()),

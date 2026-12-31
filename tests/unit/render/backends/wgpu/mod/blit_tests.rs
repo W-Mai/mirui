@@ -143,7 +143,7 @@ fn check_blit_alpha(premultiplied: bool, opacity: f32) {
             multiview_mask: None,
         });
         pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, &bind_group, &[0]);
         pass.draw(0..4, 0..1);
     }
     queue.submit(Some(encoder.finish()));
@@ -193,7 +193,7 @@ fn check_blit_alpha(premultiplied: bool, opacity: f32) {
             multiview_mask: None,
         });
         pass.set_pipeline(&replace_pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, &bind_group, &[0]);
         pass.draw(0..4, 0..1);
     }
     queue.submit(Some(replace_encoder.finish()));

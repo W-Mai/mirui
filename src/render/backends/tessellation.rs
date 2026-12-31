@@ -44,17 +44,6 @@ impl FillTessellator {
         self.fill_lyon(&path, fill_rule)
     }
 
-    #[cfg(any(test, feature = "wgpu"))]
-    pub(super) fn fill_commands(
-        &mut self,
-        commands: &[PathCmd],
-        transform: Option<&Transform>,
-        fill_rule: FillRule,
-    ) -> Result<(&[LyonPoint], &[u32]), RenderError> {
-        let path = commands_to_lyon(commands.iter().cloned(), transform);
-        self.fill_lyon(&path, fill_rule)
-    }
-
     pub(super) fn fill_lyon(
         &mut self,
         path: &lyon::path::Path,
