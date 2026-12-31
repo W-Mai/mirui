@@ -1337,12 +1337,48 @@ fn retire(world: &mut World, entity: Entity) {
     }
 }
 
+fn active_split_drag_cursor(world: &World) -> Option<crate::surface::CursorIcon> {
+    let states = world.storage::<SplitPaneState>()?;
+    for (entity, state) in states.iter() {
+        if !state.collapsed
+            && state.dragging
+            && let Some(split) = world.get::<SplitPane>(entity)
+        {
+            return Some(match split.orientation {
+                SplitDirection::Horizontal => crate::surface::CursorIcon::ColResize,
+                SplitDirection::Vertical => crate::surface::CursorIcon::RowResize,
+            });
+        }
+    }
+    None
+}
+
+fn resolve_split_pane_cursor(
+    world: &World,
+    entity: Entity,
+    _is_start: bool,
+    _enabled: bool,
+    _pointer_pos: Option<(Fixed, Fixed)>,
+) -> Option<crate::surface::CursorIcon> {
+    let state = world.get::<SplitPaneState>(entity)?;
+    if state.collapsed || (!state.dragging && !state.hovered) {
+        return None;
+    }
+    let split = world.get::<SplitPane>(entity)?;
+    Some(match split.orientation {
+        SplitDirection::Horizontal => crate::surface::CursorIcon::ColResize,
+        SplitDirection::Vertical => crate::surface::CursorIcon::RowResize,
+    })
+}
+
 pub(crate) use split_pane_render::declaration as view_declaration;
 
 pub fn view() -> View {
     split_pane_render::view()
         .with_setup(install_runtime)
         .with_layout_style(layout_style)
+        .with_cursor(resolve_split_pane_cursor)
+        .with_active_cursor(active_split_drag_cursor)
         .with_font_metric_layout()
         .with_prepared_layout::<SplitPanePlan>()
         .with_attach(|scope| {

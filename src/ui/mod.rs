@@ -15,6 +15,7 @@ pub mod branch;
 pub(crate) mod builder;
 pub mod clipboard;
 pub(crate) mod construction;
+pub mod cursor;
 pub(crate) mod delivery;
 pub mod dirty;
 pub(crate) mod geometry;
@@ -53,7 +54,9 @@ pub mod view;
 pub mod visibility;
 pub(crate) mod widget_steps;
 pub mod widgets;
+pub mod window_chrome;
 
+pub use cursor::{CursorIcon, HoverCursor};
 pub use id::{IdMap, NamedId};
 pub use layers::AppLayer;
 pub use layout::{AspectRatio, GridColumns, GridConfig, GridItem, Track};
@@ -87,6 +90,7 @@ pub use theme::{
 };
 pub use view::{PaintPhase, View, ViewInvalidation, ViewRegistry};
 pub use visibility::{Hidden, HitTarget, IgnoreHitTest, InteractionFeedback};
+pub use window_chrome::WindowDragRegion;
 
 use alloc::vec::Vec;
 

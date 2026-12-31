@@ -150,6 +150,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                                 );
                                 self.dispatch_gestures();
                                 self.flush_event_notifications();
+                                self.backend.service_user_gesture();
                                 self.apply_suspend_request();
                             }
                             break;
@@ -266,6 +267,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         lw,
                         lh,
                     );
+                    if event.is_user_input() {
+                        self.backend.service_user_gesture();
+                    }
                 }
                 self.flush_event_notifications();
                 self.apply_suspend_request();
@@ -410,6 +414,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 }
                 self.dispatch_gestures();
                 self.flush_event_notifications();
+                if event.is_user_input() {
+                    self.backend.service_user_gesture();
+                }
                 self.apply_suspend_request();
             }
         }
@@ -553,6 +560,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
         }
         self.snapshot_system_perf();
+        self.sync_cursor();
         self.flush_event_notifications();
         self.apply_suspend_request();
         if let Some(keyboard) = self
@@ -606,6 +614,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 }
                 Err(error)
             }
+        }
+    }
+
+    fn sync_cursor(&mut self) {
+        if let Some(resolved) = self
+            .world
+            .resource_mut::<crate::ui::cursor::ResolvedCursor>()
+            && resolved.current != resolved.applied
+        {
+            let next = resolved.current;
+            resolved.applied = next;
+            self.backend.set_cursor(next);
         }
     }
 

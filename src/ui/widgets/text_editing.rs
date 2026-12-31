@@ -295,7 +295,11 @@ impl TextEditing {
 fn text_editing_state(_document: model!(optional component.document, watch(revision, capacity))) {}
 
 pub(crate) use text_editing_state::declaration as view_declaration;
-pub use text_editing_state::view;
+
+pub fn view() -> crate::ui::View {
+    text_editing_state::view()
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Text))
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/text_editing/tests.rs"]

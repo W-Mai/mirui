@@ -17,7 +17,7 @@ pub mod framebuf;
         target_os = "windows",
         target_os = "linux"
     ),
-    any(feature = "sdl", feature = "wgpu")
+    any(feature = "sdl", feature = "wgpu", feature = "softbuffer")
 ))]
 pub(crate) mod host_clipboard;
 #[cfg(any(
@@ -29,8 +29,16 @@ pub(crate) mod input_state;
 mod keyboard;
 #[cfg(all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"))]
 pub mod linux;
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "sdl", feature = "wgpu", feature = "softbuffer")
+))]
+pub(crate) mod macos_chrome;
 pub(crate) mod mirror;
-#[cfg(all(target_os = "macos", any(feature = "sdl", feature = "wgpu")))]
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "sdl", feature = "wgpu", feature = "softbuffer")
+))]
 pub(crate) mod native_menu;
 #[cfg(all(feature = "nuttx", target_os = "nuttx"))]
 pub mod nuttx;
@@ -68,7 +76,10 @@ pub mod tui;
     test,
     any(
         target_os = "macos",
-        all(target_os = "linux", not(any(feature = "sdl", feature = "wgpu")))
+        all(
+            target_os = "linux",
+            not(any(feature = "sdl", feature = "wgpu", feature = "softbuffer"))
+        )
     )
 ))]
 #[path = "host_clipboard/wayland/mod.rs"]
@@ -106,7 +117,10 @@ pub(crate) mod winit_macos_ime;
     test,
     any(
         target_os = "macos",
-        all(target_os = "linux", not(any(feature = "sdl", feature = "wgpu")))
+        all(
+            target_os = "linux",
+            not(any(feature = "sdl", feature = "wgpu", feature = "softbuffer"))
+        )
     )
 ))]
 #[path = "host_clipboard/x11/mod.rs"]
@@ -124,8 +138,8 @@ pub mod builder;
 pub use builder::{DisplayDeviceBuilder, DisplayDeviceOptions};
 #[cfg(feature = "std")]
 pub use builder::{
-    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
-    WindowOptions, WindowSurfaceBuilder,
+    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowChrome,
+    WindowMode, WindowOptions, WindowSurfaceBuilder,
 };
 pub use builder::{PresentationOptions, PresentationSurfaceBuilder};
 pub use scale::{
@@ -154,6 +168,12 @@ pub mod contour;
 pub use contour::DisplayContour;
 pub mod power;
 pub use power::{PowerControl, PowerError, PowerHost, PowerRequest, PowerState};
+#[cfg(feature = "std")]
+mod window_control;
+#[cfg(feature = "std")]
+pub use window_control::{
+    MaximizeRequest, ResizeEdge, WindowControl, WindowControlHost, WindowState,
+};
 #[cfg(feature = "std")]
 mod window_mode;
 #[cfg(feature = "std")]
@@ -380,6 +400,76 @@ impl ScreenInsetsSignal {
     }
 }
 
+/// Logical insets reserved for integrated desktop window chrome (macOS traffic
+/// lights or Windows/Linux caption controls).
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowChromeInsets {
+    /// Logical height of the integrated titlebar band (`0` for standard or borderless windows).
+    pub titlebar_height: Fixed,
+    /// Leading edge reserved for OS window buttons (macOS traffic lights; `0` in fullscreen).
+    pub leading: Fixed,
+    /// Trailing edge reserved for OS window buttons (Windows/Linux caption buttons; `0` in fullscreen).
+    pub trailing: Fixed,
+}
+
+#[mirui::native]
+impl WindowChromeInsets {
+    /// Zero chrome insets (standard system titlebar or borderless window).
+    pub const ZERO: Self = Self {
+        titlebar_height: Fixed::ZERO,
+        leading: Fixed::ZERO,
+        trailing: Fixed::ZERO,
+    };
+
+    /// Returns `true` when no integrated titlebar height or button insets are active.
+    pub const fn is_zero(&self) -> bool {
+        !self.titlebar_height.is_positive()
+            && !self.leading.is_positive()
+            && !self.trailing.is_positive()
+    }
+}
+
+/// Reactive integrated window-chrome insets published by [`App`][crate::app::App].
+///
+/// Updates automatically whenever [`Surface::window_chrome_insets`] changes (for
+/// example when entering or exiting macOS native fullscreen) so `#[compose]`
+/// titlebars can subscribe via `res!(WindowChromeInsetsSignal).get()`.
+#[mirui::native(opaque, resource)]
+#[derive(Clone)]
+pub struct WindowChromeInsetsSignal(crate::core::reactive::Signal<WindowChromeInsets>);
+
+impl Default for WindowChromeInsetsSignal {
+    fn default() -> Self {
+        Self::new(WindowChromeInsets::ZERO)
+    }
+}
+
+#[mirui::native]
+impl WindowChromeInsetsSignal {
+    pub(crate) fn new(initial: WindowChromeInsets) -> Self {
+        Self(crate::core::reactive::Signal::new(initial))
+    }
+
+    /// Read the current window-chrome insets and subscribe the active reactive owner.
+    pub fn get(&self) -> WindowChromeInsets {
+        self.0.get()
+    }
+
+    /// Read the current window-chrome insets without creating a reactive dependency.
+    pub fn get_untracked(&self) -> WindowChromeInsets {
+        self.0.get_untracked()
+    }
+
+    pub(crate) fn publish(&self, next: WindowChromeInsets) -> bool {
+        if self.0.get_untracked() == next {
+            return false;
+        }
+        self.0.set(next);
+        true
+    }
+}
+
 /// Most recent input modality observed by the host or application.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -509,6 +599,26 @@ pub use crate::input::event::input::{
     InputEvent, KEY_HW_BUTTON_0, KEY_ROTARY_PRESS, PointerButton, PointerKind,
 };
 
+/// Cross-platform mouse cursor shape.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorIcon {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    ColResize,
+    RowResize,
+    NwseResize,
+    NeswResize,
+    Grab,
+    Grabbing,
+    Crosshair,
+    NotAllowed,
+}
+
+const _: () = assert!(core::mem::size_of::<CursorIcon>() == 1);
+
 /// Does the backbuffer survive `flush()`?
 ///
 /// CPU raster, Web Canvas, and SDL GPU surfaces with retained targets are [`Persistent`];
@@ -587,6 +697,19 @@ pub trait Surface {
     #[cfg(feature = "std")]
     fn window_mode_control(&mut self) -> Option<WindowModeControl> {
         None
+    }
+
+    /// Optional unified desktop window controller (title, minimize, maximize, close,
+    /// drag, resize, and reactive focus/chrome state).
+    #[cfg(feature = "std")]
+    fn window_control(&mut self) -> Option<WindowControl> {
+        None
+    }
+
+    /// Current logical insets reserved for integrated desktop window chrome
+    /// (`WindowChromeInsets::ZERO` for standard, borderless, or non-desktop surfaces).
+    fn window_chrome_insets(&self) -> WindowChromeInsets {
+        WindowChromeInsets::ZERO
     }
 
     /// Service pending host actions that must execute synchronously inside a
@@ -679,6 +802,9 @@ pub trait Surface {
     /// Select the native editor session and its logical surface-space caret.
     /// `None` stops native text input. Backends without text input may ignore this.
     fn set_text_input(&mut self, _state: Option<crate::ui::text_input::TextInputState>) {}
+
+    /// Update the active host mouse cursor icon. Backends without a mouse cursor ignore this.
+    fn set_cursor(&mut self, _cursor: CursorIcon) {}
 
     /// Start an owned clipboard write. Pending writes complete through `InputEvent::Clipboard`.
     fn write_clipboard(

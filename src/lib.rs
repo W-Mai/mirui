@@ -418,12 +418,12 @@ pub mod prelude {
     pub use crate::surface::band::BandSurface;
     pub use crate::surface::framebuf::FramebufSurface;
     pub use crate::surface::{
-        DisplayContour, DisplayRotation, DisplayRotationControl, DisplayRotationError,
+        CursorIcon, DisplayContour, DisplayRotation, DisplayRotationControl, DisplayRotationError,
         DisplayRotationHost, DisplayRotationRequest, DisplayRotationSignal, DisplayRotationState,
         HostCapabilities, InputDeviceKind, InputDeviceSignal, PowerControl, PowerError, PowerHost,
         PowerRequest, PowerState, PresentFilter, PresentationOptions, PresentationSurfaceBuilder,
         SafeAreaInsets, SafeAreaSignal, ScalePolicy, ScreenInsetsSignal, ScreenRadiusSignal,
-        Surface, VirtualFit,
+        Surface, VirtualFit, WindowChromeInsets, WindowChromeInsetsSignal,
     };
     #[cfg(any(
         all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
@@ -432,8 +432,9 @@ pub mod prelude {
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
     #[cfg(feature = "std")]
     pub use crate::surface::{
-        Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
-        WindowModeControl, WindowOptions, WindowSurfaceBuilder,
+        Msaa, MsaaSurfaceBuilder, ResizeEdge, VsyncSurfaceBuilder, WakeLockSurfaceBuilder,
+        WindowChrome, WindowControl, WindowMode, WindowModeControl, WindowOptions, WindowState,
+        WindowSurfaceBuilder,
     };
     pub use crate::text::{
         PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextEngine,
@@ -466,10 +467,10 @@ pub mod prelude {
         TreeNavigation, TreeNavigationSelectors, TreeNodeId, TreeProjection, TreeRow, TreeSource,
     };
     pub use crate::ui::{
-        ClassList, ConcentricRadius, ContourAxis, FollowContour, FontSize, HitTarget,
+        ClassList, ConcentricRadius, ContourAxis, FollowContour, FontSize, HitTarget, HoverCursor,
         IgnoreSafeArea, InteractionFeedback, NodeOpacity, Outline, Prop, SafeAreaMode,
         SafeAreaPadding, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget, WidgetMut,
-        property,
+        WindowDragRegion, property,
     };
 
     pub use mirui_macros::{

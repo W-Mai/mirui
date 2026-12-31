@@ -11,12 +11,12 @@ use core::any::TypeId;
 // Keep factories behind a monomorphized type check, never in a runtime table.
 macro_rules! catalog {
     ($visit:ident) => {
-        $visit!(button::view_declaration());
+        $visit!(button::view_declaration().using(button::view));
         $visit!(checkbox::view_declaration().using(checkbox::view));
         $visit!(progress_bar::view_declaration().using(progress_bar::view));
-        $visit!(tabbar::view_declaration());
-        $visit!(text_input::view_declaration());
-        $visit!(text_editing::view_declaration());
+        $visit!(tabbar::view_declaration().using(tabbar::view));
+        $visit!(text_input::view_declaration().using(text_input::view));
+        $visit!(text_editing::view_declaration().using(text_editing::view));
         $visit!(code_editor::view_declaration().using(code_editor::view));
         $visit!(image::view_declaration().using(image::view));
         $visit!(text::view_declaration().using(text::view));

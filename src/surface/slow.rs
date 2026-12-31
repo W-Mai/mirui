@@ -83,6 +83,14 @@ impl<S: Surface> Surface for SlowSurface<S> {
         self.inner.window_mode_control()
     }
 
+    fn window_control(&mut self) -> Option<super::WindowControl> {
+        self.inner.window_control()
+    }
+
+    fn window_chrome_insets(&self) -> super::WindowChromeInsets {
+        self.inner.window_chrome_insets()
+    }
+
     fn service_user_gesture(&mut self) {
         self.inner.service_user_gesture();
     }
@@ -144,6 +152,10 @@ impl<S: Surface> Surface for SlowSurface<S> {
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
         self.inner.set_text_input(state);
+    }
+
+    fn set_cursor(&mut self, cursor: super::CursorIcon) {
+        self.inner.set_cursor(cursor);
     }
 
     fn write_clipboard(

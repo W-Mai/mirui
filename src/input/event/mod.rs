@@ -71,6 +71,7 @@ where
 }
 pub(crate) use pointer_capture::{
     RawPointerCapture, has_active_raw_pointer_capture, raw_pointer_capture_active,
+    raw_pointer_capture_target,
 };
 
 use crate::ecs::{Entity, World};
@@ -709,6 +710,14 @@ fn handle_pointer_down(
 
     update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
     runtime::observe_pointer(world, event, lw, lh);
+    if button == PointerButton::Primary
+        && kind == PointerKind::Mouse
+        && let Some(target) = pointer_down_target
+        && crate::ui::window_chrome::try_handle_window_drag(world, target, x, y, now_ms)
+    {
+        focus::apply_pointer_tap_focus(world, Some(target));
+        return;
+    }
     if pointer_down_target.is_none() && button == PointerButton::Primary {
         focus::apply_pointer_tap_focus(world, None);
     }

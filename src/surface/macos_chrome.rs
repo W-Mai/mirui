@@ -1,0 +1,233 @@
+//! Shared macOS AppKit helpers for [`WindowChrome::Integrated`], native
+//! traffic-light positioning, live window-glass corner radius, and safe
+//! `performWindowDragWithEvent:` across `winit` (`WgpuSurface`, `WgpuHost`,
+//! `SoftbufferSurface`) and `sdl2` (`SdlSurface`, `SdlGpuSurface`).
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSEventType, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowTitleVisibility,
+};
+use objc2_foundation::NSPoint;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use super::{WindowChrome, WindowChromeInsets};
+use crate::types::Fixed;
+
+/// Default logical leading clearance for macOS traffic-light buttons when
+/// individual button frames cannot be queried.
+pub(crate) const DEFAULT_MACOS_LEADING_INSET: i32 = 78;
+
+/// Default logical window corner radius on modern macOS when `NSThemeFrame`
+/// does not report a custom `CALayer.cornerRadius`.
+pub(crate) const DEFAULT_MACOS_CORNER_RADIUS: i32 = 10;
+
+/// Horizontal margin added after the rightmost (Zoom) traffic-light button.
+const TRAFFIC_LIGHT_TRAILING_GAP: f64 = 12.0;
+
+/// Default horizontal inset of the Close button when custom traffic-light
+/// positioning is applied without an explicit `traffic_light_offset`.
+const DEFAULT_TRAFFIC_LIGHT_X: f64 = 14.0;
+
+/// Standard horizontal spacing between adjacent macOS traffic-light buttons.
+const TRAFFIC_LIGHT_STEP: f64 = 20.0;
+
+/// Resolve the owning [`NSWindow`] from any `HasWindowHandle` desktop window
+/// (`winit::window::Window` or `sdl2::video::Window`).
+pub(crate) fn ns_window_from_handle(handle: &impl HasWindowHandle) -> Option<Retained<NSWindow>> {
+    let _mtm = MainThreadMarker::new()?;
+    let Ok(window_handle) = handle.window_handle() else {
+        return None;
+    };
+    let RawWindowHandle::AppKit(appkit) = window_handle.as_raw() else {
+        return None;
+    };
+    let view_ptr = appkit.ns_view.as_ptr().cast::<NSView>();
+    // SAFETY: `HasWindowHandle` guarantees `ns_view` is a live `NSView` for the
+    // duration of this call on the AppKit main thread (`MainThreadMarker` checked).
+    let view = unsafe { &*view_ptr };
+    view.window()
+}
+
+/// Apply [`WindowChrome`] styling onto a live macOS [`NSWindow`].
+pub(crate) fn apply_chrome(ns_window: &NSWindow, chrome: WindowChrome) {
+    match chrome {
+        WindowChrome::Standard => {}
+        WindowChrome::Integrated { .. } => {
+            let mut mask = ns_window.styleMask();
+            mask.insert(NSWindowStyleMask::FullSizeContentView);
+            ns_window.setStyleMask(mask);
+            ns_window.setTitlebarAppearsTransparent(true);
+            ns_window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+            ns_window.setMovableByWindowBackground(false);
+            layout_traffic_lights(ns_window, chrome);
+        }
+        WindowChrome::Borderless => {
+            let mut mask = ns_window.styleMask();
+            mask.remove(NSWindowStyleMask::Titled);
+            ns_window.setStyleMask(mask);
+            ns_window.setMovableByWindowBackground(false);
+        }
+    }
+}
+
+/// Reposition the standard macOS traffic-light buttons to center cleanly inside
+/// the configured integrated titlebar height (or explicit `traffic_light_offset`).
+///
+/// Safe to invoke repeatedly after window resize or exiting native fullscreen,
+/// since AppKit resets standard button frames during fullscreen transitions.
+pub(crate) fn layout_traffic_lights(ns_window: &NSWindow, chrome: WindowChrome) {
+    let WindowChrome::Integrated {
+        titlebar_height,
+        traffic_light_offset,
+    } = chrome
+    else {
+        return;
+    };
+    if is_fullscreen(ns_window) {
+        return;
+    }
+    if titlebar_height.is_none() && traffic_light_offset.is_none() {
+        return;
+    }
+
+    let Some(close) = ns_window.standardWindowButton(NSWindowButton::CloseButton) else {
+        return;
+    };
+    let Some(mini) = ns_window.standardWindowButton(NSWindowButton::MiniaturizeButton) else {
+        return;
+    };
+    let Some(zoom) = ns_window.standardWindowButton(NSWindowButton::ZoomButton) else {
+        return;
+    };
+    // SAFETY: Standard window buttons always live in a superview owned by AppKit's
+    // titlebar container on the main thread.
+    let Some(superview) = (unsafe { close.superview() }) else {
+        return;
+    };
+
+    let btn_frame = close.frame();
+    let btn_h = btn_frame.size.height.max(12.0);
+    let super_h = superview.frame().size.height;
+    let is_flipped = superview.isFlipped();
+
+    let bar_h = f64::from(chrome.effective_titlebar_height());
+    let (origin_x, top_y) = match traffic_light_offset {
+        Some((x, y)) => (f64::from(x), f64::from(y)),
+        None => (DEFAULT_TRAFFIC_LIGHT_X, ((bar_h - btn_h) * 0.5).max(4.0)),
+    };
+
+    // Expand the titlebar container superview when the requested titlebar height
+    // exceeds AppKit's default 28 pt titlebar strip so the buttons stay inside
+    // their superview bounds and remain clickable.
+    let desired_y = if is_flipped {
+        top_y
+    } else {
+        (super_h - top_y - btn_h).max(0.0)
+    };
+
+    let step = {
+        let measured = mini.frame().origin.x - close.frame().origin.x;
+        if measured.is_finite() && measured >= 14.0 && measured <= 32.0 {
+            measured
+        } else {
+            TRAFFIC_LIGHT_STEP
+        }
+    };
+
+    for (idx, btn) in [&close, &mini, &zoom].into_iter().enumerate() {
+        let x = origin_x + step * (idx as f64);
+        btn.setFrameOrigin(NSPoint::new(x, desired_y));
+    }
+}
+
+/// Measure live integrated chrome insets for a macOS [`NSWindow`].
+pub(crate) fn measure_chrome_insets(
+    ns_window: &NSWindow,
+    chrome: WindowChrome,
+) -> WindowChromeInsets {
+    match chrome {
+        WindowChrome::Standard | WindowChrome::Borderless => WindowChromeInsets::ZERO,
+        WindowChrome::Integrated { .. } => {
+            let titlebar_height = Fixed::from_int(i32::from(chrome.effective_titlebar_height()));
+            if is_fullscreen(ns_window) {
+                return WindowChromeInsets {
+                    titlebar_height,
+                    leading: Fixed::ZERO,
+                    trailing: Fixed::ZERO,
+                };
+            }
+            let leading_px = ns_window
+                .standardWindowButton(NSWindowButton::ZoomButton)
+                .map(|zoom| {
+                    let frame = zoom.frame();
+                    let right = frame.origin.x + frame.size.width + TRAFFIC_LIGHT_TRAILING_GAP;
+                    if right.is_finite() && right > 0.0 {
+                        (right.ceil() as i32).clamp(48, 160)
+                    } else {
+                        DEFAULT_MACOS_LEADING_INSET
+                    }
+                })
+                .unwrap_or(DEFAULT_MACOS_LEADING_INSET);
+            WindowChromeInsets {
+                titlebar_height,
+                leading: Fixed::from_int(leading_px),
+                trailing: Fixed::ZERO,
+            }
+        }
+    }
+}
+
+/// Return the live macOS window-glass corner radius in logical pixels for
+/// [`super::Surface::screen_radius`] so [`crate::ui::ConcentricRadius`] curves
+/// concentrically with the native macOS window frame.
+pub(crate) fn window_corner_radius(ns_window: &NSWindow, chrome: WindowChrome) -> Fixed {
+    if !matches!(chrome, WindowChrome::Integrated { .. }) || is_fullscreen(ns_window) {
+        return Fixed::ZERO;
+    }
+    if let Some(content) = ns_window.contentView()
+        && let Some(theme_frame) = unsafe { content.superview() }
+    {
+        // SAFETY: `CALayer.cornerRadius` returns a `CGFloat` (`f64` on 64-bit macOS);
+        // `layer` may be nil if layer-backing is inactive, in which case we fall back.
+        let layer: *mut objc2::runtime::AnyObject = unsafe { msg_send![&*theme_frame, layer] };
+        if !layer.is_null() {
+            let radius: f64 = unsafe { msg_send![layer, cornerRadius] };
+            if radius.is_finite() && radius > 0.5 && radius <= 64.0 {
+                return Fixed::from_f32(radius as f32);
+            }
+        }
+    }
+    Fixed::from_int(DEFAULT_MACOS_CORNER_RADIUS)
+}
+
+/// Initiate a native macOS window drag when `NSApp.currentEvent` is an active
+/// primary mouse-down or mouse-drag event.
+///
+/// Checking the current event type prevents AppKit from raising an
+/// `NSInternalInconsistencyException` if `start_drag` is called outside a mouse
+/// gesture.
+pub(crate) fn perform_window_drag(ns_window: &NSWindow) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(event) = NSApplication::sharedApplication(mtm).currentEvent() else {
+        return false;
+    };
+    if !matches!(
+        event.r#type(),
+        NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
+    ) {
+        return false;
+    }
+    ns_window.performWindowDragWithEvent(&event);
+    true
+}
+
+#[inline]
+pub(crate) fn is_fullscreen(ns_window: &NSWindow) -> bool {
+    ns_window
+        .styleMask()
+        .contains(NSWindowStyleMask::FullScreen)
+}

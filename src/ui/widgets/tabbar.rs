@@ -358,7 +358,11 @@ fn tabbar_key(
 }
 
 pub(crate) use tab_bar_render::declaration as view_declaration;
-pub use tab_bar_render::view;
+
+pub fn view() -> crate::ui::View {
+    tab_bar_render::view()
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Pointer))
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/tabbar.rs"]

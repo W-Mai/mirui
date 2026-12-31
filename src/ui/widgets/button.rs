@@ -410,7 +410,11 @@ fn button_key(
 }
 
 pub(crate) use button_render::declaration as view_declaration;
-pub use button_render::view;
+
+pub fn view() -> crate::ui::View {
+    button_render::view()
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Pointer))
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/button.rs"]

@@ -415,7 +415,9 @@ fn apply_leaf_intrinsic(
 
 pub(crate) use slider_render::declaration as view_declaration;
 pub fn view() -> crate::ui::View {
-    slider_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+    slider_render::view()
+        .with_leaf_intrinsic(apply_leaf_intrinsic, true)
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Pointer))
 }
 
 #[cfg(test)]

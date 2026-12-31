@@ -346,6 +346,7 @@ pub fn view() -> crate::ui::View {
     switch_render::view()
         .with_setup(crate::anim::property::PropertyAnimationPool::install_field_driver)
         .with_leaf_intrinsic(apply_leaf_intrinsic, true)
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Pointer))
 }
 
 #[cfg(test)]

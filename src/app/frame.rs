@@ -484,6 +484,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .world
             .resource::<crate::surface::ScreenInsetsSignal>()
             .is_some_and(|signal| signal.publish(screen_insets));
+        let chrome_insets = self.backend.window_chrome_insets();
+        let chrome_insets_changed = self
+            .world
+            .resource::<crate::surface::WindowChromeInsetsSignal>()
+            .is_some_and(|signal| signal.publish(chrome_insets));
         let rotation = self.backend.display_rotation();
         let rotation_signal = self
             .world
@@ -498,6 +503,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             || safe_area_changed
             || screen_radius_changed
             || screen_insets_changed
+            || chrome_insets_changed
             || rotation_changed
         {
             self.on_surface_geometry_changed(

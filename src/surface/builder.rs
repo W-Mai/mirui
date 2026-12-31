@@ -77,6 +77,79 @@ mod desktop {
         FullscreenDesktop,
     }
 
+    /// Window frame and titlebar chrome style for desktop windowed surfaces.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum WindowChrome {
+        /// Platform-native titlebar and frame (default).
+        #[default]
+        Standard,
+        /// Full-bleed content view extending into the titlebar band.
+        ///
+        /// On macOS keeps native traffic lights, rounded window glass, and shadow;
+        /// on Windows and Linux removes system titlebar chrome while preserving
+        /// resizing and [`crate::ui::WindowDragRegion`] dragging.
+        Integrated {
+            /// Desired logical titlebar height (`None` uses platform default: 38 lpx).
+            titlebar_height: Option<u16>,
+            /// Optional macOS traffic-light origin `(x, y)` in logical pixels from top-left.
+            traffic_light_offset: Option<(i16, i16)>,
+        },
+        /// Undecorated window with no system titlebar or caption buttons.
+        Borderless,
+    }
+
+    impl WindowChrome {
+        /// Default integrated titlebar height in logical pixels when none is specified.
+        pub const DEFAULT_TITLEBAR_HEIGHT: u16 = 38;
+
+        /// Full-bleed integrated titlebar using platform-standard height and traffic-light position.
+        #[inline]
+        pub const fn integrated() -> Self {
+            Self::Integrated {
+                titlebar_height: None,
+                traffic_light_offset: None,
+            }
+        }
+
+        /// Full-bleed integrated titlebar with an explicit logical height.
+        #[inline]
+        pub const fn integrated_height(height: u16) -> Self {
+            Self::Integrated {
+                titlebar_height: Some(height),
+                traffic_light_offset: None,
+            }
+        }
+
+        /// Full-bleed integrated titlebar with explicit logical height and macOS traffic-light origin.
+        #[inline]
+        pub const fn integrated_with_offset(height: u16, x: i16, y: i16) -> Self {
+            Self::Integrated {
+                titlebar_height: Some(height),
+                traffic_light_offset: Some((x, y)),
+            }
+        }
+
+        /// Pure undecorated window.
+        #[inline]
+        pub const fn borderless() -> Self {
+            Self::Borderless
+        }
+
+        /// Resolved logical titlebar height (`0` for [`Self::Standard`] and [`Self::Borderless`]).
+        #[inline]
+        pub const fn effective_titlebar_height(self) -> u16 {
+            match self {
+                Self::Integrated {
+                    titlebar_height, ..
+                } => match titlebar_height {
+                    Some(h) if h > 0 => h,
+                    _ => Self::DEFAULT_TITLEBAR_HEIGHT,
+                },
+                Self::Standard | Self::Borderless => 0,
+            }
+        }
+    }
+
     /// Unified multisample anti-aliasing request across GPU backends.
     ///
     /// Replaces divergent raw integer conventions (`0 = off` vs `1 = off`).
@@ -121,6 +194,7 @@ mod desktop {
         pub min_size: Option<(u16, u16)>,
         pub max_size: Option<(u16, u16)>,
         pub mode: WindowMode,
+        pub chrome: WindowChrome,
     }
 
     impl Default for WindowOptions {
@@ -133,6 +207,7 @@ mod desktop {
                 min_size: None,
                 max_size: None,
                 mode: WindowMode::Windowed,
+                chrome: WindowChrome::Standard,
             }
         }
     }
@@ -181,6 +256,11 @@ mod desktop {
             self
         }
 
+        fn window_chrome(mut self, chrome: WindowChrome) -> Self {
+            self.window_options_mut().chrome = chrome;
+            self
+        }
+
         fn window(mut self, options: WindowOptions) -> Self {
             *self.window_options_mut() = options;
             self
@@ -213,8 +293,8 @@ mod desktop {
 
 #[cfg(feature = "std")]
 pub use desktop::{
-    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
-    WindowOptions, WindowSurfaceBuilder,
+    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowChrome,
+    WindowMode, WindowOptions, WindowSurfaceBuilder,
 };
 
 #[cfg(any(

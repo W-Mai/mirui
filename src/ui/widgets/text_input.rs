@@ -559,7 +559,11 @@ fn text_input_render(
 }
 
 pub(crate) use text_input_render::declaration as view_declaration;
-pub use text_input_render::view;
+
+pub fn view() -> crate::ui::View {
+    text_input_render::view()
+        .with_cursor(|_, _, _, enabled, _| enabled.then_some(crate::surface::CursorIcon::Text))
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/text_input/tests.rs"]

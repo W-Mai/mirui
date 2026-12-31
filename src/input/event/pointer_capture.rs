@@ -139,6 +139,22 @@ pub(crate) fn raw_pointer_capture_active(world: &World, kind: PointerKind, id: u
         })
 }
 
+pub(crate) fn raw_pointer_capture_target(
+    world: &World,
+    kind: PointerKind,
+    id: u8,
+) -> Option<Entity> {
+    world
+        .resource::<RawPointerCapture>()
+        .and_then(|capture| {
+            capture
+                .find_index(kind, id)
+                .and_then(|index| capture.slots[index])
+        })
+        .filter(|&slot| RawPointerCapture::valid_target(world, slot))
+        .map(|slot| slot.target)
+}
+
 pub(super) fn record_raw_pointer_capture(world: &mut World, slot: PointerCaptureSlot) {
     if !RawPointerCapture::valid_target(world, slot) {
         return;

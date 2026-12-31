@@ -81,6 +81,24 @@ pub(crate) struct LayoutStyleHook {
     pub(crate) apply: LayoutStyleFn,
 }
 
+/// Entity-level hover/capture cursor resolver installed on a widget [`View`].
+pub(crate) type CursorResolveFn = fn(
+    world: &World,
+    entity: Entity,
+    is_start: bool,
+    enabled: bool,
+    pointer_pos: Option<(Fixed, Fixed)>,
+) -> Option<crate::surface::CursorIcon>;
+
+/// Global active-drag cursor override (e.g. a dragging divider).
+pub(crate) type ActiveCursorFn = fn(world: &World) -> Option<crate::surface::CursorIcon>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct CursorHook {
+    pub(crate) component: ComponentKey,
+    pub(crate) resolve: CursorResolveFn,
+}
+
 pub(crate) use generated::ViewObservationBindings;
 
 pub(crate) mod generated {
@@ -337,6 +355,8 @@ struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
     leaf_intrinsic: Option<(LeafIntrinsicFn, bool)>,
     layout_style: Option<LayoutStyleFn>,
+    cursor: Option<CursorResolveFn>,
+    active_cursor: Option<ActiveCursorFn>,
     font_metric_layout: bool,
     component_layout_invalidation: bool,
     source: Option<fn() -> TypeId>,
@@ -396,6 +416,8 @@ impl View {
                 layout_update: None,
                 leaf_intrinsic: None,
                 layout_style: None,
+                cursor: None,
+                active_cursor: None,
                 font_metric_layout: false,
                 component_layout_invalidation: false,
                 source: None,
@@ -558,6 +580,16 @@ impl<Systems> View<Systems> {
 
     pub(crate) const fn with_layout_style(mut self, apply: LayoutStyleFn) -> Self {
         self.definition.layout_style = Some(apply);
+        self
+    }
+
+    pub(crate) const fn with_cursor(mut self, resolve: CursorResolveFn) -> Self {
+        self.definition.cursor = Some(resolve);
+        self
+    }
+
+    pub(crate) const fn with_active_cursor(mut self, resolve: ActiveCursorFn) -> Self {
+        self.definition.active_cursor = Some(resolve);
         self
     }
 

@@ -4,8 +4,8 @@ use core::any::TypeId;
 use core::cell::Cell;
 
 use super::{
-    LayoutStyleHook, LeafIntrinsicHook, PaintPhase, QueryScope, View, ViewInvalidation,
-    ViewObservationBindings,
+    ActiveCursorFn, CursorHook, LayoutStyleHook, LeafIntrinsicHook, PaintPhase, QueryScope, View,
+    ViewInvalidation, ViewObservationBindings,
 };
 use crate::ecs::{Entity, World};
 use crate::ui::{self, Style, outputs::relations::OutputRelations};
@@ -24,6 +24,8 @@ pub struct ViewRegistry {
     after_children_paint_order: Vec<usize>,
     leaf_intrinsics: Vec<LeafIntrinsicHook>,
     layout_style_overrides: Vec<LayoutStyleHook>,
+    cursor_hooks: Vec<CursorHook>,
+    active_cursor_hooks: Vec<ActiveCursorFn>,
     font_metric_components: Vec<ComponentKey>,
     has_font_metric_intrinsics: bool,
     /// Moves each time a paint hook is added or removed, so a cache keyed
@@ -507,6 +509,15 @@ impl ViewRegistry {
             self.layout_style_overrides
                 .push(LayoutStyleHook { component, apply });
         }
+        if let Some(resolve) = view.definition.cursor {
+            let component = view
+                .component_filter()
+                .expect("View with cursor requires a component filter");
+            self.cursor_hooks.push(CursorHook { component, resolve });
+        }
+        if let Some(resolve) = view.definition.active_cursor {
+            self.active_cursor_hooks.push(resolve);
+        }
         if view.definition.font_metric_layout {
             let component = view
                 .component_filter()
@@ -587,6 +598,8 @@ impl ViewRegistry {
                         && definition.layout_update.is_none()
                         && definition.leaf_intrinsic.is_none()
                         && definition.layout_style.is_none()
+                        && definition.cursor.is_none()
+                        && definition.active_cursor.is_none()
                         && !definition.font_metric_layout
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
@@ -786,6 +799,28 @@ impl ViewRegistry {
         } else {
             &[]
         }
+    }
+
+    #[inline]
+    pub(crate) fn cursor_hooks(&self) -> &[CursorHook] {
+        self.cursor_hooks.as_slice()
+    }
+
+    #[inline]
+    pub(crate) fn active_cursor_hooks(&self) -> &[ActiveCursorFn] {
+        self.active_cursor_hooks.as_slice()
+    }
+
+    /// Returns `true` if `entity` owns the primary component of any registered
+    /// View that installs interactive input handlers.
+    #[cfg(feature = "std")]
+    pub(crate) fn entity_has_input_hook(&self, world: &World, entity: Entity) -> bool {
+        self.views.iter().any(|view| {
+            view.inputs().is_some()
+                && view
+                    .component_filter()
+                    .is_some_and(|key| world.has_type_ref(entity, &key))
+        })
     }
 
     pub fn len(&self) -> usize {

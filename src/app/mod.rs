@@ -921,6 +921,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.defaults.install_scroll(&self.world, &mut self.systems);
         self.add_system(crate::ui::state::hover_system::system());
         self.add_system(crate::ui::state::press_system::system());
+        self.add_system(crate::ui::cursor::cursor_system::system());
         self
     }
 
@@ -981,6 +982,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn window_mode_control(&self) -> Option<crate::surface::WindowModeControl> {
         self.world
             .resource::<crate::surface::WindowModeControl>()
+            .cloned()
+    }
+
+    /// Returns the unified desktop window controller installed by the surface, if supported.
+    #[cfg(feature = "std")]
+    pub fn window_control(&self) -> Option<crate::surface::WindowControl> {
+        self.world
+            .resource::<crate::surface::WindowControl>()
             .cloned()
     }
 

@@ -69,7 +69,25 @@ sdl = ["dep:sdl2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "de
 sdl-gpu = ["sdl", "dep:sdl2-sys", "dep:lyon"]
 wgpu = ["dep:wgpu", "dep:winit", "dep:bytemuck", "dep:lyon", "dep:pollster", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-ui-kit", "dep:objc2-core-foundation", "dep:block2", "dep:windows", "dep:windows-sys", "dep:raw-window-handle", "dep:url", "dep:x11rb", "dep:x11-dl", "dep:rustix", "dep:wayland-client", "dep:jni", "dep:ndk-context", "std"]
 wgpu-android = ["wgpu", "winit/android-native-activity"]
-softbuffer = ["std", "dep:winit", "dep:softbuffer", "dep:raw-window-handle", "dep:objc2", "dep:objc2-foundation", "dep:objc2-core-foundation", "dep:objc2-quartz-core"]
+softbuffer = [
+    "std",
+    "dep:winit",
+    "dep:softbuffer",
+    "dep:raw-window-handle",
+    "dep:objc2",
+    "dep:objc2-foundation",
+    "dep:objc2-app-kit",
+    "dep:objc2-uniform-type-identifiers",
+    "dep:objc2-core-foundation",
+    "dep:objc2-quartz-core",
+    "dep:windows",
+    "dep:windows-sys",
+    "dep:url",
+    "dep:x11rb",
+    "dep:x11-dl",
+    "dep:rustix",
+    "dep:wayland-client",
+]
 web-canvas = [
     "dep:web-sys",
     "dep:js-sys",
@@ -149,7 +167,7 @@ softbuffer = { version = "0.4", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 sdl2 = { version = "0.39", optional = true, features = ["raw-window-handle"] }
 raw-window-handle = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSResponder"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView", "NSWindow"] }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
