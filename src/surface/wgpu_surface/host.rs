@@ -591,7 +591,7 @@ where
         }
 
         if keep_pacing || presented || app.backend.has_pending_work() {
-            let deadline = match app.tick_wait_ns() {
+            let base_deadline = match app.tick_wait_ns() {
                 Some(wait_ns) => Instant::now() + Duration::from_nanos(wait_ns),
                 None => next_phase_deadline(
                     self.next_frame_at,
@@ -599,8 +599,19 @@ where
                     app.backend.monitor_frame_period(),
                 ),
             };
+            let deadline = match app.idle_wait_ns() {
+                Some(wait_ns) => base_deadline.min(Instant::now() + Duration::from_nanos(wait_ns)),
+                None => base_deadline,
+            };
             self.next_frame_at = Some(deadline);
             event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+        } else if let Some(wait_ns) = app.idle_wait_ns() {
+            // Keep `next_frame_at = None` so incoming pointer/key events wake immediately
+            // with 0ms latency while stationary hovers still wake at the tooltip deadline.
+            self.next_frame_at = None;
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_nanos(wait_ns),
+            ));
         } else {
             self.next_frame_at = None;
             event_loop.set_control_flow(ControlFlow::Wait);

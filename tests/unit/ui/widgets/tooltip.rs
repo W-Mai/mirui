@@ -154,3 +154,304 @@ fn tooltip_shared_overlay_plain_view_long_text_and_zero_steady_state_allocs() {
     assert!(!app.world.resource::<TooltipState>().unwrap().is_visible());
     assert!(app.world.has::<Hidden>(overlay_a));
 }
+
+#[test]
+fn tooltip_uses_font_token_fallback_and_inherits_target_typography() {
+    use crate::render::font::{
+        Font, FontFaceId, FontMetrics, FontProvider, FontStack, FontSurfaceId, FontToken,
+        GlyphSurface, RasterGlyph,
+    };
+    use crate::text::GlyphId;
+    use alloc::rc::Rc;
+    use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+
+    static CJK_RASTER_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static CJK_LAST_PPEM: AtomicU16 = AtomicU16::new(0);
+    static SOLID_ALPHA: [u8; 4] = [255, 255, 255, 255];
+
+    struct LatinOnlyFace;
+    impl FontProvider for LatinOnlyFace {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(701)
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            ch.is_ascii().then_some(GlyphId::new(ch as u16))
+        }
+        fn notdef_glyph(&self) -> Option<GlyphId> {
+            Some(GlyphId::new(0))
+        }
+        fn glyph_advance(&self, glyph: GlyphId, _ppem: u16) -> Option<Fixed> {
+            if glyph == GlyphId::new(0) {
+                Some(Fixed::from_int(5))
+            } else {
+                Some(Fixed::from_int(8))
+            }
+        }
+        fn raster(
+            &self,
+            _glyph: GlyphId,
+            _layout_ppem: u16,
+            output_ppem: u16,
+        ) -> Option<RasterGlyph<'_>> {
+            Some(RasterGlyph {
+                surface: GlyphSurface::new(
+                    &SOLID_ALPHA,
+                    2,
+                    2,
+                    2,
+                    mirx::image::SampleLayout::A8,
+                    mirx::types::ByteAlignment::ONE,
+                    FontSurfaceId::new(701),
+                )
+                .unwrap(),
+                region: Some(mirx::image::Region::new(0, 0, 2, 2).unwrap()),
+                representation: mirx::font::FontRepresentation::coverage(8, output_ppem.max(1), 1)
+                    .unwrap(),
+                offset_x: Fixed::ZERO,
+                offset_y: Fixed::ZERO,
+            })
+        }
+        fn metrics(&self, ppem: u16) -> FontMetrics {
+            let h = Fixed::from_int(i32::from(ppem));
+            FontMetrics {
+                ascender: h,
+                descender: Fixed::ZERO,
+                line_height: h,
+            }
+        }
+    }
+
+    struct CjkFallbackFace;
+    impl FontProvider for CjkFallbackFace {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(702)
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            match ch {
+                '保' => Some(GlyphId::new(1)),
+                '存' => Some(GlyphId::new(2)),
+                '文' => Some(GlyphId::new(3)),
+                '件' => Some(GlyphId::new(4)),
+                _ => None,
+            }
+        }
+        fn glyph_advance(&self, _glyph: GlyphId, ppem: u16) -> Option<Fixed> {
+            Some(Fixed::from_int(i32::from(ppem)))
+        }
+        fn raster(
+            &self,
+            _glyph: GlyphId,
+            _layout_ppem: u16,
+            output_ppem: u16,
+        ) -> Option<RasterGlyph<'_>> {
+            CJK_RASTER_CALLS.fetch_add(1, Ordering::Relaxed);
+            CJK_LAST_PPEM.store(output_ppem, Ordering::Relaxed);
+            Some(RasterGlyph {
+                surface: GlyphSurface::new(
+                    &SOLID_ALPHA,
+                    2,
+                    2,
+                    2,
+                    mirx::image::SampleLayout::A8,
+                    mirx::types::ByteAlignment::ONE,
+                    FontSurfaceId::new(702),
+                )
+                .unwrap(),
+                region: Some(mirx::image::Region::new(0, 0, 2, 2).unwrap()),
+                representation: mirx::font::FontRepresentation::coverage(8, output_ppem.max(1), 1)
+                    .unwrap(),
+                offset_x: Fixed::ZERO,
+                offset_y: Fixed::ZERO,
+            })
+        }
+        fn metrics(&self, ppem: u16) -> FontMetrics {
+            let h = Fixed::from_int(i32::from(ppem));
+            FontMetrics {
+                ascender: h,
+                descender: Fixed::ZERO,
+                line_height: h,
+            }
+        }
+    }
+
+    CJK_RASTER_CALLS.store(0, Ordering::Relaxed);
+    CJK_LAST_PPEM.store(0, Ordering::Relaxed);
+
+    let mut app = App::headless(320, 160);
+    app.world.insert_resource(MonoClock::manual(0));
+    {
+        let fm = app.world.resource::<FontManager>().unwrap();
+        fm.add_static(
+            "custom-latin",
+            Font::from_provider("custom-latin", 16, Rc::new(LatinOnlyFace)),
+        );
+        fm.add_static(
+            FontToken::FALLBACK.cache_key(),
+            Font::from_provider("cjk-fallback", 16, Rc::new(CjkFallbackFace)),
+        );
+    }
+
+    let custom_stack = FontStack::new(FontToken::custom("custom-latin"));
+    assert_eq!(
+        crate::ui::widgets::cell_helpers::measure_inline_text(
+            app.world.resource::<FontManager>(),
+            Some(&custom_stack),
+            Some(20),
+            "保存文件",
+            false,
+        ),
+        Fixed::from_int(80),
+        "measure_inline_text must resolve CJK via FontToken::FALLBACK at requested ppem"
+    );
+
+    let root = app.spawn_root().id();
+    let _top_root = app.spawn_layer(crate::ui::AppLayer::Top).id();
+
+    let mut themed_parent_style = Style::absolute_at(Rect::new(0, 0, 320, 160));
+    themed_parent_style.font_stack = Some(custom_stack.clone());
+    themed_parent_style.font_size = FontSize::Pixels(20);
+    let themed_parent = crate::ui::UiScope::new(&mut app.world, root)
+        .spawn(View::build().style(themed_parent_style));
+
+    let target_cjk = crate::ui::UiScope::new(&mut app.world, themed_parent).spawn((
+        View::build().style(Style::absolute_at(Rect::new(20, 60, 80, 28))),
+        Tooltip::const_new("保存文件").with_delay_ms(0),
+    ));
+    let target_ascii = crate::ui::UiScope::new(&mut app.world, themed_parent).spawn((
+        View::build().style(Style::absolute_at(Rect::new(120, 60, 80, 28))),
+        Tooltip::const_new("AB").with_delay_ms(0),
+    ));
+    app.step();
+
+    // Hover target_cjk -> immediate tooltip on AppLayer::Top inherits parent's 20px font & stack.
+    let rcjk = app.world.get::<ComputedRect>(target_cjk).unwrap().0;
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: rcjk.x + Fixed::from_int(10),
+        y: rcjk.y + Fixed::from_int(10),
+    });
+    app.step();
+
+    let overlay = app
+        .world
+        .resource::<TooltipState>()
+        .unwrap()
+        .overlay_entity()
+        .expect("shared overlay created");
+    let overlay_style = app.world.get::<Style>(overlay).unwrap();
+    assert_eq!(overlay_style.font_size, FontSize::Pixels(20));
+    assert_eq!(overlay_style.font_stack.as_ref(), Some(&custom_stack));
+
+    // 4 CJK chars * 20px advance + 2 * 8px horizontal padding = 96px (no border_width on Style::default).
+    let overlay_rect = app.world.get::<ComputedRect>(overlay).unwrap().0;
+    assert_eq!(
+        overlay_rect.w,
+        Fixed::from_int(96),
+        "TooltipOverlay intrinsic width must use FontToken::FALLBACK and inherited 20px size"
+    );
+    assert!(
+        CJK_RASTER_CALLS.load(Ordering::Relaxed) >= 4,
+        "TooltipOverlay paint must rasterize CJK glyphs via FontToken::FALLBACK rather than tofu"
+    );
+    assert_eq!(
+        CJK_LAST_PPEM.load(Ordering::Relaxed),
+        20,
+        "TooltipOverlay paint must use target's inherited 20px font_size"
+    );
+
+    // Direct 0ms switch to target_ascii shrinks intrinsic width (2 * 8px + 16px = 32px) cleanly.
+    let rasc = app.world.get::<ComputedRect>(target_ascii).unwrap().0;
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: rasc.x + Fixed::from_int(10),
+        y: rasc.y + Fixed::from_int(10),
+    });
+    app.step();
+    let switched_rect = app.world.get::<ComputedRect>(overlay).unwrap().0;
+    assert_eq!(switched_rect.w, Fixed::from_int(32));
+}
+
+#[test]
+fn tooltip_idle_wait_ns_wakes_stationary_hover_and_clears_on_open_leave_press() {
+    use crate::app::StepOutcome;
+
+    let mut app = App::headless(320, 120);
+    app.world.insert_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let _top_root = app.spawn_layer(crate::ui::AppLayer::Top).id();
+
+    let target = crate::ui::UiScope::new(&mut app.world, root).spawn((
+        View::build().style(Style::absolute_at(Rect::new(20, 40, 80, 28))),
+        Tooltip::const_new("Save").with_delay_ms(400),
+    ));
+    app.step();
+    assert_eq!(app.idle_wait_ns(), None);
+
+    // Hover target; settle initial frame -> next step is Idle, yet idle_wait_ns reports 400ms.
+    let r = app.world.get::<ComputedRect>(target).unwrap().0;
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Idle);
+    assert_eq!(app.idle_wait_ns(), Some(400_000_000));
+
+    // With unlimited FPS, tick_wait_ns stays None (never throttles active pacing);
+    // with a slower FPS cap (1 FPS = 1000ms), tick_wait_ns clamps to the 400ms tooltip delay.
+    app.set_max_fps(None);
+    assert_eq!(app.tick_wait_ns(), None);
+    app.set_max_fps(Some(1));
+    app.step();
+    assert_eq!(app.tick_wait_ns(), Some(400_000_000));
+    app.set_max_fps(None);
+
+    // Advance 250ms with completely stationary mouse -> still idle, 150ms remaining.
+    app.advance_clock_ns(250_000_000);
+    assert_eq!(app.idle_wait_ns(), Some(150_000_000));
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Idle);
+    assert!(!app.world.resource::<TooltipState>().unwrap().is_visible());
+    assert_eq!(app.idle_wait_ns(), Some(150_000_000));
+
+    // Advance remaining 150ms with stationary mouse -> wakeup due (Some(0)); stepping opens tooltip!
+    app.advance_clock_ns(150_000_000);
+    assert_eq!(app.idle_wait_ns(), Some(0));
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Presented);
+    assert!(app.world.resource::<TooltipState>().unwrap().is_visible());
+    assert_eq!(app.idle_wait_ns(), None);
+
+    // Pointer press cancels active tooltip and leaves idle_wait_ns at None.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Mouse,
+        id: 1,
+        button: PointerButton::Primary,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.idle_wait_ns(), None);
+
+    // Re-hover then leave before delay elapses -> idle_wait_ns clears immediately.
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Mouse,
+        id: 1,
+        button: PointerButton::Primary,
+        x: r.x + Fixed::from_int(10),
+        y: r.y + Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.idle_wait_ns(), Some(400_000_000));
+
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 1,
+        x: Fixed::from_int(280),
+        y: Fixed::from_int(10),
+    });
+    app.step();
+    assert_eq!(app.idle_wait_ns(), None);
+}

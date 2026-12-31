@@ -255,7 +255,36 @@ fn ensure_shared_overlay(
         pop.offset = offset;
         pop.dismiss = DismissPolicy::Manual;
     }
+    let _ = super::cell_helpers::sync_overlay_typography(world, target, overlay);
     overlay
+}
+
+/// Remaining hover-delay time in nanoseconds before a pending [`Tooltip`] should
+/// open, or `None` when no tooltip is currently counting down.
+///
+/// Used by [`crate::app::App::idle_wait_ns`] and event-driven desktop hosts
+/// (`SoftbufferHost`, `WgpuHost`) so stationary hovers wake from `ControlFlow::Wait`
+/// cleanly on time without polling when idle.
+pub(crate) fn pending_delay_wait_ns(world: &World) -> Option<u64> {
+    let st = world.resource::<TooltipState>()?;
+    let target = st.hovered_target?;
+    if st.showing_for == Some(target) {
+        return None;
+    }
+    if !world.is_alive(target)
+        || crate::ui::branch::is_hidden_in_tree(world, target)
+        || matches!(world.get::<UserState>(target), Some(UserState::Disabled))
+    {
+        return None;
+    }
+    let tooltip = world.get::<Tooltip>(target)?;
+    if tooltip.text.is_empty() {
+        return None;
+    }
+    let now_ms = world.resource::<MonoClock>().map_or(0, MonoClock::now_ms);
+    let elapsed_ms = now_ms.wrapping_sub(st.hover_started_ms);
+    let remaining_ms = tooltip.delay_ms.saturating_sub(elapsed_ms);
+    Some(u64::from(remaining_ms).saturating_mul(1_000_000))
 }
 
 fn hide_overlay(world: &mut World) {
@@ -458,7 +487,9 @@ fn apply_overlay_intrinsic(
     let Some(tooltip) = world.get::<Tooltip>(target) else {
         return;
     };
-    let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+    let default_style = Style::default();
+    let target_style = world.get::<Style>(target).unwrap_or(&default_style);
+    let lh = crate::ui::render_system::resolve_inherited_line_height(world, target, target_style);
     let is_tui = lh <= Fixed::ONE;
     let pad_x = if is_tui {
         Fixed::ONE
@@ -470,13 +501,21 @@ fn apply_overlay_intrinsic(
     } else {
         Fixed::from_int(4)
     };
-    let font_size = match style.font_size {
+    let inherited_size = super::cell_helpers::resolve_inherited_font_size(world, target);
+    let effective_size = if inherited_size != FontSize::Inherit {
+        inherited_size
+    } else {
+        style.font_size
+    };
+    let font_size = match effective_size {
         FontSize::Pixels(px) => Some(px.max(1)),
         FontSize::Inherit | FontSize::Native => None,
     };
+    let font_stack = super::cell_helpers::resolve_inherited_font_stack(world, target)
+        .or(style.font_stack.as_ref());
     let text_w = super::cell_helpers::measure_inline_text(
         world.resource::<FontManager>(),
-        style.font_stack.as_ref(),
+        font_stack,
         font_size,
         tooltip.text.as_ref(),
         is_tui,

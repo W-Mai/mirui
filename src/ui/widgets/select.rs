@@ -552,6 +552,9 @@ fn ensure_popup_synced(world: &mut World, owner: Entity) {
         pop.placement = placement;
         changed = true;
     }
+    if super::cell_helpers::sync_overlay_typography(world, owner, popup) {
+        changed = true;
+    }
     if world.has::<crate::ui::Hidden>(popup) {
         super::cell_helpers::set_entity_hidden(world, popup, false);
         changed = true;

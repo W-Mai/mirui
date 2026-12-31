@@ -185,8 +185,8 @@ pub(crate) fn draw_cell_glyph_strip(
 
 /// Chunk capacity for zero-allocation stack glyph runs.
 ///
-/// [`draw_inline_text`] and [`draw_stack_text`] loop over arbitrarily long
-/// strings in chunks of this size so text is never truncated.
+/// [`draw_inline_text`] loops over arbitrarily long strings in chunks of this
+/// size so text is never truncated.
 pub(crate) const STACK_TEXT_CAPACITY: usize = 64;
 
 const MAX_INLINE_FACES: usize = 8;
@@ -232,9 +232,93 @@ fn collect_stack_faces(
                 push_unique(found);
             }
         }
+    } else if let Some(found) = manager.resolve_registered(FontToken::Default.cache_key()) {
+        push_unique(found);
+    }
+    if let Some(found) = manager.resolve_registered(FontToken::FALLBACK.cache_key()) {
+        push_unique(found);
     }
     push_unique(manager.fallback_value());
     (faces, count)
+}
+
+/// Walk the [`crate::ui::Parent`] chain starting at `entity` and return the
+/// nearest explicitly authored [`FontStack`], without allocating.
+pub(crate) fn resolve_inherited_font_stack(
+    world: &crate::ecs::World,
+    entity: Entity,
+) -> Option<&FontStack> {
+    let mut cur = Some(entity);
+    let mut hops = 0u16;
+    while let Some(e) = cur {
+        if hops > 512 {
+            break;
+        }
+        hops += 1;
+        if let Some(style) = world.get::<Style>(e)
+            && let Some(stack) = style.font_stack.as_ref()
+        {
+            return Some(stack);
+        }
+        cur = world.get::<crate::ui::Parent>(e).map(|p| p.0);
+    }
+    None
+}
+
+/// Walk the [`crate::ui::Parent`] chain starting at `entity` and return the
+/// nearest explicitly authored [`FontSize`] (or [`FontSize::Inherit`]).
+pub(crate) fn resolve_inherited_font_size(world: &crate::ecs::World, entity: Entity) -> FontSize {
+    let mut cur = Some(entity);
+    let mut hops = 0u16;
+    while let Some(e) = cur {
+        if hops > 512 {
+            break;
+        }
+        hops += 1;
+        if let Some(style) = world.get::<Style>(e)
+            && style.font_size != FontSize::Inherit
+        {
+            return style.font_size;
+        }
+        cur = world.get::<crate::ui::Parent>(e).map(|p| p.0);
+    }
+    FontSize::Inherit
+}
+
+/// Synchronize `source`'s inherited `font_stack` and `font_size` onto an
+/// overlay entity hosted on `AppLayer::Top`, mutating (and allocating) only
+/// when the resolved values actually differ. Returns `true` if `overlay`'s
+/// [`Style`] was updated.
+pub(crate) fn sync_overlay_typography(
+    world: &mut crate::ecs::World,
+    source: Entity,
+    overlay: Entity,
+) -> bool {
+    let desired_size = resolve_inherited_font_size(world, source);
+    let (size_differs, stack_differs) = match world.get::<Style>(overlay) {
+        Some(style) => (
+            style.font_size != desired_size,
+            style.font_stack.as_ref() != resolve_inherited_font_stack(world, source),
+        ),
+        None => return false,
+    };
+    if !size_differs && !stack_differs {
+        return false;
+    }
+    let next_stack = if stack_differs {
+        Some(resolve_inherited_font_stack(world, source).cloned())
+    } else {
+        None
+    };
+    if let Some(style) = world.get_mut::<Style>(overlay) {
+        if size_differs {
+            style.font_size = desired_size;
+        }
+        if let Some(stack) = next_stack {
+            style.font_stack = stack;
+        }
+    }
+    true
 }
 
 #[inline]

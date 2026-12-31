@@ -645,9 +645,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.apply_suspend_request();
     }
 
+    /// Remaining nanoseconds until a pending background UI wakeup (such as a
+    /// delayed hover [`crate::ui::widgets::Tooltip`]) needs the next step even
+    /// while the app is otherwise idle.
+    ///
+    /// Event-driven hosts (`SoftbufferHost`, `WgpuHost`, or custom `winit`
+    /// loops) should use this to schedule `ControlFlow::WaitUntil` instead of
+    /// sleeping indefinitely on `ControlFlow::Wait`.
+    pub fn idle_wait_ns(&self) -> Option<u64> {
+        crate::ui::widgets::tooltip::pending_delay_wait_ns(&self.world)
+    }
+
     #[cfg(any(test, feature = "softbuffer", feature = "wgpu"))]
     pub(crate) fn tick_wait_ns(&self) -> Option<u64> {
-        frame_rate::remaining(&self.world)
+        match (frame_rate::remaining(&self.world), self.idle_wait_ns()) {
+            (Some(frame_wait), Some(wake_wait)) => Some(frame_wait.min(wake_wait)),
+            (Some(frame_wait), None) => Some(frame_wait),
+            (None, _) => None,
+        }
     }
 
     fn snapshot_system_perf(&mut self) {
