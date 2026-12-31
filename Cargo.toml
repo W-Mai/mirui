@@ -31,7 +31,7 @@ exclude = [
 ]
 
 [workspace]
-members = [".", "test-support", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground", "benchmarks/mirui-bench"]
+members = [".", "test-support", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/asset-viewport", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground", "benchmarks/mirui-bench"]
 
 [package.metadata.ci]
 contract-tests = ["mirui_contracts"]

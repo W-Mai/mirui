@@ -837,6 +837,7 @@ fn cmd_bump(level: &str) -> Result {
         "mirui",
         "mirvm",
         "mircc",
+        "mirui-asset-viewport",
         "mirui-sprite-stack",
         "mirui-live",
     ];
@@ -847,6 +848,7 @@ fn cmd_bump(level: &str) -> Result {
         format!("{root}/mirvm/Cargo.toml"),
         format!("{root}/mircc/Cargo.toml"),
         format!("{root}/gallery/Cargo.toml"),
+        format!("{root}/extensions/asset-viewport/Cargo.toml"),
         format!("{root}/extensions/sprite-stack/Cargo.toml"),
         format!("{root}/extensions/live/Cargo.toml"),
     ];
@@ -1107,6 +1109,7 @@ const PUBLISHABLE_CRATES: &[(&str, &str)] = &[
     ("mirui-macros", "mirui-macros"),
     ("mirui", "."),
     ("mirvm", "mirvm"),
+    ("mirui-asset-viewport", "extensions/asset-viewport"),
     ("mirui-sprite-stack", "extensions/sprite-stack"),
     ("mirui-live", "extensions/live"),
     ("mircc", "mircc"),
