@@ -2,9 +2,10 @@
 //!
 //! Attach `[WindowDragRegion]` to a titlebar container (`Row`, `View`, etc.) so
 //! clicking unoccupied titlebar space initiates a native OS window drag and
-//! double-clicking toggles maximize/zoom, while interactive child widgets
-//! (buttons, inputs, sliders, scroll containers, or custom listeners) naturally
-//! win hit-testing.
+//! double-clicking runs the native titlebar double-click action (zoom, minimize,
+//! or none per system preference on macOS; toggle maximize elsewhere), while
+//! interactive child widgets (buttons, inputs, sliders, scroll containers, or
+//! custom listeners) naturally win hit-testing.
 
 use crate::ecs::{Entity, World};
 #[cfg(feature = "std")]
@@ -128,7 +129,7 @@ pub(crate) fn resolve_drag_region(world: &World, start: Entity) -> Option<Entity
 /// Handle a primary mouse `PointerDown` against an unoccupied [`WindowDragRegion`].
 ///
 /// Returns `true` when a desktop [`crate::surface::WindowControl`] is installed
-/// and either `start_drag` (single press) or `toggle_maximize` (double-click)
+/// and either `start_drag` (single press) or `titlebar_double_click` (double-click)
 /// was scheduled. On platforms without `WindowControl`, returns `false`.
 #[cfg(feature = "std")]
 pub(crate) fn try_handle_window_drag(
@@ -162,7 +163,7 @@ pub(crate) fn try_handle_window_drag(
 
     if is_double_click {
         world.insert_resource(WindowDragTracker::default());
-        control.toggle_maximize();
+        control.titlebar_double_click();
     } else {
         world.insert_resource(WindowDragTracker {
             last_region: Some(region),

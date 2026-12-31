@@ -29,7 +29,7 @@ fn drag_region_handles_empty_space_and_double_click_maximize() {
     assert!(host.take_drag());
     assert_eq!(host.take_maximize(), None);
 
-    // Second click within 400 ms and 6 lpx toggles maximize instead of dragging.
+    // Second click within 400 ms and 6 lpx dispatches native titlebar double-click.
     assert!(try_handle_window_drag(
         &mut world,
         title_text,
@@ -38,7 +38,10 @@ fn drag_region_handles_empty_space_and_double_click_maximize() {
         350
     ));
     assert!(!host.take_drag());
-    assert_eq!(host.take_maximize(), Some(MaximizeRequest::Toggle));
+    assert_eq!(
+        host.take_maximize(),
+        Some(MaximizeRequest::TitlebarDoubleClick)
+    );
 
     // Third click starts a fresh drag because the double-click reset the tracker.
     assert!(try_handle_window_drag(

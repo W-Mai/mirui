@@ -5,6 +5,26 @@ use crate::types::{Color, Fixed};
 
 use super::Style;
 
+/// Zero-size marker component that suppresses the automatic framework focus ring
+/// drawn around a [`Focusable`](crate::input::event::focus::Focusable) entity
+/// (or [`TextInput`](crate::ui::widgets::TextInput)) so custom focusable
+/// controls and editors can render their own focus indicator without losing
+/// keyboard focus or hit-testing behavior.
+///
+/// Explicit [`Outline`](super::Outline) components still render normally.
+#[crate::component]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SuppressFocusRing;
+
+const _: () = assert!(core::mem::size_of::<SuppressFocusRing>() == 0);
+
+impl SuppressFocusRing {
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
 /// Resolved post-children inset ring (`Outline` or active focus ring) for one entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EntityOverlay {
@@ -47,11 +67,14 @@ pub(crate) fn resolve_entity_overlay(
         OverlayKind::FocusAccent
     };
 
-    let focus_matches = world
-        .resource::<crate::input::event::focus::FocusState>()
-        .is_some_and(|focus| focus.focused == Some(entity));
+    let focus_matches = !world.has::<SuppressFocusRing>(entity)
+        && world
+            .resource::<crate::input::event::focus::FocusState>()
+            .is_some_and(|focus| focus.focused == Some(entity));
 
-    if let Some(ti) = world.get::<crate::ui::widgets::TextInput>(entity) {
+    if !world.has::<SuppressFocusRing>(entity)
+        && let Some(ti) = world.get::<crate::ui::widgets::TextInput>(entity)
+    {
         let is_focused = focus_matches
             || world
                 .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
@@ -87,6 +110,9 @@ pub(crate) fn resolve_entity_overlay(
 }
 
 fn is_entity_focused(world: &World, entity: Entity) -> bool {
+    if world.has::<SuppressFocusRing>(entity) {
+        return false;
+    }
     let focus_matches = world
         .resource::<crate::input::event::focus::FocusState>()
         .is_some_and(|focus| focus.focused == Some(entity));

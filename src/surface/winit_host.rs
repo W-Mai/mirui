@@ -460,12 +460,35 @@ impl WinitWindowController {
             state_dirty = true;
         }
         if let Some(req) = host.take_maximize() {
-            let next = match req {
-                MaximizeRequest::Set(val) => val,
-                MaximizeRequest::Toggle => !window.is_maximized(),
-            };
-            window.set_maximized(next);
-            state_dirty = true;
+            match req {
+                MaximizeRequest::Set(val) => {
+                    window.set_maximized(val);
+                    state_dirty = true;
+                }
+                MaximizeRequest::Toggle => {
+                    window.set_maximized(!window.is_maximized());
+                    state_dirty = true;
+                }
+                MaximizeRequest::TitlebarDoubleClick => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window)
+                        {
+                            if super::macos_chrome::perform_titlebar_double_click(&ns_window) {
+                                state_dirty = true;
+                            }
+                        } else {
+                            window.set_maximized(!window.is_maximized());
+                            state_dirty = true;
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        window.set_maximized(!window.is_maximized());
+                        state_dirty = true;
+                    }
+                }
+            }
         }
         if host.take_drag() {
             #[cfg(target_os = "macos")]

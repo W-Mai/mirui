@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSWindowTitleVisibility,
 };
 use objc2_core_foundation::CGFloat;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{WindowChrome, WindowChromeInsets};
@@ -278,6 +278,53 @@ pub(crate) fn perform_window_drag(ns_window: &NSWindow) -> bool {
     }
     ns_window.performWindowDragWithEvent(&event);
     true
+}
+
+/// Native macOS titlebar double-click preference parsed from `NSUserDefaults`
+/// (`AppleActionOnDoubleClick`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitlebarDoubleClickAction {
+    Zoom,
+    Minimize,
+    None,
+}
+
+impl TitlebarDoubleClickAction {
+    /// Parse macOS `AppleActionOnDoubleClick` string preference.
+    ///
+    /// Standard system values are `"Minimize"`, `"Maximize"`, `"Fill"`, and
+    /// `"None"`. Missing or unrecognized values fall back to [`Self::Zoom`],
+    /// matching AppKit's default behavior.
+    pub(crate) fn from_apple_default(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("minimize") => Self::Minimize,
+            Some(v) if v.eq_ignore_ascii_case("none") => Self::None,
+            _ => Self::Zoom,
+        }
+    }
+}
+
+/// Dispatch the user's configured macOS titlebar double-click action
+/// (`AppleActionOnDoubleClick` in `NSUserDefaults::standardUserDefaults()`).
+///
+/// Returns `true` when a window action (`performZoom:` or `performMiniaturize:`)
+/// was executed, or `false` when the preference is set to `"None"`.
+pub(crate) fn perform_titlebar_double_click(ns_window: &NSWindow) -> bool {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let pref = defaults
+        .stringForKey(ns_string!("AppleActionOnDoubleClick"))
+        .map(|s| s.to_string());
+    match TitlebarDoubleClickAction::from_apple_default(pref.as_deref()) {
+        TitlebarDoubleClickAction::Minimize => {
+            ns_window.performMiniaturize(None);
+            true
+        }
+        TitlebarDoubleClickAction::Zoom => {
+            ns_window.performZoom(None);
+            true
+        }
+        TitlebarDoubleClickAction::None => false,
+    }
 }
 
 #[inline]

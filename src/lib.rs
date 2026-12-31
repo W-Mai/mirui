@@ -479,8 +479,8 @@ pub mod prelude {
     pub use crate::ui::{
         ClassList, ConcentricRadius, ContourAxis, FollowContour, FontSize, HitTarget, HoverCursor,
         IgnoreSafeArea, InteractionFeedback, NodeOpacity, Outline, Prop, SafeAreaMode,
-        SafeAreaPadding, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget, WidgetMut,
-        WindowDragRegion, property,
+        SafeAreaPadding, Style, StylePreset, StyleSheet, StyleSheetPlugin, SuppressFocusRing,
+        Widget, WidgetMut, WindowDragRegion, property,
     };
 
     pub use mirui_macros::{

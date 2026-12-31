@@ -72,6 +72,10 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("StrokeStyles", "Gallery stroke rules demo widget."),
     ("Style", "Managed through the style and property schema."),
     (
+        "SuppressFocusRing",
+        "Zero-size marker suppressing automatic focus ring rendering.",
+    ),
+    (
         "TextEditing",
         "Native document and selection state managed by TextInput.",
     ),

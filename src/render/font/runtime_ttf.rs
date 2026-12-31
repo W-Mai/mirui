@@ -72,9 +72,143 @@ enum BytesInner {
     Shared(SharedBytes),
     #[cfg(target_has_atomic = "ptr")]
     Arc(Arc<[u8]>),
+    #[cfg(target_has_atomic = "ptr")]
+    Owner(Arc<dyn AsRef<[u8]> + Send + Sync>),
+}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+struct MmapBacking {
+    ptr: *mut libc::c_void,
+    len: usize,
+}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+// SAFETY: `MmapBacking` exclusively owns an immutable private read-only POSIX
+// mapping (`PROT_READ | MAP_PRIVATE`) and releases it once in `Drop`.
+unsafe impl Send for MmapBacking {}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+// SAFETY: `MmapBacking` only exposes shared immutable `&[u8]` views of a
+// `PROT_READ` mapping with no interior mutability.
+unsafe impl Sync for MmapBacking {}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+impl MmapBacking {
+    /// # Safety
+    /// The caller must uphold the `mmap` aliasing invariant documented on
+    /// [`RuntimeTtfBytes::from_file_mmap`]: the backing file must not be
+    /// concurrently modified or truncated while mapped.
+    unsafe fn open(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::os::fd::AsRawFd;
+
+        let file = std::fs::File::open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "font path is not a regular file",
+            ));
+        }
+        let len_u64 = meta.len();
+        if len_u64 == 0 {
+            return Ok(Self {
+                ptr: core::ptr::null_mut(),
+                len: 0,
+            });
+        }
+        let len = usize::try_from(len_u64).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "font file exceeds addressable mapping size",
+            )
+        })?;
+        if len > isize::MAX as usize {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "font file exceeds slice length limit",
+            ));
+        }
+        // SAFETY: `file` is an open regular file descriptor valid for the duration
+        // of this call, `len` is nonzero and `<= isize::MAX`, and `PROT_READ | MAP_PRIVATE`
+        // creates an immutable private mapping at offset 0. `MAP_FAILED` is checked
+        // immediately before retaining the pointer; POSIX keeps the mapping alive
+        // after `file` is closed.
+        let ptr = unsafe {
+            libc::mmap(
+                core::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { ptr, len })
+    }
+}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+impl AsRef<[u8]> for MmapBacking {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        if self.len == 0 {
+            return &[];
+        }
+        // SAFETY: `self.ptr` was returned non-MAP_FAILED by `libc::mmap` for
+        // `self.len` readable bytes (`<= isize::MAX`), remains mapped until `Drop`,
+        // and the `from_file_mmap` caller guaranteed the file is not mutated or
+        // truncated while mapped.
+        unsafe { core::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
+    }
+}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+impl Drop for MmapBacking {
+    fn drop(&mut self) {
+        if self.len > 0 && !self.ptr.is_null() {
+            // SAFETY: `(self.ptr, self.len)` is the exact active mapping returned
+            // by `libc::mmap` in `MmapBacking::open` and is unmapped exactly once.
+            unsafe {
+                let _ = libc::munmap(self.ptr, self.len);
+            }
+        }
+    }
 }
 
 impl RuntimeTtfBytes {
+    /// Wraps an arbitrary zero-copy byte owner (such as a `memmap2::Mmap`,
+    /// `bytes::Bytes`, or custom immutable buffer) without copying font data
+    /// onto the Rust heap (`buffer_bytes() == 0`).
+    #[cfg(target_has_atomic = "ptr")]
+    #[inline]
+    pub fn from_owner<B>(owner: B) -> Self
+    where
+        B: AsRef<[u8]> + Send + Sync + 'static,
+    {
+        Self(BytesInner::Owner(Arc::new(owner)))
+    }
+
+    /// Memory-maps a font file read-only (`PROT_READ | MAP_PRIVATE`) so large
+    /// TrueType/OpenType/TTC faces (such as 30–50 MiB system CJK collections)
+    /// are demand-paged by the OS with zero Rust heap copy (`buffer_bytes() == 0`).
+    ///
+    /// # Safety
+    ///
+    /// The underlying file at `path` must not be modified or truncated by any
+    /// process for the entire lifetime of the returned [`RuntimeTtfBytes`] and
+    /// any clones or [`RuntimeTtfFontProvider`] / [`Font`] instances derived
+    /// from it. System font files in read-only OS directories satisfy this
+    /// requirement.
+    #[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+    pub unsafe fn from_file_mmap(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
+        // SAFETY: Caller upholds the read-only non-truncation contract above.
+        let backing = unsafe { MmapBacking::open(path.as_ref())? };
+        Ok(Self::from_owner(backing))
+    }
+
     /// Borrows the raw TrueType/OpenType bytes.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
@@ -82,6 +216,8 @@ impl RuntimeTtfBytes {
             BytesInner::Shared(bytes) => bytes.as_slice(),
             #[cfg(target_has_atomic = "ptr")]
             BytesInner::Arc(bytes) => bytes.as_ref(),
+            #[cfg(target_has_atomic = "ptr")]
+            BytesInner::Owner(owner) => (**owner).as_ref(),
         }
     }
 
@@ -92,6 +228,8 @@ impl RuntimeTtfBytes {
             BytesInner::Shared(bytes) => bytes.buffer_bytes(),
             #[cfg(target_has_atomic = "ptr")]
             BytesInner::Arc(bytes) => bytes.len(),
+            #[cfg(target_has_atomic = "ptr")]
+            BytesInner::Owner(_) => 0,
         }
     }
 }
@@ -868,7 +1006,7 @@ impl RuntimeTtfFontProvider {
             })
             .flatten();
 
-        let face_id = derive_face_id(slice, face_index);
+        let face_id = derive_face_id(slice, &raw, face_index);
         let ascender = face.ascender();
         let descender = face.descender();
         let line_gap = face.line_gap();
@@ -1388,7 +1526,38 @@ fn scale_px(value: i32, requested_ppem: u16, design_ppem: u16) -> Fixed {
     }
 }
 
-fn derive_face_id(bytes: &[u8], face_index: u32) -> FontFaceId {
+fn sfnt_directory_slice(bytes: &[u8], face_index: u32) -> Option<&[u8]> {
+    let sfnt_offset = if bytes.get(0..4) == Some(b"ttcf") {
+        let num_fonts = u32::from_be_bytes(bytes.get(8..12)?.try_into().ok()?);
+        if face_index >= num_fonts {
+            return None;
+        }
+        let entry_off = 12usize.checked_add((face_index as usize).checked_mul(4)?)?;
+        let off_bytes: [u8; 4] = bytes
+            .get(entry_off..entry_off.checked_add(4)?)?
+            .try_into()
+            .ok()?;
+        u32::from_be_bytes(off_bytes) as usize
+    } else if face_index == 0 {
+        0
+    } else {
+        return None;
+    };
+
+    let num_tables_bytes: [u8; 2] = bytes
+        .get(sfnt_offset.checked_add(4)?..sfnt_offset.checked_add(6)?)?
+        .try_into()
+        .ok()?;
+    let num_tables = usize::from(u16::from_be_bytes(num_tables_bytes));
+    let dir_len = 12usize.checked_add(num_tables.checked_mul(16)?)?;
+    bytes.get(sfnt_offset..sfnt_offset.checked_add(dir_len)?)
+}
+
+fn derive_face_id(bytes: &[u8], raw: &RawFace<'_>, face_index: u32) -> FontFaceId {
+    const FULL_HASH_THRESHOLD: usize = 64 * 1024;
+    const EDGE_SAMPLE_BYTES: usize = 4096;
+    const TABLE_SAMPLE_BYTES: usize = 4096;
+
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mut feed = |slice: &[u8]| {
         for &byte in slice {
@@ -1398,7 +1567,24 @@ fn derive_face_id(bytes: &[u8], face_index: u32) -> FontFaceId {
     };
     feed(b"mirui-runtime-ttf\0");
     feed(&face_index.to_le_bytes());
-    feed(bytes);
+    feed(&(bytes.len() as u64).to_le_bytes());
+    if bytes.len() <= FULL_HASH_THRESHOLD {
+        feed(bytes);
+    } else {
+        // Avoid faulting every page of multi-megabyte mmapped fonts at startup:
+        // hash header/tail edges, the face's SFNT table directory (which includes
+        // every table's OpenType checksum/offset/length), and small identity tables.
+        feed(&bytes[..EDGE_SAMPLE_BYTES]);
+        feed(&bytes[bytes.len() - EDGE_SAMPLE_BYTES..]);
+        if let Some(dir) = sfnt_directory_slice(bytes, face_index) {
+            feed(dir);
+        }
+        for tag in [b"head", b"hhea", b"maxp", b"OS/2", b"name"] {
+            if let Some(tbl) = raw.table(Tag::from_bytes(tag)) {
+                feed(&tbl[..tbl.len().min(TABLE_SAMPLE_BYTES)]);
+            }
+        }
+    }
     // Use bit 62 (leaving bit 63 to MIRX faces) so face IDs stay disjoint.
     FontFaceId::new((hash & !(1 << 63)) | (1 << 62))
 }

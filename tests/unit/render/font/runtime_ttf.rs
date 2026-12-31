@@ -484,3 +484,76 @@ fn software_renderer_draws_runtime_ttf_latin_and_cjk() {
         "expected rendered glyph pixels, got {lit_pixels}"
     );
 }
+
+#[cfg(target_has_atomic = "ptr")]
+#[test]
+fn runtime_ttf_bytes_from_owner_reports_zero_heap_bytes_and_renders() {
+    struct CustomOwner(Vec<u8>);
+    impl AsRef<[u8]> for CustomOwner {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    let raw = build_test_ttf(true, true, true);
+    let raw_len = raw.len();
+    let bytes = RuntimeTtfBytes::from_owner(CustomOwner(raw));
+    assert_eq!(bytes.as_slice().len(), raw_len);
+    assert_eq!(bytes.buffer_bytes(), 0);
+
+    let provider = RuntimeTtfFontProvider::from_bytes(bytes, 0).unwrap();
+    let gid = provider.map_char('中').unwrap();
+    assert!(provider.glyph_advance(gid, 20).unwrap() > Fixed::ZERO);
+    // memory_bytes reflects only atlas/scratch, not the externally owned file buffer.
+    assert!(provider.memory_bytes() < raw_len || raw_len == 0);
+}
+
+#[cfg(all(feature = "std", unix, target_has_atomic = "ptr"))]
+#[test]
+fn runtime_ttf_bytes_from_file_mmap_maps_read_only_and_renders_cjk() {
+    struct TempFileGuard(std::path::PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let raw = build_test_ttf(true, true, true);
+    let pid = std::process::id();
+    let path = std::env::temp_dir().join(format!("mirui_runtime_ttf_mmap_{pid}.ttf"));
+    std::fs::write(&path, &raw).unwrap();
+    let _guard = TempFileGuard(path.clone());
+
+    // SAFETY: Test owns this temporary file exclusively and never modifies or truncates
+    // it while the mapping or provider is alive.
+    let mapped = unsafe { RuntimeTtfBytes::from_file_mmap(&path).unwrap() };
+    assert_eq!(mapped.as_slice(), raw.as_slice());
+    assert_eq!(mapped.buffer_bytes(), 0);
+
+    let font = Font::from_runtime_ttf("MappedTTF", 20, mapped.clone(), 0).unwrap();
+    let gid = font.map_char('中').unwrap();
+    assert!(font.glyph_advance(gid, 20).unwrap() > Fixed::ZERO);
+
+    // Empty regular file maps cleanly to an empty slice without EINVAL.
+    let empty_path = std::env::temp_dir().join(format!("mirui_runtime_ttf_empty_{pid}.ttf"));
+    std::fs::write(&empty_path, []).unwrap();
+    let _empty_guard = TempFileGuard(empty_path.clone());
+    // SAFETY: Empty temporary file owned exclusively by this test.
+    let empty_mapped = unsafe { RuntimeTtfBytes::from_file_mmap(&empty_path).unwrap() };
+    assert!(empty_mapped.as_slice().is_empty());
+    assert_eq!(empty_mapped.buffer_bytes(), 0);
+
+    // Non-regular directory path is rejected cleanly.
+    // SAFETY: Directory open fails before any mmap call.
+    let dir_err = unsafe { RuntimeTtfBytes::from_file_mmap(std::env::temp_dir()) };
+    assert!(dir_err.is_err());
+
+    // Large (>64 KiB) font exercises lazy table-directory face-ID hashing without scanning all pages.
+    let mut large = raw;
+    large.resize(80 * 1024, 0);
+    let p_a = RuntimeTtfFontProvider::from_bytes(large.clone(), 0).unwrap();
+    let mut large_tail = large;
+    *large_tail.last_mut().unwrap() = 0x5A;
+    let p_b = RuntimeTtfFontProvider::from_bytes(large_tail, 0).unwrap();
+    assert_ne!(p_a.face_id(), p_b.face_id());
+}

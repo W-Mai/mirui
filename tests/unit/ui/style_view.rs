@@ -237,3 +237,69 @@ fn transparent_focusable_and_outlined_controls_report_inward_frame_coverage() {
         PaintCoverage::frame(rect, rect.inset_uniform(Fixed::from_int(4)))
     );
 }
+
+#[test]
+fn suppress_focus_ring_hides_framework_ring_while_preserving_outline_and_focus() {
+    use crate::input::event::focus::{FocusState, Focusable};
+    use crate::ui::Outline;
+    use crate::ui::dirty::PaintCoverage;
+
+    let mut world = World::new();
+    let entity = world.spawn_empty();
+    let style = Style {
+        border_radius: Fixed::from_int(4),
+        ..Style::default()
+    };
+    world.insert(entity, style.clone());
+    world.insert(entity, Focusable);
+    world.insert_resource(FocusState {
+        focused: Some(entity),
+        ..FocusState::default()
+    });
+    let theme = Theme::dark();
+    let rect = Rect::new(10, 10, 40, 20);
+
+    // Focused Focusable draws the framework focus ring by default.
+    let default_overlay =
+        resolve_entity_overlay(&world, entity, &style, &theme, WidgetState::Enabled)
+            .expect("focused Focusable draws default focus ring");
+    assert_eq!(
+        default_overlay.color,
+        theme.resolve_in(ColorToken::Focus, WidgetState::Enabled)
+    );
+    assert_eq!(entity_overlay_width(&world, entity, &style), Fixed::ONE);
+
+    // Attaching SuppressFocusRing hides the automatic focus ring and empties transparent coverage
+    // while leaving FocusState intact.
+    world.insert(entity, SuppressFocusRing::new());
+    assert_eq!(
+        resolve_entity_overlay(&world, entity, &style, &theme, WidgetState::Enabled),
+        None
+    );
+    assert_eq!(entity_overlay_width(&world, entity, &style), Fixed::ZERO);
+    assert_eq!(
+        style_measurement(&world, entity, rect, Fixed::ONE, &|_| None)
+            .unwrap()
+            .coverage,
+        PaintCoverage::EMPTY
+    );
+    assert_eq!(
+        world.resource::<FocusState>().unwrap().focused,
+        Some(entity)
+    );
+
+    // Explicit Outline still renders even when SuppressFocusRing is present.
+    world.insert(entity, Outline::new(ColorToken::Primary, 2));
+    let outline_overlay =
+        resolve_entity_overlay(&world, entity, &style, &theme, WidgetState::Enabled)
+            .expect("explicit Outline remains visible with SuppressFocusRing");
+    assert_eq!(
+        outline_overlay.color,
+        theme.resolve_in(ColorToken::Primary, WidgetState::Enabled)
+    );
+    assert_eq!(outline_overlay.width, Fixed::from_int(2));
+    assert_eq!(
+        entity_overlay_width(&world, entity, &style),
+        Fixed::from_int(2)
+    );
+}

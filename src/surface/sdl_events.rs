@@ -277,16 +277,50 @@ impl SdlWindowController {
             dirty = true;
         }
         if let Some(req) = host.take_maximize() {
-            let want_max = match req {
-                MaximizeRequest::Set(val) => val,
-                MaximizeRequest::Toggle => !window.is_maximized(),
-            };
-            if want_max {
-                window.maximize();
-            } else {
-                window.restore();
+            match req {
+                MaximizeRequest::Set(val) => {
+                    if val {
+                        window.maximize();
+                    } else {
+                        window.restore();
+                    }
+                    dirty = true;
+                }
+                MaximizeRequest::Toggle => {
+                    if window.is_maximized() {
+                        window.restore();
+                    } else {
+                        window.maximize();
+                    }
+                    dirty = true;
+                }
+                MaximizeRequest::TitlebarDoubleClick => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        if let Some(ns_window) = super::macos_chrome::ns_window_from_handle(window)
+                        {
+                            if super::macos_chrome::perform_titlebar_double_click(&ns_window) {
+                                dirty = true;
+                            }
+                        } else if window.is_maximized() {
+                            window.restore();
+                            dirty = true;
+                        } else {
+                            window.maximize();
+                            dirty = true;
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        if window.is_maximized() {
+                            window.restore();
+                        } else {
+                            window.maximize();
+                        }
+                        dirty = true;
+                    }
+                }
             }
-            dirty = true;
         }
         if host.take_drag() {
             #[cfg(target_os = "macos")]

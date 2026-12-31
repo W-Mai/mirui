@@ -27,11 +27,13 @@ pub enum ResizeEdge {
     SouthEast,
 }
 
-/// Requested maximize/zoom operation drained by the owning surface host.
+/// Requested maximize/zoom or titlebar double-click operation drained by the
+/// owning surface host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaximizeRequest {
     Set(bool),
     Toggle,
+    TitlebarDoubleClick,
 }
 
 /// Live window state observed reactively via [`WindowControl::state`].
@@ -103,6 +105,18 @@ impl WindowControl {
             return;
         }
         self.0.pending_maximize.set(Some(MaximizeRequest::Toggle));
+    }
+
+    /// Execute the platform's native titlebar double-click action
+    /// (respects macOS `AppleActionOnDoubleClick` — zoom, minimize, or no-op —
+    /// and toggles maximize on other desktop platforms).
+    pub fn titlebar_double_click(&self) {
+        if !self.0.alive.get() {
+            return;
+        }
+        self.0
+            .pending_maximize
+            .set(Some(MaximizeRequest::TitlebarDoubleClick));
     }
 
     /// Request closing the native window cleanly.

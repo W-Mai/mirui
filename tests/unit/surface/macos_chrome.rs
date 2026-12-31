@@ -1,4 +1,4 @@
-use super::compute_traffic_light_layout;
+use super::{TitlebarDoubleClickAction, compute_traffic_light_layout};
 
 #[test]
 fn default_integrated_height_expands_unflipped_superview_and_centers_buttons() {
@@ -39,4 +39,40 @@ fn explicit_traffic_light_offset_is_respected_and_clamped_non_negative() {
     assert!((clamped.origin_x - 0.0).abs() < 1e-6);
     assert!((clamped.target_super_h - 28.0).abs() < 1e-6);
     assert!((clamped.origin_y - 16.0).abs() < 1e-6);
+}
+
+#[test]
+fn titlebar_double_click_action_parses_macos_defaults() {
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("Minimize")),
+        TitlebarDoubleClickAction::Minimize
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some(" minimize ")),
+        TitlebarDoubleClickAction::Minimize
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("None")),
+        TitlebarDoubleClickAction::None
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("none")),
+        TitlebarDoubleClickAction::None
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("Maximize")),
+        TitlebarDoubleClickAction::Zoom
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("Fill")),
+        TitlebarDoubleClickAction::Zoom
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(None),
+        TitlebarDoubleClickAction::Zoom
+    );
+    assert_eq!(
+        TitlebarDoubleClickAction::from_apple_default(Some("UnexpectedValue")),
+        TitlebarDoubleClickAction::Zoom
+    );
 }

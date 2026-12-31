@@ -37,6 +37,12 @@ fn window_control_coalesces_title_and_drains_actions() {
     assert!(!host.take_minimize());
     assert_eq!(host.take_maximize(), Some(MaximizeRequest::Toggle));
     assert_eq!(host.take_maximize(), None);
+    ctrl.titlebar_double_click();
+    assert_eq!(
+        host.take_maximize(),
+        Some(MaximizeRequest::TitlebarDoubleClick)
+    );
+    assert_eq!(host.take_maximize(), None);
     assert!(host.take_drag());
     assert!(!host.take_drag());
     assert_eq!(host.take_resize(), Some(ResizeEdge::SouthEast));
@@ -69,6 +75,7 @@ fn window_control_publishes_state_and_marks_unavailable_on_drop() {
     // Calls after drop are silent no-ops and do not panic.
     ctrl.set_title("After drop");
     ctrl.toggle_maximize();
+    ctrl.titlebar_double_click();
     ctrl.minimize();
     ctrl.request_close();
     ctrl.start_drag();

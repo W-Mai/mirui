@@ -79,6 +79,7 @@ pub use retirement::{despawn_subtree, retire_or_despawn_subtree, retire_or_despa
 pub use scope::UiScope;
 pub use state::{InteractionState, UserState};
 pub use style::{ClassList, FontSize, StylePreset, StyleSheet, StyleSheetPlugin, Typography};
+pub use style_view::SuppressFocusRing;
 
 pub(crate) fn flush_bindings(world: &mut crate::ecs::World) {
     bindings::flush_signal_dirty(world);
