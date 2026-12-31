@@ -681,20 +681,8 @@ fn ensure_menu_popup_synced(world: &mut World, owner: Entity) {
         }
     };
 
-    let mut changed = created;
-    let style_differs = world.get::<Style>(popup).is_some_and(|style| {
-        style.layout.width != Dimension::Px(pw)
-            || style.layout.height != Dimension::Px(ph)
-            || style.bg_color != Some(bg_color)
-            || style.border_color != Some(border_color)
-    });
-    if style_differs && let Some(style) = world.get_mut::<Style>(popup) {
-        style.layout.width = Dimension::Px(pw);
-        style.layout.height = Dimension::Px(ph);
-        style.bg_color = Some(bg_color);
-        style.border_color = Some(border_color);
-        changed = true;
-    }
+    let mut changed = created
+        | super::cell_helpers::sync_popup_box(world, owner, popup, pw, ph, bg_color, border_color);
     let desired_anchor = super::popover::AnchorTarget::Point(anchor_point);
     let popover_differs = world.get::<Popover>(popup).is_some_and(|pop| {
         pop.anchor != desired_anchor
@@ -705,13 +693,6 @@ fn ensure_menu_popup_synced(world: &mut World, owner: Entity) {
         pop.anchor = desired_anchor;
         pop.placement = placement;
         pop.dismiss = DismissPolicy::ConsumeOutsideClick;
-        changed = true;
-    }
-    if super::cell_helpers::sync_overlay_typography(world, owner, popup) {
-        changed = true;
-    }
-    if world.has::<crate::ui::Hidden>(popup) {
-        super::cell_helpers::set_entity_hidden(world, popup, false);
         changed = true;
     }
     let menu_rev = world.component_revision::<ContextMenu>();

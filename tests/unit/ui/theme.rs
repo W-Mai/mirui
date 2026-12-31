@@ -405,63 +405,69 @@ fn theme_color_scheme_classifies_builtin_and_custom_palettes() {
     assert_eq!(dim.color_scheme(), ColorScheme::Dark);
 }
 
+struct SchemeSurface {
+    buf: alloc::vec::Vec<u8>,
+    initial: Option<ColorScheme>,
+    window_themes: alloc::vec::Vec<Option<ColorScheme>>,
+}
+
+impl SchemeSurface {
+    fn new(initial: Option<ColorScheme>) -> Self {
+        Self {
+            buf: alloc::vec![0u8; 32 * 32 * 4],
+            initial,
+            window_themes: alloc::vec::Vec::new(),
+        }
+    }
+}
+
+impl crate::render::factory::DefaultRenderer for SchemeSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
+
+impl crate::surface::Surface for SchemeSurface {
+    fn display_info(&self) -> crate::surface::DisplayInfo {
+        crate::surface::DisplayInfo::new(
+            32,
+            32,
+            crate::types::Fixed::ONE,
+            crate::render::texture::ColorFormat::RGBA8888,
+        )
+    }
+    fn flush(&mut self, _: crate::types::PhysicalRect) -> Result<(), crate::render::RenderError> {
+        Ok(())
+    }
+    fn poll_event(&mut self) -> Option<crate::surface::InputEvent> {
+        None
+    }
+    fn color_scheme(&self) -> Option<ColorScheme> {
+        self.initial
+    }
+    fn set_window_theme(&mut self, scheme: Option<ColorScheme>) {
+        self.window_themes.push(scheme);
+    }
+}
+
+impl crate::surface::FramebufferAccess for SchemeSurface {
+    fn framebuffer(&mut self) -> crate::render::texture::Texture<'_> {
+        crate::render::texture::Texture::new(
+            &mut self.buf,
+            32,
+            32,
+            crate::render::texture::ColorFormat::RGBA8888,
+        )
+        .unwrap()
+    }
+}
+
 #[test]
 fn app_defaults_to_system_theme_tracks_live_changes_and_syncs_window_theme() {
     use crate::app::App;
-    use crate::render::RenderError;
-    use crate::render::factory::{DefaultRenderer, SwRendererFactory};
-    use crate::render::texture::{ColorFormat, Texture};
-    use crate::surface::{DisplayInfo, FramebufferAccess, InputEvent, Surface};
-    use crate::types::{Fixed, PhysicalRect};
+    use crate::surface::InputEvent;
     use alloc::vec;
-    use alloc::vec::Vec;
-
-    struct SchemeSurface {
-        buf: Vec<u8>,
-        initial: Option<ColorScheme>,
-        window_themes: Vec<Option<ColorScheme>>,
-    }
-
-    impl SchemeSurface {
-        fn new(initial: Option<ColorScheme>) -> Self {
-            Self {
-                buf: vec![0u8; 32 * 32 * 4],
-                initial,
-                window_themes: Vec::new(),
-            }
-        }
-    }
-
-    impl DefaultRenderer for SchemeSurface {
-        type Factory = SwRendererFactory;
-        fn default_renderer(&self) -> Self::Factory {
-            SwRendererFactory::platform_default()
-        }
-    }
-
-    impl Surface for SchemeSurface {
-        fn display_info(&self) -> DisplayInfo {
-            DisplayInfo::new(32, 32, Fixed::ONE, ColorFormat::RGBA8888)
-        }
-        fn flush(&mut self, _: PhysicalRect) -> Result<(), RenderError> {
-            Ok(())
-        }
-        fn poll_event(&mut self) -> Option<InputEvent> {
-            None
-        }
-        fn color_scheme(&self) -> Option<ColorScheme> {
-            self.initial
-        }
-        fn set_window_theme(&mut self, scheme: Option<ColorScheme>) {
-            self.window_themes.push(scheme);
-        }
-    }
-
-    impl FramebufferAccess for SchemeSurface {
-        fn framebuffer(&mut self) -> Texture<'_> {
-            Texture::new(&mut self.buf, 32, 32, ColorFormat::RGBA8888).unwrap()
-        }
-    }
 
     // 1. Default builder on a Light host automatically picks "light" and keeps native OS inheritance (None).
     let mut app = App::builder(SchemeSurface::new(Some(ColorScheme::Light))).build();
@@ -582,4 +588,26 @@ fn app_defaults_to_system_theme_tracks_live_changes_and_syncs_window_theme() {
 #[crate::event]
 fn switch_to_light(commands: commands!()) {
     commands.set_theme("light");
+}
+
+#[test]
+fn system_pair_activates_when_custom_themes_registered_after_build() {
+    use crate::app::App;
+    let surface = SchemeSurface::new(Some(ColorScheme::Light));
+    let mut app = App::builder(surface)
+        .theme(ThemeSource::system_pair("ocean-dark", "ocean-light"))
+        .build();
+    // Before registration, falls back to built-in light matching OS scheme.
+    assert_eq!(app.theme().id().as_str(), "light");
+
+    let ocean_dark = Theme::dark().with_info(ThemeInfo::new("ocean-dark", "Ocean Dark", ""));
+    let ocean_light = Theme::light().with_info(ThemeInfo::new("ocean-light", "Ocean Light", ""));
+
+    // Registering the inactive dark half does not override the active light scheme.
+    app.register_theme(ocean_dark);
+    assert_eq!(app.theme().id().as_str(), "light");
+
+    // Registering the matching light half activates it immediately under System binding.
+    app.register_theme(ocean_light);
+    assert_eq!(app.theme().id().as_str(), "ocean-light");
 }

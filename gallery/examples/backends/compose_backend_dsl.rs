@@ -17,7 +17,7 @@ use mirui::render::sw::SwRenderer;
 use mirui::surface::sdl::SdlSurface;
 use mirui::types::{Color, Dimension, Fixed, Viewport};
 use mirui::ui::widgets::assets::*;
-use mirui::ui::widgets::{Image, ParagraphStyle, Text};
+use mirui::ui::widgets::{Image, ParagraphStyle};
 use mirui_macros::{compose_backend, ui};
 
 const W: u16 = 480;

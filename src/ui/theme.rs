@@ -1026,10 +1026,35 @@ pub(crate) fn register(world: &mut World, theme: Theme) -> Option<Theme> {
     if world.resource::<ThemeCatalog>().is_none() {
         world.insert_resource(ThemeCatalog::new());
     }
-    world
+    let registered_id = theme.id().clone();
+    let previous = world
         .resource_mut::<ThemeCatalog>()
         .expect("ThemeCatalog was just inserted")
-        .insert(theme)
+        .insert(theme);
+    let pending_system_target = world.resource::<ThemeBinding>().and_then(|binding| {
+        if let ThemeBinding::System { dark, light } = binding {
+            match system_color_scheme(world) {
+                Some(ColorScheme::Light) => Some(light.clone()),
+                Some(ColorScheme::Dark) | None => Some(dark.clone()),
+            }
+        } else {
+            None
+        }
+    });
+    if let Some(target) = pending_system_target
+        && target == registered_id
+        && world
+            .resource::<Theme>()
+            .is_none_or(|current| current.id() != &target)
+        && let Some(resolved) = world
+            .resource::<ThemeCatalog>()
+            .and_then(|catalog| catalog.get(&target))
+            .cloned()
+    {
+        world.insert_resource(resolved);
+        super::layers::AppLayers::mark_all_dirty(world);
+    }
+    previous
 }
 
 pub(crate) fn edit(world: &mut World, update: impl FnOnce(&mut Theme)) -> bool {

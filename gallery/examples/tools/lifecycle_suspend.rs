@@ -23,7 +23,6 @@ use mirui::core::reactive::Signal;
 use mirui::ecs::World;
 use mirui::input::event::input::{InputEvent, KEY_ESCAPE, KEY_RETURN};
 use mirui::prelude::*;
-use mirui::render::factory::RendererFactory;
 use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
 

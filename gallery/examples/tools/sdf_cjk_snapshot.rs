@@ -19,7 +19,6 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::texture::ColorFormat;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::ui::widgets::Text;
 
 const ATLAS_BYTES: &[u8] = include_bytes!("../../../tests/fixtures/misans_sdf_cjk_32.mirx");
 

@@ -97,9 +97,21 @@ impl EditTarget {
         world: &'world World,
         content_changed: bool,
     ) -> Option<&'world TextEditing> {
+        let expected_document_rev = self.version.after_edit(content_changed)?.document;
+        self.after_edit_revision(world, expected_document_rev)
+    }
+
+    pub(crate) fn after_edit_revision<'world>(
+        &self,
+        world: &'world World,
+        expected_document_rev: u64,
+    ) -> Option<&'world TextEditing> {
         let editor = self.identity.resolve(world)?;
-        (EditVersion::capture(editor) == self.version.after_edit(content_changed)?)
-            .then_some(editor)
+        let expected = EditVersion {
+            document: expected_document_rev,
+            selection: self.version.selection,
+        };
+        (EditVersion::capture(editor) == expected).then_some(editor)
     }
 }
 

@@ -2,8 +2,6 @@
 
 use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
-use mirui::ui::widgets::Image;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::assets::IMG_THUMBS_UP;
 
 fn main() {

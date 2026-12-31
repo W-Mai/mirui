@@ -12,7 +12,7 @@ use mirui::types::{Color, Dimension, Fixed, Transform};
 use mirui::ui::Theme;
 use mirui::ui::dirty::Dirty;
 use mirui::ui::theme::ColorToken;
-use mirui::ui::widgets::{BackgroundBlur, MirrorOf, TemporalMix, Text};
+use mirui::ui::widgets::{BackgroundBlur, MirrorOf, TemporalMix};
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;

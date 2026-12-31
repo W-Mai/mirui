@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use mirui::render::texture::ColorFormat;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::ui::widgets::{ParagraphStyle, TabBar, TabContent, Text};
+use mirui::ui::widgets::{ParagraphStyle, TabBar, TabContent};
 
 #[compose]
 fn tab_panel(selected: u8) {

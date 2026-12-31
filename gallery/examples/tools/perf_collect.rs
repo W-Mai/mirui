@@ -22,7 +22,6 @@ use mirui::surface::sdl::SdlSurface;
 use mirui::surface::slow::SlowSurface;
 use mirui::types::{Color, DimPoint, Dimension, Fixed};
 use mirui::ui::widgets::LazyList;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::lazy_list::CreateCell;
 
 const ROW_H: i32 = 24;

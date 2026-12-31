@@ -13,7 +13,6 @@ use mirui::ecs::SystemScheduler;
 use mirui::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use mirui::render::texture::ColorFormat;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::lazy_list::{CreateCell, LazyList, lazy_list_system};
 
 const ROW_H: i32 = 32;

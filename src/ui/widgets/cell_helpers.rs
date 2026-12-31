@@ -319,6 +319,42 @@ pub(crate) fn sync_overlay_typography(
     true
 }
 
+/// Synchronize a floating popup container's size, fill/border colors, inherited
+/// typography, and visibility on `AppLayer::Top`. Returns `true` if any layout-
+/// or style-affecting property changed and the popup requires invalidation.
+pub(crate) fn sync_popup_box(
+    world: &mut crate::ecs::World,
+    owner: Entity,
+    popup: Entity,
+    width: Fixed,
+    height: Fixed,
+    bg_color: crate::ui::ThemedColor,
+    border_color: crate::ui::ThemedColor,
+) -> bool {
+    let mut changed = false;
+    let style_differs = world.get::<Style>(popup).is_some_and(|style| {
+        style.layout.width != crate::types::Dimension::Px(width)
+            || style.layout.height != crate::types::Dimension::Px(height)
+            || style.bg_color != Some(bg_color)
+            || style.border_color != Some(border_color)
+    });
+    if style_differs && let Some(style) = world.get_mut::<Style>(popup) {
+        style.layout.width = crate::types::Dimension::Px(width);
+        style.layout.height = crate::types::Dimension::Px(height);
+        style.bg_color = Some(bg_color);
+        style.border_color = Some(border_color);
+        changed = true;
+    }
+    if sync_overlay_typography(world, owner, popup) {
+        changed = true;
+    }
+    if world.has::<crate::ui::Hidden>(popup) {
+        set_entity_hidden(world, popup, false);
+        changed = true;
+    }
+    changed
+}
+
 #[inline]
 fn resolve_char_in_faces(faces: &[Option<Handle<Font>>], ch: char) -> Option<(usize, GlyphId)> {
     for (idx, slot) in faces.iter().enumerate() {

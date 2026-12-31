@@ -608,6 +608,7 @@ fn apply_history(
     };
 
     let mut restored = Vec::new();
+    let mut expected_doc_rev = 0u64;
     let op_result = match &target.identity.document {
         Some(document) => {
             let mut result = Ok(());
@@ -617,6 +618,7 @@ fn apply_history(
                 } else {
                     doc.redo_into(&mut restored)
                 };
+                expected_doc_rev = doc.revision();
             });
             result
         }
@@ -626,17 +628,19 @@ fn apply_history(
                 .local
                 .as_mut()
                 .expect("local editor owns its document");
-            if is_undo {
+            let res = if is_undo {
                 doc.undo_into(&mut restored)
             } else {
                 doc.redo_into(&mut restored)
-            }
+            };
+            expected_doc_rev = doc.revision();
+            res
         }
     };
     interrupted.finish(world);
     op_result?;
 
-    let Some(editor) = target.after_edit(world, true) else {
+    let Some(editor) = target.after_edit_revision(world, expected_doc_rev) else {
         return Err(EditFailure::Unavailable);
     };
     let len = editor.len() as u32;

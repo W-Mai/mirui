@@ -1,5 +1,5 @@
 use super::*;
-use crate::gallery::play::shell_town::{Bounty, Command, Pair, Tool, Trigger};
+use crate::gallery::play::shell_town::{Bounty, Pair};
 const SHAPES: [(u16, u16); 7] = [
     (240, 240),
     (320, 240),

@@ -767,3 +767,80 @@ fn primary_undo_guards_foreign_model_and_skips_mutation_on_empty_history() {
         "no-op Primary+Z on empty history must not bump TextEditing revision"
     );
 }
+
+#[test]
+fn primary_undo_restores_selection_across_multi_patch_batch() {
+    use crate::core::history::HistoryLimits;
+    use crate::input::event::focus::FocusState;
+    use crate::input::event::input::{InputEvent, Key, KeyModifiers, PhysicalKey};
+
+    let mut app = App::headless(240, 100);
+    let doc = app
+        .add_model(TextDocument::indexed_from("alpha beta"))
+        .finish();
+    doc.enable_history(HistoryLimits::EDITOR_DEFAULT);
+
+    let root = app.spawn_root().id();
+    let editor_node = app.compose(root, |cx| {
+        cx.spawn((
+            crate::ui::widgets::TextInput::new(),
+            TextEditing::new(doc.clone()),
+            crate::input::event::focus::Focusable,
+        ))
+    });
+    app.step();
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(editor_node);
+    app.step();
+
+    // Record a single transaction containing two distinct patches (advances revision by 2).
+    doc.apply_batch(
+        &[(6..10, "gamma"), (0..5, "delta")],
+        alloc::vec![(0, 5)],
+        alloc::vec![(3, 3)],
+        None,
+    )
+    .expect("multi-patch batch succeeds");
+    doc.read(|s| assert_eq!(s, "delta gamma"));
+
+    // Primary+Z must undo both patches AND restore the pre-batch selection (0..5).
+    app.send_input(InputEvent::from(Key {
+        code: b'z' as u32,
+        physical: Some(PhysicalKey::KeyZ),
+        pressed: true,
+        modifiers: Some(KeyModifiers::PRIMARY),
+        repeat: None,
+    }));
+    app.step();
+    doc.read(|s| assert_eq!(s, "alpha beta"));
+    assert_eq!(
+        app.world
+            .get::<TextEditing>(editor_node)
+            .unwrap()
+            .selection(),
+        TextSelection {
+            anchor: 0,
+            cursor: 5
+        }
+    );
+
+    // Primary+Y must redo both patches AND restore the post-batch selection (3..3).
+    app.send_input(InputEvent::from(Key {
+        code: b'y' as u32,
+        physical: Some(PhysicalKey::KeyY),
+        pressed: true,
+        modifiers: Some(KeyModifiers::PRIMARY),
+        repeat: None,
+    }));
+    app.step();
+    doc.read(|s| assert_eq!(s, "delta gamma"));
+    assert_eq!(
+        app.world
+            .get::<TextEditing>(editor_node)
+            .unwrap()
+            .selection(),
+        TextSelection {
+            anchor: 3,
+            cursor: 3
+        }
+    );
+}
