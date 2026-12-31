@@ -139,7 +139,7 @@ fn welcome_payload(session: u32) -> Value {
     json!({
         "type": "welcome",
         "session": session,
-        "proto_version": 4,
+        "proto_version": 1,
         "device_name": "Bridge Mock Display",
         "w": 240,
         "h": 240,

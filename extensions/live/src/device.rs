@@ -234,6 +234,28 @@ impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
         let report = host.poll_incoming::<B, F, NoopHandler>(self, now_ns / 1_000_000, &mut []);
         host.finish_tick(self.app_mut(), now_ns, report)
     }
+
+    /// Run a device frame with zero-copy framebuffer screenshot readback enabled
+    /// for surfaces implementing [`FramebufferAccess`].
+    pub fn tick_with_framebuffer<L: LiveLink>(
+        &mut self,
+        host: &mut LiveHost<L>,
+        now_ns: u64,
+    ) -> LivePollReport
+    where
+        B: FramebufferAccess,
+        Build: FnMut(&mut LiveHost<L>, B) -> App<B, F>,
+    {
+        host.diag.note_fb_hook_available();
+        let allow_fb = host.diag.screenshot_enabled();
+        let report = host.poll_incoming_with_fb::<B, F, NoopHandler>(
+            self,
+            now_ns / 1_000_000,
+            &mut [],
+            allow_fb,
+        );
+        host.finish_tick(self.app_mut(), now_ns, report)
+    }
 }
 
 trait Target<B: Surface, F, L> {

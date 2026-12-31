@@ -1923,7 +1923,7 @@ fn rejected_delta_begin_preserves_in_progress_upload_and_commit_receipt() {
 }
 
 #[test]
-fn hello_v4_rejects_short_v3_welcome_immediately_with_version_mismatch() {
+fn hello_rejects_mismatched_proto_version_immediately() {
     use mirui_live::host::HostError;
     use mirui_live::wire::{LiveLink, PROTOCOL_VERSION, StatusCode, Welcome, WireMessage};
 
@@ -1931,24 +1931,21 @@ fn hello_v4_rejects_short_v3_welcome_immediately_with_version_mismatch() {
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
     let mut dev_link = Link::new(dev_pipe);
 
-    // Pre-enqueue a legacy wire-v3 Welcome (shorter body lacking v4 runtime_mode/fw fields)
-    // replying to seq=1 (the seq allocated by HostClient::hello).
     let mut frame = [0u8; 64];
     frame[0] = Welcome::ID;
     frame[1..3].copy_from_slice(&1u16.to_le_bytes());
     frame[3..7].copy_from_slice(&0u32.to_le_bytes()); // session = 0
-    frame[7] = PROTOCOL_VERSION - 1; // legacy proto_version = 3
-    // Truncated legacy body (16 bytes total) — fails full v4 decode_body.
+    frame[7] = PROTOCOL_VERSION + 1;
     dev_link.send_frame(&frame[..16]).unwrap();
 
     let err = host
         .hello(Duration::from_secs(2))
-        .expect_err("v3 Welcome must fail fast instead of hanging for timeout");
+        .expect_err("mismatched Welcome proto_version must fail fast");
     match err {
         HostError::Rejected { status, msg } => {
             assert_eq!(status, StatusCode::Unsupported);
             assert!(
-                msg.contains("device speaks v3")
+                msg.contains(&format!("device speaks v{}", PROTOCOL_VERSION + 1))
                     && msg.contains(&format!("host expects v{PROTOCOL_VERSION}")),
                 "unexpected mismatch message: {msg}"
             );

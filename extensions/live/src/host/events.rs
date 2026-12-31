@@ -201,7 +201,7 @@ impl EventInbox {
             Welcome::ID => {
                 let Some(m) = Welcome::decode_body(&mut r).filter(|_| r.remaining().is_empty())
                 else {
-                    // Older or newer wire version (e.g. v3 device replying to v4 Hello):
+                    // Older or newer wire version replying to Hello:
                     // peek the leading `(session: u32, proto_version: u8)` header so
                     // `HostClient::hello` reports an immediate version mismatch instead
                     // of silently dropping the packet and hanging until timeout.

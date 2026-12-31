@@ -185,7 +185,7 @@ test('only well-formed log frames from the current device reach the console', as
   assert.deepEqual(records, [[2, '[board] 温度过高']]);
 });
 
-test('decodeManifestApis parses v2 flags and preserves 64-bit hex fingerprints', () => {
+test('decodeManifestApis parses flags and preserves 64-bit hex fingerprints', () => {
   const parsed = decodeManifestApis(manifest);
   assert.ok(parsed);
   assert.equal(parsed.projective, true);

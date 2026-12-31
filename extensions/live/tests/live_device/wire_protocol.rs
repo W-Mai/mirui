@@ -1283,7 +1283,7 @@ fn diag_wire_messages_and_pixel_rle_roundtrip() {
         assert_eq!(chunks_seen, 1);
     }
 
-    // Negative wire v4 malformed-frame checks: invalid enums, cache_count > 8, trailing bytes.
+    // Negative diagnostics malformed-frame checks: invalid enums, cache_count > 8, trailing bytes.
     let qperf_n = encode_message(1, &QueryPerf { reset: false }, &mut buf).unwrap();
     buf[qperf_n] = 0xFF;
     assert!(decode_message::<QueryPerf>(&buf[..qperf_n + 1]).is_none());

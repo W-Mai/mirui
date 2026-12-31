@@ -3,7 +3,7 @@
 use super::{WireMessage, WireReader, WireWriter};
 
 /// First byte of the reassembled native capability manifest.
-pub const MANIFEST_VERSION: u8 = 2;
+pub const MANIFEST_VERSION: u8 = 1;
 /// Entry flag indicating the device can stream the full `.mrapi` description
 /// for this namespace via [`QueryApiDesc`] / [`ApiDescPage`].
 pub const API_FLAG_HAS_DESC: u8 = 1 << 0;

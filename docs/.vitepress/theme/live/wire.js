@@ -1,6 +1,6 @@
 // Binary wire codecs for the `mirui-live` protocol (matching `extensions/live/src/wire/*`).
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 1;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
 export const NATIVE_MANIFEST = 1 << 9;
@@ -14,7 +14,7 @@ export const CAP_LOG_HISTORY = 1 << 16;
 export const CAP_CRASH_LOG = 1 << 17;
 export const CAP_MODEL_SCHEMA = 1 << 18;
 export const RUNTIME_MODE = { AOT: 0, MRVM: 1 };
-export const MANIFEST_VERSION = 2;
+export const MANIFEST_VERSION = 1;
 export const API_FLAG_HAS_DESC = 1 << 0;
 export const MANIFEST_HEADER = 19;
 export const MAX_MANIFEST_BYTES = 1 << 20;
@@ -583,7 +583,7 @@ export function encodeXrayBody(w, p) {
 }
 
 /**
- * Decode a reassembled `DeviceManifest` payload (`MANIFEST_VERSION = 2`) into
+ * Decode a reassembled `DeviceManifest` payload (`MANIFEST_VERSION = 1`) into
  * structured API entries including 64-bit hex fingerprints and `hasDesc`.
  */
 export function decodeManifestApis(bytes) {
