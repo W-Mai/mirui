@@ -2153,8 +2153,10 @@ impl SwRenderer<'_> {
         // `blit_rgba::try_fractional` without projective `Transform3D::inverse()`
         // or per-pixel `i128` multiplies.
         let local_area = Rect::new(Fixed::ZERO, Fixed::ZERO, size.x, size.y);
+        let require_uniform = radius != Fixed::ZERO
+            || (!self.rasterizer.quality().snap_pixels && !self.blitter_state.has_blitter());
         if let Some((scaled_area, scale_factor)) =
-            Self::axis_aligned_quad_rect(q, &local_area, radius != Fixed::ZERO)
+            Self::axis_aligned_quad_rect(q, &local_area, require_uniform)
         {
             let clamped_local_r = radius
                 .max(Fixed::ZERO)
