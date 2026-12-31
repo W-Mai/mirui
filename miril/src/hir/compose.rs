@@ -1176,6 +1176,9 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool
                     Class::Frame { .. }
                     | Class::Inset { .. }
                     | Class::AspectRatio
+                    | Class::GridColumns
+                    | Class::GridRowHeight
+                    | Class::ColSpan
                     | Class::Gap
                     | Class::Border { .. }
                     | Class::OutlineShorthand { .. }

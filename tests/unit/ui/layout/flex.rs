@@ -1557,3 +1557,291 @@ fn sparse_aspect_ratio_solves_flex_stack_absolute_and_auto_parent_with_zero_allo
     // Badge anchored to bottom-right of root(240x400)
     assert_eq!(tree.rect(badge), Rect::new(192, 374, 40, 20));
 }
+
+#[test]
+fn grid_tracks_col_span_aspect_ratio_and_zero_allocs() {
+    use crate::app::App;
+    use crate::prelude::*;
+    use crate::types::Viewport;
+    use crate::ui::ComputedRect;
+    use crate::ui::render_system::try_update_layout;
+
+    // 1. Heterogeneous tracks: [fixed(60), pct(25), auto(), flex(1), flex_range(40, 80)]
+    //    avail = 400, col_gap = 10 -> 4 gaps = 40.
+    //    fixed(60) = 60, pct(25) = 100, auto = 40 (wide child), remaining = 400 - 40 - 200 = 160.
+    //    flex(1) + flex_range(40, 80): equal share 80 each -> flex(1)=80, flex_range=80.
+    let mut app = App::headless(400, 300);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Grid (
+                id: "g_hetero",
+                frame: (400, Dimension::Content),
+                columns: [
+                    Track::fixed(60),
+                    Track::pct(25),
+                    Track::auto(),
+                    Track::flex(1),
+                    Track::flex_range(40, 80),
+                ],
+                column_gap: 10,
+                row_gap: 8
+            ) {
+                View (id: "c0", height: 20)
+                View (id: "c1", height: 30)
+                View (id: "c2", width: 40, height: 20)
+                View (id: "c3", height: 20)
+                View (id: "c4", height: 20, align_self: AlignItems::Center)
+                // Row 2: col_span = 2 + AspectRatio(2, 1) derives height from spanned width (60+10+100=170 -> h=85)
+                View (id: "span2", col_span: 2, aspect_ratio: AspectRatio::new(2, 1))
+                // Exceeding remaining 3 cols with span 4 wraps to row 3 cleanly!
+                View (id: "wrapped_span", col_span: 4, height: 24)
+            }
+        }
+    });
+
+    let vp = Viewport::new(400, 300, Fixed::ONE);
+    // Warm up layout snapshot and storages
+    try_update_layout(&mut app.world, root, &vp).unwrap();
+    let r = |id: &str| {
+        app.world
+            .get::<ComputedRect>(app.world.find_by_id(id).unwrap())
+            .unwrap()
+            .0
+    };
+    assert_eq!(r("c0"), Rect::new(0, 0, 60, 20));
+    assert_eq!(r("c1"), Rect::new(70, 0, 100, 30));
+    assert_eq!(r("c2"), Rect::new(180, 0, 40, 20));
+    assert_eq!(r("c3"), Rect::new(230, 0, 80, 20));
+    // Row 1 height = 30; c4 has height 20 + align_self: Center -> y = 5
+    assert_eq!(r("c4"), Rect::new(320, 5, 80, 20));
+    // Row 2 starts at y = 30 + 8 = 38; span2 spans col 0+1 = 60 + 10 + 100 = 170; aspect 2:1 -> h = 85
+    assert_eq!(r("span2"), Rect::new(0, 38, 170, 85));
+    // wrapped_span needs 4 cols, only 3 left in row 2 -> starts row 3 at y = 38 + 85 + 8 = 131
+    // spans cols 0..4: 60+100+40+80 + 3*10 = 310
+    assert_eq!(r("wrapped_span"), Rect::new(0, 131, 310, 24));
+    assert_eq!(r("g_hetero"), Rect::new(0, 0, 400, 155));
+
+    // Steady-state recompute with dirty root allocates 0 times for <= 16 columns
+    app.world
+        .invalidate(app.world.find_by_id("g_hetero").unwrap());
+    let allocs = crate::test_support::tracked_allocations(|| {
+        try_update_layout(&mut app.world, root, &vp).unwrap();
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state <=16 col Grid layout must allocate 0 times"
+    );
+
+    // 2. Adaptive grid: narrows down to 1 col cleanly without overflowing narrower viewport
+    let mut adaptive_app = App::headless(200, 300);
+    let aroot = adaptive_app.spawn_root().id();
+    adaptive_app.compose(aroot, |cx| {
+        ui! {
+            Grid (
+                id: "ag",
+                frame: (100.pct(), Dimension::Content),
+                columns: Track::adaptive_range(120, 160),
+                row_height: 40,
+                gap: 10
+            ) {
+                View (id: "a0")
+                View (id: "a1")
+                View (id: "a2")
+            }
+        }
+    });
+    // At 200px: (200+10)/(120+10) = 1 col, capped to max=160 -> single column width 160 <= 200
+    try_update_layout(
+        &mut adaptive_app.world,
+        aroot,
+        &Viewport::new(200, 300, Fixed::ONE),
+    )
+    .unwrap();
+    let ar = |w: &crate::ecs::World, id: &str| {
+        w.get::<ComputedRect>(w.find_by_id(id).unwrap()).unwrap().0
+    };
+    assert_eq!(ar(&adaptive_app.world, "a0"), Rect::new(0, 0, 160, 40));
+    assert_eq!(ar(&adaptive_app.world, "a1"), Rect::new(0, 50, 160, 40));
+    assert_eq!(ar(&adaptive_app.world, "a2"), Rect::new(0, 100, 160, 40));
+
+    // At 400px: (400+10)/(120+10) = 3 cols -> (400-20)/3 = 126.66...
+    try_update_layout(
+        &mut adaptive_app.world,
+        aroot,
+        &Viewport::new(400, 300, Fixed::ONE),
+    )
+    .unwrap();
+    assert_eq!(ar(&adaptive_app.world, "a0").y, Fixed::ZERO);
+    assert_eq!(ar(&adaptive_app.world, "a1").y, Fixed::ZERO);
+    assert_eq!(ar(&adaptive_app.world, "a2").y, Fixed::ZERO);
+    assert!(
+        ar(&adaptive_app.world, "a2").x + ar(&adaptive_app.world, "a2").w <= Fixed::from_int(400)
+    );
+}
+
+#[test]
+fn grid_bare_text_button_walk_scroll_and_follow_contour() {
+    use crate::app::App;
+    use crate::input::event::scroll::{ScrollBounds, ScrollOffset};
+    use crate::prelude::*;
+    use crate::surface::ScreenRadiusSignal;
+    use crate::types::Viewport;
+    use crate::ui::ComputedRect;
+    use crate::ui::render_system::try_update_layout;
+
+    // 1. Bare Text wraps inside column width (never overflowing) + bare Button stretches cleanly
+    let mut app = App::headless(240, 240);
+    app.world
+        .insert_resource(ScreenRadiusSignal::new(Fixed::from_int(120)));
+    let root = app.spawn_root().id();
+    let count = Signal::new(6usize);
+    app.compose(root, |cx| {
+        ui! {
+            Scroll (id: "sc", frame: 100.pct()) {
+                Grid (
+                    id: "walk_grid",
+                    frame: (100.pct(), Dimension::Content),
+                    columns: 2,
+                    gap: 8
+                ) [FollowContour::new()] {
+                    Text (id: "wrap_txt", "A very long label that must wrap inside its grid column")
+                    Button (id: "bare_btn", "Go")
+                    walk $ 0..count.get() with _i {
+                        View (height: 60)
+                    }
+                }
+            }
+        }
+    });
+
+    let vp = Viewport::new(240, 240, Fixed::ONE);
+    try_update_layout(&mut app.world, root, &vp).unwrap();
+    let rect = |w: &crate::ecs::World, id: &str| {
+        w.get::<ComputedRect>(w.find_by_id(id).unwrap()).unwrap().0
+    };
+    let grid = rect(&app.world, "walk_grid");
+    let txt = rect(&app.world, "wrap_txt");
+    let btn = rect(&app.world, "bare_btn");
+    // Column width is (240 - 8) / 2 = 116; FollowContour may narrow top items further,
+    // and neither bare Text nor bare Button overflows its column or grid right edge.
+    assert!(txt.w > Fixed::ZERO && txt.w <= Fixed::from_int(116));
+    assert!(btn.w > Fixed::ZERO && btn.w <= Fixed::from_int(116));
+    assert!(txt.h > Fixed::ZERO);
+    assert!(
+        grid.h > Fixed::from_int(240),
+        "Grid inside Scroll expands to total content height"
+    );
+
+    let sc_entity = app.world.find_by_id("sc").unwrap();
+    let bounds = app.world.get::<ScrollBounds>(sc_entity).unwrap();
+    assert!(
+        bounds.max_y > Fixed::ZERO,
+        "ScrollBounds reflects multi-row Grid height"
+    );
+
+    // Scrolling under FollowContour stays on contour_scroll_only zero-alloc path!
+    if let Some(off) = app.world.get_mut::<ScrollOffset>(sc_entity) {
+        off.y = Fixed::from_int(40);
+    }
+    try_update_layout(&mut app.world, root, &vp).unwrap();
+    if let Some(off) = app.world.get_mut::<ScrollOffset>(sc_entity) {
+        off.y = Fixed::from_int(80);
+    }
+    let scroll_allocs = crate::test_support::tracked_allocations(|| {
+        try_update_layout(&mut app.world, root, &vp).unwrap();
+    });
+    assert_eq!(
+        scroll_allocs, 0,
+        "Grid + walk + Scroll + FollowContour scroll must allocate 0 times"
+    );
+}
+
+#[test]
+fn grid_exceeding_16_columns_and_shared_table_track_kernel() {
+    use crate::app::App;
+    use crate::prelude::*;
+    use crate::types::Viewport;
+    use crate::ui::ComputedRect;
+    use crate::ui::layout::track::{TrackKind, TrackSpec, solve_tracks};
+    use crate::ui::render_system::try_update_layout;
+    use crate::ui::widgets::table::{ColumnWidth, TableColumn, resolve_columns};
+
+    // 1. >16 columns heap fallback works cleanly (20 columns * 10px = 200px)
+    let mut app = App::headless(200, 80);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Grid (id: "wide_grid", frame: (200, Dimension::Content), columns: 20, row_height: 12) {
+                walk 0..20 with _i {
+                    View ()
+                }
+            }
+        }
+    });
+    try_update_layout(&mut app.world, root, &Viewport::new(200, 80, Fixed::ONE)).unwrap();
+    let grid_e = app.world.find_by_id("wide_grid").unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(grid_e).unwrap().0,
+        Rect::new(0, 0, 200, 12)
+    );
+    let kids = app
+        .world
+        .get::<crate::ui::Children>(grid_e)
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(kids.len(), 20);
+    assert_eq!(
+        app.world.get::<ComputedRect>(kids[0]).unwrap().0,
+        Rect::new(0, 0, 10, 12)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(kids[19]).unwrap().0,
+        Rect::new(190, 0, 10, 12)
+    );
+
+    // 2. Shared track-sizing kernel handles opposing min/max bounds without waste & matches Table
+    let specs = [
+        TrackSpec {
+            kind: TrackKind::Flex(Fixed::ONE),
+            min: Fixed::from_int(60),
+            max: Fixed::from_int(80),
+        },
+        TrackSpec {
+            kind: TrackKind::Flex(Fixed::ONE),
+            min: Fixed::ZERO,
+            max: Fixed::from_int(20),
+        },
+    ];
+    let mut out = [Fixed::ZERO; 2];
+    let total = solve_tracks(&specs, Fixed::from_int(100), Fixed::ZERO, &mut out);
+    assert_eq!(out, [Fixed::from_int(80), Fixed::from_int(20)]);
+    assert_eq!(total, Fixed::from_int(100));
+
+    let table_cols = [
+        TableColumn::px("ID", 40),
+        TableColumn::percent("Code", 25).with_min_width(50),
+        TableColumn::fill("Name", 1).with_min_width(80),
+        TableColumn::fill("Note", 2),
+    ];
+    let mut table_out = alloc::vec::Vec::new();
+    let table_total = resolve_columns(
+        &table_cols,
+        Fixed::from_int(200),
+        Fixed::from_int(4),
+        &mut table_out,
+    );
+    // gaps = 12, px = 40, pct(25% of 200 = 50), rem = 98, fill(1) min 80 freezes -> fill(2) gets 18
+    assert_eq!(
+        table_out,
+        alloc::vec![
+            Fixed::from_int(40),
+            Fixed::from_int(50),
+            Fixed::from_int(80),
+            Fixed::from_int(18),
+        ]
+    );
+    assert_eq!(table_total, Fixed::from_int(200));
+    let _ = ColumnWidth::default();
+}

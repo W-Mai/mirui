@@ -214,6 +214,21 @@ pub fn aspect_ratio(world: &mut World, entity: Entity, ratio: impl Into<Fixed>) 
 }
 
 #[mirui::native(path = "__macro_support::widget")]
+pub fn columns(world: &mut World, entity: Entity, columns: crate::ui::layout::GridColumns) {
+    WidgetBuilder::from_entity(world, entity).columns(columns);
+}
+
+#[mirui::native(path = "__macro_support::widget")]
+pub fn row_height(world: &mut World, entity: Entity, height: impl Into<crate::types::Dimension>) {
+    WidgetBuilder::from_entity(world, entity).row_height(height);
+}
+
+#[mirui::native(path = "__macro_support::widget")]
+pub fn col_span(world: &mut World, entity: Entity, span: u16) {
+    WidgetBuilder::from_entity(world, entity).col_span(span);
+}
+
+#[mirui::native(path = "__macro_support::widget")]
 pub fn clip_children(world: &mut World, entity: Entity, clip: bool) {
     WidgetBuilder::from_entity(world, entity).clip_children(clip);
 }

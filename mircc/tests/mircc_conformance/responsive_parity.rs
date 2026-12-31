@@ -544,3 +544,131 @@ fn align_self_inset_right_bottom_and_aspect_ratio_match_native_and_vm() {
     );
     dual.same("wp5 withdrawn preset");
 }
+
+crate::dual_module!(grid_parity_mod {
+    #[model(export)]
+    pub struct GridState {
+        #[observe]
+        pub compact: bool,
+    }
+
+    #[model]
+    impl GridState {
+        pub fn new() -> Self {
+            Self { compact: false }
+        }
+
+        pub fn toggle(&mut self) {
+            self.compact = !self.compact;
+        }
+    }
+
+    #[compose(export)]
+    pub fn panel(state: model!(GridState)) -> Entity {
+        ui! {
+            Column (id: "root_col", frame: 100.pct(), padding: 10, gap: 8, bg_color: Color::rgb(12, 16, 22)) {
+                // 1. Heterogeneous tracks + col_span + explicit row_height + bare Text & Button
+                Grid (
+                    id: "hetero_grid",
+                    frame: (100.pct(), Dimension::Content),
+                    columns: [Track::fixed(40), Track::auto(), Track::flex(1)],
+                    gap: 6,
+                    row_height: 24
+                ) {
+                    View (id: "g_fix", bg_color: Color::rgb(220, 80, 80))
+                    Text (id: "g_auto", "Tag", font_size: 12, text_color: Color::rgb(240, 240, 240))
+                    Button (id: "g_btn", "OK") on Tap { state.toggle(); }
+                    View (id: "g_span", col_span: ${ if state.compact() { 3u16 } else { 2u16 } }, bg_color: Color::rgb(60, 140, 240))
+                    View (id: "g_tail", bg_color: Color::rgb(80, 200, 120))
+                }
+                // 2. Adaptive grid responding seamlessly to viewport width without @(...)
+                Grid (
+                    id: "adapt_grid",
+                    frame: (100.pct(), Dimension::Content),
+                    columns: Track::adaptive(100),
+                    gap: 8
+                ) {
+                    View (id: "a0", height: 20, bg_color: Color::rgb(180, 120, 240))
+                    View (id: "a1", height: 28, bg_color: Color::rgb(240, 180, 90))
+                    View (id: "a2", height: 20, bg_color: Color::rgb(90, 210, 200))
+                }
+                // 3. Reactive & responsive columns binding
+                Grid (
+                    id: "resp_grid",
+                    frame: (100.pct(), Dimension::Content),
+                    columns: @parent.width {
+                        if parent.width < 180 {
+                            GridColumns::count(1)
+                        } else {
+                            GridColumns::count(2)
+                        }
+                    },
+                    gap: 4,
+                    row_height: 16
+                ) {
+                    View (id: "r0", bg_color: Color::rgb(120, 160, 220))
+                    View (id: "r1", bg_color: Color::rgb(220, 160, 120))
+                }
+            }
+        }
+    }
+});
+
+#[test]
+fn grid_columns_tracks_col_span_and_responsive_match_native_and_vm() {
+    let mut dual = Dual::new(grid_parity_mod::SOURCE, "panel", (260, 220), |app, root| {
+        let state = app.add_model(grid_parity_mod::GridState::new()).finish();
+        app.compose(root, grid_parity_mod::panel(state));
+    });
+    dual.step();
+
+    let rect_of = |world: &World, id: &str| {
+        world
+            .get::<ComputedRect>(world.find_by_id(id).unwrap())
+            .unwrap()
+            .0
+    };
+
+    for id in [
+        "g_fix", "g_auto", "g_btn", "g_span", "g_tail", "a0", "a1", "a2", "r0", "r1",
+    ] {
+        assert_eq!(
+            rect_of(&dual.native.world, id),
+            rect_of(&dual.vm.world, id),
+            "initial rect mismatch for {id}"
+        );
+    }
+    dual.same("wp6 grid initial 260px");
+
+    // Verify adaptive grid chose 2 columns at inner width 240 ((240+8)/(100+8)=2)
+    let a0 = rect_of(&dual.native.world, "a0");
+    let a1 = rect_of(&dual.native.world, "a1");
+    let a2 = rect_of(&dual.native.world, "a2");
+    assert_eq!(a0.y, a1.y);
+    assert!(a2.y > a0.y);
+    assert_eq!(a0.h, Fixed::from_int(20));
+    assert_eq!(a1.h, Fixed::from_int(28));
+    assert_eq!(
+        rect_of(&dual.native.world, "r0").y,
+        rect_of(&dual.native.world, "r1").y
+    );
+
+    // Tap g_btn to toggle reactive col_span (2 -> 3)
+    dual.tap("g_btn");
+    assert!(rect_of(&dual.native.world, "g_tail").y > rect_of(&dual.native.world, "g_span").y);
+    assert_eq!(
+        rect_of(&dual.native.world, "g_span"),
+        rect_of(&dual.vm.world, "g_span")
+    );
+    assert_eq!(
+        rect_of(&dual.native.world, "g_tail"),
+        rect_of(&dual.vm.world, "g_tail")
+    );
+    dual.same("wp6 grid reactive col_span=3");
+
+    // Resize narrow (160px -> inner 140px): adaptive grid & responsive grid both collapse to 1 column
+    resize_both(&mut dual, 160, 260);
+    assert!(rect_of(&dual.native.world, "a1").y > rect_of(&dual.native.world, "a0").y);
+    assert!(rect_of(&dual.native.world, "r1").y > rect_of(&dual.native.world, "r0").y);
+    dual.same("wp6 grid narrow 160px");
+}

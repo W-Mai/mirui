@@ -3305,6 +3305,28 @@ impl FnCx<'_, '_> {
                             entry.span,
                         ));
                     }
+                    Class::GridColumns => {
+                        steps.push((
+                            "columns".to_string(),
+                            vec![StepArg::Into(a.value)],
+                            entry.span,
+                        ));
+                    }
+                    Class::GridRowHeight => {
+                        let dim = crate::style_expand::dimension_runtime(a.value);
+                        steps.push((
+                            "row_height".to_string(),
+                            vec![StepArg::Value(Box::new(syn::parse_quote!(#dim)))],
+                            entry.span,
+                        ));
+                    }
+                    Class::ColSpan => {
+                        steps.push((
+                            "col_span".to_string(),
+                            vec![StepArg::Value(Box::new(a.value.clone()))],
+                            entry.span,
+                        ));
+                    }
                     Class::Gap => {
                         for spec in mirui_schema::style::fields_by_name(&a.name) {
                             let key = format_ident!("{}", spec.key);
@@ -3347,6 +3369,9 @@ impl FnCx<'_, '_> {
                 Kind::Default(default) => match *default {
                     WidgetDefault::ScrollContainer => {
                         construction.push(("init_scroll_container", vec![StepArg::Widget]));
+                    }
+                    WidgetDefault::GridContainer => {
+                        construction.push(("init_grid_container", vec![StepArg::Widget]));
                     }
                 },
             }
@@ -5334,6 +5359,22 @@ impl FnCx<'_, '_> {
                 return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
             }
         }
+        // `[Track; N]` or `&[Track]` into `GridColumns` uses
+        // `GridColumns::from_tracks(...)` (inline zero-alloc up to 8 tracks).
+        if let Ty::Extern(x) = &target
+            && x.desc.name == "GridColumns"
+            && (matches!(&found, Ty::Array(..))
+                || matches!(&found, Ty::Ref(false, inner) if matches!(**inner, Ty::Array(..) | Ty::Slice(_))))
+        {
+            let span = e.span;
+            let v = self.fresh_ident("tracks");
+            let body: syn::Expr = if matches!(&found, Ty::Array(..)) {
+                syn::parse_quote!(::mirui::ui::layout::GridColumns::from_tracks(&#v))
+            } else {
+                syn::parse_quote!(::mirui::ui::layout::GridColumns::from_tracks(#v))
+            };
+            return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
+        }
         if let Ty::Extern(x) = &target
             && found != target
         {
@@ -5387,6 +5428,9 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>, is_local_comp: bool) -> bool {
             | Class::Frame { .. }
             | Class::Inset { .. }
             | Class::AspectRatio
+            | Class::GridColumns
+            | Class::GridRowHeight
+            | Class::ColSpan
             | Class::Gap
             | Class::Border { .. }
             | Class::OutlineShorthand { .. }

@@ -94,12 +94,8 @@ fn make_snapshot_node(
         return Ok(None);
     };
     let effective = styles.style_from(entity, &style.layout);
-    let mut node = SnapshotNode::new_with_extras(
-        entity,
-        &effective,
-        styles.insets(entity),
-        styles.aspect_ratio(entity),
-    );
+    let mut node =
+        SnapshotNode::new_with_hash(entity, &effective, styles.style_hash(entity, &effective));
     if world.has::<crate::ui::widgets::Text>(entity) && node_clamp_auto_width(world, entity) {
         node.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
     }
@@ -209,11 +205,10 @@ fn push_parked_subtree(
     };
     let effective = styles.style_from(root_entity, &style.layout);
     let start = parked.nodes.len() as u32;
-    parked.nodes.push(SnapshotNode::new_with_extras(
+    parked.nodes.push(SnapshotNode::new_with_hash(
         root_entity,
         &effective,
-        styles.insets(root_entity),
-        styles.aspect_ratio(root_entity),
+        styles.style_hash(root_entity, &effective),
     ));
     let mut cursor = start as usize;
     while cursor < parked.nodes.len() {
@@ -228,11 +223,10 @@ fn push_parked_subtree(
                     continue;
                 };
                 let sub_eff = styles.style_from(sub, &sub_style.layout);
-                parked.nodes.push(SnapshotNode::new_with_extras(
+                parked.nodes.push(SnapshotNode::new_with_hash(
                     sub,
                     &sub_eff,
-                    styles.insets(sub),
-                    styles.aspect_ratio(sub),
+                    styles.style_hash(sub, &sub_eff),
                 ));
             }
         }
@@ -494,12 +488,7 @@ pub(in crate::ui::render_system) fn refresh_layout_tree(
                 return node;
             }
             let effective = styles.style(entity);
-            SnapshotNode::new_with_extras(
-                entity,
-                &effective,
-                styles.insets(entity),
-                styles.aspect_ratio(entity),
-            )
+            SnapshotNode::new_with_hash(entity, &effective, styles.style_hash(entity, &effective))
         };
 
         let root_node = take_or_create(root, staging, tree, parked, &mut changes.parked);

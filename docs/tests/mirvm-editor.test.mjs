@@ -660,3 +660,23 @@ test('buildMirvmCompletionSource resolves host extension models and owned child 
   const resChain = source(new CompletionContext(stateChain, docChain.indexOf('dev.display().b') + 15, true));
   expect((resChain?.options || []).map(o => o.label)).toContain('brightness()');
 });
+
+test('getMirvmCompletions suggests Grid widget, Track constructors, AspectRatio, and layout props', () => {
+  const src = `
+fn panel() {
+    ui! {
+        Gr
+        let t = Track::ad;
+        let r = AspectRatio::;
+    }
+}
+`;
+  const gridPos = src.indexOf('Gr') + 2;
+  expect(getMirvmCompletions(src, gridPos)?.items.map(i => i.label)).toContain('Grid');
+
+  const trackPos = src.indexOf('Track::ad') + 'Track::ad'.length;
+  expect(getMirvmCompletions(src, trackPos)?.items.map(i => i.label)).toContain('adaptive(250)');
+
+  const arPos = src.indexOf('AspectRatio::') + 'AspectRatio::'.length;
+  expect(getMirvmCompletions(src, arPos)?.items.map(i => i.label)).toContain('SQUARE');
+});

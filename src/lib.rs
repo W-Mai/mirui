@@ -205,7 +205,7 @@ pub mod __macro_support {
         AnimatedFieldProperty, ApplyAnimatedField, ApplyPlainField, CompleteComponent,
         ComponentRequirements, ConvertField, DirectFieldProperty, FieldProperty, FieldValue,
         ForwardProp, KeepField, apply_component_field, component_event, component_type,
-        init_scroll_container,
+        init_grid_container, init_scroll_container,
     };
     pub use crate::ui::property::constraints::{
         Constrained, ConstrainedField, Request, finish_properties, finish_since,
@@ -442,8 +442,8 @@ pub mod prelude {
     pub use crate::types::{Color, Dimension, DimensionExt, Fixed, PhysicalRect, Point, Rect};
     pub use crate::ui::icons::*;
     pub use crate::ui::layout::{
-        AlignItems, AspectRatio, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding,
-        Position,
+        AlignItems, AspectRatio, FlexDirection, FlexWrap, GridColumns, GridConfig, GridItem,
+        JustifyContent, LayoutStyle, Padding, Position, Track,
     };
     pub use crate::ui::text_input::{
         CompositionEndReason, CompositionEnded, CompositionStarted, CompositionUpdated,
@@ -456,10 +456,10 @@ pub mod prelude {
     pub use crate::ui::widgets::{
         AnchorTarget, CodeDiagnostic, CodeEditor, CodeEditorCommand, CodeEditorConfig, CodeWrap,
         ColumnWidth, CreateRow, DiagnosticSeverity, DismissPolicy, DismissReason, Divider,
-        DividerOrientation, EditorInputMode, GutterConfig, GutterMark, GutterMarkKind, HelpBar,
-        HelpHint, LineNumberMode, ListActivated, ListActiveChanged, ListKey, ListSelection,
-        ListSelectionChanged, ListSelectionSelectors, PickerFilter, Placement, Popover,
-        PopoverDismissed, PopoverSelectors, Scrollbar, ScrollbarAxes, ScrollbarAxis,
+        DividerOrientation, EditorInputMode, Grid, GutterConfig, GutterMark, GutterMarkKind,
+        HelpBar, HelpHint, LineNumberMode, ListActivated, ListActiveChanged, ListKey,
+        ListSelection, ListSelectionChanged, ListSelectionSelectors, PickerFilter, Placement,
+        Popover, PopoverDismissed, PopoverSelectors, Scrollbar, ScrollbarAxes, ScrollbarAxis,
         ScrollbarPlacement, ScrollbarVisibility, SelectionMode, SortChanged, Spinner,
         SplitDirection, SplitPane, SplitRatioChanged, SyntaxLanguage, Table, TableColumn,
         TableSort, ToastQueue, ToastTone, TreeCollapseRequested, TreeExpandRequested, TreeGuides,

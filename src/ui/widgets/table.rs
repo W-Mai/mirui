@@ -168,101 +168,35 @@ pub fn resolve_columns(
     column_gap: Fixed,
     out: &mut Vec<Fixed>,
 ) -> Fixed {
+    use crate::ui::layout::track::{TrackKind, TrackSpec, solve_tracks};
+
     out.clear();
     if columns.is_empty() {
         return Fixed::ZERO;
     }
-    let gap = column_gap.max(Fixed::ZERO);
-    let gap_total = if columns.len() > 1 {
-        gap * Fixed::from_int((columns.len() - 1) as i32)
-    } else {
-        Fixed::ZERO
-    };
-    let avail = avail_width.max(Fixed::ZERO);
     out.resize(columns.len(), Fixed::ZERO);
 
-    let mut fixed_sum = Fixed::ZERO;
-    let mut fill_weight = Fixed::ZERO;
-    for (i, col) in columns.iter().enumerate() {
-        let min_w = col.min_width.max(Fixed::ZERO);
-        match col.width {
-            ColumnWidth::Px(w) => {
-                let resolved = w.max(min_w);
-                out[i] = resolved;
-                fixed_sum += resolved;
-            }
-            ColumnWidth::Percent(pct) => {
-                let p = pct.clamp(Fixed::ZERO, Fixed::from_int(100));
-                let resolved = (avail * p / Fixed::from_int(100)).max(min_w);
-                out[i] = resolved;
-                fixed_sum += resolved;
-            }
-            ColumnWidth::Fill(w) => {
-                fill_weight += w.max(Fixed::ZERO);
-            }
-        }
-    }
+    let to_spec = |col: &TableColumn| TrackSpec {
+        kind: match col.width {
+            ColumnWidth::Px(w) => TrackKind::Fixed(w),
+            ColumnWidth::Percent(pct) => TrackKind::Percent(pct),
+            ColumnWidth::Fill(w) => TrackKind::Flex(w),
+        },
+        min: col.min_width,
+        max: Fixed::ZERO,
+    };
 
-    let rem = (avail - gap_total - fixed_sum).max(Fixed::ZERO);
-    if fill_weight > Fixed::ZERO {
-        // Two-pass water-filling freeze so min_width clamps on one Fill column
-        // redistribute accurately among remaining Fill columns without overflow.
-        let mut frozen_sum = Fixed::ZERO;
-        let mut remaining_weight = fill_weight;
-        let mut any_clamped = true;
-        while any_clamped && remaining_weight > Fixed::ZERO {
-            any_clamped = false;
-            let free = (rem - frozen_sum).max(Fixed::ZERO);
-            let pass_weight = remaining_weight;
-            for (i, col) in columns.iter().enumerate() {
-                if out[i] > Fixed::ZERO {
-                    continue;
-                }
-                if let ColumnWidth::Fill(w) = col.width {
-                    let w = w.max(Fixed::ZERO);
-                    let share = if pass_weight > Fixed::ZERO {
-                        free * w / pass_weight
-                    } else {
-                        Fixed::ZERO
-                    };
-                    let min_w = col.min_width.max(Fixed::ZERO);
-                    if share < min_w {
-                        out[i] = min_w;
-                        frozen_sum += min_w;
-                        remaining_weight -= w;
-                        any_clamped = true;
-                    }
-                }
-            }
+    const STACK_COLS: usize = 16;
+    if columns.len() <= STACK_COLS {
+        let mut specs = [TrackSpec::FLEX_ONE; STACK_COLS];
+        for (slot, col) in specs.iter_mut().zip(columns.iter()) {
+            *slot = to_spec(col);
         }
-        let free = (rem - frozen_sum).max(Fixed::ZERO);
-        for (i, col) in columns.iter().enumerate() {
-            if out[i] > Fixed::ZERO {
-                continue;
-            }
-            if let ColumnWidth::Fill(w) = col.width {
-                let w = w.max(Fixed::ZERO);
-                let share = if remaining_weight > Fixed::ZERO {
-                    free * w / remaining_weight
-                } else {
-                    Fixed::ZERO
-                };
-                out[i] = share.max(col.min_width.max(Fixed::ZERO));
-            }
-        }
+        solve_tracks(&specs[..columns.len()], avail_width, column_gap, out)
     } else {
-        for (i, col) in columns.iter().enumerate() {
-            if let ColumnWidth::Fill(_) = col.width {
-                out[i] = col.min_width.max(Fixed::ZERO);
-            }
-        }
+        let specs: Vec<TrackSpec> = columns.iter().map(to_spec).collect();
+        solve_tracks(&specs, avail_width, column_gap, out)
     }
-
-    let mut sum = gap_total;
-    for &w in out.iter() {
-        sum += w;
-    }
-    sum
 }
 
 /// Construct one retained table row and return its root entity (`Row { cell0; cell1; ... }`).

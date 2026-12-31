@@ -24,6 +24,9 @@ fn spawn(
     if desc.scroll_container {
         crate::ui::construction::init_scroll_container(world, entity);
     }
+    if desc.is_grid_container() {
+        crate::ui::construction::init_grid_container(world, entity);
+    }
     init(world, entity);
     crate::ui::defaults::initialize(world, entity, desc.default_style, 0, 0, false);
     crate::ui::construction::finish_widget_static(world, parent, entity);
@@ -58,6 +61,11 @@ pub fn spawn_stack(world: &mut World, parent: Entity) -> Entity {
 /// Spawns a `Spacer` under `parent`.
 pub fn spawn_spacer(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Spacer, |_, _| {})
+}
+
+/// Spawns a `Grid` under `parent`.
+pub fn spawn_grid(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::Grid, |_, _| {})
 }
 
 /// Spawns a `Text` under `parent`.

@@ -15,7 +15,6 @@ use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Dimension, Fixed, Point, Rect, Transform3D};
 use crate::ui::layout::{
     LayoutStyle, LayoutStyleReader, Position, SnapshotTree, compute_snapshot_subtree,
-    hash_layout_style_with_insets,
 };
 use crate::ui::prepared_layout::{LayoutParticipant, PreparedLayout};
 use crate::ui::property::PropertyChange;
@@ -719,7 +718,7 @@ fn reconcile_popovers(
             let prev_rect = {
                 let styles = LayoutStyleReader::new(world);
                 let next_style = styles.style(entity);
-                let next_hash = hash_layout_style_with_insets(&next_style, styles.insets(entity));
+                let next_hash = styles.style_hash(entity, &next_style);
                 let node = tree.node_mut(node_idx);
                 node.set_style_with_hash(&next_style, next_hash);
                 let prev = node.rect;
@@ -728,7 +727,7 @@ fn reconcile_popovers(
                         tree,
                         node_idx,
                         &styles,
-                        crate::ui::layout::LayoutEnv::new(None, viewport),
+                        styles.env(viewport),
                         target_rect.x,
                         target_rect.y,
                         target_rect.w,

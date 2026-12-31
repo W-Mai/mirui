@@ -1,7 +1,9 @@
 //! Bottom-up intrinsic and content measurement over flat BFS [`SnapshotNode`] slices.
 
+use crate::ecs::World;
 use crate::types::{Dimension, Fixed};
 
+use super::super::GridDriver;
 use super::super::lookup::StyleLookup;
 use super::super::style::{
     AlignItems, FlexDirection, FlexWrap, LayoutFlags, LayoutStyle, Position,
@@ -30,6 +32,7 @@ pub(crate) fn measure_snapshot_node(
     nodes: &mut [SnapshotNode],
     idx: usize,
     styles: &impl StyleLookup,
+    grid: Option<(&World, &GridDriver)>,
     reset_wrap_hints: bool,
 ) {
     let node = &mut nodes[idx];
@@ -70,6 +73,11 @@ pub(crate) fn measure_snapshot_node(
     let mut any_flex_y = false;
 
     let node_insets = styles.insets(node.entity);
+    if let Some((grid_world, driver)) = grid
+        && (driver.measure_node)(grid_world, node, children, &node_style, node_insets, styles)
+    {
+        return;
+    }
     let ref_w = static_outer_extent(node_style.width, node_style.min_width, node_style.max_width);
     let ref_h = static_outer_extent(
         node_style.height,
@@ -433,6 +441,7 @@ pub(crate) fn measure_snapshot_subtree(
     nodes: &mut [SnapshotNode],
     root: usize,
     styles: &impl StyleLookup,
+    grid: Option<(&World, &GridDriver)>,
     reset_wrap_hints: bool,
 ) {
     #[derive(Clone, Copy)]
@@ -464,7 +473,7 @@ pub(crate) fn measure_snapshot_subtree(
             top.next_child += 1;
             let child = &nodes[child_idx];
             if child.is_leaf() {
-                measure_snapshot_node(nodes, child_idx, styles, reset_wrap_hints);
+                measure_snapshot_node(nodes, child_idx, styles, grid, reset_wrap_hints);
             } else {
                 let frame = Frame {
                     idx: child_idx,
@@ -485,7 +494,7 @@ pub(crate) fn measure_snapshot_subtree(
             } else {
                 inline_len -= 1;
             }
-            measure_snapshot_node(nodes, idx, styles, reset_wrap_hints);
+            measure_snapshot_node(nodes, idx, styles, grid, reset_wrap_hints);
         }
     }
 }

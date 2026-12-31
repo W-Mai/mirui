@@ -16,19 +16,17 @@ pub fn build_widgets() {
         ) {
             Column (
                 id: "layout_lab_document",
-                frame: (Dimension::FULL, Dimension::Content),
-                min_height: Dimension::FULL,
+                frame: (100.pct(), Dimension::Content),
+                min_height: 100.pct(),
                 padding: 18,
                 gap: 12
             ) {
                 compose_header ()
-                Row (
+                Grid (
                     id: "layout_lab_grid",
-                    frame: (Dimension::FULL, Dimension::Content),
-                    wrap: FlexWrap::Wrap,
-                    align: AlignItems::FlexStart,
-                    row_gap: 12,
-                    column_gap: 12
+                    frame: (100.pct(), Dimension::Content),
+                    columns: Track::adaptive(330),
+                    gap: 12
                 ) {
                     compose_flex_card ()
                     compose_surface_card ()

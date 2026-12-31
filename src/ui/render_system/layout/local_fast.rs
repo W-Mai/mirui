@@ -52,6 +52,7 @@ impl LocalLeafPolicy {
             || world.has::<ui::widgets::Button>(entity)
             || world.has::<ui::SafeAreaPadding>(entity)
             || world.has::<ui::AspectRatio>(entity)
+            || ui::layout::is_grid_item(world, entity)
             || Self::has_contour_or_safe_area_override(world, entity))
     }
 
@@ -81,6 +82,7 @@ impl LocalLeafPolicy {
         world.has::<ScrollOffset>(parent_entity)
             || world.has::<ScrollConfig>(parent_entity)
             || ui::widgets::split_pane::is_split_pane(world, parent_entity)
+            || ui::layout::is_grid_container(world, parent_entity)
     }
 
     /// Verify `entity` has strict `Parent` links at every hop up to `root`.

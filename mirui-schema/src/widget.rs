@@ -11,13 +11,13 @@ macro_rules! preset_rules{
     ($(#[$doc:meta] $name:ident $rule:ident {$($field:ident:$value:expr),+})*)=>{
         #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
         #[repr(u8)]
-        pub enum DefaultStyle {Plain,Column,Stack,Scroll,Button,$($rule),*}
+        pub enum DefaultStyle {Plain,Column,Stack,Scroll,Grid,Button,$($rule),*}
         impl DefaultStyle{
             pub fn preset(name:&str)->Option<Self>{
                 match name{$(stringify!($name)=>Some(Self::$rule),)* _=>None}
             }
             pub fn from_raw(raw:u8)->Option<Self>{
-                [Self::Plain,Self::Column,Self::Stack,Self::Scroll,Self::Button,$(Self::$rule),*].get(raw as usize).copied()
+                [Self::Plain,Self::Column,Self::Stack,Self::Scroll,Self::Grid,Self::Button,$(Self::$rule),*].get(raw as usize).copied()
             }
         }
     }
@@ -112,6 +112,12 @@ impl WidgetDescriptor {
         matches!(self.id, WidgetId::Text | WidgetId::TextInput)
     }
 
+    /// Whether `ui!` gives the widget the sparse grid runtime state when it builds it.
+    #[doc(hidden)]
+    pub const fn is_grid_container(&self) -> bool {
+        matches!(self.id, WidgetId::Grid)
+    }
+
     /// Whether `ui!` constructs the widget through its `::build().<attr>(...).into_component()`
     /// builder chain rather than direct struct field assignment (`CodeEditor`).
     #[doc(hidden)]
@@ -120,7 +126,8 @@ impl WidgetDescriptor {
     }
 }
 
-pub const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
+pub const RESERVED_LAYOUT_NAMES: &[&str] =
+    &["View", "Row", "Column", "Scroll", "Stack", "Spacer", "Grid"];
 
 const TEXT_INPUT_STYLE_FIELDS: &[&str] = &[
     "placeholder_color",
@@ -195,6 +202,13 @@ widget_table! {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_style: DefaultStyle::Expand,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    Grid => {
+        kind: WidgetKind::Layout,
+        primary_attr: None,
+        default_style: DefaultStyle::Grid,
         component_style_fields: &[],
         scroll_container: false,
     },

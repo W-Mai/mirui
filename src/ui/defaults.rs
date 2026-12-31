@@ -134,6 +134,9 @@ impl Widget {
             }
             rule = Expand;
         }
+        if rule == Grid && protected & StyleField::align.bit() == 0 {
+            style.layout.align = super::layout::AlignItems::Stretch;
+        }
         super::style::restore_preset(rule, style, protected);
         if self.direct.bits() & BORDER != 0 && protected & StyleField::border_width.bit() == 0 {
             style.border_width = crate::types::Fixed::ONE;

@@ -934,6 +934,33 @@ prop_table! {
         supports_reactive: true,
         supports_responsive: true,
     },
+    GridColumns => {
+        marker:true,
+        attr_name: "columns",
+        widgets: &["Grid"],
+        value_kind: PropValueKind::Opaque,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: true,
+    },
+    GridRowHeight => {
+        marker:true,
+        attr_name: "row_height",
+        widgets: &["Grid"],
+        value_kind: PropValueKind::Dimension,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: true,
+    },
+    ColSpan => {
+        marker:true,
+        attr_name: "col_span",
+        widgets: &[],
+        value_kind: PropValueKind::U16,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: true,
+    },
 }
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {

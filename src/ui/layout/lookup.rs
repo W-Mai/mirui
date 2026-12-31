@@ -69,12 +69,14 @@ pub(crate) trait StyleLookup {
 pub(crate) struct LayoutEnv<'a> {
     pub(crate) safe_area: Option<&'a SafeAreaTable>,
     pub(crate) viewport: Rect,
+    pub(crate) grid: Option<(&'a World, &'a super::GridDriver)>,
 }
 
 impl<'a> LayoutEnv<'a> {
     pub(crate) const NONE: Self = Self {
         safe_area: None,
         viewport: Rect::ZERO,
+        grid: None,
     };
 
     #[inline]
@@ -82,7 +84,17 @@ impl<'a> LayoutEnv<'a> {
         Self {
             safe_area,
             viewport,
+            grid: None,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn with_grid(
+        mut self,
+        grid: Option<(&'a World, &'a super::GridDriver)>,
+    ) -> Self {
+        self.grid = grid;
+        self
     }
 }
 
@@ -105,6 +117,7 @@ pub(crate) struct LayoutStyleReader<'w> {
     safe_table: Option<&'w SafeAreaTable>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
     scroll_gutter: Option<&'w super::ScrollGutterDriver>,
+    grid: Option<&'w super::GridDriver>,
 }
 
 impl<'w> LayoutStyleReader<'w> {
@@ -119,10 +132,11 @@ impl<'w> LayoutStyleReader<'w> {
         Self::build(world, safe_table)
     }
 
-    /// Build a [`LayoutEnv`] carrying this reader's active [`SafeAreaTable`].
+    /// Build a [`LayoutEnv`] carrying this reader's active [`SafeAreaTable`] and optional [`GridDriver`].
     #[inline]
-    pub(crate) const fn env(&self, viewport: Rect) -> LayoutEnv<'w> {
+    pub(crate) fn env(&self, viewport: Rect) -> LayoutEnv<'w> {
         LayoutEnv::new(self.safe_table, viewport)
+            .with_grid(self.grid.map(|driver| (self.world, driver)))
     }
 
     #[inline]
@@ -152,6 +166,7 @@ impl<'w> LayoutStyleReader<'w> {
         let scroll_gutter = world
             .resource::<super::ScrollGutterRuntime>()
             .map(|rt| rt.0);
+        let grid = world.resource::<super::GridRuntime>().map(|rt| rt.0);
         Self {
             world,
             styles,
@@ -161,6 +176,7 @@ impl<'w> LayoutStyleReader<'w> {
             safe_table,
             view_overrides,
             scroll_gutter,
+            grid,
         }
     }
 
@@ -205,7 +221,12 @@ impl<'w> LayoutStyleReader<'w> {
 
     #[inline]
     pub(crate) fn style_hash(&self, entity: Entity, style: &LayoutStyle) -> u64 {
-        hash_layout_style_with_extras(style, self.insets(entity), self.aspect_ratio(entity))
+        let h =
+            hash_layout_style_with_extras(style, self.insets(entity), self.aspect_ratio(entity));
+        match self.grid {
+            Some(driver) => (driver.hash_entity)(self.world, entity, h),
+            None => h,
+        }
     }
 
     #[inline]
@@ -312,5 +333,10 @@ impl StyleLookup for LayoutStyleReader<'_> {
     #[inline]
     fn aspect_ratio(&self, entity: Entity) -> Option<Fixed> {
         LayoutStyleReader::aspect_ratio(self, entity)
+    }
+
+    #[inline]
+    fn style_hash(&self, entity: Entity, style: &LayoutStyle) -> u64 {
+        LayoutStyleReader::style_hash(self, entity, style)
     }
 }

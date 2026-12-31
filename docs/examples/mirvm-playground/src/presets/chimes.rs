@@ -4,7 +4,7 @@ use mirui::ui::widgets::Button;
 
 const KEY: StylePreset<Button> = style! {
     grow: 1,
-    height: Dimension::FULL,
+    height: 100.pct(),
     padding: 0,
     font_size: 18,
     border_radius: 10,
@@ -24,7 +24,7 @@ fn chime(pitch: u8, audio: res!(AudioHandle)) {
 #[compose(export)]
 pub fn keys() -> Entity {
     ui! {
-        Row (width: Dimension::FULL, height: Dimension::FULL, gap: 6, padding: 8) {
+        Row (frame: 100.pct(), gap: 6, padding: 8) {
             Button ("C", style: KEY) on Tap(chime::callback(60))
             Button ("E", style: KEY) on Tap(chime::callback(64))
             Button ("G", style: KEY) on Tap(chime::callback(67))

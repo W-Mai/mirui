@@ -240,7 +240,7 @@ fn contour_cap_target_extent(
 pub(crate) fn apply_contour_cap_clearance(
     inner: &mut Rect,
     children: &[SnapshotNode],
-    styles: &impl StyleLookup,
+    styles: &(impl StyleLookup + ?Sized),
     safe_area: &SafeAreaTable,
     node_style: &LayoutStyle,
     idx: usize,
@@ -341,7 +341,7 @@ pub(crate) fn apply_follow_contour_children(
     fc: FollowContour,
     contour: DisplayContour,
     safe_area: &SafeAreaTable,
-    styles: &impl StyleLookup,
+    styles: &(impl StyleLookup + ?Sized),
 ) {
     let (fit_x, fit_y) = resolve_contour_axes(fc.axis, direction, false);
     let ctx = ContourFitCtx {

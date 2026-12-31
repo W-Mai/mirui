@@ -92,6 +92,15 @@ impl SnapshotNode {
         insets: LayoutInsets,
         aspect_ratio: Option<Fixed>,
     ) -> Self {
+        Self::new_with_hash(
+            entity,
+            style,
+            hash_layout_style_with_extras(style, insets, aspect_ratio),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn new_with_hash(entity: Entity, style: &LayoutStyle, style_hash: u64) -> Self {
         let mut node = Self {
             style_hash: 0,
             entity,
@@ -106,10 +115,7 @@ impl SnapshotNode {
             child_count: 0,
             flags: LayoutFlags::default(),
         };
-        node.set_style_with_hash(
-            style,
-            hash_layout_style_with_extras(style, insets, aspect_ratio),
-        );
+        node.set_style_with_hash(style, style_hash);
         node
     }
 

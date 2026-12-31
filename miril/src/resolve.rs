@@ -97,6 +97,12 @@ pub enum Class<'a> {
     },
     /// Static `aspect_ratio`.
     AspectRatio,
+    /// Static `columns` on `Grid`.
+    GridColumns,
+    /// Static `row_height` on `Grid`.
+    GridRowHeight,
+    /// Static `col_span` on a grid child.
+    ColSpan,
     /// `border: (color, width)`
     Border {
         color: &'a Expr,
@@ -168,6 +174,7 @@ impl Authored<'_> {
             Class::Bound(_) | Class::Responsive(..) if self.name == "aspect_ratio" => {
                 (&["aspect_ratio"], false)
             }
+            Class::GridColumns | Class::GridRowHeight | Class::ColSpan => (&[], false),
             Class::Border { .. } => (&["border_color", "border_width"], false),
             Class::OutlineShorthand { .. } => (&["outline_color", "outline_width"], false),
             Class::Outline(OutlineAttr::Color) => (&["outline_color"], false),
@@ -211,6 +218,7 @@ impl Authored<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetDefault {
     ScrollContainer,
+    GridContainer,
 }
 
 /// A value implied by other attributes.
@@ -397,6 +405,12 @@ pub fn resolve<'a>(widget: &str, widget_span: Span, attrs: &'a [DsAttr]) -> Widg
     if desc.is_some_and(|d| d.scroll_container) {
         entries.push(Entry {
             kind: Kind::Default(WidgetDefault::ScrollContainer),
+            span: Span::call_site(),
+        });
+    }
+    if desc.is_some_and(WidgetDescriptor::is_grid_container) {
+        entries.push(Entry {
+            kind: Kind::Default(WidgetDefault::GridContainer),
             span: Span::call_site(),
         });
     }
@@ -655,6 +669,17 @@ fn classify<'a>(
     }
     if name == "aspect_ratio" {
         return Ok(Class::AspectRatio);
+    }
+    if desc.is_some_and(WidgetDescriptor::is_grid_container) {
+        if name == "columns" {
+            return Ok(Class::GridColumns);
+        }
+        if name == "row_height" {
+            return Ok(Class::GridRowHeight);
+        }
+    }
+    if name == "col_span" {
+        return Ok(Class::ColSpan);
     }
     if let Some(spec) = fields_by_name(name).next()
         && (matches!(spec.target, StyleTarget::Common | StyleTarget::Layout)

@@ -92,6 +92,21 @@ impl<'a> WidgetBuilder<'a> {
         self
     }
 
+    pub fn columns(self, columns: impl Into<super::layout::GridColumns>) -> Self {
+        super::layout::set_grid_columns(self.world, self.entity, columns.into());
+        self
+    }
+
+    pub fn row_height(self, height: impl Into<crate::types::Dimension>) -> Self {
+        super::layout::set_grid_row_height(self.world, self.entity, height.into());
+        self
+    }
+
+    pub fn col_span(self, span: u16) -> Self {
+        super::layout::set_col_span(self.world, self.entity, span);
+        self
+    }
+
     pub fn clip_children(self, clip: bool) -> Self {
         if let Some(style) = self.world.get_mut::<Style>(self.entity) {
             style.clip_children = clip;

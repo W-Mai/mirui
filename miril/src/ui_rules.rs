@@ -114,6 +114,19 @@ impl<'widget> AttributeRules<'widget> {
             self.claim(name, ["aspect_ratio"], span)?;
             return Ok(());
         }
+        if self.widget == "Grid" && matches!(name, "columns" | "row_height") {
+            let field = if name == "columns" {
+                "columns"
+            } else {
+                "row_height"
+            };
+            self.claim(name, [field], span)?;
+            return Ok(());
+        }
+        if name == "col_span" {
+            self.claim(name, ["col_span"], span)?;
+            return Ok(());
+        }
         if name == "border" {
             if attr.reactive {
                 return error(

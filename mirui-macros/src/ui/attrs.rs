@@ -157,6 +157,9 @@ impl MiruiRune {
                     WidgetDefault::ScrollContainer => construction.push(quote! {
                         ::mirui::__macro_support::init_scroll_container(#world, #var);
                     }),
+                    WidgetDefault::GridContainer => construction.push(quote! {
+                        ::mirui::__macro_support::init_grid_container(#world, #var);
+                    }),
                 },
             }
         }
@@ -367,6 +370,16 @@ impl MiruiRune {
             },
             Class::AspectRatio => {
                 out.builder_calls.push(quote! { .aspect_ratio(#value) });
+            }
+            Class::GridColumns => {
+                out.builder_calls.push(quote! { .columns(#value) });
+            }
+            Class::GridRowHeight => {
+                let dim = miril::style_expand::dimension_runtime(value);
+                out.builder_calls.push(quote! { .row_height(#dim) });
+            }
+            Class::ColSpan => {
+                out.builder_calls.push(quote! { .col_span(#value) });
             }
             Class::Border { .. } => {
                 let syn::Expr::Tuple(tuple) = value else {

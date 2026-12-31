@@ -81,6 +81,17 @@ pub fn init_scroll_container(world: &mut World, entity: Entity) {
     }
 }
 
+/// Supply the sparse [`GridConfig`](super::layout::GridConfig) and demand-install
+/// the grid layout driver for a `Grid` container.
+#[doc(hidden)]
+#[mirui::native(
+    path = "__macro_support",
+    no_panic = "World::insert skips a dead entity"
+)]
+pub fn init_grid_container(world: &mut World, entity: Entity) {
+    super::layout::init_grid_config(world, entity);
+}
+
 #[doc(hidden)]
 pub struct ForwardProp;
 

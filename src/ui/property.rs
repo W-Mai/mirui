@@ -606,6 +606,9 @@ pub mod prop {
     pub struct AlignSelf;
     pub struct Inset;
     pub struct AspectRatio;
+    pub struct GridColumns;
+    pub struct GridRowHeight;
+    pub struct ColSpan;
 
     impl Property for ImageSource {
         type Value = crate::ui::widgets::image::ImageSource;
@@ -1023,6 +1026,42 @@ pub mod prop {
         }
     }
 
+    impl Property for GridColumns {
+        type Value = crate::ui::layout::GridColumns;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if crate::ui::layout::set_grid_columns(world, entity, value) {
+                PropertyChange::Layout
+            } else {
+                PropertyChange::Unchanged
+            }
+        }
+    }
+
+    impl Property for GridRowHeight {
+        type Value = crate::types::Dimension;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if crate::ui::layout::set_grid_row_height(world, entity, value) {
+                PropertyChange::Layout
+            } else {
+                PropertyChange::Unchanged
+            }
+        }
+    }
+
+    impl Property for ColSpan {
+        type Value = u16;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if crate::ui::layout::set_col_span(world, entity, value) {
+                PropertyChange::Layout
+            } else {
+                PropertyChange::Unchanged
+            }
+        }
+    }
+
     impl Property for ProgressValue {
         type Value = crate::types::Fixed;
 
@@ -1375,6 +1414,9 @@ prop_set_commands!(
     Frame,
     Inset,
     AspectRatio,
+    GridColumns,
+    GridRowHeight,
+    ColSpan,
     TextPath,
     TextSpans,
 );
@@ -2413,6 +2455,35 @@ pub mod schema_dispatch {
 
     prop_fn!(apply_aspect_ratio, AspectRatio, prop::AspectRatio, Fixed);
 
+    fn apply_grid_columns(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::GridColumns)
+    }
+
+    prop_fn!(
+        apply_grid_row_height,
+        GridRowHeight,
+        prop::GridRowHeight,
+        Dimension
+    );
+
+    fn apply_col_span(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::ColSpan,
+            });
+        };
+        let span = raw.min(u32::from(u16::MAX)) as u16;
+        Ok(apply_typed::<prop::ColSpan>(world, entity, span))
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -2506,6 +2577,9 @@ pub mod schema_dispatch {
         apply_bottom,
         apply_inset,
         apply_aspect_ratio,
+        apply_grid_columns,
+        apply_grid_row_height,
+        apply_col_span,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

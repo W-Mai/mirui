@@ -3679,11 +3679,17 @@ pub(crate) fn builtin_widgets() -> Result<TokenStream> {
         out.extend(quote!(#[derive(Clone,Copy,Debug)] pub struct #ident;));
         if desc.kind == mirui_schema::widget::WidgetKind::Layout {
             let rule = format_ident!("{}", format!("{:?}", desc.default_style));
-            let complete = desc.scroll_container.then(|| {
-                quote! {
+            let complete = if desc.scroll_container {
+                Some(quote! {
                     crate::ui::construction::init_scroll_container(_world, _entity);
-                }
-            });
+                })
+            } else if desc.is_grid_container() {
+                Some(quote! {
+                    crate::ui::construction::init_grid_container(_world, _entity);
+                })
+            } else {
+                None
+            };
             out.extend(quote! {
                 impl #ident {
                     /// Create this layout with the same defaults as its `ui!` form.

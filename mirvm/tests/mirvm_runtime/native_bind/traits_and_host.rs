@@ -846,6 +846,9 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
                 if schema.scroll_container {
                     mirui::__macro_support::init_scroll_container(w, e);
                 }
+                if schema.is_grid_container() {
+                    mirui::__macro_support::init_grid_container(w, e);
+                }
                 if schema.id == WidgetId::Button {
                     w.insert(e, mirui::ui::widgets::Button::default());
                 }

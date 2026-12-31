@@ -189,7 +189,7 @@ impl TextInputRevisions {
     }
 }
 
-pub(super) type MaintenanceRevisions = [u64; 11];
+pub(super) type MaintenanceRevisions = [u64; 13];
 
 /// Consolidated global input fingerprint captured when a [`LayoutSnapshot`] commits.
 ///
@@ -240,6 +240,7 @@ impl LayoutInputStamp {
     }
 
     pub(super) fn capture_maintenance(world: &World) -> MaintenanceRevisions {
+        let [grid_cfg, grid_item] = ui::layout::grid_revisions(world);
         [
             world.component_revision::<Children>(),
             world.component_revision::<Parent>(),
@@ -252,6 +253,8 @@ impl LayoutInputStamp {
             world.component_revision::<ui::ConcentricRadius>(),
             world.component_revision::<ui::FollowContour>(),
             world.component_revision::<ui::AspectRatio>(),
+            grid_cfg,
+            grid_item,
         ]
     }
 

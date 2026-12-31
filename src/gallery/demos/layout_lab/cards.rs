@@ -64,9 +64,6 @@ pub(super) fn compose_flex_card() -> Entity {
     ui! {
         Column (
             id: "layout_lab_flex",
-            grow: 1,
-            width: @id(layout_lab_grid).width { if layout_lab_grid.width < 560 { Dimension::FULL } else { Dimension::percent(48) } },
-            min_width: 250,
             min_height: 300,
             padding: 14,
             gap: 10,
@@ -163,9 +160,6 @@ pub(super) fn compose_surface_card() -> Entity {
     ui! {
         Column (
             id: "layout_lab_surfaces",
-            grow: 1,
-            width: @id(layout_lab_grid).width { if layout_lab_grid.width < 560 { Dimension::FULL } else { Dimension::percent(48) } },
-            min_width: 250,
             min_height: 278,
             padding: 14,
             gap: 12,
@@ -219,9 +213,6 @@ pub(super) fn compose_overlay_card() -> Entity {
     ui! {
         Column (
             id: "layout_lab_overlay_card",
-            grow: 1,
-            width: @id(layout_lab_grid).width { if layout_lab_grid.width < 560 { Dimension::FULL } else { Dimension::percent(48) } },
-            min_width: 250,
             min_height: 278,
             padding: 14,
             gap: 8,
@@ -288,9 +279,6 @@ pub(super) fn compose_collection_card() -> Entity {
     ui! {
         Column (
             id: "layout_lab_collection",
-            grow: 1,
-            width: @id(layout_lab_grid).width { if layout_lab_grid.width < 560 { Dimension::FULL } else { Dimension::percent(48) } },
-            min_width: 250,
             min_height: 278,
             padding: 14,
             gap: 10,

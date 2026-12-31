@@ -4835,7 +4835,7 @@ pub(crate) fn apply_val_to_prop(
         };
     }
     numeric_bindings!(as_fixed; BorderWidth, BorderRadius, OutlineWidth, AspectRatio, TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg);
-    numeric_bindings!(as_dimension; Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight, Left, Right, Top, Bottom, RowGap, ColumnGap);
+    numeric_bindings!(as_dimension; Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight, Left, Right, Top, Bottom, RowGap, ColumnGap, GridRowHeight);
     match prop_id {
         PropId::BackgroundColor => binding!(
             BackgroundColor,
@@ -4924,7 +4924,9 @@ pub(crate) fn apply_val_to_prop(
                 string_slots,
             )?),
             PropValueKind::Bool => DynamicPropValue::Bool(val.as_bool()?),
-            PropValueKind::U8 | PropValueKind::U32 => DynamicPropValue::U32(val.as_u32()?),
+            PropValueKind::U8 | PropValueKind::U16 | PropValueKind::U32 => {
+                DynamicPropValue::U32(val.as_u32()?)
+            }
             PropValueKind::Enum => {
                 let raw = match val.tag_enum() {
                     Some(ValTag::Enum | ValTag::U32) => val.data,

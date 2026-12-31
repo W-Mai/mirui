@@ -7,6 +7,7 @@
 pub(crate) mod absolute;
 pub(crate) mod fast_leaf;
 pub(crate) mod flex;
+pub(crate) mod grid;
 pub(crate) mod measure;
 pub(crate) mod stack;
 
@@ -60,14 +61,14 @@ pub(crate) fn compute_snapshot_layout(
     } else {
         Rect::new(x, y, avail_w, avail_h)
     };
-    let env = LayoutEnv::new(env.safe_area, vp);
+    let env = LayoutEnv::new(env.safe_area, vp).with_grid(env.grid);
     for pass in 0..MAX_WRAP_PASSES {
         let reset_wrap_hints = pass == 0;
         if let Some(safe) = env.safe_area {
             safe.set_measuring(true);
         }
         for idx in (0..len).rev() {
-            measure_snapshot_node(&mut tree.nodes, idx, styles, reset_wrap_hints);
+            measure_snapshot_node(&mut tree.nodes, idx, styles, env.grid, reset_wrap_hints);
         }
         if let Some(safe) = env.safe_area {
             safe.set_measuring(false);
@@ -112,12 +113,12 @@ pub(crate) fn compute_snapshot_subtree(
     } else {
         Rect::new(x, y, avail_w, avail_h)
     };
-    let env = LayoutEnv::new(env.safe_area, vp);
+    let env = LayoutEnv::new(env.safe_area, vp).with_grid(env.grid);
     for pass in 0..MAX_WRAP_PASSES {
         if let Some(safe) = env.safe_area {
             safe.set_measuring(true);
         }
-        measure_snapshot_subtree(&mut tree.nodes, root, styles, pass == 0);
+        measure_snapshot_subtree(&mut tree.nodes, root, styles, env.grid, pass == 0);
         if let Some(safe) = env.safe_area {
             safe.set_measuring(false);
         }
@@ -397,6 +398,22 @@ fn layout_snapshot_children(
                 false,
             );
         }
+    }
+
+    if let Some((grid_world, driver)) = env.grid
+        && let Some(grid_wrap_changed) = (driver.layout_children)(
+            grid_world,
+            node,
+            children,
+            &node_style,
+            node_insets,
+            styles,
+            env,
+            idx,
+            resolve_self,
+        )
+    {
+        return grid_wrap_changed;
     }
 
     if node_style.direction == FlexDirection::Stack {

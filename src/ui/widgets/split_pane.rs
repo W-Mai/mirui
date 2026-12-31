@@ -743,37 +743,27 @@ fn reconcile_splits(
             pane_style.grow = Fixed::ZERO;
             pane_style.shrink = Fixed::ZERO;
             {
+                let base = LayoutStyleReader::new(world);
+                let env = base.env(Rect::ZERO);
                 let lookup = PaneOverrideLookup {
-                    base: LayoutStyleReader::new(world),
+                    base,
                     pane_entity: child_entity,
                     pane_style,
                 };
                 compute_snapshot_subtree(
-                    tree,
-                    child_idx,
-                    &lookup,
-                    crate::ui::layout::LayoutEnv::NONE,
-                    target.x,
-                    target.y,
-                    target.w,
-                    target.h,
+                    tree, child_idx, &lookup, env, target.x, target.y, target.w, target.h,
                 );
             }
             if crate::ui::render_system::layout_text_subtree_snapshot(tree, child_idx, world)? {
+                let base = LayoutStyleReader::new(world);
+                let env = base.env(Rect::ZERO);
                 let lookup = PaneOverrideLookup {
-                    base: LayoutStyleReader::new(world),
+                    base,
                     pane_entity: child_entity,
                     pane_style,
                 };
                 compute_snapshot_subtree(
-                    tree,
-                    child_idx,
-                    &lookup,
-                    crate::ui::layout::LayoutEnv::NONE,
-                    target.x,
-                    target.y,
-                    target.w,
-                    target.h,
+                    tree, child_idx, &lookup, env, target.x, target.y, target.w, target.h,
                 );
             }
             Ok(true)

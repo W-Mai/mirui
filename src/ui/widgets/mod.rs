@@ -40,7 +40,7 @@ pub mod tree_view;
 
 pub use crate::render::{GlyphStyle, GlyphUnderline, UnderlineStyle};
 pub use background_blur::BackgroundBlur;
-pub use builtin::{Column, Row, Scroll, Spacer, Stack, View};
+pub use builtin::{Column, Grid, Row, Scroll, Spacer, Stack, View};
 pub use button::{Button, ButtonSize};
 pub use canvas::{Canvas, CanvasFit, CanvasOp, CanvasViewBox};
 pub use checkbox::Checkbox;

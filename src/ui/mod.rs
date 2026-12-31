@@ -56,7 +56,7 @@ pub mod widgets;
 
 pub use id::{IdMap, NamedId};
 pub use layers::AppLayer;
-pub use layout::AspectRatio;
+pub use layout::{AspectRatio, GridColumns, GridConfig, GridItem, Track};
 pub use layout_binding::{
     LAYOUT_DEPENDENCY_CAPACITY, LayoutAxis, LayoutDependency, LayoutSource, LayoutValues,
 };
