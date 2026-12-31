@@ -14,6 +14,7 @@ pub struct DiscoveredDevice {
     pub target: String,
     pub transport: &'static str,
     pub info: Option<DeviceInfo>,
+    pub probe_error: Option<String>,
 }
 
 /// Resolved target produced by [`resolve_device_selector`].
@@ -59,12 +60,29 @@ pub(crate) fn filtered_serial_ports(include_all: bool) -> Vec<PathBuf> {
 }
 
 /// Perform a fast non-destructive `Hello`/`Welcome` probe on a single serial port path.
-pub(crate) fn probe_serial_port(path: &Path, timeout: Duration) -> Option<DeviceInfo> {
+pub(crate) fn probe_serial_port(path: &Path, timeout: Duration) -> Result<DeviceInfo, String> {
     let uri = format!("serial://{}", path.display());
     let registry = TransportRegistry::with_defaults();
-    let (link, _label) = registry.open(&uri).ok()?;
+    let (link, _label) = registry
+        .open(&uri)
+        .map_err(|e| format!("open failed: {e}"))?;
     let mut client: HostClient<BoxedLink> = HostClient::new(link);
-    client.hello(timeout).ok()
+    client.hello(timeout).map_err(|err| {
+        let msg = err.to_string();
+        if let Some(rest) = msg.split("device speaks v").nth(1)
+            && let Some(ver) = rest.split(',').next()
+        {
+            return format!(
+                "proto v{ver} (need v{})",
+                mirui_live::wire::PROTOCOL_VERSION
+            );
+        }
+        if msg.starts_with("timeout:") {
+            "no response".to_string()
+        } else {
+            msg
+        }
+    })
 }
 
 /// Scan available Studio Bridges and serial ports, optionally probing serial endpoints
@@ -82,19 +100,24 @@ pub fn scan_devices(
             target: bridge_url.to_string(),
             transport: "bridge",
             info: Some(info),
+            probe_error: None,
         });
     }
     let probe_timeout = timeout.clamp(Duration::from_millis(150), Duration::from_millis(450));
     for path in filtered_serial_ports(include_all) {
-        let info = if probe {
-            probe_serial_port(&path, probe_timeout)
+        let (info, probe_error) = if probe {
+            match probe_serial_port(&path, probe_timeout) {
+                Ok(info) => (Some(info), None),
+                Err(err) => (None, Some(err)),
+            }
         } else {
-            None
+            (None, None)
         };
         out.push(DiscoveredDevice {
             target: path.display().to_string(),
             transport: "serial",
             info,
+            probe_error,
         });
     }
     out

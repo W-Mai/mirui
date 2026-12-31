@@ -41,6 +41,7 @@ pub(super) fn run(
                     "target": d.target,
                     "transport": d.transport,
                     "probed": false,
+                    "probe_error": d.probe_error,
                 }),
             })
             .collect();
@@ -94,10 +95,11 @@ pub(super) fn run(
                 )
                 .map_err(|e| e.to_string())?;
             } else {
+                let status = d.probe_error.as_deref().unwrap_or("(unprobed)");
                 writeln!(
                     io_ctx.out,
                     "{:<38}  {:<7}  {:<5}  {:<18}  {:<16}  {:<10}  -",
-                    d.target, d.transport, "-", "(unprobed)", "-", "-"
+                    d.target, d.transport, "-", status, "-", "-"
                 )
                 .map_err(|e| e.to_string())?;
             }

@@ -23,8 +23,9 @@ Command Groups:
   Module & Hot-Reload (MRVM): upload, watch, pin, unpin, preview
   Input & Simulation:         input, theme, locale, power, playback
 
-Examples:
+Examples (omit `-s` when only one device is connected; `-s` and `--device` are aliases):
   mirui-live devices --probe
+  mirui-live info
   mirui-live -s MIRUI_LIVE info --json
   mirui-live diag -o ./report --trace-secs 2
   mirui-live screenshot -o screen.png
@@ -32,6 +33,25 @@ Examples:
   mirui-live trace -o frame.json --duration 2
   mirui-live logs --history --duration 0
   mirui-live upload panel.rs --dark";
+
+pub const MIRCC_LIVE_AFTER_HELP: &str = "\
+Command Groups:
+  Discovery & Device:         devices, info, caps, mrapi
+  Diagnostics & Profiling:    diag, perf, trace, screenshot, logs, crash
+  Inspection & State:         layout, node, state, xray
+  Module & Hot-Reload (MRVM): upload, watch, pin, unpin, preview
+  Input & Simulation:         input, theme, locale, power, playback
+
+Examples (omit `-s` when only one device is connected; `-s` and `--device` are aliases):
+  mircc live devices --probe
+  mircc live info
+  mircc live -s MIRUI_LIVE info --json
+  mircc live --device /dev/cu.usbmodemMIRUI_LIVE logs --history
+  mircc live diag -o ./report --trace-secs 2
+  mircc live screenshot -o screen.png
+  mircc live perf
+  mircc live trace -o frame.json --duration 2
+  mircc live upload panel.rs --dark";
 
 /// Standalone `mirui-live` CLI parser (thin wrapper sharing [`LiveArgs`] with `mircc live`).
 #[derive(Debug, Parser)]
@@ -49,7 +69,6 @@ pub(crate) struct StandaloneLiveCli {
 
 /// Shared connection flags and subcommand tree used by both `mircc live` and `mirui-live`.
 #[derive(Debug, Args)]
-#[command(after_help = LIVE_AFTER_HELP)]
 pub struct LiveArgs {
     /// Target device (`auto`, `serial://...`, `tcp://...`, `ws://...`, device name, or serial suffix)
     #[arg(

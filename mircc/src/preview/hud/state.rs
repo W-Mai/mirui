@@ -9,7 +9,7 @@ use mirui::core::model::ModelList;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, PhysicalRect, Rect};
 
-use super::explode3d::Explode3DState;
+use super::explode3d::{Explode3DState, ExplodeTick};
 use super::models::{ModelTreeController, ModelUiAction};
 use super::stage::{StageFrameKind, snap_stage_rect};
 use super::style::{
@@ -1755,7 +1755,7 @@ impl SharedHostState {
             xray_2d: self.xray_2d,
             explode_3d: self.explode_3d && !self.session.is_asset_mode(),
             explode_layer_count: self.session.inspect_nodes().len(),
-            explode_spread: self.explode3d.spread.round().max(0.0) as u16,
+            explode_spread: self.explode3d.target_spread.round().max(0.0) as u16,
             explode_ortho: self.explode3d.ortho,
             explode_wireframe: self.explode3d.wireframe,
             explode_rev: self.explode_rev,
@@ -2149,6 +2149,21 @@ impl SharedHostState {
                 if self.session.is_asset_mode() {
                     return;
                 }
+                if self.explode_3d && !self.xray_2d {
+                    let rect_2d = self.stage_2d_guest_rect();
+                    let (lw, lh) = self.session.logical_size();
+                    self.explode3d.begin_exit_to_2d(
+                        f32::from(self.stage_size.0),
+                        f32::from(self.stage_size.1),
+                        lw,
+                        lh,
+                        rect_2d,
+                        true,
+                    );
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                    self.explode_dirty = true;
+                    return;
+                }
                 self.xray_2d = !self.xray_2d;
                 if self.xray_2d {
                     self.explode_3d = false;
@@ -2166,17 +2181,44 @@ impl SharedHostState {
                 if self.session.is_asset_mode() {
                     return;
                 }
-                self.explode_3d = !self.explode_3d;
-                if self.explode_3d {
+                let (lw, lh) = self.session.logical_size();
+                let rect_2d = self.stage_2d_guest_rect();
+                if !self.explode_3d {
+                    let from_xray = self.xray_2d;
+                    self.explode_3d = true;
                     self.xray_2d = false;
                     self.device_popover_open = false;
                     self.inspector_open = false;
                     self.help_open = false;
                     self.preview_matrix_open = false;
                     self.session.refresh_inspect_nodes();
+                    self.explode3d.begin_enter_from_2d(
+                        f32::from(self.stage_size.0),
+                        f32::from(self.stage_size.1),
+                        lw,
+                        lh,
+                        rect_2d,
+                        from_xray,
+                    );
                     self.explode_rev = self.explode_rev.wrapping_add(1);
+                    self.hud_dirty = true;
+                } else if self.explode3d.is_exiting() {
+                    self.explode3d.begin_enter_from_current();
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                    self.explode_dirty = true;
+                    self.hud_dirty = true;
+                } else {
+                    self.explode3d.begin_exit_to_2d(
+                        f32::from(self.stage_size.0),
+                        f32::from(self.stage_size.1),
+                        lw,
+                        lh,
+                        rect_2d,
+                        false,
+                    );
+                    self.explode_rev = self.explode_rev.wrapping_add(1);
+                    self.explode_dirty = true;
                 }
-                self.hud_dirty = true;
             }
             HudAction::Explode3DStepSpread(delta) => {
                 self.explode3d.step_spread(delta);
@@ -2194,7 +2236,7 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::Explode3DResetCamera => {
-                self.explode3d.reset_camera();
+                self.explode3d.animate_reset_camera();
                 self.explode_rev = self.explode_rev.wrapping_add(1);
                 self.hud_dirty = true;
             }
@@ -2449,8 +2491,20 @@ impl SharedHostState {
                     self.inspector_open = false;
                     self.hud_dirty = true;
                 } else if self.explode_3d {
-                    self.explode_3d = false;
-                    self.hud_dirty = true;
+                    if !self.explode3d.is_exiting() {
+                        let (lw, lh) = self.session.logical_size();
+                        let rect_2d = self.stage_2d_guest_rect();
+                        self.explode3d.begin_exit_to_2d(
+                            f32::from(self.stage_size.0),
+                            f32::from(self.stage_size.1),
+                            lw,
+                            lh,
+                            rect_2d,
+                            false,
+                        );
+                        self.explode_rev = self.explode_rev.wrapping_add(1);
+                        self.explode_dirty = true;
+                    }
                 } else if self.preview_matrix_open {
                     self.preview_matrix_open = false;
                     self.hud_dirty = true;
@@ -2460,6 +2514,40 @@ impl SharedHostState {
                     self.hud_dirty = true;
                     self.title_dirty = true;
                 }
+            }
+        }
+    }
+
+    fn stage_2d_guest_rect(&self) -> Rect {
+        if let Some(live) = self.live_guest_local_rect
+            && live.w > Fixed::ZERO
+            && live.h > Fixed::ZERO
+        {
+            return live;
+        }
+        let targets = self.compute_stage_targets();
+        Rect::new(targets.vis_x, targets.vis_y, targets.vis_w, targets.vis_h)
+    }
+
+    pub(crate) fn tick_explode3d_clock(&mut self, now_ns: u64) {
+        if !self.explode_3d {
+            return;
+        }
+        match self.explode3d.tick_clock_ns(now_ns) {
+            ExplodeTick::Idle => {}
+            ExplodeTick::Updated => {
+                self.explode_rev = self.explode_rev.wrapping_add(1);
+                self.explode_dirty = true;
+            }
+            ExplodeTick::FinishedExit { enter_xray } => {
+                self.explode_3d = false;
+                if enter_xray {
+                    self.xray_2d = true;
+                    self.session.refresh_inspect_nodes();
+                    self.session.set_live_xray(true);
+                }
+                self.frame_dirty = true;
+                self.hud_dirty = true;
             }
         }
     }

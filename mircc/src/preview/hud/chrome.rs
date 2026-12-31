@@ -190,6 +190,7 @@ fn explode_3d_pointer_down(ev: event!(PointerDown), tracker: res!(StudioHoverTra
     } else {
         ExplodeDragMode::Orbit
     };
+    st.explode3d.cancel_animation();
     st.explode3d.drag_mode = Some(mode);
     st.explode3d.last_x = ev.local_x.to_f32();
     st.explode3d.last_y = ev.local_y.to_f32();
@@ -1923,6 +1924,7 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
                     // 2D X-Ray & 3D Exploded View segmented group.
                     Row (style: SEG_GROUP_STYLE) {
                         StudioButton (
+                            id: "studio_dock_xray_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
                             tone: ${ if hud.xray_2d() { StudioButtonTone::InfoActive } else { StudioButtonTone::DockItem } },
                             hint_label: "2D Layout X-Ray",
@@ -1935,6 +1937,7 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
                             )
                         } on Tap { push_action(&act_xray, HudAction::ToggleXray2D); }
                         StudioButton (
+                            id: "studio_dock_explode_3d_btn",
                             style: DOCK_ICON_BUTTON_STYLE,
                             tone: ${ if hud.explode_3d() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::DockItem } },
                             hint_label: "3D Exploded View",

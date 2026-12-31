@@ -9,8 +9,8 @@ pub mod ws;
 
 pub use args::{
     CliLogLevel, CliPowerLevel, CrashArgs, DevicesArgs, DiagArgs, InputAction, LiveArgs,
-    LiveCommand, LogsArgs, OnOff, PerfArgs, PinArgs, ScreenshotArgs, StateAction, StateArgs,
-    ThemeArgs, TraceArgs, UploadArgs, WatchArgs,
+    LiveCommand, LogsArgs, MIRCC_LIVE_AFTER_HELP, OnOff, PerfArgs, PinArgs, ScreenshotArgs,
+    StateAction, StateArgs, ThemeArgs, TraceArgs, UploadArgs, WatchArgs,
 };
 pub use commands::{LiveIo, execute_with_session, run_live_args, run_standalone};
 pub use session::{

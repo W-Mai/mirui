@@ -434,6 +434,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 }
 
                 st.resize_art_hold_ns > 0
+                    || st.explode3d.is_animating()
                     || (!paused
                         && (st.session.is_animated_view() || st.session.guest_wants_keyboard()))
             },

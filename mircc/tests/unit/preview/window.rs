@@ -1525,3 +1525,167 @@ fn hover_transitions_clear_eyedropper_and_button_hover() {
         "moving from StudioButton onto GuestViewportView must re-activate eyedropper"
     );
 }
+
+#[test]
+fn explode_3d_button_tap_animates_smoothly_2d_to_3d_and_back() {
+    let motion_lab = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/examples/mirvm-playground/src/presets/motion_lab.rs");
+    let win_w = 960u16;
+    let win_h = 680u16;
+    let stage_h = win_h - HUD_HEIGHT as u16;
+    let cfg = PreviewConfig::new(&motion_lab).with_hud(true);
+    let mut session = PreviewSession::open_interactive(cfg).expect("open motion_lab.rs");
+    let (w, h, rgba) = session.guest_rgba_pixels();
+    let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
+
+    let shared = Rc::new(RefCell::new(SharedHostState::new(
+        session,
+        initial_frame,
+        (win_w, stage_h),
+        1,
+        true,
+    )));
+    let fonts = build_preview_font_manager(&[]).expect("fonts");
+    let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
+        .renderer(mirui::render::factory::SwRendererFactory::projective())
+        .fonts(fonts)
+        .config(AppConfig::default())
+        .build();
+    let (_hud, _models) = install_preview_host(&mut app, &shared);
+    app.step();
+
+    let drain_actions = |shared: &Rc<RefCell<SharedHostState>>| {
+        let acts: Vec<HudAction> = shared.borrow_mut().pending_actions.drain(..).collect();
+        for act in acts {
+            shared.borrow_mut().apply_action(act);
+        }
+    };
+
+    // 1. First enable 2D X-Ray (matching the real user flow from X-Ray -> 3D).
+    let xray_btn = app
+        .find_by_id("studio_dock_xray_btn")
+        .expect("xray dock button mounted");
+    let xr = app.rect_of(xray_btn).expect("xray button rect");
+    let tap = |app: &mut App<
+        FramebufSurface<mirui::app::HeadlessFlush>,
+        mirui::render::factory::SwRendererFactory,
+    >,
+               r: mirui::types::Rect| {
+        let cx = r.x + r.w / Fixed::from_int(2);
+        let cy = r.y + r.h / Fixed::from_int(2);
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: mirui::surface::PointerButton::Primary,
+            x: cx,
+            y: cy,
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: mirui::surface::PointerButton::Primary,
+            x: cx,
+            y: cy,
+        });
+    };
+    tap(&mut app, xr);
+    app.step();
+    drain_actions(&shared);
+    app.step();
+    assert!(shared.borrow().xray_2d, "2D X-Ray should be active");
+
+    // 2. Tap the 3D Exploded View dock button and verify smooth 2D -> 3D transition.
+    let btn_3d = app
+        .find_by_id("studio_dock_explode_3d_btn")
+        .expect("3D dock button mounted");
+    let r3d = app.rect_of(btn_3d).expect("3D button rect");
+    tap(&mut app, r3d);
+    app.step();
+    drain_actions(&shared);
+    app.step();
+
+    {
+        let st = shared.borrow();
+        assert!(st.explode_3d, "3D Exploded View should be mounted");
+        assert!(!st.xray_2d, "2D X-Ray should yield to 3D");
+        assert!(st.explode3d.is_animating(), "2D -> 3D animation must start");
+        assert!(
+            st.explode3d.rot_x.abs() < 0.01
+                && st.explode3d.rot_y.abs() < 0.01
+                && st.explode3d.spread.abs() < 0.01,
+            "t=0 must start flat at 2D pose, got rot=({},{}) spread={}",
+            st.explode3d.rot_x,
+            st.explode3d.rot_y,
+            st.explode3d.spread
+        );
+    }
+
+    // Advance 128ms (8 frames @ 16ms): strictly mid-transition.
+    for _ in 0..8 {
+        app.advance_clock_ns(16_000_000);
+        app.step();
+    }
+    {
+        let st = shared.borrow();
+        assert!(st.explode3d.is_animating(), "should still animate at 128ms");
+        assert!(
+            st.explode3d.rot_x > 1.0 && st.explode3d.rot_x < 17.9,
+            "rot_x should be mid-flight at 128ms, got {}",
+            st.explode3d.rot_x
+        );
+        assert!(
+            st.explode3d.spread > 1.0 && st.explode3d.spread < 19.9,
+            "spread should be mid-flight at 128ms, got {}",
+            st.explode3d.spread
+        );
+    }
+
+    // Finish the 380ms entrance animation.
+    for _ in 0..20 {
+        app.advance_clock_ns(16_000_000);
+        app.step();
+    }
+    {
+        let st = shared.borrow();
+        assert!(
+            !st.explode3d.is_animating(),
+            "entrance animation must settle"
+        );
+        assert!((st.explode3d.rot_x - 18.0).abs() < 0.05);
+        assert!((st.explode3d.rot_y - 24.0).abs() < 0.05);
+        assert!((st.explode3d.spread - 20.0).abs() < 0.05);
+    }
+
+    // 3. Tap the 3D button again -> smoothly animates 3D -> 2D before unmounting.
+    tap(&mut app, r3d);
+    app.step();
+    drain_actions(&shared);
+    app.step();
+    assert!(shared.borrow().explode_3d && shared.borrow().explode3d.is_exiting());
+
+    for _ in 0..6 {
+        app.advance_clock_ns(16_000_000);
+        app.step();
+    }
+    {
+        let st = shared.borrow();
+        assert!(
+            st.explode_3d,
+            "must stay mounted while collapsing back to 2D"
+        );
+        assert!(st.explode3d.spread > 0.1 && st.explode3d.spread < 19.9);
+    }
+
+    for _ in 0..20 {
+        app.advance_clock_ns(16_000_000);
+        app.step();
+    }
+    {
+        let st = shared.borrow();
+        assert!(
+            !st.explode_3d,
+            "must cleanly exit 3D after collapse completes"
+        );
+        assert!(!st.explode3d.is_animating());
+    }
+}

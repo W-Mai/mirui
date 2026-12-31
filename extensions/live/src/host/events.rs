@@ -199,7 +199,44 @@ impl EventInbox {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             Welcome::ID => {
-                let m = Welcome::decode_body(&mut r).filter(|_| r.remaining().is_empty())?;
+                let Some(m) = Welcome::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
+                    // Older or newer wire version (e.g. v3 device replying to v4 Hello):
+                    // peek the leading `(session: u32, proto_version: u8)` header so
+                    // `HostClient::hello` reports an immediate version mismatch instead
+                    // of silently dropping the packet and hanging until timeout.
+                    let mut hr = WireReader::new(hdr.body);
+                    if let (Some(_session), Some(proto_version)) = (hr.u32(), hr.u8())
+                        && proto_version != crate::wire::PROTOCOL_VERSION
+                    {
+                        self.events.push_back(HostEvent::Welcome(DeviceInfo {
+                            session: 0,
+                            proto_version,
+                            viewport_w: 0,
+                            viewport_h: 0,
+                            max_frame: 0,
+                            max_chunk: 0,
+                            max_module_bytes: 0,
+                            window_size: 1,
+                            caps: Caps::empty(),
+                            free_heap: 0,
+                            device_name: String::new(),
+                            scale_q8: 256,
+                            color_format: WireColorFormat::Rgba8888,
+                            rotation: 0,
+                            safe_insets: [0; 4],
+                            screen_radius: 0,
+                            screen_insets: [0; 4],
+                            shell: None,
+                            active_mirx_len: 0,
+                            active_mirx_crc32: 0,
+                            runtime_mode: crate::wire::RuntimeMode::Aot,
+                            fw_version: String::new(),
+                            fw_build: String::new(),
+                        }));
+                    }
+                    return None;
+                };
                 let info = DeviceInfo {
                     session: m.session,
                     proto_version: m.proto_version,

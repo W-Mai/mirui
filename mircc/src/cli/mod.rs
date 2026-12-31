@@ -306,6 +306,7 @@ enum Command {
 
     /// Interact with a connected Live-Link device (same CLI as standalone `mirui-live`)
     #[cfg(feature = "live")]
+    #[command(after_help = mircc::live::MIRCC_LIVE_AFTER_HELP)]
     Live(mircc::live::LiveArgs),
 
     /// Generate shell completion scripts (bash, zsh, fish, powershell, elvish)

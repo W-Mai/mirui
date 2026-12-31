@@ -32,10 +32,68 @@ pub(crate) const DEFAULT_ROT_X_DEG: f32 = 18.0;
 pub(crate) const DEFAULT_ROT_Y_DEG: f32 = 24.0;
 pub(crate) const DEFAULT_SPREAD: f32 = 20.0;
 
+const ENTER_DURATION_NS: u64 = 380_000_000;
+const EXIT_DURATION_NS: u64 = 280_000_000;
+const RESET_DURATION_NS: u64 = 320_000_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExplodeDragMode {
     Orbit,
     Pan,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CameraPose {
+    rot_x: f32,
+    rot_y: f32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+    spread: f32,
+    layer_alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExplodeAnimKind {
+    Enter,
+    Exit { enter_xray: bool },
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExplodeAnim {
+    from: CameraPose,
+    to: CameraPose,
+    elapsed_ns: u64,
+    duration_ns: u64,
+    kind: ExplodeAnimKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExplodeTick {
+    Idle,
+    Updated,
+    FinishedExit { enter_xray: bool },
+}
+
+#[inline]
+fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn fit_scale(view_w: f32, view_h: f32, logical_w: u16, logical_h: u16) -> f32 {
+    let lw = f32::from(logical_w.max(1));
+    let lh = f32::from(logical_h.max(1));
+    ((view_w * 0.62) / lw)
+        .min((view_h * 0.56) / lh)
+        .clamp(0.45, 2.2)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +113,8 @@ pub(crate) struct Explode3DState {
     pub(crate) pan_x: f32,
     pub(crate) pan_y: f32,
     pub(crate) spread: f32,
+    pub(crate) target_spread: f32,
+    pub(crate) layer_alpha: f32,
     pub(crate) ortho: bool,
     pub(crate) wireframe: bool,
     pub(crate) hovered_entity: Option<u32>,
@@ -64,6 +124,8 @@ pub(crate) struct Explode3DState {
     pub(crate) last_y: f32,
     pub(crate) moved_dist: f32,
     pub(crate) view_rect: Rect,
+    anim: Option<ExplodeAnim>,
+    last_clock_ns: Option<u64>,
     // Reused scratch buffer for sorted projected quads (zero alloc during drag).
     projected_scratch: Vec<ProjectedLayer>,
 }
@@ -77,6 +139,8 @@ impl Default for Explode3DState {
             pan_x: 0.0,
             pan_y: 0.0,
             spread: DEFAULT_SPREAD,
+            target_spread: DEFAULT_SPREAD,
+            layer_alpha: 1.0,
             ortho: false,
             wireframe: false,
             hovered_entity: None,
@@ -86,26 +150,260 @@ impl Default for Explode3DState {
             last_y: 0.0,
             moved_dist: 0.0,
             view_rect: Rect::ZERO,
+            anim: None,
+            last_clock_ns: None,
             projected_scratch: Vec::with_capacity(64),
         }
     }
 }
 
 impl Explode3DState {
-    pub(crate) fn reset_camera(&mut self) {
-        self.rot_x = DEFAULT_ROT_X_DEG;
-        self.rot_y = DEFAULT_ROT_Y_DEG;
-        self.zoom = 1.0;
-        self.pan_x = 0.0;
-        self.pan_y = 0.0;
-        self.spread = DEFAULT_SPREAD;
+    fn current_pose(&self) -> CameraPose {
+        CameraPose {
+            rot_x: self.rot_x,
+            rot_y: self.rot_y,
+            zoom: self.zoom,
+            pan_x: self.pan_x,
+            pan_y: self.pan_y,
+            spread: self.spread,
+            layer_alpha: self.layer_alpha,
+        }
+    }
+
+    fn apply_pose(&mut self, pose: CameraPose) {
+        self.rot_x = pose.rot_x;
+        self.rot_y = pose.rot_y;
+        self.zoom = pose.zoom;
+        self.pan_x = pose.pan_x;
+        self.pan_y = pose.pan_y;
+        self.spread = pose.spread;
+        self.layer_alpha = pose.layer_alpha;
+    }
+
+    fn flat_2d_pose(
+        stage_w: f32,
+        stage_h: f32,
+        logical_w: u16,
+        logical_h: u16,
+        rect_2d: Rect,
+        layer_alpha: f32,
+    ) -> CameraPose {
+        let lw = f32::from(logical_w.max(1));
+        let lh = f32::from(logical_h.max(1));
+        let fit = fit_scale(stage_w.max(1.0), stage_h.max(1.0), logical_w, logical_h);
+        let (zoom, pan_x, pan_y) = if rect_2d.w > Fixed::ZERO && rect_2d.h > Fixed::ZERO {
+            let scale_2d = (rect_2d.w.to_f32() / lw)
+                .min(rect_2d.h.to_f32() / lh)
+                .max(0.1);
+            let cx = rect_2d.x.to_f32() + rect_2d.w.to_f32() * 0.5;
+            let cy = rect_2d.y.to_f32() + rect_2d.h.to_f32() * 0.5;
+            (
+                (scale_2d / fit).clamp(0.2, 6.0),
+                cx - stage_w.max(1.0) * 0.5,
+                cy - stage_h.max(1.0) * 0.49,
+            )
+        } else {
+            (1.0, 0.0, 0.0)
+        };
+        CameraPose {
+            rot_x: 0.0,
+            rot_y: 0.0,
+            zoom,
+            pan_x,
+            pan_y,
+            spread: 0.0,
+            layer_alpha,
+        }
+    }
+
+    /// Start a smooth 2D -> 3D entrance transition starting from the exact flat 2D viewport rect.
+    pub(crate) fn begin_enter_from_2d(
+        &mut self,
+        stage_w: f32,
+        stage_h: f32,
+        logical_w: u16,
+        logical_h: u16,
+        rect_2d: Rect,
+        from_xray: bool,
+    ) {
+        let start = Self::flat_2d_pose(
+            stage_w,
+            stage_h,
+            logical_w,
+            logical_h,
+            rect_2d,
+            if from_xray { 1.0 } else { 0.0 },
+        );
+        self.apply_pose(start);
+        self.last_clock_ns = None;
+        self.anim = Some(ExplodeAnim {
+            from: start,
+            to: CameraPose {
+                rot_x: DEFAULT_ROT_X_DEG,
+                rot_y: DEFAULT_ROT_Y_DEG,
+                zoom: 1.0,
+                pan_x: 0.0,
+                pan_y: 0.0,
+                spread: self.target_spread,
+                layer_alpha: 1.0,
+            },
+            elapsed_ns: 0,
+            duration_ns: ENTER_DURATION_NS,
+            kind: ExplodeAnimKind::Enter,
+        });
+    }
+
+    /// Smoothly reverse an in-progress exit transition back into the exploded 3D pose.
+    pub(crate) fn begin_enter_from_current(&mut self) {
+        let from = self.current_pose();
+        self.last_clock_ns = None;
+        self.anim = Some(ExplodeAnim {
+            from,
+            to: CameraPose {
+                rot_x: DEFAULT_ROT_X_DEG,
+                rot_y: DEFAULT_ROT_Y_DEG,
+                zoom: 1.0,
+                pan_x: 0.0,
+                pan_y: 0.0,
+                spread: self.target_spread,
+                layer_alpha: 1.0,
+            },
+            elapsed_ns: 0,
+            duration_ns: RESET_DURATION_NS,
+            kind: ExplodeAnimKind::Enter,
+        });
+    }
+
+    /// Start a smooth 3D -> 2D exit transition collapsing back onto the exact flat 2D viewport rect.
+    pub(crate) fn begin_exit_to_2d(
+        &mut self,
+        stage_w: f32,
+        stage_h: f32,
+        logical_w: u16,
+        logical_h: u16,
+        rect_2d: Rect,
+        enter_xray: bool,
+    ) {
+        let from = self.current_pose();
+        let to = Self::flat_2d_pose(
+            stage_w,
+            stage_h,
+            logical_w,
+            logical_h,
+            rect_2d,
+            if enter_xray { 1.0 } else { 0.0 },
+        );
+        self.drag_mode = None;
+        self.hovered_entity = None;
+        self.last_clock_ns = None;
+        self.anim = Some(ExplodeAnim {
+            from,
+            to,
+            elapsed_ns: 0,
+            duration_ns: EXIT_DURATION_NS,
+            kind: ExplodeAnimKind::Exit { enter_xray },
+        });
+    }
+
+    /// Smoothly animate the camera back to the default exploded 3D pose.
+    pub(crate) fn animate_reset_camera(&mut self) {
+        let from = self.current_pose();
+        self.target_spread = DEFAULT_SPREAD;
+        self.last_clock_ns = None;
+        self.anim = Some(ExplodeAnim {
+            from,
+            to: CameraPose {
+                rot_x: DEFAULT_ROT_X_DEG,
+                rot_y: DEFAULT_ROT_Y_DEG,
+                zoom: 1.0,
+                pan_x: 0.0,
+                pan_y: 0.0,
+                spread: DEFAULT_SPREAD,
+                layer_alpha: 1.0,
+            },
+            elapsed_ns: 0,
+            duration_ns: RESET_DURATION_NS,
+            kind: ExplodeAnimKind::Reset,
+        });
+    }
+
+    pub(crate) fn cancel_animation(&mut self) {
+        if self.anim.take().is_some() {
+            self.layer_alpha = 1.0;
+            self.last_clock_ns = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_animating(&self) -> bool {
+        self.anim.is_some()
+    }
+
+    #[inline]
+    pub(crate) fn is_exiting(&self) -> bool {
+        matches!(
+            self.anim,
+            Some(ExplodeAnim {
+                kind: ExplodeAnimKind::Exit { .. },
+                ..
+            })
+        )
+    }
+
+    /// Advance any active 2D <-> 3D camera transition using the monotonic frame clock.
+    pub(crate) fn tick_clock_ns(&mut self, now_ns: u64) -> ExplodeTick {
+        let Some(mut anim) = self.anim else {
+            self.last_clock_ns = None;
+            return ExplodeTick::Idle;
+        };
+        let dt = match self.last_clock_ns {
+            Some(prev) => now_ns.saturating_sub(prev),
+            None => {
+                self.last_clock_ns = Some(now_ns);
+                return ExplodeTick::Idle;
+            }
+        };
+        if dt == 0 {
+            return ExplodeTick::Idle;
+        }
+        self.last_clock_ns = Some(now_ns);
+        anim.elapsed_ns = anim.elapsed_ns.saturating_add(dt);
+        let raw_t = if anim.duration_ns == 0 {
+            1.0
+        } else {
+            (anim.elapsed_ns as f32 / anim.duration_ns as f32).clamp(0.0, 1.0)
+        };
+        let t = ease_out_cubic(raw_t);
+        self.apply_pose(CameraPose {
+            rot_x: lerp_f32(anim.from.rot_x, anim.to.rot_x, t),
+            rot_y: lerp_f32(anim.from.rot_y, anim.to.rot_y, t),
+            zoom: lerp_f32(anim.from.zoom, anim.to.zoom, t),
+            pan_x: lerp_f32(anim.from.pan_x, anim.to.pan_x, t),
+            pan_y: lerp_f32(anim.from.pan_y, anim.to.pan_y, t),
+            spread: lerp_f32(anim.from.spread, anim.to.spread, t),
+            layer_alpha: lerp_f32(anim.from.layer_alpha, anim.to.layer_alpha, t),
+        });
+        if raw_t >= 1.0 {
+            self.anim = None;
+            self.last_clock_ns = None;
+            match anim.kind {
+                ExplodeAnimKind::Exit { enter_xray } => ExplodeTick::FinishedExit { enter_xray },
+                ExplodeAnimKind::Enter | ExplodeAnimKind::Reset => ExplodeTick::Updated,
+            }
+        } else {
+            self.anim = Some(anim);
+            ExplodeTick::Updated
+        }
     }
 
     pub(crate) fn step_spread(&mut self, delta: i16) {
-        self.spread = (self.spread + f32::from(delta)).clamp(0.0, 42.0);
+        self.cancel_animation();
+        self.target_spread = (self.target_spread + f32::from(delta)).clamp(0.0, 42.0);
+        self.spread = self.target_spread;
     }
 
     pub(crate) fn zoom_by(&mut self, factor: f32) {
+        self.cancel_animation();
         self.zoom = (self.zoom * factor).clamp(0.35, 3.2);
     }
 
@@ -175,9 +473,7 @@ impl Camera {
     ) -> Self {
         let lw = f32::from(logical_w.max(1));
         let lh = f32::from(logical_h.max(1));
-        let fit = ((view_w * 0.62) / lw)
-            .min((view_h * 0.56) / lh)
-            .clamp(0.45, 2.2);
+        let fit = fit_scale(view_w, view_h, logical_w, logical_h);
         let rx = st.rot_x.to_radians();
         let ry = st.rot_y.to_radians();
         Self {
@@ -336,10 +632,16 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     let oy = rect.y;
     let transform = paint.transform();
     let is_dark = theme.resolve(CANVAS).r < 128;
+    let layer_alpha = st.explode3d.layer_alpha.clamp(0.0, 1.0);
+    let tilt_alpha = ((st.explode3d.rot_x.abs() + st.explode3d.rot_y.abs()) / 18.0).clamp(0.0, 1.0);
+    let scale_opa = |base: u8, factor: f32| -> u8 {
+        ((f32::from(base) * factor).round().clamp(0.0, 255.0)) as u8
+    };
 
     // 1. Subtle Z-axis corner guide rails connecting Z=0 to top depth plane.
     let top_z = f32::from(max_d) * st.explode3d.spread;
-    if top_z > 1.0 {
+    let rail_opa = scale_opa(if is_dark { 112 } else { 124 }, layer_alpha * tilt_alpha);
+    if top_z > 1.0 && rail_opa > 0 {
         let rail_color = theme.resolve(BORDER);
         let lw_f = f32::from(lw);
         let lh_f = f32::from(lh);
@@ -360,7 +662,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                     transform,
                     color: rail_color,
                     width: Fixed::ONE,
-                    opa: if is_dark { 112 } else { 124 },
+                    opa: rail_opa,
                 });
             }
         }
@@ -415,6 +717,9 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     }
 
     let paint_layer = |paint: &mut PaintCtx<'_>, layer: &ProjectedLayer, nodes: &[InspectNode]| {
+        if layer_alpha <= 0.01 {
+            return;
+        }
         let node = &nodes[layer.node_idx];
         let base_color =
             DEPTH_PALETTE[(usize::from(node.depth.saturating_sub(1))) % DEPTH_PALETTE.len()];
@@ -422,23 +727,28 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
         let is_hovered = hovered_id == Some(node.entity_id);
 
         if !wireframe || is_selected || is_hovered {
-            let fill_opa = if is_selected {
-                84
-            } else if is_hovered {
-                64
-            } else if is_dark {
-                28
-            } else {
-                22
-            };
-            paint.draw(&DrawCommand::Fill {
-                area: quad_bounds(layer.quad),
-                transform,
-                quad: Some(layer.quad),
-                color: if is_selected { primary } else { base_color },
-                radius: Fixed::ZERO,
-                opa: fill_opa,
-            });
+            let fill_opa = scale_opa(
+                if is_selected {
+                    84
+                } else if is_hovered {
+                    64
+                } else if is_dark {
+                    28
+                } else {
+                    22
+                },
+                layer_alpha,
+            );
+            if fill_opa > 0 {
+                paint.draw(&DrawCommand::Fill {
+                    area: quad_bounds(layer.quad),
+                    transform,
+                    quad: Some(layer.quad),
+                    color: if is_selected { primary } else { base_color },
+                    radius: Fixed::ZERO,
+                    opa: fill_opa,
+                });
+            }
         }
 
         if (is_selected || is_hovered) && node.pad.iter().any(|&p| p > 0) {
@@ -459,19 +769,25 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                     offset_quad(inner_local, ox, oy),
                     sky,
                     Fixed::ONE,
-                    165,
+                    scale_opa(165, layer_alpha),
                 );
             }
         }
 
         let (edge_color, edge_w, edge_opa) = if is_selected {
-            (ink, Fixed::from_f32(1.8), 245)
+            (ink, Fixed::from_f32(1.8), scale_opa(245, layer_alpha))
         } else if is_hovered {
-            (sky, Fixed::from_f32(1.6), 240)
+            (sky, Fixed::from_f32(1.6), scale_opa(240, layer_alpha))
         } else {
-            (base_color, Fixed::ONE, if wireframe { 215 } else { 155 })
+            (
+                base_color,
+                Fixed::ONE,
+                scale_opa(if wireframe { 215 } else { 155 }, layer_alpha),
+            )
         };
-        draw_quad_outline(paint, layer.quad, edge_color, edge_w, edge_opa);
+        if edge_opa > 0 {
+            draw_quad_outline(paint, layer.quad, edge_color, edge_w, edge_opa);
+        }
     };
 
     let nodes = st.session.inspect_nodes();
@@ -487,15 +803,23 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
     if let Some((base_local, _)) = base_proj {
         let base_q = offset_quad(base_local, ox, oy);
         let base_area = quad_bounds(base_q);
-        let shadow_q = offset_quad(base_q, Fixed::ZERO, Fixed::from_int(8));
-        paint.draw(&DrawCommand::Fill {
-            area: quad_bounds(shadow_q),
-            transform,
-            quad: Some(shadow_q),
-            color: Color::rgb(4, 6, 10),
-            radius: Fixed::ZERO,
-            opa: if is_dark { 110 } else { 36 },
-        });
+        let shadow_opa = scale_opa(if is_dark { 110 } else { 36 }, tilt_alpha);
+        if shadow_opa > 0 {
+            let shadow_q = offset_quad(base_q, Fixed::ZERO, Fixed::from_f32(8.0 * tilt_alpha));
+            paint.draw(&DrawCommand::Fill {
+                area: quad_bounds(shadow_q),
+                transform,
+                quad: Some(shadow_q),
+                color: Color::rgb(4, 6, 10),
+                radius: Fixed::ZERO,
+                opa: shadow_opa,
+            });
+        }
+        let base_opa = if wireframe {
+            96
+        } else {
+            lerp_f32(255.0, 235.0, tilt_alpha).round() as u8
+        };
         if (!is_live_mirror || st.session.has_live_framebuffer())
             && let Some(frame) = st.frame.as_ref()
         {
@@ -512,7 +836,7 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 quad: Some(base_q),
                 texture: frame.texture(),
                 src_rect: None,
-                opa: if wireframe { 96 } else { 235 },
+                opa: base_opa,
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,
             });
@@ -523,16 +847,19 @@ pub(crate) fn explode_3d_view(comp: component!(), paint: paint!(), theme: res!(T
                 quad: Some(base_q),
                 color: Color::rgb(10, 12, 16),
                 radius: Fixed::ZERO,
-                opa: 235,
+                opa: base_opa,
             });
         }
-        draw_quad_outline(
-            paint,
-            base_q,
-            if is_live_mirror { ok } else { rule },
-            Fixed::from_f32(1.25),
-            190,
-        );
+        let outline_opa = scale_opa(190, tilt_alpha.max(layer_alpha));
+        if outline_opa > 0 {
+            draw_quad_outline(
+                paint,
+                base_q,
+                if is_live_mirror { ok } else { rule },
+                Fixed::from_f32(1.25),
+                outline_opa,
+            );
+        }
 
         if show_safe_area {
             let [st_t, st_r, st_b, st_l] = safe_insets;

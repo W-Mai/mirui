@@ -374,7 +374,18 @@ impl<L: LiveLink> HostClient<L> {
             if let Some(HostEvent::Welcome(info)) =
                 self.take_event(|e| matches!(e, HostEvent::Welcome(_)))
             {
-                if info.session == 0 || info.proto_version != PROTOCOL_VERSION {
+                if info.proto_version != PROTOCOL_VERSION {
+                    self.device_info = None;
+                    self.hello_seq = None;
+                    return Err(HostError::Rejected {
+                        status: StatusCode::Unsupported,
+                        msg: format!(
+                            "protocol version mismatch: device speaks v{}, host expects v{} (rebuild and flash device firmware)",
+                            info.proto_version, PROTOCOL_VERSION
+                        ),
+                    });
+                }
+                if info.session == 0 {
                     self.device_info = None;
                     self.hello_seq = None;
                     return Err(HostError::Rejected {

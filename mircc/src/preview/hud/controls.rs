@@ -389,10 +389,12 @@ pub(crate) fn studio_host_flush_system(
     tracker: res!(StudioHoverTracker),
     hud_slot: res!(mut StudioHostFlushSlot),
     display: res!(DisplayInfo),
+    clock: res!(mirui::ecs::MonoClock),
     viewports: query!(Entity, GuestViewportView, Style, ComputedRect),
     commands: commands!(),
 ) {
     let mut st = tracker.0.borrow_mut();
+    st.tick_explode3d_clock(clock.now_ns());
     let display_size = (display.width, display.height);
     let damage_opt = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0);
 
