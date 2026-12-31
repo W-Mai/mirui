@@ -278,3 +278,46 @@ fn open_context_menu_popup_does_not_invalidate_on_idle_frames() {
     );
     assert!(!app.world.has::<crate::ui::dirty::Dirty>(popup));
 }
+
+#[test]
+fn context_menu_reactive_ui_dsl_updates_open_and_anchor() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let open = Signal::new(false);
+    let anchor = Signal::new(Point::new(40, 50));
+    let mut app = App::headless(300, 200);
+    let root = app.spawn_root().id();
+    let target = app.compose(root, |cx| {
+        let open_s = open.clone();
+        let anchor_s = anchor.clone();
+        ui! {
+            ContextMenu (
+                items: MENU_ITEMS,
+                open: ${ open_s.get() },
+                anchor_point: ${ anchor_s.get() },
+                width: 120,
+                height: 80
+            )
+        }
+    });
+    app.render().unwrap();
+    assert!(!app.world.get::<ContextMenu>(target).unwrap().open);
+
+    open.set(true);
+    anchor.set(Point::new(88, 64));
+    app.render().unwrap();
+    let menu = app.world.get::<ContextMenu>(target).unwrap();
+    assert!(menu.open);
+    assert_eq!(menu.anchor_point, Point::new(88, 64));
+    let popup = app
+        .world
+        .get::<ContextMenuPopupLink>(target)
+        .and_then(|l| l.popup)
+        .expect("reactive open must materialize context menu popup");
+    assert!(!app.world.has::<Hidden>(popup));
+
+    open.set(false);
+    app.render().unwrap();
+    assert!(app.world.has::<Hidden>(popup));
+}

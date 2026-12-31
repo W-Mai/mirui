@@ -206,21 +206,33 @@ impl ContextMenuItem {
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextMenu {
+    #[property(layout)]
     pub items: Cow<'static, [ContextMenuItem]>,
+    #[property(layout)]
     pub open: bool,
+    #[property(layout)]
     pub anchor_point: Point,
+    #[property]
     pub highlighted: Option<usize>,
+    #[property]
     pub placement: Placement,
+    #[property(layout)]
     pub item_height: Fixed,
+    #[property(layout)]
     pub divider_height: Fixed,
     pub min_width: Fixed,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,
     pub text_color: ThemedColor,
+    #[property]
     pub shortcut_color: ThemedColor,
+    #[property]
     pub disabled_color: ThemedColor,
+    #[property]
     pub active_color: ThemedColor,
+    #[property]
     pub active_text_color: ThemedColor,
+    #[property]
     pub divider_color: ThemedColor,
 }
 

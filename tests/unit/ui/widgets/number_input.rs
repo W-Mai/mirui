@@ -327,3 +327,62 @@ fn format_display_truncates_multibyte_utf8_at_char_boundary() {
     assert!(formatted2.starts_with("A7汉字"));
     assert!(formatted2.len() <= 64);
 }
+
+#[test]
+fn number_input_reactive_ui_dsl_clamps_and_updates_value() {
+    use crate::app::App;
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let min = Signal::new(0.0_f32);
+    let max = Signal::new(100.0_f32);
+    let precision = Signal::new(1_u8);
+    let value = Signal::new(150.0_f32);
+    let prefix = Signal::new("$");
+
+    let mut app = App::headless(220, 80);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let min_s = min.clone();
+        let max_s = max.clone();
+        let prec_s = precision.clone();
+        let val_s = value.clone();
+        let pref_s = prefix.clone();
+        ui! {
+            NumberInput (
+                min: ${ min_s.get() },
+                max: ${ max_s.get() },
+                precision: ${ prec_s.get() },
+                value: ${ val_s.get() },
+                prefix: ${ pref_s.get() },
+                width: 120,
+                height: 28
+            )
+        }
+    });
+    app.render().unwrap();
+    let ni = app.world.get::<NumberInput>(entity).unwrap();
+    assert_eq!(
+        ni.value, 100.0,
+        "mount constraint must clamp out-of-range value"
+    );
+    assert_eq!(ni.prefix, "$");
+
+    // Shrinking max re-clamps value automatically; precision quantizes fractional values.
+    max.set(50.0);
+    app.render().unwrap();
+    assert_eq!(app.world.get::<NumberInput>(entity).unwrap().value, 50.0);
+
+    value.set(12.34);
+    prefix.set("€");
+    app.render().unwrap();
+    let ni = app.world.get::<NumberInput>(entity).unwrap();
+    assert!((ni.value - 12.3).abs() < 1e-5);
+    assert_eq!(ni.prefix, "€");
+
+    // Non-finite reactive value clamps safely to `min` without poisoning state.
+    min.set(5.0);
+    value.set(f32::NAN);
+    app.render().unwrap();
+    assert_eq!(app.world.get::<NumberInput>(entity).unwrap().value, 5.0);
+}

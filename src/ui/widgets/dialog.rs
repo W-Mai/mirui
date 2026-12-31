@@ -41,6 +41,28 @@ crate::input::event::contract::widget_events! {
     Dismissed as "DialogDismissed" { reason: DialogDismissReason },
 }
 
+/// Reactive property adapter for [`Dialog::open`], using [`BindingRole::Maintenance`]
+/// so `open: ${ ... }` can re-open a closed dialog while [`Hidden`] suspends its subtree.
+#[doc(hidden)]
+pub struct DialogOpen;
+
+impl crate::ui::property::Property for DialogOpen {
+    type Value = bool;
+    const EFFECT_ROLE: crate::core::reactive::BindingRole =
+        crate::core::reactive::BindingRole::Maintenance;
+
+    fn apply(world: &mut World, entity: Entity, value: bool) -> PropertyChange {
+        let Some(dialog) = world.get_mut::<Dialog>(entity) else {
+            return PropertyChange::Unchanged;
+        };
+        if dialog.open == value {
+            return PropertyChange::Unchanged;
+        }
+        dialog.open = value;
+        PropertyChange::Layout
+    }
+}
+
 /// Modal overlay container intended for [`AppLayer::Top`](crate::ui::AppLayer::Top).
 ///
 /// Automatically attaches [`FocusScope::modal()`], renders an optional viewport-filling
@@ -50,18 +72,29 @@ crate::input::event::contract::widget_events! {
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dialog {
+    #[property(layout)]
     pub title: Cow<'static, str>,
+    #[property(DialogOpen)]
     pub open: bool,
+    #[property]
     pub scrim: bool,
+    #[property]
     pub dismiss_on_escape: bool,
+    #[property]
     pub dismiss_on_scrim_click: bool,
+    #[property]
     pub show_close_button: bool,
+    #[property(layout)]
     pub header_height: Fixed,
+    #[property(layout)]
     pub card_width: Fixed,
+    #[property(layout)]
     pub card_padding: Fixed,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,
+    #[property]
     pub title_color: ThemedColor,
+    #[property]
     pub scrim_color: ThemedColor,
 }
 
@@ -727,21 +760,52 @@ pub fn clamp_panel_position(
     Point::new(x.clamp(viewport.x, max_x), y.clamp(viewport.y, max_y))
 }
 
+/// Reactive property adapter for [`FloatingPanel::open`], using [`BindingRole::Maintenance`]
+/// so `open: ${ ... }` can re-open a closed panel while [`Hidden`] suspends its subtree.
+#[doc(hidden)]
+pub struct FloatingPanelOpen;
+
+impl crate::ui::property::Property for FloatingPanelOpen {
+    type Value = bool;
+    const EFFECT_ROLE: crate::core::reactive::BindingRole =
+        crate::core::reactive::BindingRole::Maintenance;
+
+    fn apply(world: &mut World, entity: Entity, value: bool) -> PropertyChange {
+        let Some(panel) = world.get_mut::<FloatingPanel>(entity) else {
+            return PropertyChange::Unchanged;
+        };
+        if panel.open == value {
+            return PropertyChange::Unchanged;
+        }
+        panel.open = value;
+        PropertyChange::Layout
+    }
+}
+
 /// Non-modal draggable floating overlay panel (`Position::Absolute` + header drag clamped
 /// to viewport bounds), suited for floating editor toolbars and inspector palettes.
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FloatingPanel {
+    #[property(layout)]
     pub title: Cow<'static, str>,
+    #[property(layout)]
     pub x: Fixed,
+    #[property(layout)]
     pub y: Fixed,
+    #[property(FloatingPanelOpen)]
     pub open: bool,
+    #[property(layout)]
     pub header_height: Fixed,
+    #[property]
     pub closable: bool,
+    #[property]
     pub clamp_to_viewport: bool,
     pub bg_color: ThemedColor,
+    #[property]
     pub header_bg: ThemedColor,
     pub border_color: ThemedColor,
+    #[property]
     pub title_color: ThemedColor,
 }
 

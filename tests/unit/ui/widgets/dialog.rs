@@ -257,3 +257,85 @@ fn floating_panel_header_drag_clamps_to_viewport_and_is_non_modal() {
         Some((Fixed::from_int(180), Fixed::from_int(120)))
     );
 }
+
+#[test]
+fn dialog_and_floating_panel_reactive_ui_dsl_bindings() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let dlg_open = Signal::new(false);
+    let dlg_title = Signal::new("Confirm");
+    let panel_open = Signal::new(true);
+    let panel_x = Signal::new(Fixed::from_int(12));
+    let panel_y = Signal::new(Fixed::from_int(18));
+
+    let mut app = App::headless(320, 220);
+    let root = app.spawn_root().id();
+    let (dlg, panel) = app.compose(root, |cx| {
+        let dlg_open_s = dlg_open.clone();
+        let dlg_title_s = dlg_title.clone();
+        let panel_open_s = panel_open.clone();
+        let panel_x_s = panel_x.clone();
+        let panel_y_s = panel_y.clone();
+        let dlg = ui! {
+            Dialog (title: ${ dlg_title_s.get() }, open: ${ dlg_open_s.get() }) {
+                View (height: 20)
+            }
+        };
+        let panel = ui! {
+            FloatingPanel (
+                title: "Inspector",
+                open: ${ panel_open_s.get() },
+                x: ${ panel_x_s.get() },
+                y: ${ panel_y_s.get() },
+                width: 120,
+                height: 80
+            )
+        };
+        (dlg, panel)
+    });
+    app.render().unwrap();
+    assert!(!app.world.get::<Dialog>(dlg).unwrap().open);
+    assert!(app.world.has::<Hidden>(dlg));
+    assert_eq!(
+        app.world.get::<FloatingPanel>(panel).unwrap().x,
+        Fixed::from_int(12)
+    );
+    assert_eq!(
+        app.world.get::<FloatingPanel>(panel).unwrap().y,
+        Fixed::from_int(18)
+    );
+    assert!(!app.world.has::<Hidden>(panel));
+
+    dlg_open.set(true);
+    dlg_title.set("Saved");
+    panel_x.set(Fixed::from_int(44));
+    panel_y.set(Fixed::from_int(56));
+    app.render().unwrap();
+    assert!(app.world.get::<Dialog>(dlg).unwrap().open);
+    assert_eq!(app.world.get::<Dialog>(dlg).unwrap().title, "Saved");
+    assert!(!app.world.has::<Hidden>(dlg));
+    assert_eq!(
+        app.world.get::<FloatingPanel>(panel).unwrap().x,
+        Fixed::from_int(44)
+    );
+    assert_eq!(
+        app.world.get::<FloatingPanel>(panel).unwrap().y,
+        Fixed::from_int(56)
+    );
+
+    panel_open.set(false);
+    app.render().unwrap();
+    assert!(app.world.has::<Hidden>(panel));
+
+    // Re-opening a hidden FloatingPanel via reactive signal must also work and flush deferred x/y.
+    panel_x.set(Fixed::from_int(72));
+    panel_open.set(true);
+    app.render().unwrap();
+    assert!(app.world.get::<FloatingPanel>(panel).unwrap().open);
+    assert!(!app.world.has::<Hidden>(panel));
+    assert_eq!(
+        app.world.get::<FloatingPanel>(panel).unwrap().x,
+        Fixed::from_int(72)
+    );
+}

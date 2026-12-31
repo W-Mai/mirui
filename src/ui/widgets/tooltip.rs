@@ -28,9 +28,13 @@ pub const DEFAULT_TOOLTIP_DELAY_MS: u32 = 450;
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tooltip {
+    #[property]
     pub text: Cow<'static, str>,
+    #[property]
     pub placement: Placement,
+    #[property]
     pub delay_ms: u32,
+    #[property]
     pub offset: Fixed,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,

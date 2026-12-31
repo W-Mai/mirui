@@ -181,3 +181,41 @@ fn disclosure_recursive_nesting_preserves_inner_collapsed_state_and_cursor() {
         alloc::vec![false, true]
     );
 }
+
+#[test]
+fn disclosure_reactive_ui_dsl_updates_open_and_title() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let open = Signal::new(false);
+    let title = Signal::new("Details");
+    let mut app = App::headless(240, 160);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let open_sig = open.clone();
+        let title_sig = title.clone();
+        ui! {
+            Disclosure (title: ${ title_sig.get() }, open: ${ open_sig.get() }) {
+                View (height: 24)
+            }
+        }
+    });
+    app.render().unwrap();
+    let child = app.world.get::<crate::ui::Children>(entity).unwrap().0[0];
+    assert_eq!(
+        app.world.get::<Disclosure>(entity).unwrap().title,
+        "Details"
+    );
+    assert!(!app.world.get::<Disclosure>(entity).unwrap().open);
+    assert!(app.world.has::<Hidden>(child));
+
+    open.set(true);
+    title.set("Expanded");
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<Disclosure>(entity).unwrap().title,
+        "Expanded"
+    );
+    assert!(app.world.get::<Disclosure>(entity).unwrap().open);
+    assert!(!app.world.has::<Hidden>(child));
+}

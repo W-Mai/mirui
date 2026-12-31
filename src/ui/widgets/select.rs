@@ -95,22 +95,36 @@ impl From<Cow<'static, str>> for SelectOption {
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Select {
+    #[property(layout)]
     pub options: Cow<'static, [SelectOption]>,
+    #[property]
     pub selected: Option<usize>,
+    #[property(layout)]
     pub open: bool,
+    #[property]
     pub highlighted: Option<usize>,
+    #[property]
     pub scroll_offset: usize,
+    #[property]
     pub placeholder: Cow<'static, str>,
+    #[property]
     pub placement: Placement,
+    #[property(layout)]
     pub max_visible_items: u8,
+    #[property(layout)]
     pub item_height: Fixed,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,
     pub text_color: ThemedColor,
+    #[property]
     pub placeholder_color: ThemedColor,
+    #[property]
     pub popup_bg_color: ThemedColor,
+    #[property]
     pub active_color: ThemedColor,
+    #[property]
     pub active_text_color: ThemedColor,
+    #[property]
     pub chevron_color: ThemedColor,
 }
 

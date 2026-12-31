@@ -321,3 +321,63 @@ fn idle_closed_color_picker_reaches_step_outcome_idle() {
     assert_eq!(app.try_step().unwrap(), StepOutcome::Idle);
     assert_eq!(app.try_step().unwrap(), StepOutcome::Idle);
 }
+
+#[test]
+fn color_picker_reactive_ui_dsl_syncs_color_and_hsva() {
+    use crate::app::App;
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let color_sig = Signal::new(Color::rgb(255, 0, 0));
+    let hsva_sig = Signal::new(Hsva::new(120.0, 1.0, 1.0, 255));
+    let mut app = App::headless(280, 240);
+    let root = app.spawn_root().id();
+    let (by_color, by_hsva) = app.compose(root, |cx| {
+        let c = color_sig.clone();
+        let h = hsva_sig.clone();
+        let a = ui! {
+            ColorPicker (color: ${ c.get() }, width: 120, height: 120)
+        };
+        let b = ui! {
+            ColorPicker (hsva: ${ h.get() }, width: 120, height: 120)
+        };
+        (a, b)
+    });
+    app.render().unwrap();
+
+    // Initial mount syncs color -> hsva and hsva -> color.
+    let cp_a = app.world.get::<ColorPicker>(by_color).unwrap();
+    assert_eq!(cp_a.color, Color::rgb(255, 0, 0));
+    assert!((cp_a.hsva.h - 0.0).abs() < 1e-3 && (cp_a.hsva.s - 1.0).abs() < 1e-3);
+
+    let cp_b = app.world.get::<ColorPicker>(by_hsva).unwrap();
+    assert_eq!(cp_b.color, Color::rgb(0, 255, 0));
+
+    // Reactive color change updates hsva; transitioning to black preserves prior Hue.
+    color_sig.set(Color::rgb(0, 0, 255));
+    app.render().unwrap();
+    let cp_a = app.world.get::<ColorPicker>(by_color).unwrap();
+    assert!((cp_a.hsva.h - 240.0).abs() < 1e-2);
+
+    color_sig.set(Color::rgb(0, 0, 0));
+    app.render().unwrap();
+    let cp_a = app.world.get::<ColorPicker>(by_color).unwrap();
+    assert_eq!(cp_a.color, Color::rgb(0, 0, 0));
+    assert!(
+        (cp_a.hsva.h - 240.0).abs() < 1e-2,
+        "transitioning to black must preserve prior hue"
+    );
+
+    // Reactive hsva hue change on black preserves the new hue without overwriting it.
+    hsva_sig.set(Hsva::new(300.0, 0.0, 0.0, 255));
+    app.render().unwrap();
+    let cp_b = app.world.get::<ColorPicker>(by_hsva).unwrap();
+    assert_eq!(cp_b.color, Color::rgb(0, 0, 0));
+    assert!((cp_b.hsva.h - 300.0).abs() < 1e-2);
+
+    // Non-finite HSVA inputs recover cleanly without infinite dirty loops.
+    hsva_sig.set(Hsva::new(f32::NAN, 1.0, 1.0, 255));
+    app.render().unwrap();
+    let cp_b = app.world.get::<ColorPicker>(by_hsva).unwrap();
+    assert!(cp_b.hsva.h.is_finite());
+}

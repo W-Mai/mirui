@@ -133,23 +133,35 @@ pub fn parse_number(input: &str, prefix: &str, suffix: &str) -> Option<f32> {
 #[crate::component]
 #[derive(Clone, Debug, PartialEq)]
 pub struct NumberInput {
+    #[property(constrain = Self::clamp_in_bounds(value, min, max, precision))]
     pub value: f32,
+    #[property]
     pub min: f32,
+    #[property]
     pub max: f32,
+    #[property]
     pub step: f32,
     /// Number of decimal places shown (`0..=6`).
+    #[property]
     pub precision: u8,
     /// Value delta per logical pixel of horizontal drag.
+    #[property]
     pub drag_speed: f32,
     /// Show left `−` and right `+` step buttons.
+    #[property(layout)]
     pub show_steppers: bool,
+    #[property(layout)]
     pub prefix: Cow<'static, str>,
+    #[property(layout)]
     pub suffix: Cow<'static, str>,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,
+    #[property]
     pub focus_border_color: ThemedColor,
     pub text_color: ThemedColor,
+    #[property]
     pub stepper_color: ThemedColor,
+    #[property]
     pub selection_color: ThemedColor,
 }
 
@@ -257,16 +269,21 @@ impl NumberInput {
         v.clamp(lo, hi)
     }
 
-    /// Quantize `v` to `self.precision` decimal places and clamp to `[min, max]`.
-    pub fn clamp_value(&self, v: f32) -> f32 {
-        let clamped = Self::clamp_raw(v, self.min, self.max);
-        let scale = pow10_u64(self.precision) as f64;
+    /// Quantize `v` to `precision` decimal places and clamp to `[min, max]`.
+    pub fn clamp_in_bounds(v: f32, min: f32, max: f32, precision: u8) -> f32 {
+        let clamped = Self::clamp_raw(v, min, max);
+        let scale = pow10_u64(precision) as f64;
         let scaled = f64::from(clamped) * scale;
         if !(-9_000_000_000_000_000_000.0..=9_000_000_000_000_000_000.0).contains(&scaled) {
             return clamped;
         }
         let rounded = (round_f64_to_i64(scaled) as f64 / scale) as f32;
-        Self::clamp_raw(rounded, self.min, self.max)
+        Self::clamp_raw(rounded, min, max)
+    }
+
+    /// Quantize `v` to `self.precision` decimal places and clamp to `[min, max]`.
+    pub fn clamp_value(&self, v: f32) -> f32 {
+        Self::clamp_in_bounds(v, self.min, self.max, self.precision)
     }
 
     /// Set a new value (clamped & rounded). Returns `Some(ValueChanged)` if it changed.

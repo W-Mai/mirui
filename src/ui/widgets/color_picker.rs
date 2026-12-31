@@ -263,15 +263,22 @@ pub enum ColorPickerMode {
 #[crate::component]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorPicker {
+    #[property]
     pub color: Color,
+    #[property]
     pub hsva: Hsva,
+    #[property(layout)]
     pub mode: ColorPickerMode,
+    #[property(layout)]
     pub show_alpha: bool,
+    #[property(layout)]
     pub open: bool,
+    #[property]
     pub placement: Placement,
     pub bg_color: ThemedColor,
     pub border_color: ThemedColor,
     pub text_color: ThemedColor,
+    #[property]
     pub focus_color: ThemedColor,
 }
 
@@ -527,6 +534,8 @@ struct ColorPickerState {
     alpha_paint: Paint,
     cached_hue: f32,
     cached_rgb: (u8, u8, u8),
+    synced_color: Color,
+    synced_hsva: Hsva,
 }
 
 impl crate::ecs::Component for ColorPickerState {}
@@ -572,6 +581,8 @@ impl ColorPickerState {
             alpha_paint,
             cached_hue: wrap_hue(picker.hsva.h),
             cached_rgb: (picker.color.r, picker.color.g, picker.color.b),
+            synced_color: picker.color,
+            synced_hsva: picker.hsva,
         }
     }
 
@@ -685,16 +696,52 @@ pub(crate) struct ColorPickerPopup {
 }
 
 fn ensure_color_popup_synced(world: &mut World, owner: Entity) {
-    let Some(picker) = world.get::<ColorPicker>(owner).copied() else {
+    let Some(mut picker) = world.get::<ColorPicker>(owner).copied() else {
         return;
     };
+    let original = picker;
+    let hsva_non_finite =
+        !picker.hsva.h.is_finite() || !picker.hsva.s.is_finite() || !picker.hsva.v.is_finite();
+    if let Some(st) = world.get::<ColorPickerState>(owner) {
+        let color_changed = picker.color != st.synced_color;
+        let hsva_changed = picker.hsva != st.synced_hsva;
+        if color_changed && !hsva_changed {
+            let _ = picker.set_color(picker.color);
+        } else if (hsva_changed && !color_changed) || hsva_non_finite {
+            let _ = picker.set_hsva(picker.hsva);
+        } else if !picker.show_alpha && (picker.color.a != 255 || picker.hsva.a != 255) {
+            picker.color.a = 255;
+            picker.hsva.a = 255;
+        }
+    } else if hsva_non_finite {
+        let _ = picker.set_hsva(picker.hsva);
+    } else if hsva_to_color(picker.hsva) != picker.color {
+        let default = ColorPicker::default();
+        if picker.color == default.color && picker.hsva != default.hsva {
+            let _ = picker.set_hsva(picker.hsva);
+        } else {
+            let _ = picker.set_color(picker.color);
+        }
+    } else if !picker.show_alpha && (picker.color.a != 255 || picker.hsva.a != 255) {
+        picker.color.a = 255;
+        picker.hsva.a = 255;
+    }
+    if picker != original
+        && let Some(slot) = world.get_mut::<ColorPicker>(owner)
+    {
+        *slot = picker;
+    }
     if !world.has::<ColorPickerState>(owner) {
         world.insert(owner, ColorPickerState::new(&picker));
     }
-    let needs_paints = world
-        .get::<ColorPickerState>(owner)
-        .is_some_and(|st| st.needs_sync_paints(&picker));
-    if needs_paints && let Some(st) = world.get_mut::<ColorPickerState>(owner) {
+    let needs_sync = world.get::<ColorPickerState>(owner).is_some_and(|st| {
+        st.needs_sync_paints(&picker)
+            || st.synced_color != picker.color
+            || st.synced_hsva != picker.hsva
+    });
+    if needs_sync && let Some(st) = world.get_mut::<ColorPickerState>(owner) {
+        st.synced_color = picker.color;
+        st.synced_hsva = picker.hsva;
         st.sync_paints(&picker);
     }
 

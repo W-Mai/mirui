@@ -32,13 +32,21 @@ crate::input::event::contract::widget_events! {
 #[crate::component]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disclosure {
+    #[property(layout)]
     pub title: Cow<'static, str>,
+    #[property(layout)]
     pub open: bool,
+    #[property(layout)]
     pub header_height: Fixed,
+    #[property(layout)]
     pub indent: Fixed,
+    #[property]
     pub chevron_size: Fixed,
+    #[property]
     pub header_bg: ThemedColor,
+    #[property]
     pub header_text: ThemedColor,
+    #[property]
     pub chevron_color: ThemedColor,
     pub border_color: ThemedColor,
 }

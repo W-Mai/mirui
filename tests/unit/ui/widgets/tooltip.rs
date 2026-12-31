@@ -576,3 +576,30 @@ fn inline_text_fallback_preserves_unregistered_primary_ahead_of_font_token_fallb
         "FontStack::default() must resolve primary before FontToken::FALLBACK"
     );
 }
+
+#[test]
+fn tooltip_reactive_ui_dsl_updates_text_and_delay() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let tip = Signal::new("Save");
+    let delay = Signal::new(350_u32);
+    let mut app = App::headless(240, 100);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let tip_s = tip.clone();
+        let delay_s = delay.clone();
+        ui! {
+            Tooltip (text: ${ tip_s.get() }, delay_ms: ${ delay_s.get() })
+        }
+    });
+    app.render().unwrap();
+    assert_eq!(app.world.get::<Tooltip>(entity).unwrap().text, "Save");
+    assert_eq!(app.world.get::<Tooltip>(entity).unwrap().delay_ms, 350);
+
+    tip.set("Saved!");
+    delay.set(150);
+    app.render().unwrap();
+    assert_eq!(app.world.get::<Tooltip>(entity).unwrap().text, "Saved!");
+    assert_eq!(app.world.get::<Tooltip>(entity).unwrap().delay_ms, 150);
+}

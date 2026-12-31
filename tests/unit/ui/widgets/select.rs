@@ -303,3 +303,46 @@ fn open_select_popup_does_not_invalidate_on_idle_frames() {
     );
     assert!(!app.world.has::<crate::ui::dirty::Dirty>(popup));
 }
+
+#[test]
+fn select_reactive_ui_dsl_updates_selection_and_open() {
+    use crate::core::reactive::Signal;
+    use mirui_macros::ui;
+
+    let selected = Signal::new(Some(0usize));
+    let open = Signal::new(false);
+    let mut app = App::headless(260, 180);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        let sel_s = selected.clone();
+        let open_s = open.clone();
+        ui! {
+            Select (
+                options: STATIC_OPTIONS,
+                selected: ${ sel_s.get() },
+                open: ${ open_s.get() },
+                width: 140,
+                height: 28
+            )
+        }
+    });
+    app.render().unwrap();
+    assert_eq!(app.world.get::<Select>(entity).unwrap().selected, Some(0));
+    assert!(!app.world.get::<Select>(entity).unwrap().open);
+
+    selected.set(Some(1));
+    open.set(true);
+    app.render().unwrap();
+    assert_eq!(app.world.get::<Select>(entity).unwrap().selected, Some(1));
+    assert!(app.world.get::<Select>(entity).unwrap().open);
+    let popup = app
+        .world
+        .get::<SelectPopupLink>(entity)
+        .and_then(|l| l.popup)
+        .expect("reactive open must materialize select popup");
+    assert!(!app.world.has::<Hidden>(popup));
+
+    open.set(false);
+    app.render().unwrap();
+    assert!(app.world.has::<Hidden>(popup));
+}
