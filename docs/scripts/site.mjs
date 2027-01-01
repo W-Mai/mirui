@@ -14,7 +14,12 @@ const repository = 'W-Mai/mirui';
 const candidateName = 'mirui-docs-candidate';
 
 function command(program, args, cwd = root) {
-  return execFileSync(program, args, { cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }).trim();
+  return execFileSync(program, args, {
+    cwd,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  }).trim();
 }
 
 function gh(args) {
@@ -22,9 +27,16 @@ function gh(args) {
 }
 
 async function downloadReleases(directory) {
-  const pages = command('gh', ['api', '--paginate', '--slurp', `repos/${repository}/releases`]);
+  const lines = command('gh', [
+    'api',
+    '--paginate',
+    `repos/${repository}/releases?per_page=100`,
+    '--jq',
+    '.[] | {tag_name, draft, prerelease, assets: [.assets[] | {name}]}',
+  ]);
   const releases = [];
-  for (const item of JSON.parse(pages).flat()) {
+  for (const line of lines.split('\n').filter(Boolean)) {
+    const item = JSON.parse(line);
     const version = item.tag_name.replace(/^v/, '');
     if (item.draft || item.prerelease || item.tag_name !== `v${version}` || !isRelease(version)) continue;
     const { archive, marker } = releaseNames(version);
