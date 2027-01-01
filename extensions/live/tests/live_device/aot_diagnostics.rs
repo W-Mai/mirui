@@ -375,6 +375,7 @@ fn pure_aot_diagnostics_end_to_end_tiers_1_2_3() {
 
 #[test]
 fn screenshot_disabled_omits_cap_and_rejects_query() {
+    let _log_guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let queues = Rc::new(RefCell::new(SharedQueues::default()));
     let app = Rc::new(RefCell::new(App::headless(16, 16)));
     let live = Rc::new(RefCell::new(
@@ -940,6 +941,7 @@ fn diagnostics_resist_wrap_tight_mtu_small_trace_budget_errors_and_steady_allocs
 
 #[test]
 fn animated_screenshot_freezes_atomically_across_rle_pages_and_send_log_records_history() {
+    let _log_guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use mirui::surface::FramebufferAccess;
     use mirui::types::Color;
     use mirui_live::host::HostClient;
