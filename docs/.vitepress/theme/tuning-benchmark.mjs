@@ -906,25 +906,27 @@ export function expectedGoldenHash(
   quadAaMode = 'std-sdf',
   qualityMode = 'standard',
   isBanded = false,
+  miruiVersion = '',
 ) {
   const tierInfo = spec?.tiers?.[tierId];
   if (!tierInfo) return null;
+  const hashSet = (miruiVersion && tierInfo.byVersion?.[miruiVersion]) || tierInfo;
   if (qualityMode === 'crisp') {
-    if (isBanded && tierInfo.goldenFbHashBandCrisp) {
-      return tierInfo.goldenFbHashBandCrisp;
+    if (isBanded && hashSet.goldenFbHashBandCrisp) {
+      return hashSet.goldenFbHashBandCrisp;
     }
-    if (quadAaMode === 'none' && tierInfo.goldenFbHashCrispNoQuadAa) {
-      return tierInfo.goldenFbHashCrispNoQuadAa;
+    if (quadAaMode === 'none' && hashSet.goldenFbHashCrispNoQuadAa) {
+      return hashSet.goldenFbHashCrispNoQuadAa;
     }
-    return tierInfo.goldenFbHashCrisp || tierInfo.goldenFbHash || null;
+    return hashSet.goldenFbHashCrisp || hashSet.goldenFbHash || null;
   }
-  if (isBanded && tierInfo.goldenFbHashBand) {
-    return tierInfo.goldenFbHashBand;
+  if (isBanded && hashSet.goldenFbHashBand) {
+    return hashSet.goldenFbHashBand;
   }
-  if (quadAaMode === 'nostd-2x2' && tierInfo.goldenFbHashNoStd) {
-    return tierInfo.goldenFbHashNoStd;
+  if (quadAaMode === 'nostd-2x2' && hashSet.goldenFbHashNoStd) {
+    return hashSet.goldenFbHashNoStd;
   }
-  return tierInfo.goldenFbHash || null;
+  return hashSet.goldenFbHash || null;
 }
 
 export function computePhaseSegments(phasesUs) {
@@ -1017,7 +1019,14 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
       const qualityMode = getLayerQualityMode(layer);
       const isBanded = Number(layer?.bandHeight || 0) > 0;
       const expectedHash = spec?.visual
-        ? expectedGoldenHash(spec, layer.tier, layer.quadAaMode, qualityMode, isBanded)
+        ? expectedGoldenHash(
+            spec,
+            layer.tier,
+            layer.quadAaMode,
+            qualityMode,
+            isBanded,
+            profile.miruiVersion,
+          )
         : null;
       const hashVerified = !spec?.visual || (expectedHash !== null && res.fbHash === expectedHash);
       const scoreItem = scoreItemById.get(res.id) || null;

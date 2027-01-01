@@ -8,6 +8,7 @@ This section collects firmware-side tuning guides for Espressif ESP32 chips runn
 
 | SoC | CPU Architecture & Clock | Memory Topology | Primary Tuning Levers | Detailed Guide |
 | --- | --- | --- | --- | --- |
+| **ESP32-S31** | Dual-core RISC-V RV32IMAFC (320 MHz, FPU, hardware 2D PPA) | 512 KiB HP SRAM + 16 MiB Octal PSRAM (250 MHz / 500 MHz MPLL, `code_in_psram`) | Full-frame Octal PSRAM + targeted HP SRAM `.rwtext`, `PixelBlitter` PPA fill/blend + `DMA_AXI` Age-1 scroll blit, 20-row HP SRAM QSPI `RAMWRC` multi-band flush, `opt-level = "s"` + `esp-hal = 3` | [ESP32-S31 Tuning Guide](esp32-s31.md) |
 | **ESP32-S3** | Dual-core Xtensa LX7 (240 MHz, PIE 128-bit SIMD) | ~512 KiB on-chip SRAM + external Quad/Octal PSRAM (shared MSPI0) | Flash QIO + PSRAM 80 MHz, 64 KiB/64 B D-Cache, `rwtext_hook.x` IRAM placement, dual-core flush offload | [ESP32-S3 Tuning Guide](esp32-s3.md) |
 | **ESP32-C3** | Single-core RISC-V RV32IMC (160 MHz, no `A` atomics) | 400 KiB on-chip SRAM (no PSRAM) | Static BSS framebuffer, compact 15–25 KiB `.rwtext`, strict heap budget, no-atomic build check | [ESP32-C3 Tuning Guide](esp32-c3.md) |
 
@@ -20,7 +21,7 @@ This section collects firmware-side tuning guides for Espressif ESP32 chips runn
 3. **Align pixel format at the framebuffer**: for SPI / QSPI RGB565 panels, configure `ColorFormat::RGB565Swapped` so pixels are stored in wire byte order and handed straight to DMA without a swap loop.
 4. **Linker section syntax by ISA (`rwtext_hook.x`)**:
    - **Xtensa (ESP32 / ESP32-S2 / ESP32-S3)**: constant pools live in `.literal.*`, so pair `.literal.*` with `.text.*` in every rule;
-   - **RISC-V (ESP32-C3 / ESP32-C6 / ESP32-P4)**: match `.text.*` directly without `.literal.*`.
+   - **RISC-V (ESP32-C3 / ESP32-C6 / ESP32-S31 / ESP32-P4)**: match `.text.*` directly without `.literal.*`.
 
 ---
 
@@ -34,5 +35,6 @@ The leaderboard below automatically aggregates the **optimal tuned state** of ev
 
 ## Chip & Board Pages {#esp32-chips}
 
+- **[ESP32-S31](esp32-s31.md)**: 320 MHz dual-core RV32IMAFC + 250 MHz Octal PSRAM (`code_in_psram`), hardware 2D PPA + `DMA_AXI` Age-1 scroll blitting, Core 1 80 MHz QSPI `RAMWRC` multi-band flush, 60 Hz TE-locked 480×480 HiDPI scroll engineering, and 42% firmware-size/boot optimization.
 - **[ESP32-S3](esp32-s3.md)**: four-layer PSRAM display board recipe, 64 KiB/64 B D-Cache, lean vs full IRAM presets, dual-core flush split, and PIE SIMD bus-wall boundaries.
 - **[ESP32-C3](esp32-c3.md)**: on-chip SRAM framebuffer layout, compact 15–25 KiB `.rwtext` preset, RV32IMC no-atomic verification, and BLE headroom guidance.

@@ -80,7 +80,7 @@ describe('dynamic benchmark registry & data integrity', () => {
   });
 
   test('every discovered device profile passes 100% golden fbHash verification and valid ScoreCard bounds', () => {
-    expect(REGISTRY.deviceProfiles.length).toBeGreaterThanOrEqual(3);
+    expect(REGISTRY.deviceProfiles.length).toBeGreaterThanOrEqual(4);
     for (const profile of REGISTRY.deviceProfiles) {
       expect(profile.kind).toBe('device-profile');
       expect(typeof profile.family).toBe('string');
@@ -109,6 +109,7 @@ describe('dynamic benchmark registry & data integrity', () => {
               layer.quadAaMode,
               getLayerQualityMode(layer),
               Number(layer.bandHeight || 0) > 0,
+              profile.miruiVersion,
             );
             expect(res.fbHash).toBe(expected);
           }
@@ -120,6 +121,9 @@ describe('dynamic benchmark registry & data integrity', () => {
   test('individual chip profiles stay self-contained without cross-chip coupling text', () => {
     const s3Raw = readFileSync(resolve(DATA_DIR, 'esp32-s3.json'), 'utf8');
     expect(s3Raw).not.toMatch(/esp32-?c3/i);
+    const s31Raw = readFileSync(resolve(DATA_DIR, 'esp32-s31.json'), 'utf8');
+    expect(s31Raw).not.toMatch(/esp32-?s3(?!1)/i);
+    expect(s31Raw).not.toMatch(/esp32-?c3/i);
   });
 
   test('mirvm-host profile exposes all 9 benchmark dimensions', () => {
@@ -141,68 +145,80 @@ describe('dynamic N-device overview & optimal-only selection', () => {
   test('overview picks ONLY each device optimal layer, auto-discovers families, and scales to N devices', () => {
     const espBoard = buildTierLeaderboard(REGISTRY, { family: 'esp32' });
     expect(espBoard.activeTier).toBe('compact');
-    expect(espBoard.activeEntries.length).toBe(2);
-    expect(espBoard.activeEntries[0].chip).toBe('esp32-s3');
-    expect(espBoard.activeEntries[1].chip).toBe('esp32-c3');
+    expect(espBoard.activeEntries.length).toBe(3);
+    expect(espBoard.activeEntries[0].chip).toBe('esp32-s31');
+    expect(espBoard.activeEntries[1].chip).toBe('esp32-s3');
+    expect(espBoard.activeEntries[2].chip).toBe('esp32-c3');
     expect(espBoard.activeEntries[0].score).toBeGreaterThan(espBoard.activeEntries[1].score);
-    // Verify optimal STANDARD layer picked (never Crisp, never baseline!) for ESP32-S3 & ESP32-C3.
+    expect(espBoard.activeEntries[1].score).toBeGreaterThan(espBoard.activeEntries[2].score);
+    // Verify optimal STANDARD layer picked (never Crisp, never baseline!) for ESP32-S31, ESP32-S3 & ESP32-C3.
     expect(espBoard.activeQualityMode).toBe('standard');
     expect(espBoard.hasCrispMode).toBe(true);
-    expect(espBoard.activeEntries[0].layer.id).toBe('compact_full_pie');
-    expect(espBoard.activeEntries[1].layer.id).toBe('iram_hot');
+    expect(espBoard.activeEntries[0].layer.id).toBe('compact_iram');
+    expect(espBoard.activeEntries[1].layer.id).toBe('compact_full_pie');
+    expect(espBoard.activeEntries[2].layer.id).toBe('iram_hot');
     expect(espBoard.activeEntries[0].crispScore).toBeGreaterThan(espBoard.activeEntries[0].score);
     expect(espBoard.activeEntries[1].crispScore).toBeGreaterThan(espBoard.activeEntries[1].score);
+    expect(espBoard.activeEntries[2].crispScore).toBeGreaterThan(espBoard.activeEntries[2].score);
 
     // Switching qualityMode to 'crisp' selects each device's Embedded Crisp preset cleanly.
     const crispBoard = buildTierLeaderboard(REGISTRY, { family: 'esp32', qualityMode: 'crisp' });
     expect(crispBoard.activeQualityMode).toBe('crisp');
-    expect(crispBoard.activeEntries.length).toBe(2);
+    expect(crispBoard.activeEntries.length).toBe(3);
     expect(crispBoard.activeEntries[0].layer.id).toBe('crisp_compact');
     expect(crispBoard.activeEntries[1].layer.id).toBe('crisp_compact');
+    expect(crispBoard.activeEntries[2].layer.id).toBe('crisp_compact');
     expect(crispBoard.activeEntries[0].score).toBeGreaterThan(espBoard.activeEntries[0].score);
     expect(crispBoard.activeEntries[1].score).toBeGreaterThan(espBoard.activeEntries[1].score);
+    expect(crispBoard.activeEntries[2].score).toBeGreaterThan(espBoard.activeEntries[2].score);
     expect(crispBoard.rows.find((r) => r.id === 'scene_orbit_cockpit')?.png).toContain(
       '/benchmarks/crisp/compact/',
     );
 
-    // Dropping synthetic 3rd & 4th devices into the registry automatically populates leaderboards with zero code edits!
-    const s3Clone = structuredClone(getProfile(REGISTRY, 'esp32-s3'));
+    // Dropping synthetic 4th & 5th devices into the registry automatically populates leaderboards with zero code edits!
+    const s31Clone = structuredClone(getProfile(REGISTRY, 'esp32-s31'));
     const syntheticP4 = {
-      ...s3Clone,
+      ...s31Clone,
       profileId: 'esp32-p4',
       chip: 'esp32-p4',
       family: 'esp32',
       titleEn: 'ESP32-P4',
       titleZh: 'ESP32-P4',
-      layers: s3Clone.layers.map((l) => ({
+      layers: s31Clone.layers.map((l) => ({
         ...l,
         scorecard: { ...l.scorecard, totalScore: l.scorecard.totalScore + 400 },
       })),
     };
     const syntheticH7 = {
-      ...s3Clone,
+      ...s31Clone,
       profileId: 'stm32h743',
       chip: 'stm32h743',
       family: 'cortex-m',
       titleEn: 'STM32H743',
       titleZh: 'STM32H743',
-      layers: s3Clone.layers.map((l) => ({
+      layers: s31Clone.layers.map((l) => ({
         ...l,
         scorecard: { ...l.scorecard, totalScore: l.scorecard.totalScore + 150 },
       })),
     };
     const extendedReg = createBenchmarkRegistry([...rawDocs, syntheticP4, syntheticH7]);
     const allMcuBoard = buildTierLeaderboard(extendedReg, {});
-    expect(allMcuBoard.totalDiscoveredDevices).toBe(4);
+    expect(allMcuBoard.totalDiscoveredDevices).toBe(5);
     expect(allMcuBoard.activeEntries.map((e) => e.profileId)).toEqual([
       'esp32-p4',
       'stm32h743',
+      'esp32-s31',
       'esp32-s3',
       'esp32-c3',
     ]);
-    // Family filter isolates ESP32 cleanly (3 chips: P4, S3, C3) without STM32H7.
+    // Family filter isolates ESP32 cleanly (4 chips: P4, S31, S3, C3) without STM32H7.
     const espOnly = resolveOverviewProfiles(extendedReg, { family: 'esp32' });
-    expect(espOnly.map((p) => p.profileId).sort()).toEqual(['esp32-c3', 'esp32-p4', 'esp32-s3']);
+    expect(espOnly.map((p) => p.profileId).sort()).toEqual([
+      'esp32-c3',
+      'esp32-p4',
+      'esp32-s3',
+      'esp32-s31',
+    ]);
     // Enabling host reference includes host-sw cleanly.
     const withHost = resolveOverviewProfiles(extendedReg, { includeHost: true });
     expect(withHost.some((p) => p.profileId === 'host-sw')).toBe(true);
@@ -236,13 +252,27 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(getBestLayerForTier(c3, 'embedded', 'standard').id).toBe('embedded_band');
     expect(getBestLayerForTier(c3, 'embedded', 'crisp').id).toBe('crisp_embedded_band');
 
-    // Embedded leaderboard dynamically includes both ESP32-S3 and zero-PSRAM ESP32-C3.
+    // ESP32-S31 exposes both Embedded (360x360 Octal PSRAM + Band-40) and Compact (128x128 HP SRAM).
+    const s31 = getProfile(REGISTRY, 'esp32-s31');
+    const s31Groups = groupLayersByTier(REGISTRY, s31);
+    expect(s31Groups.length).toBe(2);
+    expect(s31Groups[0].tier).toBe('embedded');
+    expect(s31Groups[0].layers.length).toBe(5);
+    expect(getBestLayerForTier(s31, 'embedded', 'standard').id).toBe('iram_psram');
+    expect(getBestLayerForTier(s31, 'embedded', 'crisp').id).toBe('crisp_embedded');
+    expect(s31Groups[1].tier).toBe('compact');
+    expect(s31Groups[1].layers.length).toBe(3);
+    expect(getBestLayerForTier(s31, 'compact', 'standard').id).toBe('compact_iram');
+    expect(getBestLayerForTier(s31, 'compact', 'crisp').id).toBe('crisp_compact');
+
+    // Embedded leaderboard dynamically includes ESP32-S31, ESP32-S3, and zero-PSRAM ESP32-C3.
     const embBoard = buildTierLeaderboard(REGISTRY, {
       family: 'esp32',
       selectedTier: 'embedded',
     });
-    expect(embBoard.activeEntries.map((e) => e.chip)).toEqual(['esp32-s3', 'esp32-c3']);
+    expect(embBoard.activeEntries.map((e) => e.chip)).toEqual(['esp32-s31', 'esp32-s3', 'esp32-c3']);
     expect(embBoard.activeEntries[0].score).toBeGreaterThan(embBoard.activeEntries[1].score);
+    expect(embBoard.activeEntries[1].score).toBeGreaterThan(embBoard.activeEntries[2].score);
   });
 
   test('getBaselineLayer never compares across different viewport tiers', () => {
@@ -310,7 +340,7 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(load.tone60).toBe('warn');
     expect(formatCpuPct(load.pct30)).toBe('50%');
 
-    for (const profileId of ['esp32-s3', 'esp32-c3', 'host-sw']) {
+    for (const profileId of ['esp32-s31', 'esp32-s3', 'esp32-c3', 'host-sw']) {
       const p = getProfile(REGISTRY, profileId);
       const best = getDefaultLayer(p);
       const res = summarizeLayerResources(best);
@@ -423,6 +453,7 @@ describe('bilingual TuningBenchmark embedding symmetry', () => {
   const pairedPages = [
     'tuning/index.md',
     'tuning/esp32/index.md',
+    'tuning/esp32/esp32-s31.md',
     'tuning/esp32/esp32-s3.md',
     'tuning/esp32/esp32-c3.md',
     'dynamic-modules.md',

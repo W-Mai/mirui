@@ -182,8 +182,9 @@ const sections = [
       page('tuning/ui-and-rendering', 'UI, layout & rendering', 'UI、布局与渲染优化', 'DirtyRect'),
       page('tuning/cortex-m', 'ARM Cortex-M family', 'ARM Cortex-M 系列', 'DMA2D', 'ARM Cortex-M'),
       page('tuning/esp32/', 'ESP32 family', 'ESP32 系列', 'ESP-IDF', 'ESP32'),
-      page('tuning/esp32/esp32-c3', 'ESP32-C3', 'ESP32-C3', 'RISC-V', 'ESP32-C3 调优指南'),
+      page('tuning/esp32/esp32-s31', 'ESP32-S31', 'ESP32-S31', 'RV32IMAFC', 'ESP32-S31 调优指南'),
       page('tuning/esp32/esp32-s3', 'ESP32-S3', 'ESP32-S3', 'Xtensa', 'ESP32-S3 调优指南'),
+      page('tuning/esp32/esp32-c3', 'ESP32-C3', 'ESP32-C3', 'RISC-V', 'ESP32-C3 调优指南'),
       page(
         'tuning/linux-rtos',
         'Embedded Linux & RTOS',

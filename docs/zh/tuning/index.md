@@ -19,7 +19,7 @@
 
 | 芯片家族 / 平台 | 已涵盖芯片与参考环境 | 主要优化内容 | 直达页面 |
 | --- | --- | --- | --- |
-| **ESP32 系列** | [`ESP32-S3`](esp32/esp32-s3.md)（PSRAM 屏板）、[`ESP32-C3`](esp32/esp32-c3.md)（RV32IMC 片上 SRAM 小屏） | Flash QIO / PSRAM 80 MHz、64 KiB D-Cache、`rwtext_hook.x`、双核刷屏与 PIE 边界 | [ESP32 系列总览](esp32/index.md) |
+| **ESP32 系列** | [`ESP32-S31`](esp32/esp32-s31.md)（320 MHz RV32IMAFC + 250 MHz Octal PSRAM + PPA）、[`ESP32-S3`](esp32/esp32-s3.md)（PSRAM 屏板）、[`ESP32-C3`](esp32/esp32-c3.md)（RV32IMC 片上 SRAM 小屏） | Octal PSRAM / `code_in_psram`、硬件 2D PPA + `DMA_AXI` Age-1 滚动拷贝、64 KiB D-Cache、`rwtext_hook.x`、双核 QSPI 刷屏与 PIE 边界 | [ESP32 系列总览](esp32/index.md) |
 | **ARM Cortex-M 系列** | `STM32H7 / F7 / U5`、`NXP i.MX RT1060 / 1170`、`STM32F4 / G4`、`RP2040 / RP2350`、`nRF52840` | ITCM/DTCM 分区、`DMA2D`/`PXP` 路由、按脏区 D-Cache 维护、`.ramfunc` 模板 | [ARM Cortex-M 系列](cortex-m.md) |
 | **嵌入式 Linux 与 RTOS** | Linux `DRM/KMS`、Linux `fbdev`、Apache NuttX `/dev/fb0` | 零交换像素格式、Shadow Buffer、双缓冲页翻转与 `max_fps` 节拍 | [嵌入式 Linux 与 RTOS](linux-rtos.md) |
 

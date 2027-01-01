@@ -237,6 +237,14 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "486a51d89638dd7d",
+              "goldenFbHashCrisp": "a3da5ecf019f534a",
+              "goldenFbHashCrispNoQuadAa": "a3da5ecf019f534a",
+              "goldenFbHashNoStd": "486a51d89638dd7d"
+            }
+          },
           "dirtyAvgPx": 10904.0,
           "dirtyMaxPx": 10904,
           "dirtyRatio": 0.6655,
@@ -248,14 +256,22 @@
               94
             ]
           ],
-          "goldenFbHash": "486a51d89638dd7d",
-          "goldenFbHashCrisp": "a3da5ecf019f534a",
-          "goldenFbHashCrispNoQuadAa": "a3da5ecf019f534a",
-          "goldenFbHashNoStd": "486a51d89638dd7d",
+          "goldenFbHash": "5ea15463a6c1f874",
+          "goldenFbHashCrisp": "b17917748d703057",
+          "goldenFbHashCrispNoQuadAa": "b17917748d703057",
+          "goldenFbHashNoStd": "5ea15463a6c1f874",
           "png": "/benchmarks/compact/cap_lines_polylines.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_lines_polylines.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "25432212a84dab5e",
+              "goldenFbHashCrisp": "aa27abeb0a18d221",
+              "goldenFbHashCrispNoQuadAa": "aa27abeb0a18d221",
+              "goldenFbHashNoStd": "25432212a84dab5e"
+            }
+          },
           "dirtyAvgPx": 103488.0,
           "dirtyMaxPx": 103488,
           "dirtyRatio": 0.7985,
@@ -267,14 +283,20 @@
               308
             ]
           ],
-          "goldenFbHash": "25432212a84dab5e",
-          "goldenFbHashCrisp": "aa27abeb0a18d221",
-          "goldenFbHashCrispNoQuadAa": "aa27abeb0a18d221",
-          "goldenFbHashNoStd": "25432212a84dab5e",
+          "goldenFbHash": "3cf0d188c958ce5f",
+          "goldenFbHashCrisp": "6478bab2f3ad6c58",
+          "goldenFbHashCrispNoQuadAa": "6478bab2f3ad6c58",
+          "goldenFbHashNoStd": "3cf0d188c958ce5f",
           "png": "/benchmarks/embedded/cap_lines_polylines.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_lines_polylines.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "e65b394482f4f9c4",
+              "goldenFbHashCrisp": "c0b9e17e9ecb34f8"
+            }
+          },
           "dirtyAvgPx": 332128.0,
           "dirtyMaxPx": 332128,
           "dirtyRatio": 0.8649,
@@ -286,8 +308,8 @@
               428
             ]
           ],
-          "goldenFbHash": "e65b394482f4f9c4",
-          "goldenFbHashCrisp": "c0b9e17e9ecb34f8",
+          "goldenFbHash": "8adeab75d2b205ee",
+          "goldenFbHashCrisp": "040ed57e09e1d1b0",
           "png": "/benchmarks/rich/cap_lines_polylines.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_lines_polylines.png"
         }
@@ -385,6 +407,14 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "6c83212aec81a4d0",
+              "goldenFbHashCrisp": "016e08a00885a7ee",
+              "goldenFbHashCrispNoQuadAa": "016e08a00885a7ee",
+              "goldenFbHashNoStd": "6c83212aec81a4d0"
+            }
+          },
           "dirtyAvgPx": 10904.0,
           "dirtyMaxPx": 10904,
           "dirtyRatio": 0.6655,
@@ -396,14 +426,22 @@
               94
             ]
           ],
-          "goldenFbHash": "6c83212aec81a4d0",
-          "goldenFbHashCrisp": "016e08a00885a7ee",
-          "goldenFbHashCrispNoQuadAa": "016e08a00885a7ee",
-          "goldenFbHashNoStd": "6c83212aec81a4d0",
+          "goldenFbHash": "4fa351cf8379b575",
+          "goldenFbHashCrisp": "e23b80e13f6888da",
+          "goldenFbHashCrispNoQuadAa": "e23b80e13f6888da",
+          "goldenFbHashNoStd": "4fa351cf8379b575",
           "png": "/benchmarks/compact/cap_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_vector_paths.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "0a2f4ec55a3e020b",
+              "goldenFbHashCrisp": "151f6ee79e6aebcc",
+              "goldenFbHashCrispNoQuadAa": "151f6ee79e6aebcc",
+              "goldenFbHashNoStd": "0a2f4ec55a3e020b"
+            }
+          },
           "dirtyAvgPx": 103488.0,
           "dirtyMaxPx": 103488,
           "dirtyRatio": 0.7985,
@@ -415,14 +453,20 @@
               308
             ]
           ],
-          "goldenFbHash": "0a2f4ec55a3e020b",
-          "goldenFbHashCrisp": "151f6ee79e6aebcc",
-          "goldenFbHashCrispNoQuadAa": "151f6ee79e6aebcc",
-          "goldenFbHashNoStd": "0a2f4ec55a3e020b",
+          "goldenFbHash": "e726283e3ef916f6",
+          "goldenFbHashCrisp": "ba4e6f7b929cec76",
+          "goldenFbHashCrispNoQuadAa": "ba4e6f7b929cec76",
+          "goldenFbHashNoStd": "e726283e3ef916f6",
           "png": "/benchmarks/embedded/cap_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_vector_paths.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "75f71a599eb44665",
+              "goldenFbHashCrisp": "8f45c8c4f4ae1bac"
+            }
+          },
           "dirtyAvgPx": 319488.0,
           "dirtyMaxPx": 319488,
           "dirtyRatio": 0.832,
@@ -434,8 +478,8 @@
               416
             ]
           ],
-          "goldenFbHash": "75f71a599eb44665",
-          "goldenFbHashCrisp": "8f45c8c4f4ae1bac",
+          "goldenFbHash": "2d3d4ad332455c30",
+          "goldenFbHashCrisp": "9a95927f7591c044",
           "png": "/benchmarks/rich/cap_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_vector_paths.png"
         }
@@ -459,6 +503,14 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "d3817f6341cbd222",
+              "goldenFbHashCrisp": "921fd4b97c0d9936",
+              "goldenFbHashCrispNoQuadAa": "921fd4b97c0d9936",
+              "goldenFbHashNoStd": "d3817f6341cbd222"
+            }
+          },
           "dirtyAvgPx": 10130.8,
           "dirtyMaxPx": 11648,
           "dirtyRatio": 0.6183,
@@ -471,13 +523,21 @@
             ]
           ],
           "goldenFbHash": "d3817f6341cbd222",
-          "goldenFbHashCrisp": "921fd4b97c0d9936",
-          "goldenFbHashCrispNoQuadAa": "921fd4b97c0d9936",
+          "goldenFbHashCrisp": "b6f823d56c2134d3",
+          "goldenFbHashCrispNoQuadAa": "b6f823d56c2134d3",
           "goldenFbHashNoStd": "d3817f6341cbd222",
           "png": "/benchmarks/compact/cap_image_blit.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_image_blit.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "85bf5dd48c51daff",
+              "goldenFbHashCrisp": "a8fa645ecb6d02f4",
+              "goldenFbHashCrispNoQuadAa": "a8fa645ecb6d02f4",
+              "goldenFbHashNoStd": "85bf5dd48c51daff"
+            }
+          },
           "dirtyAvgPx": 70216.3,
           "dirtyMaxPx": 80978,
           "dirtyRatio": 0.5418,
@@ -502,8 +562,8 @@
             ]
           ],
           "goldenFbHash": "85bf5dd48c51daff",
-          "goldenFbHashCrisp": "a8fa645ecb6d02f4",
-          "goldenFbHashCrispNoQuadAa": "a8fa645ecb6d02f4",
+          "goldenFbHashCrisp": "e24dd7b25ff9c954",
+          "goldenFbHashCrispNoQuadAa": "e24dd7b25ff9c954",
           "goldenFbHashNoStd": "85bf5dd48c51daff",
           "png": "/benchmarks/embedded/cap_image_blit.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_image_blit.png"
@@ -673,53 +733,71 @@
       "tierGate": "tier-projective",
       "tiers": {
         "compact": {
-          "dirtyAvgPx": 7080.2,
-          "dirtyMaxPx": 7208,
-          "dirtyRatio": 0.4321,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "0e14b316d4d3281a",
+              "goldenFbHashCrisp": "7a99dd71b986164a"
+            }
+          },
+          "dirtyAvgPx": 6937.8,
+          "dirtyMaxPx": 7072,
+          "dirtyRatio": 0.4234,
           "dirtyRects": [
             [
               13,
               46,
               105,
-              68
+              67
             ]
           ],
-          "goldenFbHash": "0e14b316d4d3281a",
-          "goldenFbHashCrisp": "7a99dd71b986164a",
+          "goldenFbHash": "cdd95760b50cfeb9",
+          "goldenFbHashCrisp": "76d90e947abf0289",
           "png": "/benchmarks/compact/cap_transform_3d.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_transform_3d.png"
         },
         "embedded": {
-          "dirtyAvgPx": 50215.6,
-          "dirtyMaxPx": 52323,
-          "dirtyRatio": 0.3875,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "bfe447e415e3c4fd",
+              "goldenFbHashCrisp": "598476336e84252b"
+            }
+          },
+          "dirtyAvgPx": 49557.6,
+          "dirtyMaxPx": 51359,
+          "dirtyRatio": 0.3824,
           "dirtyRects": [
             [
               28,
-              113,
+              114,
               299,
-              163
+              161
             ]
           ],
-          "goldenFbHash": "bfe447e415e3c4fd",
-          "goldenFbHashCrisp": "598476336e84252b",
+          "goldenFbHash": "4253224648dda68d",
+          "goldenFbHashCrisp": "fa505c6b3aea22bb",
           "png": "/benchmarks/embedded/cap_transform_3d.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_transform_3d.png"
         },
         "rich": {
-          "dirtyAvgPx": 200742.8,
-          "dirtyMaxPx": 210102,
-          "dirtyRatio": 0.5228,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "dcddf4775a88583d",
+              "goldenFbHashCrisp": "8eedf7b0102f5e57"
+            }
+          },
+          "dirtyAvgPx": 199329.2,
+          "dirtyMaxPx": 208800,
+          "dirtyRatio": 0.5191,
           "dirtyRects": [
             [
-              40,
-              114,
-              727,
-              275
+              41,
+              115,
+              725,
+              274
             ]
           ],
-          "goldenFbHash": "dcddf4775a88583d",
-          "goldenFbHashCrisp": "8eedf7b0102f5e57",
+          "goldenFbHash": "1a1afee669446120",
+          "goldenFbHashCrisp": "7adf2a491887b7d2",
           "png": "/benchmarks/rich/cap_transform_3d.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_transform_3d.png"
         }
@@ -743,6 +821,14 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "d78efdc57d8c3617",
+              "goldenFbHashCrisp": "bf493efb455728f9",
+              "goldenFbHashCrispNoQuadAa": "bf493efb455728f9",
+              "goldenFbHashNoStd": "d78efdc57d8c3617"
+            }
+          },
           "dirtyAvgPx": 9292.9,
           "dirtyMaxPx": 11368,
           "dirtyRatio": 0.5672,
@@ -754,14 +840,22 @@
               98
             ]
           ],
-          "goldenFbHash": "d78efdc57d8c3617",
-          "goldenFbHashCrisp": "bf493efb455728f9",
-          "goldenFbHashCrispNoQuadAa": "bf493efb455728f9",
-          "goldenFbHashNoStd": "d78efdc57d8c3617",
+          "goldenFbHash": "e7ddcf6e4ddc86a8",
+          "goldenFbHashCrisp": "c13d2d1757cff3d0",
+          "goldenFbHashCrispNoQuadAa": "c13d2d1757cff3d0",
+          "goldenFbHashNoStd": "e7ddcf6e4ddc86a8",
           "png": "/benchmarks/compact/cap_text_layout.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_text_layout.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "7fa8c3e30d8f3c6f",
+              "goldenFbHashCrisp": "a1bebb1f1f9ffe6d",
+              "goldenFbHashCrispNoQuadAa": "a1bebb1f1f9ffe6d",
+              "goldenFbHashNoStd": "7fa8c3e30d8f3c6f"
+            }
+          },
           "dirtyAvgPx": 79650.0,
           "dirtyMaxPx": 99600,
           "dirtyRatio": 0.6146,
@@ -773,14 +867,20 @@
               300
             ]
           ],
-          "goldenFbHash": "7fa8c3e30d8f3c6f",
-          "goldenFbHashCrisp": "a1bebb1f1f9ffe6d",
-          "goldenFbHashCrispNoQuadAa": "a1bebb1f1f9ffe6d",
-          "goldenFbHashNoStd": "7fa8c3e30d8f3c6f",
+          "goldenFbHash": "2dca2db01fb9764f",
+          "goldenFbHashCrisp": "5837cf1b99385d25",
+          "goldenFbHashCrispNoQuadAa": "5837cf1b99385d25",
+          "goldenFbHashNoStd": "2dca2db01fb9764f",
           "png": "/benchmarks/embedded/cap_text_layout.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_text_layout.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "99b37106dca59b30",
+              "goldenFbHashCrisp": "bf3348f729c6e004"
+            }
+          },
           "dirtyAvgPx": 275808.8,
           "dirtyMaxPx": 322980,
           "dirtyRatio": 0.7183,
@@ -792,8 +892,8 @@
               420
             ]
           ],
-          "goldenFbHash": "99b37106dca59b30",
-          "goldenFbHashCrisp": "bf3348f729c6e004",
+          "goldenFbHash": "65c80814c3fa9a8c",
+          "goldenFbHashCrisp": "727c609481269254",
           "png": "/benchmarks/rich/cap_text_layout.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_text_layout.png"
         }
@@ -817,57 +917,79 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
-          "dirtyAvgPx": 9831.4,
-          "dirtyMaxPx": 9877,
-          "dirtyRatio": 0.6001,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "bf258d359d5951ea",
+              "goldenFbHashCrisp": "2176bc6e59047860",
+              "goldenFbHashCrispNoQuadAa": "2176bc6e59047860",
+              "goldenFbHashNoStd": "bf258d359d5951ea"
+            }
+          },
+          "dirtyAvgPx": 9652.9,
+          "dirtyMaxPx": 9711,
+          "dirtyRatio": 0.5892,
           "dirtyRects": [
             [
-              5,
               6,
-              118,
+              6,
+              116,
               83
             ]
           ],
-          "goldenFbHash": "bf258d359d5951ea",
-          "goldenFbHashCrisp": "2176bc6e59047860",
-          "goldenFbHashCrispNoQuadAa": "2176bc6e59047860",
-          "goldenFbHashNoStd": "bf258d359d5951ea",
+          "goldenFbHash": "01b4311afac6b4ca",
+          "goldenFbHashCrisp": "db5fc38eaa94e483",
+          "goldenFbHashCrispNoQuadAa": "db5fc38eaa94e483",
+          "goldenFbHashNoStd": "01b4311afac6b4ca",
           "png": "/benchmarks/compact/cap_glyph_render.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_glyph_render.png"
         },
         "embedded": {
-          "dirtyAvgPx": 82202.4,
-          "dirtyMaxPx": 82404,
-          "dirtyRatio": 0.6343,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "ec5c6364668e56b6",
+              "goldenFbHashCrisp": "387d8494e114c7f5",
+              "goldenFbHashCrispNoQuadAa": "387d8494e114c7f5",
+              "goldenFbHashNoStd": "ec5c6364668e56b6"
+            }
+          },
+          "dirtyAvgPx": 81698.4,
+          "dirtyMaxPx": 81900,
+          "dirtyRatio": 0.6304,
           "dirtyRects": [
             [
-              16,
+              17,
               13,
-              326,
+              324,
               252
             ]
           ],
-          "goldenFbHash": "ec5c6364668e56b6",
-          "goldenFbHashCrisp": "387d8494e114c7f5",
-          "goldenFbHashCrispNoQuadAa": "387d8494e114c7f5",
-          "goldenFbHashNoStd": "ec5c6364668e56b6",
+          "goldenFbHash": "021d6f996446546e",
+          "goldenFbHashCrisp": "89dfccc2ef6caa92",
+          "goldenFbHashCrispNoQuadAa": "89dfccc2ef6caa92",
+          "goldenFbHashNoStd": "021d6f996446546e",
           "png": "/benchmarks/embedded/cap_glyph_render.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_glyph_render.png"
         },
         "rich": {
-          "dirtyAvgPx": 232161.1,
-          "dirtyMaxPx": 232401,
-          "dirtyRatio": 0.6046,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "27c0393bbc6002d4",
+              "goldenFbHashCrisp": "3eb20fef79b75adc"
+            }
+          },
+          "dirtyAvgPx": 231555.1,
+          "dirtyMaxPx": 231795,
+          "dirtyRatio": 0.603,
           "dirtyRects": [
             [
-              16,
+              17,
               13,
-              766,
+              764,
               303
             ]
           ],
-          "goldenFbHash": "27c0393bbc6002d4",
-          "goldenFbHashCrisp": "3eb20fef79b75adc",
+          "goldenFbHash": "5c39a6e0907f35b0",
+          "goldenFbHashCrisp": "110fdd1d3db9ac1e",
           "png": "/benchmarks/rich/cap_glyph_render.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_glyph_render.png"
         }
@@ -1039,17 +1161,10 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
-          "dirtyAvgPx": 12000.0,
-          "dirtyMaxPx": 12000,
-          "dirtyRatio": 0.7324,
-          "dirtyRects": [
-            [
-              4,
-              24,
-              120,
-              100
-            ]
-          ],
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": [],
           "goldenFbHash": "9ff027c323ea1d15",
           "goldenFbHashCrisp": "ecb6ef0746451633",
           "goldenFbHashCrispNoQuadAa": "ecb6ef0746451633",
@@ -1058,17 +1173,10 @@
           "pngCrisp": "/benchmarks/crisp/compact/cap_scroll_lazylist.png"
         },
         "embedded": {
-          "dirtyAvgPx": 106080.0,
-          "dirtyMaxPx": 106080,
-          "dirtyRatio": 0.8185,
-          "dirtyRects": [
-            [
-              10,
-              38,
-              340,
-              312
-            ]
-          ],
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": [],
           "goldenFbHash": "a7967de44b0c669e",
           "goldenFbHashCrisp": "908b2dc655d91b47",
           "goldenFbHashCrispNoQuadAa": "908b2dc655d91b47",
@@ -1077,17 +1185,10 @@
           "pngCrisp": "/benchmarks/crisp/embedded/cap_scroll_lazylist.png"
         },
         "rich": {
-          "dirtyAvgPx": 336960.0,
-          "dirtyMaxPx": 336960,
-          "dirtyRatio": 0.8775,
-          "dirtyRects": [
-            [
-              10,
-              38,
-              780,
-              432
-            ]
-          ],
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": [],
           "goldenFbHash": "6fe0646c37708a07",
           "goldenFbHashCrisp": "4436ae5771df3117",
           "png": "/benchmarks/rich/cap_scroll_lazylist.png",
@@ -1113,6 +1214,12 @@
       "tierGate": "tier-effects",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "241e94a7cf491761",
+              "goldenFbHashCrisp": "8a8e6f5950db1e15"
+            }
+          },
           "dirtyAvgPx": 16384.0,
           "dirtyMaxPx": 16384,
           "dirtyRatio": 1.0,
@@ -1124,12 +1231,18 @@
               128
             ]
           ],
-          "goldenFbHash": "241e94a7cf491761",
-          "goldenFbHashCrisp": "8a8e6f5950db1e15",
+          "goldenFbHash": "480f097cdee44660",
+          "goldenFbHashCrisp": "c198ebc199d94dff",
           "png": "/benchmarks/compact/cap_offscreen_effects.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_offscreen_effects.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "0d3ed34ec52da7b0",
+              "goldenFbHashCrisp": "0453322c56fe8830"
+            }
+          },
           "dirtyAvgPx": 129600.0,
           "dirtyMaxPx": 129600,
           "dirtyRatio": 1.0,
@@ -1141,12 +1254,18 @@
               360
             ]
           ],
-          "goldenFbHash": "0d3ed34ec52da7b0",
-          "goldenFbHashCrisp": "0453322c56fe8830",
+          "goldenFbHash": "c67ccd267f1b7dba",
+          "goldenFbHashCrisp": "3f480c4b6f3774b1",
           "png": "/benchmarks/embedded/cap_offscreen_effects.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_offscreen_effects.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "d7588e902c8a6182",
+              "goldenFbHashCrisp": "d19a85681b80468a"
+            }
+          },
           "dirtyAvgPx": 384000.0,
           "dirtyMaxPx": 384000,
           "dirtyRatio": 1.0,
@@ -1158,8 +1277,8 @@
               480
             ]
           ],
-          "goldenFbHash": "d7588e902c8a6182",
-          "goldenFbHashCrisp": "d19a85681b80468a",
+          "goldenFbHash": "748258d2e8200069",
+          "goldenFbHashCrisp": "a0e270981a68be17",
           "png": "/benchmarks/rich/cap_offscreen_effects.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_offscreen_effects.png"
         }
@@ -1220,63 +1339,85 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
-          "dirtyAvgPx": 8458.2,
-          "dirtyMaxPx": 8736,
-          "dirtyRatio": 0.5162,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "715bcd9e77cc7d35",
+              "goldenFbHashCrisp": "d6bbc89e64ef5464",
+              "goldenFbHashCrispNoQuadAa": "d6bbc89e64ef5464",
+              "goldenFbHashNoStd": "715bcd9e77cc7d35"
+            }
+          },
+          "dirtyAvgPx": 8071.4,
+          "dirtyMaxPx": 8360,
+          "dirtyRatio": 0.4926,
           "dirtyRects": [
             [
-              7,
-              41,
-              112,
-              78
+              8,
+              42,
+              110,
+              76
             ]
           ],
-          "goldenFbHash": "715bcd9e77cc7d35",
-          "goldenFbHashCrisp": "d6bbc89e64ef5464",
-          "goldenFbHashCrispNoQuadAa": "d6bbc89e64ef5464",
-          "goldenFbHashNoStd": "715bcd9e77cc7d35",
+          "goldenFbHash": "00b4c8cf94d0e026",
+          "goldenFbHashCrisp": "5e152985228ae4c0",
+          "goldenFbHashCrispNoQuadAa": "5e152985228ae4c0",
+          "goldenFbHashNoStd": "00b4c8cf94d0e026",
           "png": "/benchmarks/compact/scene_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_orbit_cockpit.png"
         },
         "embedded": {
-          "dirtyAvgPx": 71062.9,
-          "dirtyMaxPx": 74257,
-          "dirtyRatio": 0.5483,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "c95d66e03502c484",
+              "goldenFbHashCrisp": "1fbba047cd42dfce",
+              "goldenFbHashCrispNoQuadAa": "1fbba047cd42dfce",
+              "goldenFbHashNoStd": "c95d66e03502c484"
+            }
+          },
+          "dirtyAvgPx": 69370.8,
+          "dirtyMaxPx": 72555,
+          "dirtyRatio": 0.5353,
           "dirtyRects": [
             [
-              17,
-              68,
+              18,
+              69,
               203,
               25
             ],
             [
-              17,
-              131,
-              323,
-              209
+              18,
+              134,
+              321,
+              205
             ]
           ],
-          "goldenFbHash": "c95d66e03502c484",
-          "goldenFbHashCrisp": "1fbba047cd42dfce",
-          "goldenFbHashCrispNoQuadAa": "1fbba047cd42dfce",
-          "goldenFbHashNoStd": "c95d66e03502c484",
+          "goldenFbHash": "19a493e56f4efc9a",
+          "goldenFbHashCrisp": "b2f0751ac401b5c6",
+          "goldenFbHashCrispNoQuadAa": "b2f0751ac401b5c6",
+          "goldenFbHashNoStd": "19a493e56f4efc9a",
           "png": "/benchmarks/embedded/scene_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_orbit_cockpit.png"
         },
         "rich": {
-          "dirtyAvgPx": 295834.0,
-          "dirtyMaxPx": 299096,
-          "dirtyRatio": 0.7704,
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "3e61da6ea7f07753",
+              "goldenFbHashCrisp": "db0f4f6e6490709e"
+            }
+          },
+          "dirtyAvgPx": 293442.5,
+          "dirtyMaxPx": 296790,
+          "dirtyRatio": 0.7642,
           "dirtyRects": [
             [
-              17,
-              68,
-              763,
-              392
+              18,
+              69,
+              761,
+              390
             ]
           ],
-          "goldenFbHash": "3e61da6ea7f07753",
-          "goldenFbHashCrisp": "db0f4f6e6490709e",
+          "goldenFbHash": "2ce6cad718ba4d86",
+          "goldenFbHashCrisp": "1482769cac81b207",
           "png": "/benchmarks/rich/scene_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/rich/scene_orbit_cockpit.png"
         }
@@ -1300,6 +1441,14 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "3282f2a99ea48f29",
+              "goldenFbHashCrisp": "298c97fa8138fb82",
+              "goldenFbHashCrispNoQuadAa": "298c97fa8138fb82",
+              "goldenFbHashNoStd": "3282f2a99ea48f29"
+            }
+          },
           "dirtyAvgPx": 14400.0,
           "dirtyMaxPx": 14400,
           "dirtyRatio": 0.8789,
@@ -1311,14 +1460,22 @@
               120
             ]
           ],
-          "goldenFbHash": "3282f2a99ea48f29",
-          "goldenFbHashCrisp": "298c97fa8138fb82",
-          "goldenFbHashCrispNoQuadAa": "298c97fa8138fb82",
-          "goldenFbHashNoStd": "3282f2a99ea48f29",
+          "goldenFbHash": "423deb6d7cc75815",
+          "goldenFbHashCrisp": "c54c2b6163ca4caa",
+          "goldenFbHashCrispNoQuadAa": "c54c2b6163ca4caa",
+          "goldenFbHashNoStd": "423deb6d7cc75815",
           "png": "/benchmarks/compact/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_chrono_dial.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "bb90211b4f2650af",
+              "goldenFbHashCrisp": "40eb973de80a59cb",
+              "goldenFbHashCrispNoQuadAa": "40eb973de80a59cb",
+              "goldenFbHashNoStd": "bb90211b4f2650af"
+            }
+          },
           "dirtyAvgPx": 110224.0,
           "dirtyMaxPx": 110224,
           "dirtyRatio": 0.8505,
@@ -1330,14 +1487,20 @@
               332
             ]
           ],
-          "goldenFbHash": "bb90211b4f2650af",
-          "goldenFbHashCrisp": "40eb973de80a59cb",
-          "goldenFbHashCrispNoQuadAa": "40eb973de80a59cb",
-          "goldenFbHashNoStd": "bb90211b4f2650af",
+          "goldenFbHash": "ca4c20cddf4fa372",
+          "goldenFbHashCrisp": "10aadd8c6ca9c94b",
+          "goldenFbHashCrispNoQuadAa": "10aadd8c6ca9c94b",
+          "goldenFbHashNoStd": "ca4c20cddf4fa372",
           "png": "/benchmarks/embedded/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_chrono_dial.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "5485bf433e433dc4",
+              "goldenFbHashCrisp": "27137b36003d28ed"
+            }
+          },
           "dirtyAvgPx": 204304.0,
           "dirtyMaxPx": 204304,
           "dirtyRatio": 0.532,
@@ -1349,8 +1512,8 @@
               452
             ]
           ],
-          "goldenFbHash": "5485bf433e433dc4",
-          "goldenFbHashCrisp": "27137b36003d28ed",
+          "goldenFbHash": "00a5980622f2393e",
+          "goldenFbHashCrisp": "8ac45e70fc938361",
           "png": "/benchmarks/rich/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/rich/scene_chrono_dial.png"
         }
@@ -1374,17 +1537,10 @@
       "tierGate": "base",
       "tiers": {
         "compact": {
-          "dirtyAvgPx": 11535.2,
+          "dirtyAvgPx": 819.2,
           "dirtyMaxPx": 16384,
-          "dirtyRatio": 0.7041,
-          "dirtyRects": [
-            [
-              4,
-              4,
-              120,
-              94
-            ]
-          ],
+          "dirtyRatio": 0.05,
+          "dirtyRects": [],
           "goldenFbHash": "a53fb3dce3045cd4",
           "goldenFbHashCrisp": "7dac4f265b646562",
           "goldenFbHashCrispNoQuadAa": "7dac4f265b646562",
@@ -1393,17 +1549,10 @@
           "pngCrisp": "/benchmarks/crisp/compact/scene_media_console.png"
         },
         "embedded": {
-          "dirtyAvgPx": 102088.0,
+          "dirtyAvgPx": 6480.0,
           "dirtyMaxPx": 129600,
-          "dirtyRatio": 0.7877,
-          "dirtyRects": [
-            [
-              10,
-              10,
-              340,
-              296
-            ]
-          ],
+          "dirtyRatio": 0.05,
+          "dirtyRects": [],
           "goldenFbHash": "56d9b19888b6c5b3",
           "goldenFbHashCrisp": "23c6de8cd4c51d29",
           "goldenFbHashCrispNoQuadAa": "23c6de8cd4c51d29",
@@ -1412,17 +1561,10 @@
           "pngCrisp": "/benchmarks/crisp/embedded/scene_media_console.png"
         },
         "rich": {
-          "dirtyAvgPx": 328200.0,
+          "dirtyAvgPx": 24000.0,
           "dirtyMaxPx": 384000,
-          "dirtyRatio": 0.8547,
-          "dirtyRects": [
-            [
-              10,
-              10,
-              780,
-              416
-            ]
-          ],
+          "dirtyRatio": 0.0625,
+          "dirtyRects": [],
           "goldenFbHash": "1584d042f8d50c16",
           "goldenFbHashCrisp": "0d2e85c1a33dfc1e",
           "png": "/benchmarks/rich/scene_media_console.png",
@@ -1448,6 +1590,12 @@
       "tierGate": "tier-effects+tier-projective",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "377c41065fcb2e5c",
+              "goldenFbHashCrisp": "e4b39c25e3bee607"
+            }
+          },
           "dirtyAvgPx": 16384.0,
           "dirtyMaxPx": 16384,
           "dirtyRatio": 1.0,
@@ -1459,12 +1607,18 @@
               128
             ]
           ],
-          "goldenFbHash": "377c41065fcb2e5c",
-          "goldenFbHashCrisp": "e4b39c25e3bee607",
+          "goldenFbHash": "66385325a6ed65ab",
+          "goldenFbHashCrisp": "10141aa9f5d8e14f",
           "png": "/benchmarks/compact/scene_glass_3d_stage.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_glass_3d_stage.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "70d3181fb90a4197",
+              "goldenFbHashCrisp": "25e01b392342a04e"
+            }
+          },
           "dirtyAvgPx": 129600.0,
           "dirtyMaxPx": 129600,
           "dirtyRatio": 1.0,
@@ -1476,12 +1630,18 @@
               360
             ]
           ],
-          "goldenFbHash": "70d3181fb90a4197",
-          "goldenFbHashCrisp": "25e01b392342a04e",
+          "goldenFbHash": "282b76423c797087",
+          "goldenFbHashCrisp": "7c7714eb888357c1",
           "png": "/benchmarks/embedded/scene_glass_3d_stage.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_glass_3d_stage.png"
         },
         "rich": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "3c22efeb6a5201fb",
+              "goldenFbHashCrisp": "8dbe54a1156cc657"
+            }
+          },
           "dirtyAvgPx": 384000.0,
           "dirtyMaxPx": 384000,
           "dirtyRatio": 1.0,
@@ -1493,8 +1653,8 @@
               480
             ]
           ],
-          "goldenFbHash": "3c22efeb6a5201fb",
-          "goldenFbHashCrisp": "8dbe54a1156cc657",
+          "goldenFbHash": "886bc81d369d5bd0",
+          "goldenFbHashCrisp": "4699b7b45f145b39",
           "png": "/benchmarks/rich/scene_glass_3d_stage.png",
           "pngCrisp": "/benchmarks/crisp/rich/scene_glass_3d_stage.png"
         }
@@ -1518,6 +1678,14 @@
       "tierGate": "mirvm",
       "tiers": {
         "compact": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "0086f46e9413904c",
+              "goldenFbHashCrisp": "cbca1fffccda69f4",
+              "goldenFbHashCrispNoQuadAa": "cbca1fffccda69f4",
+              "goldenFbHashNoStd": "0086f46e9413904c"
+            }
+          },
           "dirtyAvgPx": 13804.0,
           "dirtyMaxPx": 13804,
           "dirtyRatio": 0.8425,
@@ -1530,13 +1698,23 @@
             ]
           ],
           "goldenFbHash": "0086f46e9413904c",
-          "goldenFbHashCrisp": "cbca1fffccda69f4",
-          "goldenFbHashCrispNoQuadAa": "cbca1fffccda69f4",
+          "goldenFbHashCrisp": "5e65f6bc253e265a",
+          "goldenFbHashCrispNoQuadAa": "5e65f6bc253e265a",
           "goldenFbHashNoStd": "0086f46e9413904c",
           "png": "/benchmarks/compact/vm_parity_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/compact/vm_parity_vector_paths.png"
         },
         "embedded": {
+          "byVersion": {
+            "0.64.0": {
+              "goldenFbHash": "dc61ceb584e36eb7",
+              "goldenFbHashBand": "057c22018102b34f",
+              "goldenFbHashBandCrisp": "0d806e8e3a2b35ea",
+              "goldenFbHashCrisp": "8c546699066aba26",
+              "goldenFbHashCrispNoQuadAa": "8c546699066aba26",
+              "goldenFbHashNoStd": "dc61ceb584e36eb7"
+            }
+          },
           "dirtyAvgPx": 21730.0,
           "dirtyMaxPx": 21756,
           "dirtyRatio": 0.1677,
@@ -1591,13 +1769,13 @@
             ]
           ],
           "goldenFbHash": "dc61ceb584e36eb7",
-          "goldenFbHashCrisp": "8c546699066aba26",
-          "goldenFbHashCrispNoQuadAa": "8c546699066aba26",
+          "goldenFbHashBand": "057c22018102b34f",
+          "goldenFbHashBandCrisp": "788faeef0c70f4f2",
+          "goldenFbHashCrisp": "25c667c78f7f70d9",
+          "goldenFbHashCrispNoQuadAa": "25c667c78f7f70d9",
           "goldenFbHashNoStd": "dc61ceb584e36eb7",
           "png": "/benchmarks/embedded/vm_parity_vector_paths.png",
-          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png",
-          "goldenFbHashBand": "057c22018102b34f",
-          "goldenFbHashBandCrisp": "0d806e8e3a2b35ea"
+          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png"
         },
         "rich": {
           "dirtyAvgPx": 27671.0,
@@ -1774,7 +1952,7 @@
       "visual": true
     }
   ],
-  "miruiVersion": "0.64.0",
+  "miruiVersion": "0.66.0",
   "pillars": [
     {
       "id": "core_ecs",

@@ -19,7 +19,7 @@ This section sits after [Porting a display and input backend](../porting.md) (ge
 
 | Chip Family / Platform | Covered Chips & Reference Setups | Key Topics | Page |
 | --- | --- | --- | --- |
-| **ESP32 Family** | [`ESP32-S3`](esp32/esp32-s3.md) (PSRAM display boards), [`ESP32-C3`](esp32/esp32-c3.md) (RV32IMC SRAM-only panels) | Flash QIO / PSRAM 80 MHz, 64 KiB D-Cache, `rwtext_hook.x`, dual-core flush & PIE boundaries | [ESP32 Family Overview](esp32/index.md) |
+| **ESP32 Family** | [`ESP32-S31`](esp32/esp32-s31.md) (320 MHz RV32IMAFC + 250 MHz Octal PSRAM + PPA), [`ESP32-S3`](esp32/esp32-s3.md) (PSRAM display boards), [`ESP32-C3`](esp32/esp32-c3.md) (RV32IMC SRAM-only panels) | Octal PSRAM / `code_in_psram`, hardware 2D PPA + `DMA_AXI` Age-1 scroll blit, 64 KiB D-Cache, `rwtext_hook.x`, dual-core QSPI flush & PIE boundaries | [ESP32 Family Overview](esp32/index.md) |
 | **ARM Cortex-M Family** | `STM32H7 / F7 / U5`, `NXP i.MX RT1060 / 1170`, `STM32F4 / G4`, `RP2040 / RP2350`, `nRF52840` | ITCM/DTCM placement, `DMA2D`/`PXP` routing, dirty-rect D-Cache maintenance, `.ramfunc` templates | [ARM Cortex-M Family](cortex-m.md) |
 | **Embedded Linux & RTOS** | Linux `DRM/KMS`, Linux `fbdev`, Apache NuttX `/dev/fb0` | Zero-swap pixel formats, shadow buffers, page-flip mirroring, and `max_fps` pacing | [Embedded Linux & RTOS](linux-rtos.md) |
 

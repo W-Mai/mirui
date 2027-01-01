@@ -19,7 +19,7 @@ pub fn run(args: &[String]) -> Result {
     let root = PathBuf::from(super::project_root());
     match args.first().map(String::as_str) {
         Some("gen-assets") => bench_assets::generate_assets(&root),
-        Some("export-assets") => export_assets(&root),
+        Some("export-assets") => export_assets(&root, &args[1..]),
         Some("import") => import_profile(&root, &args[1..]),
         Some("patch-footprint") => patch_footprint(&root, &args[1..]),
         Some("verify") => verify_all(&root),
@@ -460,7 +460,112 @@ fn build_footprint_json(
     Ok(Some(Value::Object(obj)))
 }
 
-fn export_assets(root: &Path) -> Result {
+const GOLDEN_HASH_KEYS: &[&str] = &[
+    "goldenFbHash",
+    "goldenFbHashNoStd",
+    "goldenFbHashCrisp",
+    "goldenFbHashCrispNoQuadAa",
+    "goldenFbHashBand",
+    "goldenFbHashBandCrisp",
+];
+
+fn extract_hash_fields(obj: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for &key in GOLDEN_HASH_KEYS {
+        if let Some(val) = obj.get(key).and_then(Value::as_str) {
+            out.insert(key.to_string(), Value::String(val.to_string()));
+        }
+    }
+    out
+}
+
+struct ExistingTierHashes {
+    current: Map<String, Value>,
+    by_version: Map<String, Value>,
+}
+
+struct ExistingVersionedHashes {
+    prev_version: Option<String>,
+    by_tier: BTreeMap<(String, String), ExistingTierHashes>,
+}
+
+/// Snapshot any prior-version golden hashes from an existing `scenes.json` so historical
+/// real-silicon profiles (captured on earlier `miruiVersion` releases) continue verifying
+/// bit-for-bit after rasterization improvements update the current golden set.
+fn load_existing_versioned_hashes(scenes_path: &Path) -> ExistingVersionedHashes {
+    let empty = ExistingVersionedHashes {
+        prev_version: None,
+        by_tier: BTreeMap::new(),
+    };
+    let Ok(raw) = fs::read_to_string(scenes_path) else {
+        return empty;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        return empty;
+    };
+    let prev_version = doc
+        .get("miruiVersion")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let mut by_tier = BTreeMap::new();
+    let Some(benches) = doc.get("benchmarks").and_then(Value::as_array) else {
+        return ExistingVersionedHashes {
+            prev_version,
+            by_tier,
+        };
+    };
+    for b in benches {
+        let Some(id) = b.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(tiers) = b.get("tiers").and_then(Value::as_object) else {
+            continue;
+        };
+        for (tier_name, tval) in tiers {
+            let Some(tobj) = tval.as_object() else {
+                continue;
+            };
+            let current = extract_hash_fields(tobj);
+            let by_version = tobj
+                .get("byVersion")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if !current.is_empty() || !by_version.is_empty() {
+                by_tier.insert(
+                    (id.to_string(), tier_name.clone()),
+                    ExistingTierHashes {
+                        current,
+                        by_version,
+                    },
+                );
+            }
+        }
+    }
+    ExistingVersionedHashes {
+        prev_version,
+        by_tier,
+    }
+}
+
+fn export_assets(root: &Path, args: &[String]) -> Result {
+    let mut mirui_version = env!("CARGO_PKG_VERSION").to_string();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--mirui-version" => {
+                i += 1;
+                mirui_version = args
+                    .get(i)
+                    .cloned()
+                    .ok_or("missing value for `--mirui-version`")?;
+            }
+            other => return Err(format!("unknown export-assets option `{other}`").into()),
+        }
+        i += 1;
+    }
+
     let snippets = extract_snippets(root)?;
     let nostd_golden = collect_nostd_golden_hashes(root, false, true, None)?;
     let nostd_crisp_no_quad_aa = collect_nostd_golden_hashes(root, true, false, None)?;
@@ -469,6 +574,7 @@ fn export_assets(root: &Path) -> Result {
     let public_root = root.join("docs/public/benchmarks");
     let crisp_public_root = public_root.join("crisp");
     let data_root = root.join("docs/data/benchmarks");
+    let existing_hashes = load_existing_versioned_hashes(&data_root.join("scenes.json"));
     fs::create_dir_all(&public_root)?;
     fs::create_dir_all(&crisp_public_root)?;
     fs::create_dir_all(&data_root)?;
@@ -627,6 +733,26 @@ fn export_assets(root: &Path) -> Result {
                         Value::String(band_crisp_hash.clone()),
                     );
                 }
+                if let Some(existing) = existing_hashes
+                    .by_tier
+                    .get(&(report.id.to_string(), tier_slug.to_string()))
+                {
+                    let new_hashes = extract_hash_fields(&tier_obj);
+                    let mut by_ver = existing.by_version.clone();
+                    by_ver.remove(&mirui_version);
+                    if let Some(ref prev_ver) = existing_hashes.prev_version
+                        && prev_ver != &mirui_version
+                        && !existing.current.is_empty()
+                        && existing.current != new_hashes
+                    {
+                        by_ver.insert(prev_ver.clone(), Value::Object(existing.current.clone()));
+                    }
+                    // Drop any historical entry that matches the new top-level hashes identically.
+                    by_ver.retain(|_, v| v.as_object() != Some(&new_hashes));
+                    if !by_ver.is_empty() {
+                        tier_obj.insert("byVersion".into(), Value::Object(by_ver));
+                    }
+                }
             }
             if let Some(rel_png) = png_paths.get(report.id) {
                 tier_obj.insert("png".into(), Value::String(rel_png.clone()));
@@ -715,7 +841,7 @@ fn export_assets(root: &Path) -> Result {
     let scenes_doc = json!({
         "schemaVersion": SCHEMA_VERSION,
         "scoreVersion": SCORE_VERSION,
-        "miruiVersion": env!("CARGO_PKG_VERSION"),
+        "miruiVersion": mirui_version,
         "tiers": tiers_meta,
         "pillars": pillars_meta,
         "benchmarks": benchmarks_json,
@@ -788,7 +914,7 @@ fn export_assets(root: &Path) -> Result {
         "titleZh": "宿主机软件渲染参考基线",
         "chip": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
         "primaryTier": "rich",
-        "miruiVersion": env!("CARGO_PKG_VERSION"),
+        "miruiVersion": mirui_version,
         "hardware": {
             "arch": std::env::consts::ARCH,
             "os": std::env::consts::OS,
@@ -956,13 +1082,55 @@ fn json_to_report(val: &Value, expected_tier: BenchProfile) -> Result<BenchRepor
     })
 }
 
+#[derive(Default)]
+struct TierGoldenSet {
+    std_sdf: Option<String>,
+    nostd_2x2: Option<String>,
+    crisp_std: Option<String>,
+    crisp_no_quad_aa: Option<String>,
+    band_std: Option<String>,
+    band_crisp: Option<String>,
+}
+
+impl TierGoldenSet {
+    fn from_json(obj: &Map<String, Value>) -> Self {
+        let get = |k: &str| obj.get(k).and_then(Value::as_str).map(ToOwned::to_owned);
+        Self {
+            std_sdf: get("goldenFbHash"),
+            nostd_2x2: get("goldenFbHashNoStd"),
+            crisp_std: get("goldenFbHashCrisp"),
+            crisp_no_quad_aa: get("goldenFbHashCrispNoQuadAa"),
+            band_std: get("goldenFbHashBand"),
+            band_crisp: get("goldenFbHashBandCrisp"),
+        }
+    }
+
+    fn resolve(&self, quad_aa_mode: &str, quality_mode: &str, is_banded: bool) -> Option<&String> {
+        if quality_mode == "crisp" {
+            if is_banded && let Some(ref h) = self.band_crisp {
+                return Some(h);
+            }
+            if quad_aa_mode == "none" {
+                self.crisp_no_quad_aa.as_ref().or(self.crisp_std.as_ref())
+            } else {
+                self.crisp_std.as_ref()
+            }
+        } else {
+            if is_banded && let Some(ref h) = self.band_std {
+                return Some(h);
+            }
+            if quad_aa_mode == "nostd-2x2" {
+                self.nostd_2x2.as_ref().or(self.std_sdf.as_ref())
+            } else {
+                self.std_sdf.as_ref()
+            }
+        }
+    }
+}
+
 struct GoldenHashes {
-    std_sdf: BTreeMap<(String, String), String>,
-    nostd_2x2: BTreeMap<(String, String), String>,
-    crisp_std: BTreeMap<(String, String), String>,
-    crisp_no_quad_aa: BTreeMap<(String, String), String>,
-    band_std: BTreeMap<(String, String), String>,
-    band_crisp: BTreeMap<(String, String), String>,
+    current: BTreeMap<(String, String), TierGoldenSet>,
+    by_version: BTreeMap<(String, String, String), TierGoldenSet>,
 }
 
 impl GoldenHashes {
@@ -973,29 +1141,18 @@ impl GoldenHashes {
         quad_aa_mode: &str,
         quality_mode: &str,
         is_banded: bool,
+        mirui_version: Option<&str>,
     ) -> Option<&String> {
-        let key = (id.to_string(), tier.to_string());
-        if quality_mode == "crisp" {
-            if is_banded && let Some(h) = self.band_crisp.get(&key) {
-                return Some(h);
-            }
-            if quad_aa_mode == "none" {
-                self.crisp_no_quad_aa
-                    .get(&key)
-                    .or_else(|| self.crisp_std.get(&key))
-            } else {
-                self.crisp_std.get(&key)
-            }
-        } else {
-            if is_banded && let Some(h) = self.band_std.get(&key) {
-                return Some(h);
-            }
-            if quad_aa_mode == "nostd-2x2" {
-                self.nostd_2x2.get(&key).or_else(|| self.std_sdf.get(&key))
-            } else {
-                self.std_sdf.get(&key)
-            }
+        if let Some(ver) = mirui_version
+            && let Some(set) =
+                self.by_version
+                    .get(&(ver.to_string(), id.to_string(), tier.to_string()))
+        {
+            return set.resolve(quad_aa_mode, quality_mode, is_banded);
         }
+        self.current
+            .get(&(id.to_string(), tier.to_string()))
+            .and_then(|set| set.resolve(quad_aa_mode, quality_mode, is_banded))
     }
 }
 
@@ -1008,12 +1165,8 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
         )
     })?;
     let doc: Value = serde_json::from_str(&raw)?;
-    let mut std_sdf = BTreeMap::new();
-    let mut nostd_2x2 = BTreeMap::new();
-    let mut crisp_std = BTreeMap::new();
-    let mut crisp_no_quad_aa = BTreeMap::new();
-    let mut band_std = BTreeMap::new();
-    let mut band_crisp = BTreeMap::new();
+    let mut current = BTreeMap::new();
+    let mut by_version = BTreeMap::new();
     let benches = doc
         .get("benchmarks")
         .and_then(Value::as_array)
@@ -1025,37 +1178,28 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
             .ok_or("benchmark missing id")?;
         if let Some(tiers) = b.get("tiers").and_then(Value::as_object) {
             for (tier_name, tval) in tiers {
-                if let Some(hash) = tval.get("goldenFbHash").and_then(Value::as_str) {
-                    std_sdf.insert((id.to_string(), tier_name.clone()), hash.to_string());
-                }
-                if let Some(hash) = tval.get("goldenFbHashNoStd").and_then(Value::as_str) {
-                    nostd_2x2.insert((id.to_string(), tier_name.clone()), hash.to_string());
-                }
-                if let Some(hash) = tval.get("goldenFbHashCrisp").and_then(Value::as_str) {
-                    crisp_std.insert((id.to_string(), tier_name.clone()), hash.to_string());
-                }
-                if let Some(hash) = tval
-                    .get("goldenFbHashCrispNoQuadAa")
-                    .and_then(Value::as_str)
-                {
-                    crisp_no_quad_aa.insert((id.to_string(), tier_name.clone()), hash.to_string());
-                }
-                if let Some(hash) = tval.get("goldenFbHashBand").and_then(Value::as_str) {
-                    band_std.insert((id.to_string(), tier_name.clone()), hash.to_string());
-                }
-                if let Some(hash) = tval.get("goldenFbHashBandCrisp").and_then(Value::as_str) {
-                    band_crisp.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                if let Some(tobj) = tval.as_object() {
+                    current.insert(
+                        (id.to_string(), tier_name.clone()),
+                        TierGoldenSet::from_json(tobj),
+                    );
+                    if let Some(bv) = tobj.get("byVersion").and_then(Value::as_object) {
+                        for (ver, vval) in bv {
+                            if let Some(vobj) = vval.as_object() {
+                                by_version.insert(
+                                    (ver.clone(), id.to_string(), tier_name.clone()),
+                                    TierGoldenSet::from_json(vobj),
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     Ok(GoldenHashes {
-        std_sdf,
-        nostd_2x2,
-        crisp_std,
-        crisp_no_quad_aa,
-        band_std,
-        band_crisp,
+        current,
+        by_version,
     })
 }
 
@@ -1078,6 +1222,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     let mut is_nostd = false;
     let mut is_crisp = false;
     let mut no_quad_aa = false;
+    let mut mirui_version = env!("CARGO_PKG_VERSION").to_string();
     let mut preset_filter: Option<String> = None;
     let mut fp_opts = FootprintOpts::default();
     let mut in_path = String::new();
@@ -1111,6 +1256,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "--nostd" => is_nostd = true,
             "--crisp" => is_crisp = true,
             "--no-quad-aa" => no_quad_aa = true,
+            "--mirui-version" => mirui_version = next(&mut i)?,
             "--preset" => preset_filter = Some(next(&mut i)?),
             "--elf" => fp_opts.elf_path = Some(next(&mut i)?),
             "--heap-arena-bytes" => fp_opts.heap_arena_bytes = next(&mut i)?.parse()?,
@@ -1227,6 +1373,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
                     quad_aa_mode,
                     quality_mode,
                     is_banded,
+                    Some(mirui_version.as_str()),
                 )
                 .ok_or_else(|| {
                     format!(
@@ -1311,7 +1458,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "titleZh": if title_zh.is_empty() { profile_id.clone() } else { title_zh.clone() },
             "chip": if chip.is_empty() { profile_id.clone() } else { chip.clone() },
             "primaryTier": if primary_tier.is_empty() { tier.as_str().to_string() } else { primary_tier.clone() },
-            "miruiVersion": env!("CARGO_PKG_VERSION"),
+            "miruiVersion": mirui_version,
             "hardware": hw,
             "layers": [],
         })
@@ -1335,7 +1482,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     if let Some(ref s) = hardware_json {
         doc["hardware"] = serde_json::from_str(s)?;
     }
-    doc["miruiVersion"] = Value::String(env!("CARGO_PKG_VERSION").to_string());
+    doc["miruiVersion"] = Value::String(mirui_version);
 
     let layers = doc
         .get_mut("layers")
@@ -1537,6 +1684,7 @@ fn verify_all(root: &Path) -> Result {
             return Err(format!("{fname}: unknown profile kind `{kind}`").into());
         }
 
+        let profile_ver = doc.get("miruiVersion").and_then(Value::as_str);
         let layers = doc
             .get("layers")
             .and_then(Value::as_array)
@@ -1570,7 +1718,14 @@ fn verify_all(root: &Path) -> Result {
                 if r.category != BenchCategory::CoreEcs && r.category != BenchCategory::Diagnostics
                 {
                     let expected = golden
-                        .expected(r.id, tier.as_str(), quad_aa_mode, quality_mode, is_banded)
+                        .expected(
+                            r.id,
+                            tier.as_str(),
+                            quad_aa_mode,
+                            quality_mode,
+                            is_banded,
+                            profile_ver,
+                        )
                         .ok_or_else(|| {
                             format!(
                                 "{fname}:{layer_id}: missing golden for {} ({}/{})",

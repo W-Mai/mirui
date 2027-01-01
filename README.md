@@ -515,13 +515,15 @@ Real-silicon [`mirui-bench`](benchmarks/mirui-bench) measurements (`RGB565Swappe
 
 | Device & Tier | Framebuffer | `mirui Score v1` *(Baseline)* | Orbit Cockpit Avg (FPS) | Dirty / Hit Floor (FPS) |
 | --- | --- | --- | --- | --- |
+| **ESP32-S31** (RV32IMAFC 320 MHz + Octal PSRAM + IRAM) — Compact `128×128` | `32 KiB` HP SRAM | **1,352** *(857)* | **9.3 ms** (`107.5 FPS`) | **1.6 ms** (`622 FPS`) |
+| **ESP32-S31** (RV32IMAFC 320 MHz + 250 MHz Octal PSRAM) — Embedded `360×360` | `253 KiB` Octal PSRAM | **523** *(293)* | **21.9 ms** (`45.6 FPS`) | **1.6 ms** (`626 FPS`) |
 | **ESP32-S3** (240 MHz + IRAM + PIE) — Compact `128×128` | `32 KiB` SRAM | **940** *(551)* | **14.1 ms** (`70.8 FPS`) | **3.3 ms** (`307 FPS`) |
 | **ESP32-S3** (240 MHz + IRAM + PIE) — Embedded `360×360` | `28.1 KiB` SRAM (`Band-40`) | **373** *(143)* | **32.7 ms** (`30.6 FPS`) | **3.3 ms** (`306 FPS`) |
 | **ESP32-C3** (RV32IMC 160 MHz, no FPU) — Compact `128×128` | `32 KiB` SRAM | **588** *(388)* | **28.1 ms** (`35.6 FPS`) | **4.5 ms** (`224 FPS`) |
 | **ESP32-C3** (Zero-PSRAM) — Embedded `360×360` | `11.3 KiB` SRAM (`Band-16`) | **155** *(no PSRAM)* | **114.6 ms** (`8.7 FPS`) | **4.6 ms** (`218 FPS`) |
-| **Host SW** (single-thread CPU `aarch64`) — `128×128` / `360×360` / `800×480` | Host RAM | **178,016** / **72,049** / **37,615** | **77.8 µs** / **158.1 µs** / **256.1 µs** | **6.5 µs** / **7.4 µs** / **6.7 µs** |
+| **Host SW** (single-thread CPU `aarch64`) — `128×128` / `360×360` / `800×480` | Host RAM | **207,040** / **88,920** / **43,603** | **75.7 µs** / **144.2 µs** / **233.5 µs** | **9.3 µs** / **9.9 µs** / **9.8 µs** |
 
-- **Standard cross-platform benchmarks (`mirui-bench`)**: 24 deterministic `#![no_std]` workloads produce a geometric-mean **`mirui Score v1`** Scorecard comparing Standard quality against Embedded Crisp (`SwQuality::CRISP` + 1:1 `A4` fonts + `TextEngine::SIMPLE`) and full-frame vs `BandSurface` strips on real ESP32-S3 / ESP32-C3 silicon. Interactive explorer & methodology in [`docs/en/tuning/index.md`](docs/en/tuning/index.md).
+- **Standard cross-platform benchmarks (`mirui-bench`)**: 24 deterministic `#![no_std]` workloads produce a geometric-mean **`mirui Score v1`** Scorecard comparing Standard quality against Embedded Crisp (`SwQuality::CRISP` + 1:1 `A4` fonts + `TextEngine::SIMPLE`) and full-frame vs `BandSurface` strips on real ESP32-S31 / ESP32-S3 / ESP32-C3 silicon. Interactive explorer & methodology in [`docs/en/tuning/index.md`](docs/en/tuning/index.md).
 - **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
 - **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/en/timing-diagnostics.md`](docs/en/timing-diagnostics.md).
 
