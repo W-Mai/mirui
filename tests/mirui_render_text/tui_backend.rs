@@ -1835,13 +1835,18 @@ fn tui_transparent_bg_and_monochrome_light_theme_work_end_to_end() {
         }
     });
     app.render().unwrap();
+    let dark = Theme::dark();
+    let surface = dark.resolve(ColorToken::Surface);
+    let surface_var = dark.resolve(ColorToken::SurfaceVariant);
+    let surface_sgr = format!("48;2;{};{};{}", surface.r, surface.g, surface.b);
+    let surface_var_sgr = format!("48;2;{};{};{}", surface_var.r, surface_var.g, surface_var.b);
     let ansi = String::from_utf8_lossy(app.backend.ansi_output());
     assert!(
-        ansi.contains("49m") && !ansi.contains("48;2;20;20;30"),
+        ansi.contains("49m") && !ansi.contains(&surface_sgr),
         "transparent_bg(true) must emit SGR 49 instead of dark Surface RGB: {ansi:?}"
     );
     assert!(
-        ansi.contains("48;2;60;60;80"),
+        ansi.contains(&surface_var_sgr),
         "transparent_bg(true) must preserve explicit SurfaceVariant card fill: {ansi:?}"
     );
 

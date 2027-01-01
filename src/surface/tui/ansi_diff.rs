@@ -444,7 +444,7 @@ fn emit_sgr_delta(
         // (symmetrical across both dark and light themes) via SGR 7 reverse video, and dim
         // low-contrast secondary text via SGR 2 without ever emitting colour codes.
         let rev = bg_lum.abs_diff(base_bg_lum) >= 64;
-        if !rev && !cell.is_blank() && fg_lum.abs_diff(bg_lum) < 130 {
+        if !rev && !cell.is_blank() && fg_lum.abs_diff(bg_lum) < 160 {
             next_dim = true;
         }
         (QuantizedColor::Default, QuantizedColor::Default, rev)

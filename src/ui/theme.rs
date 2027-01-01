@@ -475,7 +475,7 @@ impl Theme {
 
 #[mirui::native]
 impl Theme {
-    /// Dark palette; the default for `App::new`.
+    /// Bundled OLED-ready dark palette (selected by [`ThemeSource::system`] on dark or headless hosts).
     pub fn dark() -> Self {
         Self::dark_const()
     }

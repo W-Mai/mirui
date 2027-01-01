@@ -629,9 +629,13 @@ fn transparent_bg_emits_sgr49_for_base_surface_preserves_fills_and_is_zero_alloc
 
     let dark = Theme::dark();
     let light = Theme::light();
+    let surface = dark.resolve(ColorToken::Surface);
+    let surface_var = dark.resolve(ColorToken::SurfaceVariant);
+    let secondary = dark.resolve(ColorToken::Secondary);
+    let rgb = |c: Color| format!("{};{};{}", c.r, c.g, c.b);
     let mut grid = DoubleCellGrid::new(6, 2);
     let full = CellClip::full(6, 2);
-    grid.clear_rect(full, dark.resolve(ColorToken::Surface));
+    grid.clear_rect(full, surface);
     // Col 0: text on base Surface -> bg must emit SGR 49.
     grid.write_symbol(
         0,
@@ -639,29 +643,21 @@ fn transparent_bg_emits_sgr49_for_base_surface_preserves_fills_and_is_zero_alloc
         full,
         'S',
         dark.resolve(ColorToken::OnSurface),
-        Some(dark.resolve(ColorToken::Surface)),
+        Some(surface),
         GlyphStyle::PLAIN,
     );
-    // Col 1: explicit SurfaceVariant card -> bg keeps RGB 60;60;80.
+    // Col 1: explicit SurfaceVariant card -> bg keeps its explicit RGB.
     grid.write_symbol(
         1,
         0,
         full,
         'C',
         dark.resolve(ColorToken::OnSurface),
-        Some(dark.resolve(ColorToken::SurfaceVariant)),
+        Some(surface_var),
         GlyphStyle::PLAIN,
     );
-    // Col 2: OnSecondary fg (20,20,30 == dark.surface!) on Secondary bg -> fg MUST stay 38;2;20;20;30!
-    grid.write_symbol(
-        2,
-        0,
-        full,
-        'F',
-        dark.resolve(ColorToken::OnSecondary),
-        Some(dark.resolve(ColorToken::Secondary)),
-        GlyphStyle::PLAIN,
-    );
+    // Col 2: foreground matching base_bg RGB on Secondary bg -> fg MUST stay explicit 38;2;...
+    grid.write_symbol(2, 0, full, 'F', surface, Some(secondary), GlyphStyle::PLAIN);
 
     let mut enc = AnsiDiffEncoder::new();
     let frame1 = String::from_utf8(
@@ -673,16 +669,19 @@ fn transparent_bg_emits_sgr49_for_base_surface_preserves_fills_and_is_zero_alloc
         frame1.contains("49mS"),
         "Surface cell with transparent_bg must emit SGR 49: {frame1:?}"
     );
+    let bg_surface_sgr = format!("48;2;{}", rgb(surface));
     assert!(
-        !frame1.contains("48;2;20;20;30"),
+        !frame1.contains(&bg_surface_sgr),
         "Base Surface RGB must not be emitted as background when transparent_bg=true: {frame1:?}"
     );
+    let card_sgr = format!("48;2;{}mC", rgb(surface_var));
     assert!(
-        frame1.contains("48;2;60;60;80mC"),
+        frame1.contains(&card_sgr),
         "Explicit SurfaceVariant card must preserve its background colour: {frame1:?}"
     );
+    let fg_matches_base_sgr = format!("38;2;{};48;2;{}mF", rgb(surface), rgb(secondary));
     assert!(
-        frame1.contains("38;2;20;20;30;48;2;140;200;220mF"),
+        frame1.contains(&fg_matches_base_sgr),
         "Foreground matching base_bg RGB must remain explicit fg colour: {frame1:?}"
     );
     grid.commit();
@@ -702,7 +701,7 @@ fn transparent_bg_emits_sgr49_for_base_surface_preserves_fills_and_is_zero_alloc
             full,
             'T',
             dark.resolve(ColorToken::OnSurface),
-            Some(dark.resolve(ColorToken::Surface)),
+            Some(surface),
             GlyphStyle::PLAIN,
         );
         let bytes = enc.encode(&grid, ResolvedTuiColor::TrueColor, true, 0, None);
@@ -721,20 +720,22 @@ fn transparent_bg_emits_sgr49_for_base_surface_preserves_fills_and_is_zero_alloc
     )
     .unwrap();
     assert!(
-        opaque.contains("48;2;20;20;30"),
+        opaque.contains(&bg_surface_sgr),
         "Disabling transparent_bg must re-emit explicit surface background: {opaque:?}"
     );
     grid.commit();
 
-    // Live switch to Light theme under transparent_bg updates base_bg to (248, 248, 250).
-    grid.clear_rect(full, light.resolve(ColorToken::Surface));
+    // Live switch to Light theme under transparent_bg updates base_bg to light.Surface.
+    let light_surface = light.resolve(ColorToken::Surface);
+    grid.clear_rect(full, light_surface);
     let light_out = String::from_utf8(
         enc.encode(&grid, ResolvedTuiColor::TrueColor, true, 0, None)
             .to_vec(),
     )
     .unwrap();
+    let light_bg_sgr = format!("48;2;{}", rgb(light_surface));
     assert!(
-        light_out.contains("49m") && !light_out.contains("48;2;248;248;250"),
+        light_out.contains("49m") && !light_out.contains(&light_bg_sgr),
         "Switching base surface to light theme must emit SGR 49 for new base_bg: {light_out:?}"
     );
 }
