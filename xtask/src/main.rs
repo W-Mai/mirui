@@ -1366,10 +1366,37 @@ fn cargo_capture(args: &[&str]) -> Result {
     Err(stderr.into_owned().into())
 }
 
+fn check_dist_generated(root: &str) -> Result {
+    if !std::path::Path::new(root)
+        .join("dist-workspace.toml")
+        .exists()
+    {
+        return Ok(());
+    }
+    match Command::new("dist")
+        .args(["generate", "--check"])
+        .current_dir(root)
+        .status()
+    {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!(
+            "dist generate --check failed (exit {status}); run `dist generate` or fix binary definitions before releasing"
+        )
+        .into()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("  ⚠ `dist` CLI not installed; skipping local cargo-dist freshness check");
+            Ok(())
+        }
+        Err(err) => Err(format!("failed to execute `dist generate --check`: {err}").into()),
+    }
+}
+
 fn cmd_release() -> Result {
     println!("  → checking automated test layout (R1–R7)...");
     test_layout::check()?;
     let root = project_root();
+    println!("  → checking cargo-dist generated files...");
+    check_dist_generated(&root)?;
     let output = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(&root)

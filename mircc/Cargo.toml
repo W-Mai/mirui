@@ -57,11 +57,6 @@ name = "mircc"
 path = "src/main.rs"
 required-features = ["cli"]
 
-[[bin]]
-name = "mirui-live"
-path = "src/bin/mirui-live.rs"
-required-features = ["live"]
-
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
 bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"

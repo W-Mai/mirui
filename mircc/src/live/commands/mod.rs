@@ -1,4 +1,4 @@
-//! Modular command handlers for `mircc live` and standalone `mirui-live`.
+//! Modular command handlers for `mircc live`.
 //!
 //! Each subcommand lives in its own focused file under `commands/`, while
 //! shared CLI parsing and dispatch live here and in [`parse`].
@@ -33,9 +33,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::Parser;
-
-use super::args::{LiveArgs, LiveCommand, StandaloneLiveCli};
+use super::args::{LiveArgs, LiveCommand};
 use super::build::default_cache_root;
 use super::session::{LiveSession, connect_session};
 
@@ -45,13 +43,7 @@ pub struct LiveIo<'a> {
     pub err: &'a mut dyn Write,
 }
 
-/// Entrypoint for the standalone `mirui-live` binary.
-pub fn run_standalone() -> ExitCode {
-    let cli = StandaloneLiveCli::parse();
-    run_live_args(cli.live)
-}
-
-/// Entrypoint shared by `mircc live <subcmd>` and `mirui-live <subcmd>`.
+/// Entrypoint for `mircc live <subcmd>`.
 pub fn run_live_args(args: LiveArgs) -> ExitCode {
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();

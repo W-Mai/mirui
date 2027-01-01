@@ -1,38 +1,8 @@
-//! Shared clap CLI argument definitions powering both `mircc live` and the
-//! standalone `mirui-live` executable.
+//! Clap CLI argument definitions for `mircc live`.
 
 use std::path::PathBuf;
 
-use clap::builder::styling::{AnsiColor, Effects, Styles};
-use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
-
-const STYLES: Styles = Styles::styled()
-    .header(AnsiColor::Green.on_default().effects(Effects::BOLD))
-    .usage(AnsiColor::Green.on_default().effects(Effects::BOLD))
-    .literal(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
-    .placeholder(AnsiColor::Cyan.on_default())
-    .valid(AnsiColor::Green.on_default().effects(Effects::BOLD))
-    .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
-    .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
-
-pub const LIVE_AFTER_HELP: &str = "\
-Command Groups:
-  Discovery & Device:         devices, info, caps, mrapi
-  Diagnostics & Profiling:    diag, perf, trace, screenshot, logs, crash
-  Inspection & State:         layout, node, state, xray
-  Module & Hot-Reload (MRVM): upload, watch, pin, unpin, preview
-  Input & Simulation:         input, theme, locale, power, playback
-
-Examples (omit `-s` when only one device is connected; `-s` and `--device` are aliases):
-  mirui-live devices --probe
-  mirui-live info
-  mirui-live -s MIRUI_LIVE info --json
-  mirui-live diag -o ./report --trace-secs 2
-  mirui-live screenshot -o screen.png
-  mirui-live perf
-  mirui-live trace -o frame.json --duration 2
-  mirui-live logs --history --duration 0
-  mirui-live upload panel.rs --dark";
+use clap::{Args, Subcommand, ValueEnum, ValueHint};
 
 pub const MIRCC_LIVE_AFTER_HELP: &str = "\
 Command Groups:
@@ -53,21 +23,7 @@ Examples (omit `-s` when only one device is connected; `-s` and `--device` are a
   mircc live trace -o frame.json --duration 2
   mircc live upload panel.rs --dark";
 
-/// Standalone `mirui-live` CLI parser (thin wrapper sharing [`LiveArgs`] with `mircc live`).
-#[derive(Debug, Parser)]
-#[command(
-    name = "mirui-live",
-    version,
-    about = "Live-Link terminal CLI for inspecting, diagnosing, and hot-reloading mirui devices (AOT & MRVM)",
-    styles = STYLES,
-    after_help = LIVE_AFTER_HELP
-)]
-pub(crate) struct StandaloneLiveCli {
-    #[command(flatten)]
-    pub(crate) live: LiveArgs,
-}
-
-/// Shared connection flags and subcommand tree used by both `mircc live` and `mirui-live`.
+/// Connection flags and subcommand tree for `mircc live`.
 #[derive(Debug, Args)]
 pub struct LiveArgs {
     /// Target device (`auto`, `serial://...`, `tcp://...`, `ws://...`, device name, or serial suffix)
@@ -108,7 +64,7 @@ pub struct LiveArgs {
     pub command: LiveCommand,
 }
 
-/// Live-Link subcommands supported identically by `mircc live` and `mirui-live`.
+/// Live-Link subcommands supported by `mircc live`.
 #[derive(Debug, Subcommand)]
 pub enum LiveCommand {
     // ── Discovery & Device ──────────────────────────────────────────────────

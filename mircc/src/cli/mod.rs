@@ -304,7 +304,7 @@ enum Command {
     /// Live-preview a .rs module, mirvm.toml project, .mrvm bytecode, or .mirx asset
     Preview(PreviewArgs),
 
-    /// Interact with a connected Live-Link device (same CLI as standalone `mirui-live`)
+    /// Interact with a connected Live-Link device
     #[cfg(feature = "live")]
     #[command(after_help = mircc::live::MIRCC_LIVE_AFTER_HELP)]
     Live(mircc::live::LiveArgs),

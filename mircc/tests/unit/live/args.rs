@@ -2,14 +2,21 @@ use clap::{CommandFactory, Parser};
 
 use super::*;
 
+#[derive(Debug, Parser)]
+#[command(name = "mircc-live", after_help = MIRCC_LIVE_AFTER_HELP)]
+struct TestLiveCli {
+    #[command(flatten)]
+    live: LiveArgs,
+}
+
 #[test]
-fn standalone_clap_definition_passes_debug_assert() {
-    StandaloneLiveCli::command().debug_assert();
+fn live_clap_definition_passes_debug_assert() {
+    TestLiveCli::command().debug_assert();
 }
 
 #[test]
 fn help_lists_all_five_command_groups() {
-    let mut cmd = StandaloneLiveCli::command();
+    let mut cmd = TestLiveCli::command();
     let help = cmd.render_long_help().to_string();
     for heading in [
         "Discovery & Device:",
@@ -26,8 +33,8 @@ fn help_lists_all_five_command_groups() {
 
 #[test]
 fn parses_adb_selector_and_diagnostic_subcommands() {
-    let cli = StandaloneLiveCli::try_parse_from([
-        "mirui-live",
+    let cli = TestLiveCli::try_parse_from([
+        "mircc-live",
         "-s",
         "tcp://127.0.0.1:4175",
         "screenshot",
@@ -45,8 +52,8 @@ fn parses_adb_selector_and_diagnostic_subcommands() {
         other => panic!("unexpected subcommand: {other:?}"),
     }
 
-    let diag = StandaloneLiveCli::try_parse_from([
-        "mirui-live",
+    let diag = TestLiveCli::try_parse_from([
+        "mircc-live",
         "diag",
         "-o",
         "./bundle",
@@ -66,7 +73,7 @@ fn parses_adb_selector_and_diagnostic_subcommands() {
         other => panic!("unexpected subcommand: {other:?}"),
     }
 
-    let dev = StandaloneLiveCli::try_parse_from(["mirui-live", "devices", "-l", "--all"]).unwrap();
+    let dev = TestLiveCli::try_parse_from(["mircc-live", "devices", "-l", "--all"]).unwrap();
     match dev.live.command {
         LiveCommand::Devices(d) => {
             assert!(d.probe);

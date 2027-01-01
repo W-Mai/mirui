@@ -1,5 +1,4 @@
-//! Shared `mirui-live` Live-Link host CLI library powering both `mircc live`
-//! and the standalone `mirui-live` binary.
+//! Live-Link host CLI library powering `mircc live`.
 
 pub mod args;
 pub mod build;
@@ -12,7 +11,7 @@ pub use args::{
     LiveCommand, LogsArgs, MIRCC_LIVE_AFTER_HELP, OnOff, PerfArgs, PinArgs, ScreenshotArgs,
     StateAction, StateArgs, ThemeArgs, TraceArgs, UploadArgs, WatchArgs,
 };
-pub use commands::{LiveIo, execute_with_session, run_live_args, run_standalone};
+pub use commands::{LiveIo, execute_with_session, run_live_args};
 pub use session::{
     BridgeSession, DEFAULT_BRIDGE_WS_URL, DirectSession, DiscoveredDevice, LiveSession,
     LiveStreamEvent, ModelFieldEvent, UploadOutcome, UploadRequest, connect_session, probe_bridge,
