@@ -655,10 +655,10 @@ impl TextLayoutCache {
 
     fn read(&self, entry: &LayoutEntry) -> Option<TextLayout<'_>> {
         Some(TextLayout {
-            lines: self.lines.get(entry.lines.clone())?,
-            runs: self.runs.get(entry.runs.clone())?,
-            glyphs: self.glyphs.get(entry.glyphs.clone())?,
-            carets: self.carets.get(entry.carets.clone())?,
+            lines: self.lines.get(entry.lines.range())?,
+            runs: self.runs.get(entry.runs.range())?,
+            glyphs: self.glyphs.get(entry.glyphs.range())?,
+            carets: self.carets.get(entry.carets.range())?,
             measure: entry.measure,
         })
     }
@@ -691,7 +691,10 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
     ) -> Option<TextLayout<'_>> {
         let entry = self.entry(handle)?;
-        if entry.key != Some(LayoutKey::new(owner, font_fingerprint, request)) {
+        if !entry
+            .key
+            .matches(LayoutKey::new(owner, font_fingerprint, request))
+        {
             return None;
         }
         self.read(entry)
@@ -723,7 +726,7 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let retire = entry
                 .as_ref()
-                .and_then(|entry| entry.owner)
+                .and_then(|entry| entry.key.owner())
                 .is_some_and(&mut should_retire);
             if retire && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -752,7 +755,7 @@ impl TextLayoutCache {
             return None;
         }
         let entry = self.entries.get_mut(slot)?.as_mut()?;
-        if entry.owner != Some(owner) {
+        if entry.key.owner() != Some(owner) {
             return None;
         }
         if entry.width == LayoutWidth::Constrained(width) {
@@ -775,7 +778,7 @@ impl TextLayoutCache {
             && let Some(delta) = new_offset.checked_sub(reflow.offset_x)
         {
             if delta != 0 {
-                let glyphs = self.glyphs.get_mut(entry.glyphs.clone())?;
+                let glyphs = self.glyphs.get_mut(entry.glyphs.range())?;
                 for glyph in glyphs.iter() {
                     glyph.origin.x.checked_add(delta)?;
                 }
@@ -788,7 +791,7 @@ impl TextLayoutCache {
                 entry.has_carets = false;
             }
             entry.width = LayoutWidth::Constrained(width);
-            entry.key = None;
+            entry.key.strip_to_owner();
             entry.last_used = self.frame;
             return Some(entry.measure);
         }
@@ -960,7 +963,7 @@ impl TextLayoutCache {
         if self
             .entries
             .iter()
-            .any(|entry| entry.as_ref().is_some_and(|e| e.key == Some(key)))
+            .any(|entry| entry.as_ref().is_some_and(|e| e.key.matches(key)))
         {
             return None;
         }
@@ -982,17 +985,16 @@ impl TextLayoutCache {
         let slot = vacant.unwrap_or(self.entries.len());
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
-            owner: Some(key.owner),
-            key: Some(key),
+            key: EntryKey::Full(key),
             width: LayoutWidth::Staged,
             single_line_reflow: None,
             has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
-            lines: starts.lines..self.lines.len(),
-            runs: starts.runs..self.runs.len(),
-            glyphs: starts.glyphs..self.glyphs.len(),
-            carets: starts.carets..self.carets.len(),
+            lines: SliceSpan::from_range(starts.lines..self.lines.len()),
+            runs: SliceSpan::from_range(starts.runs..self.runs.len()),
+            glyphs: SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
+            carets: SliceSpan::from_range(starts.carets..self.carets.len()),
             measure,
         };
         self.next_order = self.next_order.wrapping_add(1);
@@ -1010,15 +1012,15 @@ impl TextLayoutCache {
             return;
         };
         self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
-        if entry.lines.end == self.lines.len()
-            && entry.runs.end == self.runs.len()
-            && entry.glyphs.end == self.glyphs.len()
-            && entry.carets.end == self.carets.len()
+        if entry.lines.end_usize() == self.lines.len()
+            && entry.runs.end_usize() == self.runs.len()
+            && entry.glyphs.end_usize() == self.glyphs.len()
+            && entry.carets.end_usize() == self.carets.len()
         {
-            self.lines.truncate(entry.lines.start);
-            self.runs.truncate(entry.runs.start);
-            self.glyphs.truncate(entry.glyphs.start);
-            self.carets.truncate(entry.carets.start);
+            self.lines.truncate(entry.lines.start_usize());
+            self.runs.truncate(entry.runs.start_usize());
+            self.glyphs.truncate(entry.glyphs.start_usize());
+            self.carets.truncate(entry.carets.start_usize());
         } else {
             self.compact_outputs();
         }
@@ -1042,7 +1044,7 @@ impl TextLayoutCache {
         if line_count == 0 {
             return true;
         }
-        let advance = self.lines[entry.lines.start].advance();
+        let advance = self.lines[entry.lines.start_usize()].advance();
         if advance > request.max_width || advance > target_width {
             return false;
         }
@@ -1050,7 +1052,7 @@ impl TextLayoutCache {
         // `max_width` before any trailing-space adjustment.
         let mut sum_advance = 0i32;
         let mut all_ltr = true;
-        for glyph in &self.glyphs[entry.glyphs.clone()] {
+        for glyph in &self.glyphs[entry.glyphs.range()] {
             if glyph.advance.x < 0 {
                 return false;
             }
@@ -1189,7 +1191,7 @@ impl TextLayoutCache {
                 self.entries.iter_mut().enumerate().find_map(|(s, entry)| {
                     entry
                         .as_mut()
-                        .filter(|entry| entry.key == Some(key))
+                        .filter(|entry| entry.key.matches(key))
                         .map(|entry| (s, entry))
                 })
             {
@@ -1223,13 +1225,12 @@ impl TextLayoutCache {
         let reflow = self.entries[slot].as_ref().and_then(|entry| {
             compute_single_line_reflow(
                 request,
-                &self.lines[entry.lines.clone()],
-                &self.glyphs[entry.glyphs.clone()],
+                &self.lines[entry.lines.range()],
+                &self.glyphs[entry.glyphs.range()],
             )
         });
         let entry = self.entries[slot].as_mut().unwrap();
-        entry.owner = Some(key.owner);
-        entry.key = Some(key);
+        entry.key = EntryKey::Full(key);
         entry.width = LayoutWidth::from_option(request.width);
         entry.single_line_reflow = reflow;
         entry.last_used = self.frame;
@@ -1264,7 +1265,7 @@ impl TextLayoutCache {
                 .find_map(|(slot, entry)| {
                     entry
                         .as_mut()
-                        .filter(|entry| entry.key == Some(key))
+                        .filter(|entry| entry.key.matches(key))
                         .map(|entry| (slot, entry))
                 })
         {
@@ -1289,7 +1290,7 @@ impl TextLayoutCache {
             if let Some(slot) = self.entries.iter().position(|entry| {
                 entry
                     .as_ref()
-                    .is_some_and(|entry| entry.width.is_staged() && entry.key == Some(staged_key))
+                    .is_some_and(|entry| entry.width.is_staged() && entry.key.matches(staged_key))
             }) {
                 let promotable = self.entries[slot]
                     .as_ref()
@@ -1336,17 +1337,16 @@ impl TextLayoutCache {
         );
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
-            owner: key.map(|k| k.owner),
-            key,
+            key: EntryKey::from_option(key),
             width: LayoutWidth::from_option(request.width),
             single_line_reflow,
             has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
-            lines: starts.lines..self.lines.len(),
-            runs: starts.runs..self.runs.len(),
-            glyphs: starts.glyphs..self.glyphs.len(),
-            carets: starts.carets..self.carets.len(),
+            lines: SliceSpan::from_range(starts.lines..self.lines.len()),
+            runs: SliceSpan::from_range(starts.runs..self.runs.len()),
+            glyphs: SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
+            carets: SliceSpan::from_range(starts.carets..self.carets.len()),
             measure: output.measure,
         };
         self.next_order = self.next_order.wrapping_add(1);
@@ -1886,7 +1886,7 @@ impl TextLayoutCache {
             let keep = entry
                 .as_ref()
                 .filter(|entry| !entry.width.is_staged())
-                .and_then(|entry| entry.owner.map(|owner| (owner, entry.last_used)))
+                .and_then(|entry| entry.key.owner().map(|owner| (owner, entry.last_used)))
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -1909,10 +1909,10 @@ impl TextLayoutCache {
                 live_r += entry.runs.len();
                 live_g += entry.glyphs.len();
                 live_c += entry.carets.len();
-                max_l = max_l.max(entry.lines.end);
-                max_r = max_r.max(entry.runs.end);
-                max_g = max_g.max(entry.glyphs.end);
-                max_c = max_c.max(entry.carets.end);
+                max_l = max_l.max(entry.lines.end_usize());
+                max_r = max_r.max(entry.runs.end_usize());
+                max_g = max_g.max(entry.glyphs.end_usize());
+                max_c = max_c.max(entry.carets.end_usize());
             }
             if live_l == max_l && live_r == max_r && live_g == max_g && live_c == max_c {
                 self.lines.truncate(max_l);
@@ -1945,10 +1945,10 @@ impl TextLayoutCache {
                 break;
             };
             let entry = self.entries[slot].as_ref().unwrap();
-            let old_lines = entry.lines.clone();
-            let old_runs = entry.runs.clone();
-            let old_glyphs = entry.glyphs.clone();
-            let old_carets = entry.carets.clone();
+            let old_lines = entry.lines.range();
+            let old_runs = entry.runs.range();
+            let old_glyphs = entry.glyphs.range();
+            let old_carets = entry.carets.range();
             let line_count = old_lines.len();
             let run_count = old_runs.len();
             let glyph_count = old_glyphs.len();
@@ -1966,10 +1966,10 @@ impl TextLayoutCache {
                 self.carets.copy_within(old_carets, carets);
             }
             let entry = self.entries[slot].as_mut().unwrap();
-            entry.lines = lines..lines + line_count;
-            entry.runs = runs..runs + run_count;
-            entry.glyphs = glyphs..glyphs + glyph_count;
-            entry.carets = carets..carets + caret_count;
+            entry.lines = SliceSpan::from_range(lines..lines + line_count);
+            entry.runs = SliceSpan::from_range(runs..runs + run_count);
+            entry.glyphs = SliceSpan::from_range(glyphs..glyphs + glyph_count);
+            entry.carets = SliceSpan::from_range(carets..carets + caret_count);
             entry.order = compacted_order;
             lines += line_count;
             runs += run_count;
@@ -2226,21 +2226,100 @@ fn compute_single_line_reflow(
     })
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct SliceSpan {
+    start: u32,
+    end: u32,
+}
+
+impl SliceSpan {
+    #[inline]
+    fn from_range(range: core::ops::Range<usize>) -> Self {
+        debug_assert!(range.start <= u32::MAX as usize && range.end <= u32::MAX as usize);
+        Self {
+            start: range.start as u32,
+            end: range.end as u32,
+        }
+    }
+
+    #[inline]
+    const fn start_usize(self) -> usize {
+        self.start as usize
+    }
+
+    #[inline]
+    const fn end_usize(self) -> usize {
+        self.end as usize
+    }
+
+    #[inline]
+    const fn range(self) -> core::ops::Range<usize> {
+        self.start as usize..self.end as usize
+    }
+
+    #[inline]
+    const fn len(self) -> usize {
+        self.end.saturating_sub(self.start) as usize
+    }
+
+    #[inline]
+    const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum EntryKey {
+    None,
+    OwnerOnly(u64),
+    Full(LayoutKey),
+}
+
+impl EntryKey {
+    #[inline]
+    const fn from_option(key: Option<LayoutKey>) -> Self {
+        match key {
+            Some(key) => Self::Full(key),
+            None => Self::None,
+        }
+    }
+
+    #[inline]
+    const fn owner(self) -> Option<u64> {
+        match self {
+            Self::None => None,
+            Self::OwnerOnly(owner) => Some(owner),
+            Self::Full(key) => Some(key.owner),
+        }
+    }
+
+    #[inline]
+    fn matches(self, expected: LayoutKey) -> bool {
+        matches!(self, Self::Full(key) if key == expected)
+    }
+
+    #[inline]
+    fn strip_to_owner(&mut self) {
+        if let Self::Full(key) = *self {
+            *self = Self::OwnerOnly(key.owner);
+        }
+    }
+}
+
 struct LayoutEntry {
     // Zero is never a target scale. The layout key already covers the font
     // identities, revisions, text and paragraph geometry.
     ink: Cell<(Fixed, Rect)>,
-    owner: Option<u64>,
-    key: Option<LayoutKey>,
+    key: EntryKey,
     width: LayoutWidth,
     single_line_reflow: Option<SingleLineReflow>,
     has_carets: bool,
     last_used: u32,
     order: u64,
-    lines: core::ops::Range<usize>,
-    runs: core::ops::Range<usize>,
-    glyphs: core::ops::Range<usize>,
-    carets: core::ops::Range<usize>,
+    lines: SliceSpan,
+    runs: SliceSpan,
+    glyphs: SliceSpan,
+    carets: SliceSpan,
     measure: TextMeasure,
 }
 

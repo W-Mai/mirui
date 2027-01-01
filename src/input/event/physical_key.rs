@@ -7,7 +7,7 @@ macro_rules! declare {
         pub enum PhysicalKey { $($key,)* }
 
         impl PhysicalKey {
-            pub(crate) fn is_text_entry(self) -> bool {
+            pub(crate) const fn is_text_entry(self) -> bool {
                 match self { $(Self::$key => $text,)* }
             }
         }

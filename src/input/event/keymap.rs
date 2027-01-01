@@ -351,8 +351,15 @@ impl KeyChord {
 }
 
 const fn default_suppress_in_text_input(chord: KeyChord) -> bool {
-    let mods = chord.first().modifiers;
-    !(mods.control || mods.alt || mods.meta)
+    let first = chord.first();
+    let mods = first.modifiers;
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    match first.physical {
+        Some(physical) => physical.is_text_entry(),
+        None => first.code >= 0x20 && first.code < 0x7F,
+    }
 }
 
 /// One registered keymap entry binding a [`KeyChord`] in `scope` (`""` = global) to `action`.
@@ -363,7 +370,8 @@ pub struct KeyBinding {
     pub label: &'static str,
     pub scope: &'static str,
     /// When `true`, this binding yields while a `TextEditing` widget holds keyboard focus.
-    /// Defaults to `true` for bindings without `control`, `alt`, or `meta` modifiers.
+    /// Defaults to `true` for unmodified text-entry keys (letters, digits, punctuation, space)
+    /// and `false` for modifier chords or non-text control keys (`Escape`, `Enter`, `F1..F24`).
     pub suppress_in_text_input: bool,
 }
 

@@ -70,3 +70,43 @@ fn text_input_focus_suppresses_plain_bindings_but_keeps_modified_shortcuts() {
     assert!(consumed);
     assert_eq!(ev.map(|e| e.action), Some("save"));
 }
+
+#[test]
+fn text_input_focus_preserves_control_keys_like_escape_and_enter() {
+    let mut state = KeymapState::new();
+    state.add_binding(KeyBinding::global(
+        KeyChord::single(KeyStroke::key(PhysicalKey::Escape)),
+        "close",
+        "Close",
+    ));
+    state.add_binding(KeyBinding::global(
+        KeyChord::single(KeyStroke::key(PhysicalKey::Enter)),
+        "confirm",
+        "Confirm",
+    ));
+    state.add_binding(KeyBinding::global(
+        KeyChord::single(KeyStroke::key(PhysicalKey::F1)),
+        "help",
+        "Help",
+    ));
+    assert!(!state.bindings[0].suppress_in_text_input);
+    assert!(!state.bindings[1].suppress_in_text_input);
+    assert!(!state.bindings[2].suppress_in_text_input);
+
+    for (phys, expected) in [
+        (PhysicalKey::Escape, "close"),
+        (PhysicalKey::Enter, "confirm"),
+        (PhysicalKey::F1, "help"),
+    ] {
+        let key = Key {
+            physical: Some(phys),
+            code: 0,
+            pressed: true,
+            modifiers: Some(KeyModifiers::default()),
+            repeat: Some(false),
+        };
+        let (consumed, ev) = state.process_key_with_text_input(&key, 40, true);
+        assert!(consumed);
+        assert_eq!(ev.map(|e| e.action), Some(expected));
+    }
+}
