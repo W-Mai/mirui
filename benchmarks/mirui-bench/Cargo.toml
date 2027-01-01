@@ -1,6 +1,6 @@
 [package]
 name = "mirui-bench"
-version = "0.65.0"
+version = "0.66.0"
 edition = "2024"
 publish = false
 description = "Cross-platform standard benchmark suite for mirui (no_std + alloc)"

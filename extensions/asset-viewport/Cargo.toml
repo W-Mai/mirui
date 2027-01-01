@@ -1,6 +1,6 @@
 [package]
 name = "mirui-asset-viewport"
-version = "0.65.0"
+version = "0.66.0"
 edition = "2024"
 authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
@@ -17,11 +17,11 @@ sync = ["mirui/sync"]
 std = ["mirui/std"]
 
 [dependencies]
-mirui = { version = "0.65.0", path = "../..", default-features = false }
+mirui = { version = "0.66.0", path = "../..", default-features = false }
 critical-section = { version = "1.2", default-features = false }
 
 [dev-dependencies]
-mirui = { version = "0.65.0", path = "../..", default-features = false, features = ["std"] }
+mirui = { version = "0.66.0", path = "../..", default-features = false, features = ["std"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

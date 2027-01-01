@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.66.0] - 2027-01-01
+
+### Added
+
+- **Desktop foundation widgets, overlays & `mirui-asset-viewport` (`mirui::ui::widgets`, `extensions/asset-viewport`, `mirui-schema`, `miril`, `gallery`)**:
+  - Added `Disclosure`, `Tooltip` (with hover-delay idle wakeup and inherited overlay typography), `Dialog`, `FloatingPanel`, `Select`, `NumberInput`, `ColorPicker`, and `ContextMenu` with full reactive `#[property]` DSL bindings, fallback-aware inline text helpers, region hover cursors, and `DeferredCommands` helpers.
+  - Added the standalone opt-in `mirui-asset-viewport` extension crate (`AssetViewport`, `SharedCanvasCamera`, `AssetViewportPlugin`) for interactive zoom/pan/grid/ruler/marquee asset viewports.
+  - Added the **Material Studio** (`material_studio_demo`) mixed-widget Gallery showcase demonstrating system light/dark theme switching, reactive DSL controls, Undo/Redo, custom intrinsic leaf views, and desktop overlays.
+- **System color scheme, custom window chrome & desktop backend parity (`mirui::ui::theme`, `mirui::surface`, `mirui::input`, `mirui::app`)**:
+  - Added `ColorScheme`, `ThemeSource::system()` / `ThemeSource::system_pair(...)`, live OS theme detection and `InputEvent::ColorSchemeChanged` tracking, and automatic window chrome theme synchronization (`Surface::set_window_theme`) across `winit` (`Softbuffer`, `Wgpu`, `WgpuHost`, `MobileWgpu`), macOS `SdlSurface` / `SdlGpuSurface`, `WebCanvasSurface` (`prefers-color-scheme`), and `CrosstermSurface` (OSC 11 / `$COLORFGBG`).
+  - Added `WindowChrome`, `WindowControl` (`Close`, `Minimize`, `Maximize`, `Fullscreen`, `TitleBarDoubleClick` honoring macOS `AppleActionOnDoubleClick`), `WindowDragRegion`, `CursorIcon` / `HoverCursor`, `FileDrop` events, and `WgpuHost`, aligning windowing and clipboard capabilities across `softbuffer`, `wgpu`, `sdl`, `sdl-gpu`, and `web-canvas`.
+- **Demand-linked `Grid`, responsive `@parent`, `DimensionExt` & non-rectangular display contours (`mirui::ui::layout`, `mirui::surface`, `miril`, `mircc`, `mirvm`)**:
+  - Added demand-linked `Grid` + `Track` (`px`, `percent`, `fr`, `auto`, `auto_fit`) sharing the track solver kernel with `Table`, plus `align_self`, `right` / `bottom` / `inset`, sparse `AspectRatio`, const-folded `DimensionExt` (`100.pct()`, `24.px()`, `1.em()`), and unified responsive `style` / `class` / `$` / `@` bindings across layout properties.
+  - Added `DisplayContour`, `FollowContour` (with straight-band scroll-blit reuse), `ConcentricRadius`, default safe-area root, `IgnoreSafeArea`, `SafeAreaPadding`, separated physical `screen_insets`, `Surface::screen_radius`, and OLED dark theme support.
+- **Runtime TTF fonts, custom leaf intrinsic sizing & text editing ergonomics (`mirui::render::font`, `mirui::ui`, `mirui::ui::widgets::text_editing`)**:
+  - Added paged-atlas `RuntimeTtfFontProvider` behind `runtime-ttf` with `RuntimeTtfBytes::from_owner` and zero-copy POSIX `RuntimeTtfBytes::from_file_mmap`, scoped `FontProvider::with_raster`, and `PixelGrid` parity.
+  - Added safe `View::with_intrinsic_size` and `IntrinsicSizeCtx` for external custom leaf widgets, `SuppressFocusRing` for custom focusable editors, built-in `Primary+Z` / `Primary+Shift+Z` / `Primary+Y` Undo/Redo in `TextEditing` (with history-aware coalescing and multi-patch batch restoration), blur-on-blank-click, and decoupled `TextInput` `focus_border_color` / `selection_color` / `preedit_underline_color`.
+- **Hardware 2D blitters, double-buffered Age-1 scroll blits & ESP32-S31 silicon benchmarks (`mirui::render::sw`, `mirui::surface`, `xtask`, `docs/`)**:
+  - Added the `PixelBlitter` hardware 2D blitter hook (`fill_rect` / `copy_rect` / `blend_rect`), `TexturePixelsMut::alpha_mode`, Age-1 previous-framebuffer scroll blitting via `PixelTransport::transfer_slice` + `texture_scroll_from_prev` (with Age-2 fallback), opt-in `SdfGlyphCache`, crisp quad lines, and 32-bit RGB565 SWAR spans.
+  - Added real-silicon **ESP32-S31** `mirui-bench` profiles (**E-523** Embedded Crisp / **C-1352** Compact Crisp, 100% golden `fbHash` verified), versioned golden hash preservation (`byVersion`) in `xtask bench`, and bilingual ESP32-S31 tuning guides covering 250 MHz Octal PSRAM, hardware 2D PPA / `DMA_AXI`, and Core 1 QSPI `RAMWRC` multi-band flushing.
+- **Dynamic modules, Live-Link v1, AOT diagnostics & Gallery (`mircc`, `mirvm`, `mirx`, `extensions/live`, `gallery`, `docs/`)**:
+  - Added the canonical `mirx` QOA `AUDIO` chunk with zero-alloc clip streaming and spectrum signal, WASM image/audio/SVG/TTF bakers, `PinModule` standalone storage, multi-level power management (`KeepAwake`) and system display rotation (`DisplayChanged`), host singleton model bindings + stateful `.mrapi` stubs, differential `.mirx` upload with Castagnoli CRC-32C digests and hot-reload asset reuse, and decoupled AOT `device` diagnostics (`#[model(inspect)]`, perf/trace/layout/node/logs/crash/screenshot).
+  - Added the shared `mirui-live` CLI (`mircc live` and standalone binary) with ADB-style `devices --probe` discovery, `mircc preview` physical display geometry / `--device` sync / animated 2D↔3D `Explode3DView`, extended `#[preview]` physical display metadata, and illustrated Gallery demos (**Marble Workshop**, **Shell Town**, **Pixel Loom**, **Moss Study**, **Tidal Atlas**, **Echo Walker**, plus updates across **Pixel Flight** and **Marble Play**).
+- **LLM index & community showcase (`gallery/web`, `docs/`, `README*`)**:
+  - Published `https://mirui.rs/llm.txt` alongside `https://mirui.rs/docs/llms.txt` and expanded the `Built with mirui` showcase to 14 projects, adding [`FrostMiKu/su`](https://github.com/FrostMiKu/su) (`Su / 溯`).
+
+### Changed
+
+- **Breaking** — Switched `@width` / `@height` to query the widget's own resolved size, added `@parent.width` / `@parent.height` for direct parent queries, and removed `container: true` (`LayoutContainer`).
+- **Breaking** — Changed `App::new` and `App::builder` default theme to `ThemeSource::system()`, following the OS light/dark color scheme on desktop/web/TUI hosts while defaulting to `"dark"` on embedded/headless targets.
+- **Breaking** — Unified the layout solver onto `SnapshotTree` (removing the legacy `LayoutNode` track and splitting `layout/{mod,sync,local_fast}` with `LayoutInputStamp` and `LocalLeafPolicy`), and reset the pre-1.0 Live-Link wire protocol and manifest version to `v1` (failing fast on mismatch).
+- **Rendering, GPU, layout & VM performance (`mirui`, `mirvm`, `mirui-schema`, `mirui-sprite-stack`)**:
+  - Accelerated software rasterization and scrolling with axis-aligned quad blit fast paths, hoisted SWAR RGB565 DDA blending, Q32.32 affine and accelerated projective quad stepping, physical-pixel wheel/trackpad scroll quantization with a subpixel accumulator, `SingleLineReflow`, batched `RasterStrike` / `SdfGlyphCache` runs, passthrough occlusion pruning, and small integer rounded-rect fills.
+  - Batched `wgpu` CPU-staged uploads, coalesced instanced fills/borders/glyphs, and cached bind groups; optimized `mirui-sprite-stack` 3D perspective rasterization, greedy terrain meshing, and RGB565 output; deduplicated cross-crate `NativeProfile` tables and `instantiate_installed` thunks.
+
+### Fixed
+
+- Fixed macOS IME commits swallowed by `winit 0.30` (non-marked `insertText`, KVO/reattach safety), SDL/SDL-GPU IME caret mapping, composing-key suppression, and empty preedit draining, fractional HiDPI scale handling, and symmetric half-leading distribution in `Text` vertical centering.
+- Fixed `FontToken::FALLBACK` lookup in inline/overlay widgets, inherited overlay typography in `Tooltip`, idle desktop wakeup for `Tooltip` hover delays, multi-patch `TextDocument::apply_batch` Undo/Redo selection restoration, automatic `ThemeSource::system_pair` activation when custom themes are registered after `AppBuilder::build()`, and retired-model Undo guards.
+- Fixed `Grid` `Em`/`Percent` sizing, `AspectRatio` wrap/container bounds, redundant `fast_leaf` double-clamping, `FollowContour` scroll/corner bounds and root `screen_insets`, Age-2 scroll cancellation, `LiveHost` atomic framebuffer freeze during RLE screenshot paging, AOT diagnostics zero-alloc / MTU framing / log wrap safety, `mirui-sprite-stack` RGB565 raster guards, and `no_std + gallery` pure-`Fixed` builds.
+
 ## [0.65.0] - 2026-12-28
 
 ### Added
