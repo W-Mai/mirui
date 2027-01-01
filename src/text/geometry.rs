@@ -154,6 +154,14 @@ impl Outputs<TextGeometry> {
     }
 }
 
+/// Resident bytes in the world's retained [`TextLayoutCache`], if installed.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn text_layout_cache_bytes(world: &World) -> usize {
+    world
+        .resource::<Outputs<TextGeometry>>()
+        .map_or(0, |outputs| outputs.storage().layouts.resident_bytes())
+}
+
 impl TextGeometryRead<'_> {
     /// Borrow the retained layout without producing or copying glyph data.
     pub fn layout(&self) -> TextLayout<'_> {

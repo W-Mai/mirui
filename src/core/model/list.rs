@@ -112,15 +112,22 @@ impl<M: Model> ModelList<M> {
     /// Bytes retained by the slot and entry vectors at current capacity.
     #[cfg(feature = "diagnostics")]
     pub fn capacity_bytes(&self) -> usize {
-        self.slots.capacity() * core::mem::size_of::<Slot>()
-            + self.entries.capacity() * core::mem::size_of::<Entry<M::Owned>>()
+        self.slots
+            .capacity()
+            .saturating_mul(core::mem::size_of::<Slot>())
+            .saturating_add(
+                self.entries
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<Entry<M::Owned>>()),
+            )
     }
 
-    /// Bytes occupied by the current slot and entry vectors.
+    /// Bytes occupied by live entries and their active slot records (0 when empty).
     #[cfg(feature = "diagnostics")]
     pub fn live_bytes(&self) -> usize {
-        self.slots.len() * core::mem::size_of::<Slot>()
-            + self.entries.len() * core::mem::size_of::<Entry<M::Owned>>()
+        self.entries
+            .len()
+            .saturating_mul(core::mem::size_of::<Slot>() + core::mem::size_of::<Entry<M::Owned>>())
     }
 
     pub fn limit(&self) -> Option<usize> {

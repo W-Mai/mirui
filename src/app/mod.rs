@@ -355,11 +355,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     /// Release retained ECS component-storage capacity (explicit opt-in).
     ///
-    /// Delegates to [`World::shrink_all_storages`]. Intended to be called
-    /// once at idle after the initial compose; mirui never shrinks storages
-    /// automatically on despawn or page changes.
+    /// Delegates to [`World::shrink_all_storages`] and immediately re-applies
+    /// [`Dirty`][crate::ui::dirty::Dirty] / [`VisualDirty`][crate::ui::dirty::VisualDirty]
+    /// reservations for the current live entity count so subsequent frames
+    /// keep mirui's steady-state zero-allocation guarantee. Intended to be
+    /// called once at idle after major scene transitions; mirui never shrinks
+    /// storages automatically on despawn or page changes.
     pub fn shrink_storages(&mut self) {
         self.world.shrink_all_storages();
+        self.dirty_reserved_slots = 0;
+        self.dirty_reserved_live_entities = 0;
+        self.prepare_dirty_storage();
     }
 
     /// Prepare an independent Model. Call `finish()` to register it and obtain its shared handle; dropping the builder performs no registration or IO.

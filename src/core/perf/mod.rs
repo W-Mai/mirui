@@ -38,8 +38,73 @@ pub use mirui_macros::{trace_fn, trace_span};
 pub(crate) fn thread_cpu_time_enabled() -> bool {
     imp::thread_cpu_time()
 }
-#[cfg(feature = "perf")]
+#[cfg(all(feature = "perf", target_has_atomic = "32"))]
 use core::sync::atomic::{AtomicU32, Ordering};
+
+/// Platform-safe 32-bit wrapping counter for walk probes.
+///
+/// Uses lock-free `AtomicU32` when the target provides 32-bit atomics, and
+/// falls back to `critical_section::Mutex<Cell<u32>>` (zero `unsafe`) on
+/// single-core MCUs without RV32A / atomic RMW instructions (such as
+/// `riscv32imc-unknown-none-elf` / ESP32-C3).
+#[cfg(feature = "perf")]
+struct WalkCounter {
+    #[cfg(target_has_atomic = "32")]
+    inner: AtomicU32,
+    #[cfg(not(target_has_atomic = "32"))]
+    inner: critical_section::Mutex<core::cell::Cell<u32>>,
+}
+
+#[cfg(feature = "perf")]
+impl WalkCounter {
+    const fn new() -> Self {
+        Self {
+            #[cfg(target_has_atomic = "32")]
+            inner: AtomicU32::new(0),
+            #[cfg(not(target_has_atomic = "32"))]
+            inner: critical_section::Mutex::new(core::cell::Cell::new(0)),
+        }
+    }
+
+    #[inline(always)]
+    fn add(&self, delta: u32) {
+        #[cfg(target_has_atomic = "32")]
+        {
+            self.inner.fetch_add(delta, Ordering::Relaxed);
+        }
+        #[cfg(not(target_has_atomic = "32"))]
+        {
+            critical_section::with(|cs| {
+                let cell = self.inner.borrow(cs);
+                cell.set(cell.get().wrapping_add(delta));
+            });
+        }
+    }
+
+    #[inline(always)]
+    fn load(&self) -> u32 {
+        #[cfg(target_has_atomic = "32")]
+        {
+            self.inner.load(Ordering::Relaxed)
+        }
+        #[cfg(not(target_has_atomic = "32"))]
+        {
+            critical_section::with(|cs| self.inner.borrow(cs).get())
+        }
+    }
+
+    #[inline(always)]
+    fn swap_zero(&self) -> u32 {
+        #[cfg(target_has_atomic = "32")]
+        {
+            self.inner.swap(0, Ordering::Relaxed)
+        }
+        #[cfg(not(target_has_atomic = "32"))]
+        {
+            critical_section::with(|cs| self.inner.borrow(cs).replace(0))
+        }
+    }
+}
 
 /// Diagnostic-only counters for the tree walks performed per frame
 /// (visible-dirty probes, dirty collection, paint acknowledgement, layout
@@ -47,12 +112,13 @@ use core::sync::atomic::{AtomicU32, Ordering};
 ///
 /// Counters are recorded only when the `perf` feature is enabled; in
 /// default builds the instrumentation call sites compile away and
-/// [`take_walk_probe_stats`] returns all zeros. Counts are `u32` and wrap
-/// on overflow; callers should take (reset) regularly — e.g. once per
-/// batch of presented frames — and normalize by frame count themselves.
-/// Counters are `AtomicU32`s: enabling `perf` requires
-/// `target_has_atomic = "32"` (fine on ESP32-S3 and host targets;
-/// small-core MCUs without 32-bit atomics cannot use them yet).
+/// [`take_walk_probe_stats`] / [`peek_walk_probe_stats`] return all zeros.
+/// Counts are `u32` and wrap on overflow; callers should take (reset)
+/// regularly — e.g. once per batch of presented frames — and normalize by
+/// frame count themselves. On targets with 32-bit atomics counters use
+/// `AtomicU32`; on `no_std` targets without 32-bit atomic RMW (such as
+/// `riscv32imc` / ESP32-C3) they fall back to `critical_section`.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WalkProbeStats {
     /// Storage entities examined by `has_visible_dirty` (for both the
@@ -94,48 +160,45 @@ pub struct WalkProbeStats {
     /// (coverage written, `VisualDirty` acknowledged) by the paint-only
     /// acknowledge branch.
     pub ack_paint_only_updates: u32,
-    /// Nodes visited by `refresh_stable_layout_tree` (one per snapshot
-    /// node per value refresh). `refresh_layout_tree` delegates to it
-    /// on both the stable and structural-rebuild paths, so a node is
-    /// counted once per refresh; `refresh_layout_tree`'s own structural
-    /// rebuild traversal is not counted.
+    /// Nodes visited by `refresh_stable_layout_tree` or committed on the
+    /// O(dirty) local-leaf fast path (`try_update_local_leaf_geometry`).
     pub layout_refresh_nodes: u32,
-    /// Entries into `draw_prepared_region`: one per region actually drawn
-    /// (`render_regions_cached` draws per region; `render_region_with`
-    /// draws once). Full renders are not counted here.
+    /// Drawn regions / full-render passes (`draw_prepared_region` and
+    /// `render_full_with`).
     pub render_regions: u32,
     /// Nodes taken in `draw_visible_tree_offset`'s iterative loop: one
     /// per node visit, including nodes that then skip or return.
     pub render_node_entries: u32,
-    /// Snapshot nodes skipped via `skip_subtree`: the entity-index advance
-    /// per skip (1 for a leaf, otherwise the subtree size), summed — not
-    /// the number of skip calls.
+    /// Snapshot nodes culled during paint (hidden, out-of-clip, blocked,
+    /// zero-opacity, or satisfied by an offscreen cache blit): the summed
+    /// entity-index advance across culled subtrees. Does not count two-pass
+    /// exiting-child deferral or occlusion probes.
     pub render_skipped_nodes: u32,
-    /// Actual `view.paint` invocations in `render_views`, the single paint
-    /// funnel (the 3D and offscreen paths route through it).
+    /// Actual `view.paint` invocations across both `render_views` and
+    /// `dispatch_after_children_views`.
     pub render_view_paints: u32,
 }
 
-/// One `AtomicU32` counter plus its unit-probe function per entry.
+/// One [`WalkCounter`] plus its unit-probe function per entry.
 /// `render_skipped_nodes` is excluded (its probe adds a
 /// caller-supplied count) and is declared by hand after the invocation.
 macro_rules! walk_probe_counters {
     ($($stat:ident => $probe:ident),+ $(,)?) => {
         $(
             #[cfg(feature = "perf")]
-            static $stat: AtomicU32 = AtomicU32::new(0);
+            static $stat: WalkCounter = WalkCounter::new();
 
             #[cfg(feature = "perf")]
             #[inline(always)]
             pub(crate) fn $probe() {
-                $stat.fetch_add(1, Ordering::Relaxed);
+                $stat.add(1);
             }
         )+
     };
 }
 
 #[cfg(feature = "perf")]
-static WALK_PROBE_RENDER_SKIPPED_NODES: AtomicU32 = AtomicU32::new(0);
+static WALK_PROBE_RENDER_SKIPPED_NODES: WalkCounter = WalkCounter::new();
 
 walk_probe_counters! {
     WALK_PROBE_VISIBLE_DIRTY_CANDIDATES => probe_visible_dirty_candidate,
@@ -156,33 +219,58 @@ walk_probe_counters! {
     WALK_PROBE_RENDER_VIEW_PAINTS => probe_render_view_paint,
 }
 
+/// Non-destructively reads all walk-probe counters accumulated since the
+/// previous [`take_walk_probe_stats`] call. Without the `perf` feature this
+/// returns all zeros.
+pub fn peek_walk_probe_stats() -> WalkProbeStats {
+    #[cfg(feature = "perf")]
+    let stats = WalkProbeStats {
+        visible_dirty_candidates: WALK_PROBE_VISIBLE_DIRTY_CANDIDATES.load(),
+        visible_dirty_ancestor_steps: WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS.load(),
+        collect_full_calls: WALK_PROBE_COLLECT_FULL_CALLS.load(),
+        collect_full_nodes: WALK_PROBE_COLLECT_FULL_NODES.load(),
+        collect_subtree_scan_nodes: WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES.load(),
+        collect_paint_only_calls: WALK_PROBE_COLLECT_PAINT_ONLY_CALLS.load(),
+        collect_paint_only_candidates: WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES.load(),
+        collect_paint_only_updates: WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES.load(),
+        ack_full_calls: WALK_PROBE_ACK_FULL_CALLS.load(),
+        ack_full_nodes: WALK_PROBE_ACK_FULL_NODES.load(),
+        ack_paint_only_calls: WALK_PROBE_ACK_PAINT_ONLY_CALLS.load(),
+        ack_paint_only_updates: WALK_PROBE_ACK_PAINT_ONLY_UPDATES.load(),
+        layout_refresh_nodes: WALK_PROBE_LAYOUT_REFRESH_NODES.load(),
+        render_regions: WALK_PROBE_RENDER_REGIONS.load(),
+        render_node_entries: WALK_PROBE_RENDER_NODE_ENTRIES.load(),
+        render_skipped_nodes: WALK_PROBE_RENDER_SKIPPED_NODES.load(),
+        render_view_paints: WALK_PROBE_RENDER_VIEW_PAINTS.load(),
+    };
+    #[cfg(not(feature = "perf"))]
+    let stats = WalkProbeStats::default();
+    stats
+}
+
 /// Atomically returns all walk-probe counters accumulated since the
 /// previous call and resets them to zero. Without the `perf` feature this
 /// is a no-op returning all zeros.
 pub fn take_walk_probe_stats() -> WalkProbeStats {
     #[cfg(feature = "perf")]
     let stats = WalkProbeStats {
-        visible_dirty_candidates: WALK_PROBE_VISIBLE_DIRTY_CANDIDATES.swap(0, Ordering::Relaxed),
-        visible_dirty_ancestor_steps: WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS
-            .swap(0, Ordering::Relaxed),
-        collect_full_calls: WALK_PROBE_COLLECT_FULL_CALLS.swap(0, Ordering::Relaxed),
-        collect_full_nodes: WALK_PROBE_COLLECT_FULL_NODES.swap(0, Ordering::Relaxed),
-        collect_subtree_scan_nodes: WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES
-            .swap(0, Ordering::Relaxed),
-        collect_paint_only_calls: WALK_PROBE_COLLECT_PAINT_ONLY_CALLS.swap(0, Ordering::Relaxed),
-        collect_paint_only_candidates: WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES
-            .swap(0, Ordering::Relaxed),
-        collect_paint_only_updates: WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES
-            .swap(0, Ordering::Relaxed),
-        ack_full_calls: WALK_PROBE_ACK_FULL_CALLS.swap(0, Ordering::Relaxed),
-        ack_full_nodes: WALK_PROBE_ACK_FULL_NODES.swap(0, Ordering::Relaxed),
-        ack_paint_only_calls: WALK_PROBE_ACK_PAINT_ONLY_CALLS.swap(0, Ordering::Relaxed),
-        ack_paint_only_updates: WALK_PROBE_ACK_PAINT_ONLY_UPDATES.swap(0, Ordering::Relaxed),
-        layout_refresh_nodes: WALK_PROBE_LAYOUT_REFRESH_NODES.swap(0, Ordering::Relaxed),
-        render_regions: WALK_PROBE_RENDER_REGIONS.swap(0, Ordering::Relaxed),
-        render_node_entries: WALK_PROBE_RENDER_NODE_ENTRIES.swap(0, Ordering::Relaxed),
-        render_skipped_nodes: WALK_PROBE_RENDER_SKIPPED_NODES.swap(0, Ordering::Relaxed),
-        render_view_paints: WALK_PROBE_RENDER_VIEW_PAINTS.swap(0, Ordering::Relaxed),
+        visible_dirty_candidates: WALK_PROBE_VISIBLE_DIRTY_CANDIDATES.swap_zero(),
+        visible_dirty_ancestor_steps: WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS.swap_zero(),
+        collect_full_calls: WALK_PROBE_COLLECT_FULL_CALLS.swap_zero(),
+        collect_full_nodes: WALK_PROBE_COLLECT_FULL_NODES.swap_zero(),
+        collect_subtree_scan_nodes: WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES.swap_zero(),
+        collect_paint_only_calls: WALK_PROBE_COLLECT_PAINT_ONLY_CALLS.swap_zero(),
+        collect_paint_only_candidates: WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES.swap_zero(),
+        collect_paint_only_updates: WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES.swap_zero(),
+        ack_full_calls: WALK_PROBE_ACK_FULL_CALLS.swap_zero(),
+        ack_full_nodes: WALK_PROBE_ACK_FULL_NODES.swap_zero(),
+        ack_paint_only_calls: WALK_PROBE_ACK_PAINT_ONLY_CALLS.swap_zero(),
+        ack_paint_only_updates: WALK_PROBE_ACK_PAINT_ONLY_UPDATES.swap_zero(),
+        layout_refresh_nodes: WALK_PROBE_LAYOUT_REFRESH_NODES.swap_zero(),
+        render_regions: WALK_PROBE_RENDER_REGIONS.swap_zero(),
+        render_node_entries: WALK_PROBE_RENDER_NODE_ENTRIES.swap_zero(),
+        render_skipped_nodes: WALK_PROBE_RENDER_SKIPPED_NODES.swap_zero(),
+        render_view_paints: WALK_PROBE_RENDER_VIEW_PAINTS.swap_zero(),
     };
     #[cfg(not(feature = "perf"))]
     let stats = WalkProbeStats::default();
@@ -192,7 +280,7 @@ pub fn take_walk_probe_stats() -> WalkProbeStats {
 #[cfg(feature = "perf")]
 #[inline(always)]
 pub(crate) fn probe_add_render_skipped_nodes(count: u32) {
-    WALK_PROBE_RENDER_SKIPPED_NODES.fetch_add(count, Ordering::Relaxed);
+    WALK_PROBE_RENDER_SKIPPED_NODES.add(count);
 }
 
 /// Default bytes per registered producer, including export and aggregation workspace. The workspace is shared by the capture, so additional producers conservatively leave the same allowance unused.

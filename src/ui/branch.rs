@@ -149,7 +149,7 @@ pub fn is_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
 }
 
 /// `is_hidden_in_tree` with pre-hoisted storage handles (one `VisibilityLookup`
-/// + Parent sparse set for a whole walk instead of per-node `world.storage`
+/// and `Parent` sparse set for a whole walk instead of per-node `world.storage`
 /// hash probes). Semantics identical to `is_hidden_in_tree`.
 pub(crate) fn is_hidden_in_tree_with(
     lookup: &VisibilityLookup,

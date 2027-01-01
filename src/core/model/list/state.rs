@@ -92,17 +92,30 @@ impl<M: Model> ListState<M> {
     }
 
     /// Bytes retained by the node and order vectors at current capacity.
+    /// Returns `0` for any backing vector currently mutably borrowed.
     #[cfg(feature = "diagnostics")]
     pub(in crate::core::model) fn capacity_bytes(&self) -> usize {
-        self.nodes.borrow().capacity() * core::mem::size_of::<NodeSlot<M>>()
-            + self.order.borrow().capacity() * core::mem::size_of::<usize>()
+        let nodes = self.nodes.try_borrow().map_or(0, |n| {
+            n.capacity()
+                .saturating_mul(core::mem::size_of::<NodeSlot<M>>())
+        });
+        let order = self.order.try_borrow().map_or(0, |o| {
+            o.capacity().saturating_mul(core::mem::size_of::<usize>())
+        });
+        nodes.saturating_add(order)
     }
 
-    /// Bytes occupied by the current node and order vectors.
+    /// Bytes occupied by live node slots and order entries.
+    /// Returns `0` for any backing vector currently mutably borrowed.
     #[cfg(feature = "diagnostics")]
     pub(in crate::core::model) fn live_bytes(&self) -> usize {
-        self.nodes.borrow().len() * core::mem::size_of::<NodeSlot<M>>()
-            + self.order.borrow().len() * core::mem::size_of::<usize>()
+        let order_len = self.order.try_borrow().map_or(0, |o| o.len());
+        let nodes = self.nodes.try_borrow().map_or(0, |n| {
+            order_len
+                .min(n.len())
+                .saturating_mul(core::mem::size_of::<NodeSlot<M>>())
+        });
+        nodes.saturating_add(order_len.saturating_mul(core::mem::size_of::<usize>()))
     }
 
     fn accepts(&self, value: &ModelList<M>) -> bool {

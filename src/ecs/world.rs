@@ -334,6 +334,7 @@ pub(crate) fn short_type_name(type_path: &'static str) -> &'static str {
 /// retained backing Vecs (sparse index + dense list + payload), which is
 /// what the heap actually holds; retained capacity is released only on
 /// explicit opt-in via [`World::shrink_all_storages`] / [`World::shrink_storage`].
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorageStats {
     /// Exact ECS component `TypeId`.
@@ -380,7 +381,7 @@ impl World {
                 }
             })
             .collect();
-        out.sort_by(|a, b| b.capacity_bytes.cmp(&a.capacity_bytes));
+        crate::core::sort::heapsort_by(&mut out, |a, b| b.capacity_bytes.cmp(&a.capacity_bytes));
         out
     }
 
@@ -388,10 +389,9 @@ impl World {
     /// capacity.
     #[cfg(feature = "diagnostics")]
     pub fn total_storage_capacity_bytes(&self) -> usize {
-        self.storages
-            .values()
-            .map(|storage| storage.capacity_bytes())
-            .sum()
+        self.storages.values().fold(0usize, |acc, storage| {
+            acc.saturating_add(storage.capacity_bytes())
+        })
     }
 }
 

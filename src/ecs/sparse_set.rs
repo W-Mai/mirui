@@ -174,15 +174,25 @@ impl<T> SparseSet<T> {
     /// (sparse index + dense entity list + payload data).
     #[cfg(feature = "diagnostics")]
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.sparse.capacity() * core::mem::size_of::<Option<DenseIndex>>()
-            + self.dense.capacity() * core::mem::size_of::<Entity>()
-            + self.data.capacity() * core::mem::size_of::<T>()
+        self.sparse
+            .capacity()
+            .saturating_mul(core::mem::size_of::<Option<DenseIndex>>())
+            .saturating_add(
+                self.dense
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<Entity>()),
+            )
+            .saturating_add(
+                self.data
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<T>()),
+            )
     }
 
     /// Live payload bytes (one `T` per stored entry).
     #[cfg(feature = "diagnostics")]
     pub(crate) fn live_bytes(&self) -> usize {
-        self.data.len() * core::mem::size_of::<T>()
+        self.data.len().saturating_mul(core::mem::size_of::<T>())
     }
 
     /// Prepare a single insertion without publishing a sparse entry. Large
@@ -301,12 +311,21 @@ impl<T> SparseSet<T> {
 
     /// Release retained capacity beyond the live entries.
     ///
-    /// Explicit opt-in only: trimming trailing `None` sparse slots keeps
-    /// every live id at its existing sparse index (holes below the highest
-    /// live id remain), and shrinking each backing `Vec` preserves all live
-    /// entities, generations, and values. Removed high ids can be inserted
-    /// again afterwards; `sparse` simply regrows. Idempotent.
+    /// Explicit opt-in only: when empty, all backing `Vec`s are replaced with
+    /// empty `Vec::new()` (immediate free with zero transient allocation).
+    /// When non-empty, trailing `None` sparse slots are trimmed so every live
+    /// id stays at its existing sparse index, and each backing `Vec` is shrunk
+    /// via `Vec::shrink_to_fit` (note that on embedded allocators, shrinking a
+    /// non-empty `Vec` may briefly require `old_cap + new_cap` contiguous RAM
+    /// during reallocation). Removed high ids can be inserted again afterwards;
+    /// `sparse` simply regrows. Idempotent.
     pub fn shrink_to_fit(&mut self) {
+        if self.dense.is_empty() {
+            self.sparse = Vec::new();
+            self.dense = Vec::new();
+            self.data = Vec::new();
+            return;
+        }
         while matches!(self.sparse.last(), Some(None)) {
             self.sparse.pop();
         }
