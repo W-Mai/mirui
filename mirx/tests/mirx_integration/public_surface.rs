@@ -33,6 +33,7 @@ fn root_exports_match_the_canonical_surface() {
     assert_eq!(
         public_root_declarations(include_str!("../../src/lib.rs")),
         [
+            "pub mod audio;",
             "pub mod coding;",
             "pub mod document;",
             "pub mod extension;",
