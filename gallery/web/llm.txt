@@ -22,7 +22,7 @@
 - `mirx`: `#![no_std]` checked binary container for `IMAGE`, `FONT`, `FRAMES`, `VECTOR`, `AUDIO`, `META`, and `MODULE` chunks.
 - `mirui-schema`: `#![no_std]` stable numeric IDs, `schema_abi_fingerprint()`, and `.mrapi` `ApiDescription` / `ApiCatalog`.
 - `miril`: Shared `syn` + `xrune` frontend, HIR/THIR lowering for both native AOT (`mirui-macros`) and VM (`mircc`).
-- `mircc`: Safe Rust-subset compiler and CLI (`mircc compile`, `mircc fmt`, `mircc preview`, `mircc live`, `mircc link`, `mircc inspect`).
+- `mircc`: Safe Rust-subset compiler and CLI (`mircc <input>`, `mircc fmt`, `mircc preview`, `mircc live`, `mircc link`, `mircc inspect`).
 - `mirvm`: `#![no_std]` single-pass verified bytecode VM with atomic `.mirx` hot-reload and live model state preservation.
 - `mirui-live`: Transport-agnostic Live-Link v1 COBS/CRC-32C protocol, differential `.mirx` upload, AOT diagnostics (`#[model(inspect)]`), and `mirui-live` CLI.
 - `mirui-asset-viewport`: Opt-in standalone extension crate (`AssetViewport`, `SharedCanvasCamera`, `AssetViewportPlugin`) for interactive zoom/pan/grid/ruler/marquee asset stages.

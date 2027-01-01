@@ -26,6 +26,7 @@ exclude = [
     "scripts/**",
     "tests/**",
     "README.zh-CN.md",
+    "CHANGELOG.md",
     "dist-workspace.toml",
     "rust-toolchain.toml",
 ]

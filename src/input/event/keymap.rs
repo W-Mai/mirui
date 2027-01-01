@@ -358,7 +358,9 @@ const fn default_suppress_in_text_input(chord: KeyChord) -> bool {
     }
     match first.physical {
         Some(physical) => physical.is_text_entry(),
-        None => first.code >= 0x20 && first.code < 0x7F,
+        None => {
+            first.code >= 0x20 && first.code != 0x7F && (first.code < 0x80 || first.code > 0x9F)
+        }
     }
 }
 

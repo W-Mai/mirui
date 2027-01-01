@@ -109,4 +109,12 @@ fn text_input_focus_preserves_control_keys_like_escape_and_enter() {
         assert!(consumed);
         assert_eq!(ev.map(|e| e.action), Some(expected));
     }
+
+    // Non-ASCII printable `KeyStroke::char` bindings are also suppressed in text inputs.
+    let non_ascii = KeyBinding::global(
+        KeyChord::single(KeyStroke::char('é')),
+        "accented",
+        "Accented",
+    );
+    assert!(non_ascii.suppress_in_text_input);
 }

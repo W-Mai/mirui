@@ -2,9 +2,14 @@
 name = "mirui-asset-viewport"
 version = "0.65.0"
 edition = "2024"
+authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
 repository = "https://github.com/W-Mai/mirui"
+homepage = "https://mirui.rs"
 description = "Declarative, aspect-ratio-preserving pixel-asset inspection viewport and synchronized camera extension for mirui"
+keywords = ["ui", "gui", "viewport", "embedded", "no-std"]
+categories = ["gui", "embedded"]
+rust-version = "1.85"
 
 [features]
 default = []

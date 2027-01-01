@@ -1682,8 +1682,8 @@
         "staticDataRamBytes": 36908,
         "staticDataRamLabel": "SRAM"
       },
-      "notesEn": "40-line on-chip HP SRAM BandSurface strip (28.1 KiB) + targeted .rwtext: cuts peak PSRAM by ~73% (259 KiB -> 75 KiB), though 9-strip scene re-traversal costs ~11% CPU vs full-frame 250 MHz Octal PSRAM.",
-      "notesZh": "40 行片上 HP SRAM BandSurface 条带（28.1 KiB）+ 定向 .rwtext：外置 PSRAM 峰值大降约 73%，但因 ESP32-S31 的 250 MHz Octal PSRAM 存储墙仅 1.08×–1.51×，9 次条带遍历开销略高于整帧直写。",
+      "notesEn": "40-line on-chip HP SRAM BandSurface strip (28.1 KiB) + targeted .rwtext: cuts peak PSRAM by ~72% (326.5 KiB -> 91.8 KiB), though 9-strip scene re-traversal costs ~11% CPU vs full-frame 250 MHz Octal PSRAM.",
+      "notesZh": "40 行片上 HP SRAM BandSurface 条带（28.1 KiB）+ 定向 .rwtext：外置 PSRAM 峰值大降约 72%（326.5 KiB -> 91.8 KiB），但因 ESP32-S31 的 250 MHz Octal PSRAM 存储墙仅 1.08×–1.51×，9 次条带遍历开销略高于整帧直写。",
       "quadAaMode": "nostd-2x2",
       "qualityMode": "standard",
       "results": [
@@ -3711,8 +3711,8 @@
         "staticDataRamBytes": 36908,
         "staticDataRamLabel": "SRAM"
       },
-      "notesEn": "Optimal Standard quality on ESP32-S31: targeted 164 KiB HP SRAM .rwtext (mirvm::exec, AET, SWAR DDA, glyph & layout loops, keeping 101.8 KiB stack headroom) over full-frame 250 MHz Octal PSRAM.",
-      "notesZh": "ESP32-S31 标准画质最优档：定向 164 KiB HP SRAM .rwtext（mirvm::exec、AET、SWAR DDA、字形与布局热循环，保留 101.8 KiB 栈余量）配合 250 MHz Octal PSRAM 整帧缓冲。",
+      "notesEn": "Optimal Standard quality on ESP32-S31: targeted 164 KiB HP SRAM .rwtext (170.0 KiB total IRAM; mirvm::exec, AET, SWAR DDA, glyph & layout loops, keeping 101.8 KiB stack headroom) over full-frame 250 MHz Octal PSRAM.",
+      "notesZh": "ESP32-S31 标准画质最优档：定向 164 KiB HP SRAM .rwtext（总 IRAM 170.0 KiB；mirvm::exec、AET、SWAR DDA、字形与布局热循环，保留 101.8 KiB 栈余量）配合 250 MHz Octal PSRAM 整帧缓冲。",
       "quadAaMode": "nostd-2x2",
       "qualityMode": "standard",
       "results": [

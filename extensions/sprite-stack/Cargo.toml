@@ -20,7 +20,7 @@ mirui = { version = "0.65.0", path = "../..", default-features = false, optional
 mirui = { version = "0.65.0", path = "../..", default-features = false, features = ["std"] }
 mirui-test-support = { path = "../../test-support" }
 mirvm = { version = "0.65.0", path = "../../mirvm", features = ["std"] }
-mircc = { version = "0.65.0", path = "../../mircc", default-features = false }
+mircc = { path = "../../mircc", default-features = false }
 
 [[test]]
 name = "sprite_stack_widget"

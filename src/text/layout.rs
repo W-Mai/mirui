@@ -484,7 +484,12 @@ impl TextLayoutCache {
         capacity: TextLayoutCapacity,
         engine: TextEngine,
     ) -> Result<Self, TextLayoutError> {
-        if capacity.layout_slots > u32::MAX as usize {
+        if capacity.layout_slots > u32::MAX as usize
+            || capacity.lines > u32::MAX as usize
+            || capacity.runs > u32::MAX as usize
+            || capacity.glyphs > u32::MAX as usize
+            || capacity.carets > u32::MAX as usize
+        {
             return Err(TextLayoutError::DimensionOverflow);
         }
         let mut cache = Self::new(limits, engine);
@@ -691,10 +696,7 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
     ) -> Option<TextLayout<'_>> {
         let entry = self.entry(handle)?;
-        if !entry
-            .key
-            .matches(LayoutKey::new(owner, font_fingerprint, request))
-        {
+        if !entry.matches_key(LayoutKey::new(owner, font_fingerprint, request)) {
             return None;
         }
         self.read(entry)
@@ -726,7 +728,7 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let retire = entry
                 .as_ref()
-                .and_then(|entry| entry.key.owner())
+                .and_then(|entry| entry.key_owner())
                 .is_some_and(&mut should_retire);
             if retire && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -755,10 +757,10 @@ impl TextLayoutCache {
             return None;
         }
         let entry = self.entries.get_mut(slot)?.as_mut()?;
-        if entry.key.owner() != Some(owner) {
+        if entry.key_owner() != Some(owner) {
             return None;
         }
-        if entry.width == LayoutWidth::Constrained(width) {
+        if entry.width() == LayoutWidth::Constrained(width) {
             if needs_carets && !entry.has_carets {
                 return None;
             }
@@ -772,9 +774,14 @@ impl TextLayoutCache {
         // Callers requesting carets / `TextGeometry` fall back to full layout so
         // `LayoutLine::origin().x` and `CaretStop` positions stay exact.
         if !needs_carets
-            && let Some(mut reflow) = entry.single_line_reflow
+            && let Some(mut reflow) = entry.single_line_reflow()
             && width >= reflow.min_width
-            && let Some(new_offset) = reflow.mode.offset(width, reflow.line_advance)
+            && let Some(line_advance) = self
+                .lines
+                .get(entry.lines.start_usize())
+                .copied()
+                .map(LayoutLine::advance)
+            && let Some(new_offset) = reflow.mode.offset(width, line_advance)
             && let Some(delta) = new_offset.checked_sub(reflow.offset_x)
         {
             if delta != 0 {
@@ -786,12 +793,12 @@ impl TextLayoutCache {
                     glyph.origin.x += delta;
                 }
                 reflow.offset_x = new_offset;
-                entry.single_line_reflow = Some(reflow);
+                entry.set_single_line_reflow(Some(reflow));
                 entry.ink.set((Fixed::ZERO, Rect::ZERO));
                 entry.has_carets = false;
             }
-            entry.width = LayoutWidth::Constrained(width);
-            entry.key.strip_to_owner();
+            entry.set_width(LayoutWidth::Constrained(width));
+            entry.strip_key_to_owner();
             entry.last_used = self.frame;
             return Some(entry.measure);
         }
@@ -963,7 +970,7 @@ impl TextLayoutCache {
         if self
             .entries
             .iter()
-            .any(|entry| entry.as_ref().is_some_and(|e| e.key.matches(key)))
+            .any(|entry| entry.as_ref().is_some_and(|e| e.matches_key(key)))
         {
             return None;
         }
@@ -983,20 +990,19 @@ impl TextLayoutCache {
             }
         }
         let slot = vacant.unwrap_or(self.entries.len());
-        let entry = LayoutEntry {
-            ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
-            key: EntryKey::Full(key),
-            width: LayoutWidth::Staged,
-            single_line_reflow: None,
-            has_carets: self.emit_carets(request),
-            last_used: self.frame,
-            order: self.next_order,
-            lines: SliceSpan::from_range(starts.lines..self.lines.len()),
-            runs: SliceSpan::from_range(starts.runs..self.runs.len()),
-            glyphs: SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
-            carets: SliceSpan::from_range(starts.carets..self.carets.len()),
+        let entry = LayoutEntry::new(
+            Some(key),
+            LayoutWidth::Staged,
+            None,
+            self.emit_carets(request),
+            self.frame,
+            self.next_order,
+            SliceSpan::from_range(starts.lines..self.lines.len()),
+            SliceSpan::from_range(starts.runs..self.runs.len()),
+            SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
+            SliceSpan::from_range(starts.carets..self.carets.len()),
             measure,
-        };
+        );
         self.next_order = self.next_order.wrapping_add(1);
         if slot == self.entries.len() {
             self.entries.push(Some(entry));
@@ -1184,19 +1190,19 @@ impl TextLayoutCache {
                 .entries
                 .get(slot)
                 .and_then(Option::as_ref)
-                .is_some_and(|entry| entry.width.is_staged())
+                .is_some_and(|entry| entry.width().is_staged())
         {
             let key = LayoutKey::new(owner, font_fingerprint, request);
             if let Some((existing_slot, entry)) =
                 self.entries.iter_mut().enumerate().find_map(|(s, entry)| {
                     entry
                         .as_mut()
-                        .filter(|entry| entry.key.matches(key))
+                        .filter(|entry| entry.matches_key(key))
                         .map(|entry| (s, entry))
                 })
             {
-                if entry.width.is_staged() {
-                    entry.width = LayoutWidth::Unconstrained;
+                if entry.width().is_staged() {
+                    entry.set_width(LayoutWidth::Unconstrained);
                 }
                 entry.last_used = self.frame;
                 return Ok(TextLayoutHandle {
@@ -1230,9 +1236,9 @@ impl TextLayoutCache {
             )
         });
         let entry = self.entries[slot].as_mut().unwrap();
-        entry.key = EntryKey::Full(key);
-        entry.width = LayoutWidth::from_option(request.width);
-        entry.single_line_reflow = reflow;
+        entry.set_key(Some(key));
+        entry.set_width(LayoutWidth::from_option(request.width));
+        entry.set_single_line_reflow(reflow);
         entry.last_used = self.frame;
         TextLayoutHandle {
             slot: slot as u32,
@@ -1265,12 +1271,12 @@ impl TextLayoutCache {
                 .find_map(|(slot, entry)| {
                     entry
                         .as_mut()
-                        .filter(|entry| entry.key.matches(key))
+                        .filter(|entry| entry.matches_key(key))
                         .map(|entry| (slot, entry))
                 })
         {
-            if entry.width.is_staged() {
-                entry.width = LayoutWidth::Unconstrained;
+            if entry.width().is_staged() {
+                entry.set_width(LayoutWidth::Unconstrained);
             }
             entry.last_used = self.frame;
             return Ok(TextLayoutHandle {
@@ -1290,7 +1296,7 @@ impl TextLayoutCache {
             if let Some(slot) = self.entries.iter().position(|entry| {
                 entry
                     .as_ref()
-                    .is_some_and(|entry| entry.width.is_staged() && entry.key.matches(staged_key))
+                    .is_some_and(|entry| entry.width().is_staged() && entry.matches_key(staged_key))
             }) {
                 let promotable = self.entries[slot]
                     .as_ref()
@@ -1335,20 +1341,19 @@ impl TextLayoutCache {
             &self.lines[starts.lines..],
             &self.glyphs[starts.glyphs..],
         );
-        let entry = LayoutEntry {
-            ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
-            key: EntryKey::from_option(key),
-            width: LayoutWidth::from_option(request.width),
+        let entry = LayoutEntry::new(
+            key,
+            LayoutWidth::from_option(request.width),
             single_line_reflow,
-            has_carets: self.emit_carets(request),
-            last_used: self.frame,
-            order: self.next_order,
-            lines: SliceSpan::from_range(starts.lines..self.lines.len()),
-            runs: SliceSpan::from_range(starts.runs..self.runs.len()),
-            glyphs: SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
-            carets: SliceSpan::from_range(starts.carets..self.carets.len()),
-            measure: output.measure,
-        };
+            self.emit_carets(request),
+            self.frame,
+            self.next_order,
+            SliceSpan::from_range(starts.lines..self.lines.len()),
+            SliceSpan::from_range(starts.runs..self.runs.len()),
+            SliceSpan::from_range(starts.glyphs..self.glyphs.len()),
+            SliceSpan::from_range(starts.carets..self.carets.len()),
+            output.measure,
+        );
         self.next_order = self.next_order.wrapping_add(1);
         if slot == self.entries.len() {
             self.entries.push(Some(entry));
@@ -1885,8 +1890,8 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let keep = entry
                 .as_ref()
-                .filter(|entry| !entry.width.is_staged())
-                .and_then(|entry| entry.key.owner().map(|owner| (owner, entry.last_used)))
+                .filter(|entry| !entry.width().is_staged())
+                .and_then(|entry| entry.key_owner().map(|owner| (owner, entry.last_used)))
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
@@ -2157,7 +2162,6 @@ impl ReflowAlign {
 struct SingleLineReflow {
     mode: ReflowAlign,
     min_width: i32,
-    line_advance: i32,
     offset_x: i32,
 }
 
@@ -2221,7 +2225,6 @@ fn compute_single_line_reflow(
     Some(SingleLineReflow {
         mode,
         min_width,
-        line_advance,
         offset_x: expected_offset,
     })
 }
@@ -2235,11 +2238,9 @@ struct SliceSpan {
 impl SliceSpan {
     #[inline]
     fn from_range(range: core::ops::Range<usize>) -> Self {
-        debug_assert!(range.start <= u32::MAX as usize && range.end <= u32::MAX as usize);
-        Self {
-            start: range.start as u32,
-            end: range.end as u32,
-        }
+        let start = u32::try_from(range.start).expect("text layout span start fits u32");
+        let end = u32::try_from(range.end).expect("text layout span end fits u32");
+        Self { start, end }
     }
 
     #[inline]
@@ -2269,58 +2270,179 @@ impl SliceSpan {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum EntryKey {
+enum EntryKeyKind {
     None,
-    OwnerOnly(u64),
-    Full(LayoutKey),
+    OwnerOnly,
+    Full,
 }
 
-impl EntryKey {
-    #[inline]
-    const fn from_option(key: Option<LayoutKey>) -> Self {
-        match key {
-            Some(key) => Self::Full(key),
-            None => Self::None,
-        }
-    }
-
-    #[inline]
-    const fn owner(self) -> Option<u64> {
-        match self {
-            Self::None => None,
-            Self::OwnerOnly(owner) => Some(owner),
-            Self::Full(key) => Some(key.owner),
-        }
-    }
-
-    #[inline]
-    fn matches(self, expected: LayoutKey) -> bool {
-        matches!(self, Self::Full(key) if key == expected)
-    }
-
-    #[inline]
-    fn strip_to_owner(&mut self) {
-        if let Self::Full(key) = *self {
-            *self = Self::OwnerOnly(key.owner);
-        }
-    }
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum WidthKind {
+    Unconstrained,
+    Staged,
+    Constrained,
 }
 
 struct LayoutEntry {
     // Zero is never a target scale. The layout key already covers the font
     // identities, revisions, text and paragraph geometry.
     ink: Cell<(Fixed, Rect)>,
-    key: EntryKey,
-    width: LayoutWidth,
-    single_line_reflow: Option<SingleLineReflow>,
-    has_carets: bool,
-    last_used: u32,
+    key_owner: u64,
+    key_first: u64,
+    key_second: u64,
     order: u64,
     lines: SliceSpan,
     runs: SliceSpan,
     glyphs: SliceSpan,
     carets: SliceSpan,
     measure: TextMeasure,
+    last_used: u32,
+    width_px: i32,
+    reflow_min_width: i32,
+    reflow_offset_x: i32,
+    key_kind: EntryKeyKind,
+    width_kind: WidthKind,
+    reflow_mode: Option<ReflowAlign>,
+    has_carets: bool,
+}
+
+// Keep each cache slot within the 120-byte budget on both 32-bit MCUs and 64-bit hosts.
+const _: () = assert!(core::mem::size_of::<Option<LayoutEntry>>() <= 120);
+
+impl LayoutEntry {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        key: Option<LayoutKey>,
+        width: LayoutWidth,
+        reflow: Option<SingleLineReflow>,
+        has_carets: bool,
+        last_used: u32,
+        order: u64,
+        lines: SliceSpan,
+        runs: SliceSpan,
+        glyphs: SliceSpan,
+        carets: SliceSpan,
+        measure: TextMeasure,
+    ) -> Self {
+        let (key_kind, key_owner, key_first, key_second) = match key {
+            Some(key) => (EntryKeyKind::Full, key.owner, key.first, key.second),
+            None => (EntryKeyKind::None, 0, 0, 0),
+        };
+        let (width_kind, width_px) = match width {
+            LayoutWidth::Unconstrained => (WidthKind::Unconstrained, 0),
+            LayoutWidth::Staged => (WidthKind::Staged, 0),
+            LayoutWidth::Constrained(px) => (WidthKind::Constrained, px),
+        };
+        let (reflow_mode, reflow_min_width, reflow_offset_x) = match reflow {
+            Some(r) => (Some(r.mode), r.min_width, r.offset_x),
+            None => (None, 0, 0),
+        };
+        Self {
+            ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
+            key_owner,
+            key_first,
+            key_second,
+            order,
+            lines,
+            runs,
+            glyphs,
+            carets,
+            measure,
+            last_used,
+            width_px,
+            reflow_min_width,
+            reflow_offset_x,
+            key_kind,
+            width_kind,
+            reflow_mode,
+            has_carets,
+        }
+    }
+
+    #[inline]
+    const fn key_owner(&self) -> Option<u64> {
+        match self.key_kind {
+            EntryKeyKind::None => None,
+            EntryKeyKind::OwnerOnly | EntryKeyKind::Full => Some(self.key_owner),
+        }
+    }
+
+    #[inline]
+    fn matches_key(&self, expected: LayoutKey) -> bool {
+        self.key_kind == EntryKeyKind::Full
+            && self.key_owner == expected.owner
+            && self.key_first == expected.first
+            && self.key_second == expected.second
+    }
+
+    #[inline]
+    fn set_key(&mut self, key: Option<LayoutKey>) {
+        match key {
+            Some(key) => {
+                self.key_kind = EntryKeyKind::Full;
+                self.key_owner = key.owner;
+                self.key_first = key.first;
+                self.key_second = key.second;
+            }
+            None => {
+                self.key_kind = EntryKeyKind::None;
+            }
+        }
+    }
+
+    #[inline]
+    fn strip_key_to_owner(&mut self) {
+        if self.key_kind == EntryKeyKind::Full {
+            self.key_kind = EntryKeyKind::OwnerOnly;
+        }
+    }
+
+    #[inline]
+    const fn width(&self) -> LayoutWidth {
+        match self.width_kind {
+            WidthKind::Unconstrained => LayoutWidth::Unconstrained,
+            WidthKind::Staged => LayoutWidth::Staged,
+            WidthKind::Constrained => LayoutWidth::Constrained(self.width_px),
+        }
+    }
+
+    #[inline]
+    fn set_width(&mut self, width: LayoutWidth) {
+        match width {
+            LayoutWidth::Unconstrained => self.width_kind = WidthKind::Unconstrained,
+            LayoutWidth::Staged => self.width_kind = WidthKind::Staged,
+            LayoutWidth::Constrained(px) => {
+                self.width_kind = WidthKind::Constrained;
+                self.width_px = px;
+            }
+        }
+    }
+
+    #[inline]
+    const fn single_line_reflow(&self) -> Option<SingleLineReflow> {
+        match self.reflow_mode {
+            Some(mode) => Some(SingleLineReflow {
+                mode,
+                min_width: self.reflow_min_width,
+                offset_x: self.reflow_offset_x,
+            }),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn set_single_line_reflow(&mut self, reflow: Option<SingleLineReflow>) {
+        match reflow {
+            Some(r) => {
+                self.reflow_mode = Some(r.mode);
+                self.reflow_min_width = r.min_width;
+                self.reflow_offset_x = r.offset_x;
+            }
+            None => {
+                self.reflow_mode = None;
+            }
+        }
+    }
 }
 
 struct MeasureEntry {
