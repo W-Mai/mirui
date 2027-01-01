@@ -74,7 +74,7 @@ fn the_clock_opens_a_frozen_preview_and_the_cargo_counter_returns_to_sea() {
 #[cfg(feature = "persistence")]
 fn arriving(width: u16, height: u16, locale: Locale) -> Game {
     use crate::core::storage::{MemoryStorage, Storage};
-    use crate::gallery::play::shell_town::SAVE_LEN;
+    use crate::gallery::play::shell_town::{Command, SAVE_LEN, Tool, Trigger};
     let mut g = Town::new((256, 256));
     g.page = Page::Found;
     g.home.built = 1;
