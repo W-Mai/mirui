@@ -1,4 +1,6 @@
 use super::{Model, ModelRef};
+#[cfg(feature = "diagnostics")]
+use super::{ModelList, ModelMap};
 
 /// Inline data and pending changes for a statically owned model field.
 #[doc(hidden)]
@@ -46,6 +48,32 @@ impl<M: Model> OwnedStorage<M> {
         let change = update(&mut self.value)?;
         M::record_change(&mut self.pending, change);
         Ok(change)
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+impl<M: Model> OwnedStorage<ModelList<M>> {
+    /// Bytes retained by the inner model list at current capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        self.value.capacity_bytes()
+    }
+
+    /// Bytes occupied by the inner model list.
+    pub fn live_bytes(&self) -> usize {
+        self.value.live_bytes()
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+impl<K: Ord + 'static, M: Model> OwnedStorage<ModelMap<K, M>> {
+    /// Bytes retained by the inner model map at current capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        self.value.capacity_bytes()
+    }
+
+    /// Bytes occupied by the inner model map.
+    pub fn live_bytes(&self) -> usize {
+        self.value.live_bytes()
     }
 }
 

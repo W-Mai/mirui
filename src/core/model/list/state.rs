@@ -91,6 +91,33 @@ impl<M: Model> ListState<M> {
         }
     }
 
+    /// Bytes retained by the node and order vectors at current capacity.
+    /// Returns `0` for any backing vector currently mutably borrowed.
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::core::model) fn capacity_bytes(&self) -> usize {
+        let nodes = self.nodes.try_borrow().map_or(0, |n| {
+            n.capacity()
+                .saturating_mul(core::mem::size_of::<NodeSlot<M>>())
+        });
+        let order = self.order.try_borrow().map_or(0, |o| {
+            o.capacity().saturating_mul(core::mem::size_of::<usize>())
+        });
+        nodes.saturating_add(order)
+    }
+
+    /// Bytes occupied by live node slots and order entries.
+    /// Returns `0` for any backing vector currently mutably borrowed.
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::core::model) fn live_bytes(&self) -> usize {
+        let order_len = self.order.try_borrow().map_or(0, |o| o.len());
+        let nodes = self.nodes.try_borrow().map_or(0, |n| {
+            order_len
+                .min(n.len())
+                .saturating_mul(core::mem::size_of::<NodeSlot<M>>())
+        });
+        nodes.saturating_add(order_len.saturating_mul(core::mem::size_of::<usize>()))
+    }
+
     fn accepts(&self, value: &ModelList<M>) -> bool {
         self.nodes.borrow().len() >= value.capacity()
             && value.entries.iter().all(|entry| {
@@ -198,6 +225,19 @@ impl<M: Model> ListState<M> {
 /// Prepared child storage for a model list.
 #[doc(hidden)]
 pub struct ListChildren<M: Model>(pub(in crate::core::model) Rc<ListState<M>>);
+
+#[cfg(feature = "diagnostics")]
+impl<M: Model> ListChildren<M> {
+    /// Bytes retained by the binding state at current capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        self.0.capacity_bytes()
+    }
+
+    /// Bytes occupied by the binding state.
+    pub fn live_bytes(&self) -> usize {
+        self.0.live_bytes()
+    }
+}
 
 impl<M: Model> ModelChildren<ModelList<M>> for ListChildren<M> {
     fn register<R: Model, P: ModelPath<R, Target = ModelList<M>>>(

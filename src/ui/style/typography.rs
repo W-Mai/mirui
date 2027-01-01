@@ -229,11 +229,10 @@ impl<'a> Typography<'a> {
     }
 
     pub(crate) fn inherited(world: &'a World, entity: Entity, style: &'a Style) -> Self {
-        let parents = world.storage::<Parent>();
-        let styles = world.storage::<Style>();
-        let ancestors = core::iter::successors(Some(entity), |child| Some(parents?.get(*child)?.0))
-            .skip(1)
-            .filter_map(|ancestor| styles?.get(ancestor));
+        let ancestors =
+            core::iter::successors(Some(entity), |child| Some(world.get::<Parent>(*child)?.0))
+                .skip(1)
+                .filter_map(|ancestor| world.get::<Style>(ancestor));
         Self::resolve(style, ancestors)
     }
 

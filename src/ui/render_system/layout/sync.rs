@@ -632,6 +632,8 @@ pub(in crate::ui::render_system) fn refresh_stable_layout_tree(
         LayoutStyleReader::with_safe_table(world, safe_area)
     };
     for dfs_pos in 0..tree.dfs_to_node().len() {
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_layout_refresh_node();
         let node_idx = tree.dfs_to_node()[dfs_pos];
         let entity = tree.node(node_idx).entity;
         let style = world.get::<Style>(entity).expect("retained layout style");

@@ -538,6 +538,8 @@ pub(in crate::ui::render_system) fn try_update_local_leaf_geometry(
     let mut has_resized_text_candidates = false;
     let mut outcome_idx = 0usize;
     for i in 0..count {
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_layout_refresh_node();
         match snapshot.local_leaf_candidates[i] {
             LocalLeafCandidate::Text(candidate) => {
                 let outcome = snapshot.local_leaf_outcomes[outcome_idx];
