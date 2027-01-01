@@ -33,6 +33,7 @@ mod preflight;
 pub use preflight::check_device_json;
 pub mod presets;
 pub mod project;
+#[cfg(any(target_arch = "wasm32", test))]
 mod sw_present;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -995,6 +996,7 @@ pub(crate) struct CompiledProject {
     pub resolved_extensions: Vec<&'static mirui::api::ApiDescription>,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn compile_project_files(
     files: &BTreeMap<String, String>,
     record_native_uses: bool,
